@@ -44,6 +44,7 @@ struct BuiltBoard {
     var fileRegions: [Rect]
     var dirRegions: [Rect]
     var segments: [LineSeg] = []
+    var linksByFunction: [String: [LineSeg]] = [:]   // a function id → arcs of all its calls (in+out)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

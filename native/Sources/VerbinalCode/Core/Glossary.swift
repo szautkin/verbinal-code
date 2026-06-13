@@ -51,7 +51,8 @@ enum Glossary {
     }
 
     // Surface call-flow arcs
-    static let flowColor = SIMD3<Float>(0.35, 0.75, 1.0)
+    static let flowColor = SIMD3<Float>(0.35, 0.75, 1.0)          // cross-file default (subtle)
+    static let selectedLinkColor = SIMD3<Float>(1.0, 0.85, 0.30)  // a selected function's own calls
 
     // Sky channels
     static func channelColor(_ ch: ExternalChannel) -> SIMD3<Float> {

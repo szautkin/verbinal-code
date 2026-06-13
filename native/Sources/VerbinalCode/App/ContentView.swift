@@ -17,6 +17,7 @@ struct ContentView: View {
                               callEdges: model.callEdges,
                               externalRefs: model.externalRefs,
                               version: model.sceneVersion,
+                              selectedFunctionID: model.selectedFunction?.id,
                               onPick: { target in
                                   switch target {
                                   case .function(let f):

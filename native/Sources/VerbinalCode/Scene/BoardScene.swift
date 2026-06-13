@@ -91,11 +91,17 @@ enum BoardScene {
             segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
         }
 
-        // ── Surface: cross-file call-flow arcs (module-level app flow) ──────────────────────
+        // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
+        var linksByFunction: [String: [LineSeg]] = [:]
         for e in callEdges {
             guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
-            if e.fromID.prefix(while: { $0 != "#" }) == e.toID.prefix(while: { $0 != "#" }) { continue }
-            segments.append(contentsOf: arc(a, b, color: Glossary.flowColor))
+            let sel = arc(a, b, color: Glossary.selectedLinkColor)
+            linksByFunction[e.fromID, default: []].append(contentsOf: sel)
+            linksByFunction[e.toID, default: []].append(contentsOf: sel)
+            // Default surface shows cross-file only (a readable overview).
+            if e.fromID.prefix(while: { $0 != "#" }) != e.toID.prefix(while: { $0 != "#" }) {
+                segments.append(contentsOf: arc(a, b, color: Glossary.flowColor))
+            }
         }
 
         #if DEBUG
@@ -105,7 +111,8 @@ enum BoardScene {
                           picks: picks,
                           fileRegions: fileRegions,
                           dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
-                          segments: segments)
+                          segments: segments,
+                          linksByFunction: linksByFunction)
     }
 
     // MARK: surface helpers

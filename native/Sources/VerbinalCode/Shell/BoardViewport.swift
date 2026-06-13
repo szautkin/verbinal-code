@@ -11,6 +11,7 @@ struct BoardViewport: NSViewRepresentable {
     let callEdges: [CallEdge]
     let externalRefs: [ExternalRef]
     let version: Int
+    let selectedFunctionID: String?
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
 
@@ -41,7 +42,10 @@ struct BoardViewport: NSViewRepresentable {
             let edges = try EdgePass(device: device,
                                      colorFormat: view.colorPixelFormat,
                                      depthFormat: view.depthStencilPixelFormat)
-            renderer.setOverlays([baseplate, regions, edges])
+            let selectionEdges = try EdgePass(device: device,
+                                              colorFormat: view.colorPixelFormat,
+                                              depthFormat: view.depthStencilPixelFormat)
+            renderer.setOverlays([baseplate, regions, edges, selectionEdges])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -64,6 +68,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.renderer = renderer
             context.coordinator.regionPass = regions
             context.coordinator.edgePass = edges
+            context.coordinator.selectionEdges = selectionEdges
             applyScene(to: context.coordinator)
         } catch {
             fatalError("Renderer init failed: \(error)")
@@ -73,6 +78,13 @@ struct BoardViewport: NSViewRepresentable {
 
     func updateNSView(_ nsView: MTKView, context: Context) {
         applyScene(to: context.coordinator)
+        // Selection-scoped links: show the selected function's own calls (in + out).
+        let coord = context.coordinator
+        if coord.appliedSelectionID != selectedFunctionID {
+            coord.appliedSelectionID = selectedFunctionID
+            let segs = selectedFunctionID.flatMap { coord.linksByFunction[$0] } ?? []
+            if let dev = coord.device { coord.selectionEdges?.setSegments(segs, device: dev) }
+        }
     }
 
     private func applyScene(to coord: Coordinator) {
@@ -87,10 +99,13 @@ struct BoardViewport: NSViewRepresentable {
                              externalRefs: externalRefs)
         } ?? .empty
         coord.renderer?.setScene(board)
+        coord.linksByFunction = board.linksByFunction
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
             coord.edgePass?.setSegments(board.segments, device: dev)
+            coord.selectionEdges?.setSegments([], device: dev)   // cleared until a function is selected
         }
+        coord.appliedSelectionID = nil   // re-apply selection against the rebuilt board
         if repo != nil, let cam = coord.camera {
             cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
             cam.distance = 46
@@ -106,6 +121,9 @@ struct BoardViewport: NSViewRepresentable {
         var camera: Camera?
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
+        var selectionEdges: EdgePass?
+        var linksByFunction: [String: [LineSeg]] = [:]
+        var appliedSelectionID: String?
         var appliedVersion = -1
     }
 }
