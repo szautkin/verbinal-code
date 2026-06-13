@@ -48,7 +48,9 @@ enum RepoLoader {
             files.append(FileEntry(path: rel, loc: loc, bytes: size))
         }
         if files.isEmpty { return nil }
+        #if DEBUG
         FileHandle.standardError.write(Data("[verbinal] repo=\(root) files=\(files.count)\n".utf8))
+        #endif
         return RepoModel(root: root, files: files)
     }
 

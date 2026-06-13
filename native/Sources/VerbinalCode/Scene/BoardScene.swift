@@ -85,7 +85,9 @@ enum BoardScene {
             segments.append(contentsOf: arc(a, b, color: flow))
         }
 
+        #if DEBUG
         FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(usedChannels.count)\n".utf8))
+        #endif
         return BuiltBoard(instancesByClass: byClass,
                           picks: picks,
                           fileRegions: fileRegions,
