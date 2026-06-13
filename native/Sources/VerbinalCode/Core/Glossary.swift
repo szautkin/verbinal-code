@@ -50,6 +50,12 @@ enum Glossary {
         return bands
     }
 
+    /// A package's single signature color (its primary resistor band) — used for the vertical
+    /// dependency stripes on file boxes so a file's stripe matches its underground resistor.
+    static func packageColor(_ module: String) -> SIMD3<Float> {
+        resistorBands(module).first ?? SIMD3<Float>(0.6, 0.6, 0.6)
+    }
+
     // File-level view: tint each file box by its top-level directory (district).
     static let districtPalette: [SIMD3<Float>] = [
         SIMD3<Float>(0.40, 0.52, 0.74), SIMD3<Float>(0.62, 0.66, 0.72), SIMD3<Float>(0.45, 0.66, 0.62),

@@ -49,10 +49,11 @@ enum BoardScene {
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
 
             if mode == .file {
-                // File-level: one box per file (height ∝ LOC), tinted by district.
+                // File-level: one box per file (height ∝ LOC) striped vertically by its imports.
                 let h = fileHeight(file.loc)
-                let (inst, mn, mx) = fileBox(in: fileRect, height: h, path: file.path)
-                emit(.prism, inst, mn, mx, .file(file.path))
+                emitFileStripes(file: file, fileRect: fileRect, height: h,
+                                imports: importsByFile[file.path] ?? [],
+                                addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
                 continue
             }
@@ -192,6 +193,38 @@ enum BoardScene {
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
         return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1)),
                 SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
+    }
+
+    // A file box striped VERTICALLY — one stripe per imported package, colored to match the
+    // underground resistor (orthogonal to the resistors' horizontal bands). One pick = the file.
+    private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float,
+                                        imports: [ImportSpec],
+                                        addInstance: (ShapeClass, GPUInstance) -> Int,
+                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void) {
+        let mn = SIMD3<Float>(fileRect.x, 0, fileRect.z)
+        let mx = SIMD3<Float>(fileRect.x + fileRect.w, height, fileRect.z + fileRect.d)
+        let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+
+        if imports.isEmpty || inner.w <= 0.01 {
+            let (inst, _, _) = fileBox(in: fileRect, height: height, path: file.path)
+            addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path))
+            return
+        }
+
+        let n = imports.count
+        let stripeW = inner.w / Float(n)
+        let depth = inner.d * 0.86
+        var firstLocal = 0
+        for (i, imp) in imports.enumerated() {
+            let c = Glossary.packageColor(imp.module)
+            let x = inner.x + (Float(i) + 0.5) * stripeW
+            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, 0, inner.centerZ))
+                                       * scaleMatrix(SIMD3<Float>(max(stripeW * 0.86, 0.02), height, max(depth, 0.02))),
+                                   color: SIMD4<Float>(c.x, c.y, c.z, 1))
+            let local = addInstance(.prism, inst)
+            if i == 0 { firstLocal = local }
+        }
+        addPick(.prism, firstLocal, mn, mx, .file(file.path))
     }
 
     // MARK: underground packages
