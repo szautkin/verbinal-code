@@ -211,15 +211,15 @@ enum BoardScene {
             return
         }
 
+        // Flush stripes that tile into ONE solid block (no gaps between them).
         let n = imports.count
         let stripeW = inner.w / Float(n)
-        let depth = inner.d * 0.86
         var firstLocal = 0
         for (i, imp) in imports.enumerated() {
             let c = Glossary.packageColor(imp.module)
             let x = inner.x + (Float(i) + 0.5) * stripeW
             let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, 0, inner.centerZ))
-                                       * scaleMatrix(SIMD3<Float>(max(stripeW * 0.86, 0.02), height, max(depth, 0.02))),
+                                       * scaleMatrix(SIMD3<Float>(max(stripeW, 0.02), height, max(inner.d, 0.02))),
                                    color: SIMD4<Float>(c.x, c.y, c.z, 1))
             let local = addInstance(.prism, inst)
             if i == 0 { firstLocal = local }
