@@ -8,8 +8,18 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Node (for when the viewer app lands here)
+# Node (for when the web viewer app lands here)
 node_modules/
 dist/
 .cache/
 *.log
+
+# Swift / Xcode (native/ macOS app)
+.build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcuserstate
+.swiftpm/
+Package.resolved
+*.dSYM/
