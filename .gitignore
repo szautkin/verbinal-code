@@ -1,0 +1,15 @@
+# Claude Code local settings (machine-specific)
+.claude/settings.local.json
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Node (for when the viewer app lands here)
+node_modules/
+dist/
+.cache/
+*.log
