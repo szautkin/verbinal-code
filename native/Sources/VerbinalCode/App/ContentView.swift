@@ -6,6 +6,7 @@ struct ContentView: View {
     @ObservedObject private var model = AppModel.shared
     @State private var hoveredTarget: HoverTarget?
     @State private var hoverPoint: CGPoint = .zero
+    @State private var hoveredID: String?
 
     var body: some View {
         HSplitView {
@@ -21,6 +22,11 @@ struct ContentView: View {
                                   model.selectedFunction = target?.symbol
                               },
                               onHover: { target, point in
+                                  // Coalesce: only publish when the hovered target changes,
+                                  // not on every mouse-move pixel (the card anchors to the shape).
+                                  let id = target.map { $0.symbol?.id ?? $0.filePath }
+                                  if id == hoveredID { return }
+                                  hoveredID = id
                                   hoveredTarget = target
                                   if target != nil { hoverPoint = point }
                               })

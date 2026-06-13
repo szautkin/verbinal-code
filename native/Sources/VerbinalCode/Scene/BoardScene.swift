@@ -7,10 +7,8 @@ import simd
 //  • UNDERGROUND (y < 0): per-file package imports as markers + orange risers under each file.
 //  • SKY      (y > top): channel anchors (user-event / network / storage / console / timer);
 //                       entry/event functions and external-call sinks beam up to them.
+// All look-defining constants come from `Glossary`.
 enum BoardScene {
-    static let boardSize: Float = 24
-    static let depth: Float = 6      // underground plane
-    static let sky: Float = 9        // sky anchor plane
 
     static func build(repo: RepoModel,
                       functionsByFile: [String: [FunctionSymbol]],
@@ -18,7 +16,8 @@ enum BoardScene {
                       callEdges: [CallEdge],
                       externalRefs: [ExternalRef]) -> BuiltBoard {
 
-        let boardRect = Rect(x: -boardSize / 2, z: -boardSize / 2, w: boardSize, d: boardSize)
+        let s = Glossary.boardSize
+        let boardRect = Rect(x: -s / 2, z: -s / 2, w: s, d: s)
         let (fileCells, dirRegions) = TreemapLayout.compute(files: repo.files, rect: boardRect)
 
         var byClass: [ShapeClass: [GPUInstance]] = [:]
@@ -67,22 +66,22 @@ enum BoardScene {
         let usedChannels = Set(externalRefs.map { $0.channel })
         var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
         for ch in usedChannels {
-            let p = skyAnchorPosition(ch)
+            let p = Glossary.skyAnchorPosition(ch)
             anchorPos[ch] = p
+            let c = Glossary.channelColor(ch)
             _ = add(.capsule, GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
                                               * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
-                                          color: SIMD4<Float>(channelColor(ch), 1)))
+                                          color: SIMD4<Float>(c.x, c.y, c.z, 1)))
         }
         for ref in externalRefs {
             guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
-            segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: channelColor(ref.channel) * 1.1))
+            segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
         }
 
         // ── Surface: call-flow arcs between functions ──────────────────────────────────────
-        let flow = SIMD3<Float>(0.35, 0.75, 1.0)
         for e in callEdges {
             guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
-            segments.append(contentsOf: arc(a, b, color: flow))
+            segments.append(contentsOf: arc(a, b, color: Glossary.flowColor))
         }
 
         #if DEBUG
@@ -97,11 +96,13 @@ enum BoardScene {
 
     // MARK: surface helpers
 
-    private static func funcHeight(_ loc: Int) -> Float { min(max(Float(loc) * 0.02, 0.2), 5.0) }
+    private static func funcHeight(_ loc: Int) -> Float {
+        min(max(Float(loc) * Glossary.heightPerLOC, Glossary.minFuncHeight), Glossary.maxFuncHeight)
+    }
 
     private static func shapeInstance(in rect: Rect, height: Float, shape: ShapeClass,
                                       color: SIMD3<Float>) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
-        let gap: Float = 0.16
+        let gap = Glossary.funcGap
         let baseW = rect.w * (1 - gap), baseD = rect.d * (1 - gap)
         var sx = baseW, sz = baseD
         switch shape {
@@ -117,7 +118,7 @@ enum BoardScene {
     }
 
     private static func slab(in rect: Rect) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
-        let gap: Float = 0.12, h: Float = 0.22
+        let gap = Glossary.slabGap, h = Glossary.slabHeight
         let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), h, rect.d * (1 - gap)))
         return (GPUInstance(model: model, color: SIMD4<Float>(fileSlabColor.x, fileSlabColor.y, fileSlabColor.z, 1)),
@@ -132,41 +133,19 @@ enum BoardScene {
                                     segments: inout [LineSeg]) {
         let imports = importsByFile[file.path] ?? []
         if imports.isEmpty { return }
-        let orange = SIMD3<Float>(0.85, 0.50, 0.20)
-        let internalC = SIMD3<Float>(0.45, 0.52, 0.60)
+        let depth = Glossary.undergroundDepth
+        let mh = Glossary.importMarkerHeight
         let cells = TreemapLayout.squarifyRects(Array(repeating: 1.0, count: imports.count),
                                                 in: fileRect.inset(by: min(0.06, fileRect.w * 0.05)))
         let fileTop = SIMD3<Float>(fileRect.centerX, -0.05, fileRect.centerZ)
         for (i, imp) in imports.enumerated() {
             let c = cells[i]
-            let mh: Float = 0.6
-            let markerColor = imp.isExternal ? orange : internalC
+            let mc = imp.isExternal ? Glossary.importExternalColor : Glossary.importInternalColor
             _ = add(.prism, GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, -depth, c.centerZ))
                                             * scaleMatrix(SIMD3<Float>(max(c.w * 0.7, 0.05), mh, max(c.d * 0.7, 0.05))),
-                                        color: SIMD4<Float>(markerColor.x, markerColor.y, markerColor.z, 1)))
-            segments.append(LineSeg(a: fileTop, b: SIMD3<Float>(c.centerX, -depth + mh, c.centerZ), color: orange))
-        }
-    }
-
-    // MARK: sky
-
-    private static func skyAnchorPosition(_ ch: ExternalChannel) -> SIMD3<Float> {
-        switch ch {
-        case .userEvent: return SIMD3<Float>(-9, sky, -3)
-        case .network:   return SIMD3<Float>(-3, sky, -9)
-        case .storage:   return SIMD3<Float>(3, sky, -9)
-        case .console:   return SIMD3<Float>(9, sky, -3)
-        case .timer:     return SIMD3<Float>(8, sky, 6)
-        }
-    }
-
-    private static func channelColor(_ ch: ExternalChannel) -> SIMD3<Float> {
-        switch ch {
-        case .userEvent: return SIMD3<Float>(0.86, 0.34, 0.34)
-        case .network:   return SIMD3<Float>(0.30, 0.52, 0.82)
-        case .storage:   return SIMD3<Float>(0.88, 0.62, 0.30)
-        case .console:   return SIMD3<Float>(0.40, 0.74, 0.52)
-        case .timer:     return SIMD3<Float>(0.64, 0.42, 0.82)
+                                        color: SIMD4<Float>(mc.x, mc.y, mc.z, 1)))
+            segments.append(LineSeg(a: fileTop, b: SIMD3<Float>(c.centerX, -depth + mh, c.centerZ),
+                                    color: Glossary.importExternalColor))
         }
     }
 
