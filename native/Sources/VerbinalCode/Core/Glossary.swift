@@ -22,10 +22,33 @@ enum Glossary {
     static let slabGap: Float = 0.12
     static let slabHeight: Float = 0.22
 
-    // Underground imports
-    static let importMarkerHeight: Float = 0.6
-    static let importExternalColor = SIMD3<Float>(0.85, 0.50, 0.20)   // APWA orange
-    static let importInternalColor = SIMD3<Float>(0.45, 0.52, 0.60)
+    // Underground packages (one resistor per package, with a color-band code)
+    static let packageHeight: Float = 1.4
+    static let importExternalColor = SIMD3<Float>(0.85, 0.50, 0.20)   // APWA orange (external link)
+    static let importInternalColor = SIMD3<Float>(0.45, 0.52, 0.60)   // internal link
+
+    // Standard resistor color code (digit → band color). Each package's name hashes to a
+    // 4-band pattern so different libs are distinguishable at a glance.
+    static let resistorPalette: [SIMD3<Float>] = [
+        SIMD3<Float>(0.10, 0.10, 0.10),  // 0 black
+        SIMD3<Float>(0.40, 0.26, 0.13),  // 1 brown
+        SIMD3<Float>(0.80, 0.16, 0.16),  // 2 red
+        SIMD3<Float>(0.90, 0.50, 0.16),  // 3 orange
+        SIMD3<Float>(0.90, 0.85, 0.25),  // 4 yellow
+        SIMD3<Float>(0.25, 0.70, 0.32),  // 5 green
+        SIMD3<Float>(0.22, 0.42, 0.85),  // 6 blue
+        SIMD3<Float>(0.60, 0.32, 0.80),  // 7 violet
+        SIMD3<Float>(0.55, 0.55, 0.55),  // 8 grey
+        SIMD3<Float>(0.92, 0.92, 0.92),  // 9 white
+    ]
+
+    static func resistorBands(_ module: String) -> [SIMD3<Float>] {
+        var h: UInt64 = 1469598103934665603
+        for b in module.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }   // FNV-1a (stable)
+        var bands: [SIMD3<Float>] = []
+        for _ in 0..<4 { bands.append(resistorPalette[Int(h % 10)]); h /= 10 }
+        return bands
+    }
 
     // Surface call-flow arcs
     static let flowColor = SIMD3<Float>(0.35, 0.75, 1.0)

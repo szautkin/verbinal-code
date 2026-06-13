@@ -22,11 +22,11 @@ struct ContentView: View {
                                   case .function(let f):
                                       model.selectedPath = f.filePath
                                       model.selectedFunction = f
-                                  case .file(let p), .importMarker(_, _, let p):
+                                  case .file(let p):
                                       model.selectedPath = p
                                       model.selectedFunction = nil
-                                  case .channel:
-                                      break   // sky anchor — no file to show
+                                  case .package, .channel:
+                                      break   // package / sky anchor — no file to show
                                   case nil:
                                       model.selectedPath = nil
                                       model.selectedFunction = nil
@@ -67,8 +67,8 @@ struct ContentView: View {
             FunctionCard(symbol: f)
         case .file(let p):
             if let repo = model.repo { ScreenCard(path: p, repo: repo) }
-        case .importMarker(let m, let ext, let f):
-            InfoCard.forImport(module: m, external: ext, file: f)
+        case .package(let m, let ext, let n):
+            InfoCard.forPackage(module: m, external: ext, importers: n)
         case .channel(let c):
             InfoCard.forChannel(c)
         }

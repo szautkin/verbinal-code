@@ -10,6 +10,10 @@ struct GPUVertex {
 struct GPUInstance {
     var model: simd_float4x4
     var color: SIMD4<Float>
+    var id: UInt32 = 0      // pick id — reserved for GPU-ID picking (M2)
+    var flags: UInt32 = 0   // reserved: selected / draft / fog bits
+    var fade: Float = 1      // reserved: ghost / fog opacity
+    var pad: Float = 0       // keeps 16-byte alignment (stride 96)
 }
 
 struct GPUUniforms {

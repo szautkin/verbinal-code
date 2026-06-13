@@ -2,13 +2,13 @@ import Foundation
 import simd
 
 // Builds the three-strata board:
-//  • SURFACE  (y ≥ 0): functions as shaped/colored glyphs grouped in file regions; call-flow
-//                       arcs between functions (the app flow).
-//  • UNDERGROUND (y < 0): per-file package imports as markers + orange risers under each file.
+//  • SURFACE  (y ≥ 0): functions as shaped/colored glyphs grouped in file regions; cross-file
+//                       call-flow arcs (the app flow).
+//  • UNDERGROUND (y < 0): ONE resistor per package (color-band code from its name), with a link
+//                       from every file that imports it ("packages = mains from beyond the city").
 //  • SKY      (y > top): channel anchors (user-event / network / storage / console / timer);
 //                       entry/event functions and external-call sinks beam up to them.
-// Every element (function, file, import, channel) is pickable so it has a hover card.
-// Look-defining constants come from `Glossary`.
+// Every element is pickable so it has a hover card. Constants come from `Glossary`.
 enum BoardScene {
 
     static func build(repo: RepoModel,
@@ -17,25 +17,34 @@ enum BoardScene {
                       callEdges: [CallEdge],
                       externalRefs: [ExternalRef]) -> BuiltBoard {
 
-        let s = Glossary.boardSize
-        let boardRect = Rect(x: -s / 2, z: -s / 2, w: s, d: s)
+        let board = Glossary.boardSize
+        let depth = Glossary.undergroundDepth
+        let boardRect = Rect(x: -board / 2, z: -board / 2, w: board, d: board)
         let (fileCells, dirRegions) = TreemapLayout.compute(files: repo.files, rect: boardRect)
 
         var byClass: [ShapeClass: [GPUInstance]] = [:]
         var picks: [PickEntry] = []
         var fileRegions: [Rect] = []
         var segments: [LineSeg] = []
-        var positions: [String: SIMD3<Float>] = [:]   // function id → top-centre (edge endpoint)
+        var positions: [String: SIMD3<Float>] = [:]    // function id → top-centre (edge endpoint)
+        var fileCenter: [String: SIMD3<Float>] = [:]    // file path → surface centre
 
-        func emit(_ shape: ShapeClass, _ inst: GPUInstance,
-                  _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
+        func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
             byClass[shape, default: []].append(inst)
+            return local
+        }
+        func addPick(_ shape: ShapeClass, _ local: Int, _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
             picks.append(PickEntry(shape: shape, local: local, mn: mn, mx: mx, target: target))
         }
+        func emit(_ shape: ShapeClass, _ inst: GPUInstance,
+                  _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
+            addPick(shape, addInstance(shape, inst), mn, mx, target)
+        }
 
-        // ── Surface: functions + file slabs, and underground imports per file ──────────────
+        // ── Surface: functions + file slabs ────────────────────────────────────────────────
         for (file, fileRect) in fileCells {
+            fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
             let funcs = (functionsByFile[file.path] ?? [])
                 .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.startLine < $1.startLine }
 
@@ -56,9 +65,11 @@ enum BoardScene {
                     }
                 }
             }
-
-            emitImports(file: file, fileRect: fileRect, importsByFile: importsByFile, emit: emit, segments: &segments)
         }
+
+        // ── Underground: one resistor per package, links from every importing file ──────────
+        emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board,
+                     addInstance: addInstance, addPick: addPick, segments: &segments)
 
         // ── Sky: channel anchors + beams from functions to the outside world ───────────────
         let usedChannels = Set(externalRefs.map { $0.channel })
@@ -80,9 +91,10 @@ enum BoardScene {
             segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
         }
 
-        // ── Surface: call-flow arcs between functions ──────────────────────────────────────
+        // ── Surface: cross-file call-flow arcs (module-level app flow) ──────────────────────
         for e in callEdges {
             guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
+            if e.fromID.prefix(while: { $0 != "#" }) == e.toID.prefix(while: { $0 != "#" }) { continue }
             segments.append(contentsOf: arc(a, b, color: Glossary.flowColor))
         }
 
@@ -127,31 +139,60 @@ enum BoardScene {
                 SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, h, rect.z + rect.d))
     }
 
-    // MARK: underground
+    // MARK: underground packages
 
-    private static func emitImports(file: FileEntry, fileRect: Rect,
-                                    importsByFile: [String: [ImportSpec]],
-                                    emit: (ShapeClass, GPUInstance, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
-                                    segments: inout [LineSeg]) {
-        let imports = importsByFile[file.path] ?? []
-        if imports.isEmpty { return }
-        let depth = Glossary.undergroundDepth
-        let mh = Glossary.importMarkerHeight
-        let cells = TreemapLayout.squarifyRects(Array(repeating: 1.0, count: imports.count),
-                                                in: fileRect.inset(by: min(0.06, fileRect.w * 0.05)))
-        let fileTop = SIMD3<Float>(fileRect.centerX, -0.05, fileRect.centerZ)
-        for (i, imp) in imports.enumerated() {
+    private static func emitPackages(importsByFile: [String: [ImportSpec]],
+                                     fileCenter: [String: SIMD3<Float>],
+                                     depth: Float, board: Float,
+                                     addInstance: (ShapeClass, GPUInstance) -> Int,
+                                     addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
+                                     segments: inout [LineSeg]) {
+        // Dedupe: module → (external?, importing files).
+        var external: [String: Bool] = [:]
+        var importers: [String: [String]] = [:]
+        for (file, imps) in importsByFile {
+            for imp in imps {
+                external[imp.module] = imp.isExternal
+                importers[imp.module, default: []].append(file)
+            }
+        }
+        let packages = importers.keys.sorted()
+        if packages.isEmpty { return }
+
+        // Lay packages out underground, sized by how many files import them.
+        let shelf = Rect(x: -board * 0.45, z: -board * 0.45, w: board * 0.9, d: board * 0.9)
+        let cells = TreemapLayout.squarifyRects(packages.map { Double(importers[$0]!.count) }, in: shelf)
+        let h = Glossary.packageHeight
+        let bands = 4
+        let bandH = h / Float(bands)
+
+        for (i, pkg) in packages.enumerated() {
             let c = cells[i]
-            let mc = imp.isExternal ? Glossary.importExternalColor : Glossary.importInternalColor
-            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, -depth, c.centerZ))
-                                       * scaleMatrix(SIMD3<Float>(max(c.w * 0.7, 0.05), mh, max(c.d * 0.7, 0.05))),
-                                   color: SIMD4<Float>(mc.x, mc.y, mc.z, 1))
-            emit(.prism, inst,
-                 SIMD3<Float>(c.x, -depth, c.z),
-                 SIMD3<Float>(c.x + c.w, -depth + mh, c.z + c.d),
-                 .importMarker(module: imp.module, external: imp.isExternal, file: file.path))
-            segments.append(LineSeg(a: fileTop, b: SIMD3<Float>(c.centerX, -depth + mh, c.centerZ),
-                                    color: Glossary.importExternalColor))
+            let isExt = external[pkg] ?? true
+            let rad = max(min(c.w, c.d) * 0.32, 0.06)
+            let colors = Glossary.resistorBands(pkg)
+            var firstLocal = 0
+            for b in 0..<bands {
+                let y = -depth + Float(b) * bandH
+                let col = colors[b % colors.count]
+                let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, y, c.centerZ))
+                                           * scaleMatrix(SIMD3<Float>(rad * 2, bandH, rad * 2)),
+                                       color: SIMD4<Float>(col.x, col.y, col.z, 1))
+                let local = addInstance(.cylinder, inst)
+                if b == 0 { firstLocal = local }
+            }
+            addPick(.cylinder, firstLocal,
+                    SIMD3<Float>(c.centerX - rad, -depth, c.centerZ - rad),
+                    SIMD3<Float>(c.centerX + rad, -depth + h, c.centerZ + rad),
+                    .package(module: pkg, external: isExt, importers: importers[pkg]!.count))
+
+            // One link per importing file → this single package marker.
+            let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor
+            let top = SIMD3<Float>(c.centerX, -depth + h, c.centerZ)
+            for f in importers[pkg]! {
+                guard let fc = fileCenter[f] else { continue }
+                segments.append(LineSeg(a: SIMD3<Float>(fc.x, -0.05, fc.z), b: top, color: linkColor))
+            }
         }
     }
 

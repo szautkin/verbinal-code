@@ -33,14 +33,14 @@ struct InfoCard: View {
         .shadow(radius: 8, y: 4)
     }
 
-    // Underground import marker.
-    static func forImport(module: String, external: Bool, file: String) -> InfoCard {
+    // Underground package (one resistor per package).
+    static func forPackage(module: String, external: Bool, importers: Int) -> InfoCard {
         InfoCard(
             icon: external ? "shippingbox" : "folder",
             title: module,
-            tag: external ? "UNDERGROUND · external package" : "UNDERGROUND · internal import",
+            tag: external ? "UNDERGROUND · external package" : "UNDERGROUND · internal module",
             tagColor: external ? .orange : .secondary,
-            detail: "imported in \((file as NSString).lastPathComponent)"
+            detail: "imported by \(importers) file" + (importers == 1 ? "" : "s")
         )
     }
 
