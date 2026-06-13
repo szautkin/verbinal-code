@@ -1,0 +1,61 @@
+import simd
+
+// Orbit camera. Orthographic by default (the CAD "drafting table" framing),
+// perspective on toggle. Shared by reference between the input view and the renderer.
+final class Camera {
+    var target = SIMD3<Float>(0, 0.6, 0)
+    var distance: Float = 9
+    var azimuth: Float = 0.7        // radians, around +Y
+    var elevation: Float = 0.5      // radians, above the ground plane
+    var fov: Float = 60 * .pi / 180
+    var isOrthographic = true
+    var near: Float = 0.05
+    var far: Float = 500
+
+    var eye: SIMD3<Float> {
+        let ce = cos(elevation), se = sin(elevation)
+        let ca = cos(azimuth), sa = sin(azimuth)
+        return target + distance * SIMD3<Float>(ce * sa, se, ce * ca)
+    }
+
+    func view() -> simd_float4x4 {
+        lookAtRH(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
+    }
+
+    func projection(aspect: Float) -> simd_float4x4 {
+        if isOrthographic {
+            let h = distance * 0.5          // tie ortho size to distance for parity on toggle
+            let w = h * max(aspect, 0.0001)
+            return orthographicRH(left: -w, right: w, bottom: -h, top: h, near: near, far: far)
+        } else {
+            return perspectiveRH(fovyRadians: fov, aspect: max(aspect, 0.0001), near: near, far: far)
+        }
+    }
+
+    func viewProjection(aspect: Float) -> simd_float4x4 {
+        projection(aspect: aspect) * view()
+    }
+
+    // MARK: input
+
+    func orbit(dx: Float, dy: Float) {
+        azimuth -= dx * 0.01
+        elevation += dy * 0.01
+        let lim: Float = .pi / 2 - 0.05
+        elevation = min(max(elevation, -lim), lim)
+    }
+
+    func zoom(_ delta: Float) {
+        distance *= (1 - delta * 0.01)
+        distance = min(max(distance, 1.5), 200)
+    }
+
+    func pan(dx: Float, dy: Float) {
+        let v = view()
+        let right = SIMD3<Float>(v.columns.0.x, v.columns.1.x, v.columns.2.x)
+        let up = SIMD3<Float>(v.columns.0.y, v.columns.1.y, v.columns.2.y)
+        let s = distance * 0.0015
+        target -= right * (dx * s)
+        target += up * (dy * s)
+    }
+}

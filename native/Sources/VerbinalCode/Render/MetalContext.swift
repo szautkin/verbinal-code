@@ -1,0 +1,65 @@
+import Metal
+import MetalKit
+
+enum MetalError: Error { case noQueue, noLibrary, noFunctions, noBuffer, noDepthState }
+
+struct MeshBuffers {
+    let vertex: MTLBuffer
+    let index: MTLBuffer
+    let indexCount: Int
+}
+
+// Device-level immutable objects: the pipeline, depth state, and one mesh per shape class
+// (prism/panel share the box). Instance buffers are dynamic and owned by the Renderer.
+final class MetalContext {
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let pipeline: MTLRenderPipelineState
+    let depthState: MTLDepthStencilState
+    let meshes: [ShapeClass: MeshBuffers]
+
+    init(device: MTLDevice, colorPixelFormat: MTLPixelFormat, depthPixelFormat: MTLPixelFormat) throws {
+        self.device = device
+
+        guard let q = device.makeCommandQueue() else { throw MetalError.noQueue }
+        self.queue = q
+
+        let library = try device.makeLibrary(source: shaderSource, options: nil)
+        guard let vfn = library.makeFunction(name: "vmain"),
+              let ffn = library.makeFunction(name: "fmain") else { throw MetalError.noFunctions }
+
+        let pd = MTLRenderPipelineDescriptor()
+        pd.vertexFunction = vfn
+        pd.fragmentFunction = ffn
+        pd.colorAttachments[0].pixelFormat = colorPixelFormat
+        pd.depthAttachmentPixelFormat = depthPixelFormat
+        self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
+
+        let dsd = MTLDepthStencilDescriptor()
+        dsd.depthCompareFunction = .less
+        dsd.isDepthWriteEnabled = true
+        guard let ds = device.makeDepthStencilState(descriptor: dsd) else { throw MetalError.noDepthState }
+        self.depthState = ds
+
+        func upload(_ mesh: (vertices: [GPUVertex], indices: [UInt16])) throws -> MeshBuffers {
+            guard let vb = device.makeBuffer(bytes: mesh.vertices,
+                                             length: MemoryLayout<GPUVertex>.stride * mesh.vertices.count,
+                                             options: .storageModeShared),
+                  let ib = device.makeBuffer(bytes: mesh.indices,
+                                             length: MemoryLayout<UInt16>.stride * mesh.indices.count,
+                                             options: .storageModeShared)
+            else { throw MetalError.noBuffer }
+            return MeshBuffers(vertex: vb, index: ib, indexCount: mesh.indices.count)
+        }
+
+        let box = try upload(BoxMesh.make())
+        self.meshes = [
+            .prism: box,
+            .panel: box,
+            .cappedPrism: try upload(ShapeMesh.cappedPrism()),
+            .cylinder: try upload(ShapeMesh.cylinder(segments: 24)),
+            .frustum: try upload(ShapeMesh.frustum(segments: 24)),
+            .capsule: try upload(ShapeMesh.capsule(segments: 16)),
+        ]
+    }
+}

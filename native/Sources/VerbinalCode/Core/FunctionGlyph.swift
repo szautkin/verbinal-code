@@ -1,0 +1,42 @@
+import simd
+
+/// CAD glossary mapping each `FunctionKind` to a redundant *shape + hue* pair.
+///
+/// Per the visual spec (arc-dec/visual-spec-react-express/07), encoding a
+/// function's kind in both its silhouette and its color makes the diagram
+/// legible even for color-blind viewers and at distances where hue washes out.
+/// `glyphStyle(for:)` is the single source of truth; SwiftUI surfaces that need
+/// the same hue as plain `Double`s should call `kindColorRGB(_:)`.
+
+/// The family of extruded CAD primitives used to render a function shape.
+enum ShapeClass: Int, CaseIterable, Hashable {
+    case prism, panel, cappedPrism, cylinder, frustum, capsule
+}
+
+/// A shape + color pairing for a single function kind.
+struct GlyphStyle {
+    let shape: ShapeClass
+    let color: SIMD3<Float>
+}
+
+/// Resolve the canonical shape and semantic color for a function `kind`.
+func glyphStyle(for kind: FunctionKind) -> GlyphStyle {
+    switch kind {
+    case .pure:      return GlyphStyle(shape: .prism,       color: SIMD3(0.40, 0.74, 0.52)) // green
+    case .impure:    return GlyphStyle(shape: .prism,       color: SIMD3(0.30, 0.52, 0.82)) // blue (default)
+    case .event:     return GlyphStyle(shape: .cappedPrism, color: SIMD3(0.86, 0.34, 0.34)) // red
+    case .component: return GlyphStyle(shape: .panel,       color: SIMD3(0.64, 0.42, 0.82)) // purple-magenta
+    case .generator: return GlyphStyle(shape: .cylinder,    color: SIMD3(0.28, 0.70, 0.68)) // teal
+    case .factory:   return GlyphStyle(shape: .frustum,     color: SIMD3(0.88, 0.62, 0.30)) // amber
+    case .entry:     return GlyphStyle(shape: .capsule,     color: SIMD3(0.80, 0.82, 0.86)) // steel
+    }
+}
+
+/// Module-level grey for a file slab that contains no functions.
+let fileSlabColor = SIMD3<Float>(0.40, 0.42, 0.46)
+
+/// The same semantic color as `glyphStyle(for:)`, as `Double`s for SwiftUI.
+func kindColorRGB(_ kind: FunctionKind) -> (Double, Double, Double) {
+    let c = glyphStyle(for: kind).color
+    return (Double(c.x), Double(c.y), Double(c.z))
+}

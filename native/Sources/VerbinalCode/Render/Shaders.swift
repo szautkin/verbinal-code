@@ -1,0 +1,46 @@
+// N0: the MSL source is compiled at runtime (MetalContext) to keep the build
+// free of metallib resource-bundling concerns. Migrate to a .metal file + precompiled
+// default.metallib once the shader set grows (see native/02-metal-renderer.md).
+let shaderSource = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexIn { float3 position; float3 normal; };
+struct Instance { float4x4 model; float4 color; };
+struct Uniforms { float4x4 viewProj; float4 lightDir; };
+
+struct VOut {
+    float4 position [[position]];
+    float3 normalWS;
+    float4 color;
+};
+
+vertex VOut vmain(uint vid [[vertex_id]],
+                  uint iid [[instance_id]],
+                  device const VertexIn* verts   [[buffer(0)]],
+                  device const Instance* insts   [[buffer(1)]],
+                  constant Uniforms& u           [[buffer(2)]])
+{
+    VertexIn v = verts[vid];
+    Instance inst = insts[iid];
+    float4 worldPos = inst.model * float4(v.position, 1.0);
+    float3 nWS = normalize((inst.model * float4(v.normal, 0.0)).xyz);
+
+    VOut o;
+    o.position = u.viewProj * worldPos;
+    o.normalWS = nWS;
+    o.color = inst.color;
+    return o;
+}
+
+fragment float4 fmain(VOut in [[stage_in]],
+                      constant Uniforms& u [[buffer(2)]])
+{
+    float3 L = normalize(-u.lightDir.xyz);
+    float3 N = normalize(in.normalWS);
+    float ndl = max(dot(N, L), 0.0);
+    float ambient = 0.28;
+    float shade = ambient + (1.0 - ambient) * ndl;
+    return float4(in.color.rgb * shade, in.color.a);
+}
+"""

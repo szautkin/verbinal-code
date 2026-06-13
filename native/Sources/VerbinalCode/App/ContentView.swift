@@ -1,0 +1,88 @@
+import SwiftUI
+
+// Repo-viewer shell: the 3D visualizer is the main area; the tree/code tabs are the right
+// panel. The board's smallest unit is the function; hovering shows a function (or file) card.
+struct ContentView: View {
+    @ObservedObject private var model = AppModel.shared
+    @State private var hoveredTarget: HoverTarget?
+    @State private var hoverPoint: CGPoint = .zero
+
+    var body: some View {
+        HSplitView {
+            ZStack(alignment: .topLeading) {
+                BoardViewport(repo: model.repo,
+                              functionsByFile: model.functionsByFile,
+                              version: model.sceneVersion,
+                              onPick: { target in
+                                  model.selectedPath = target?.filePath
+                                  model.selectedFunction = target?.symbol
+                              },
+                              onHover: { target, point in
+                                  hoveredTarget = target
+                                  if target != nil { hoverPoint = point }
+                              })
+                    .ignoresSafeArea()
+                hoverCard
+                hud
+                if model.repo == nil { emptyState }
+            }
+            .frame(minWidth: 480, minHeight: 400)
+
+            RightPanel(model: model)
+        }
+        .frame(minWidth: 960, minHeight: 600)
+    }
+
+    @ViewBuilder private var hoverCard: some View {
+        if let target = hoveredTarget {
+            Group {
+                if let symbol = target.symbol {
+                    FunctionCard(symbol: symbol)
+                } else if let repo = model.repo {
+                    ScreenCard(path: target.filePath, repo: repo)
+                }
+            }
+            .allowsHitTesting(false)
+            .position(x: hoverPoint.x, y: max(70, hoverPoint.y - 60))
+        }
+    }
+
+    private var hud: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Verbinal Code — native macOS · repo viewer")
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            Text("functions = shapes by kind · click: select · hover: details · drag/scroll/P")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .padding(12)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "cube.transparent")
+                .font(.system(size: 40, weight: .thin))
+                .foregroundStyle(.secondary)
+            Text("No repository open")
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+            Text("Open a git repository to render it as a CAD board.")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Button {
+                model.promptAndLoad()
+            } label: {
+                Label("Open Folder…", systemImage: "folder")
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 6)
+            }
+            .controlSize(.large)
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut("o", modifiers: .command)
+        }
+        .padding(28)
+        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
