@@ -12,6 +12,7 @@ struct BoardViewport: NSViewRepresentable {
     let externalRefs: [ExternalRef]
     let version: Int
     let selectedFunctionID: String?
+    let viewMode: ViewMode
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
 
@@ -96,7 +97,8 @@ struct BoardViewport: NSViewRepresentable {
                              functionsByFile: functionsByFile,
                              importsByFile: importsByFile,
                              callEdges: callEdges,
-                             externalRefs: externalRefs)
+                             externalRefs: externalRefs,
+                             mode: viewMode)
         } ?? .empty
         coord.renderer?.setScene(board)
         coord.linksByFunction = board.linksByFunction

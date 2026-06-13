@@ -50,6 +50,18 @@ enum Glossary {
         return bands
     }
 
+    // File-level view: tint each file box by its top-level directory (district).
+    static let districtPalette: [SIMD3<Float>] = [
+        SIMD3<Float>(0.40, 0.52, 0.74), SIMD3<Float>(0.62, 0.66, 0.72), SIMD3<Float>(0.45, 0.66, 0.62),
+        SIMD3<Float>(0.72, 0.60, 0.46), SIMD3<Float>(0.58, 0.52, 0.70), SIMD3<Float>(0.70, 0.55, 0.55),
+        SIMD3<Float>(0.52, 0.62, 0.48),
+    ]
+    static func districtColor(_ name: String) -> SIMD3<Float> {
+        var h: UInt64 = 1469598103934665603
+        for b in name.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return districtPalette[Int(h % UInt64(districtPalette.count))]
+    }
+
     // Call-flow arcs are gradient: LIGHT at the call site → DARK at the definition (direction cue).
     static let flowFrom = SIMD3<Float>(0.45, 0.82, 1.0)   // caller / call site (light)
     static let flowTo   = SIMD3<Float>(0.10, 0.24, 0.45)  // callee / definition (dark)

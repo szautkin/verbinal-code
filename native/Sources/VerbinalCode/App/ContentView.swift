@@ -18,6 +18,7 @@ struct ContentView: View {
                               externalRefs: model.externalRefs,
                               version: model.sceneVersion,
                               selectedFunctionID: model.selectedFunction?.id,
+                              viewMode: model.viewMode,
                               onPick: { target in
                                   switch target {
                                   case .function(let f):
@@ -45,6 +46,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
                 hoverCard
                 hud
+                if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
             }
             .frame(minWidth: 480, minHeight: 400)
@@ -85,6 +87,27 @@ struct ContentView: View {
         }
         .padding(10)
         .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .padding(12)
+    }
+
+    // Tools button in the scene: toggle function-level ↔ file-level granularity.
+    private var viewToggle: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Button {
+                    model.toggleViewMode()
+                } label: {
+                    Label(model.viewMode == .function ? "Functions" : "Files",
+                          systemImage: model.viewMode == .function ? "square.stack.3d.up.fill" : "doc.on.doc.fill")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Toggle function-level / file-level view")
+            }
+            Spacer()
+        }
         .padding(12)
     }
 

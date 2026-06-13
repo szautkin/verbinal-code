@@ -15,7 +15,8 @@ enum BoardScene {
                       functionsByFile: [String: [FunctionSymbol]],
                       importsByFile: [String: [ImportSpec]],
                       callEdges: [CallEdge],
-                      externalRefs: [ExternalRef]) -> BuiltBoard {
+                      externalRefs: [ExternalRef],
+                      mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
         let depth = Glossary.undergroundDepth
@@ -28,6 +29,7 @@ enum BoardScene {
         var segments: [LineSeg] = []
         var positions: [String: SIMD3<Float>] = [:]    // function id → top-centre (edge endpoint)
         var fileCenter: [String: SIMD3<Float>] = [:]    // file path → surface centre
+        var filePos: [String: SIMD3<Float>] = [:]       // file path → top centre (file-mode links)
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
@@ -45,6 +47,16 @@ enum BoardScene {
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
         for (file, fileRect) in fileCells {
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
+
+            if mode == .file {
+                // File-level: one box per file (height ∝ LOC), tinted by district.
+                let h = fileHeight(file.loc)
+                let (inst, mn, mx) = fileBox(in: fileRect, height: h, path: file.path)
+                emit(.prism, inst, mn, mx, .file(file.path))
+                filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
+                continue
+            }
+
             let funcs = (functionsByFile[file.path] ?? [])
                 .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.startLine < $1.startLine }
 
@@ -86,21 +98,44 @@ enum BoardScene {
                  SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),
                  .channel(ch))
         }
-        for ref in externalRefs {
-            guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
-            segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
+        if mode == .file {
+            var seen = Set<String>()
+            for ref in externalRefs {
+                let file = String(ref.functionID.prefix(while: { $0 != "#" }))
+                guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
+                      let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
+                segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
+            }
+        } else {
+            for ref in externalRefs {
+                guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
+                segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
+            }
         }
 
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
         var linksByFunction: [String: [LineSeg]] = [:]
-        for e in callEdges {
-            guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
-            let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
-            linksByFunction[e.fromID, default: []].append(contentsOf: sel)
-            linksByFunction[e.toID, default: []].append(contentsOf: sel)
-            // Default surface shows cross-file only (a readable overview).
-            if e.fromID.prefix(while: { $0 != "#" }) != e.toID.prefix(while: { $0 != "#" }) {
+        if mode == .file {
+            // File-level: aggregate cross-file call edges to one arc per file pair.
+            var seen = Set<String>()
+            for e in callEdges {
+                let fa = String(e.fromID.prefix(while: { $0 != "#" }))
+                let fb = String(e.toID.prefix(while: { $0 != "#" }))
+                if fa == fb { continue }
+                guard seen.insert(fa + "→" + fb).inserted,
+                      let a = filePos[fa], let b = filePos[fb] else { continue }
                 segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
+            }
+        } else {
+            for e in callEdges {
+                guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
+                let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
+                linksByFunction[e.fromID, default: []].append(contentsOf: sel)
+                linksByFunction[e.toID, default: []].append(contentsOf: sel)
+                // Default surface shows cross-file only (a readable overview).
+                if e.fromID.prefix(while: { $0 != "#" }) != e.toID.prefix(while: { $0 != "#" }) {
+                    segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
+                }
             }
         }
 
@@ -144,6 +179,19 @@ enum BoardScene {
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), h, rect.d * (1 - gap)))
         return (GPUInstance(model: model, color: SIMD4<Float>(fileSlabColor.x, fileSlabColor.y, fileSlabColor.z, 1)),
                 SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, h, rect.z + rect.d))
+    }
+
+    private static func fileHeight(_ loc: Int) -> Float {
+        min(max(Float(loc) * 0.004, 0.3), 6.0)
+    }
+
+    private static func fileBox(in rect: Rect, height: Float, path: String) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+        let gap: Float = 0.14
+        let c = Glossary.districtColor(String(path.prefix(while: { $0 != "/" })))
+        let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
+                  * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
+        return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1)),
+                SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
     }
 
     // MARK: underground packages

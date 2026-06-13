@@ -19,6 +19,7 @@ final class AppModel: ObservableObject {
     @Published var callEdges: [CallEdge] = []
     @Published var externalRefs: [ExternalRef] = []
     @Published var sceneVersion = 0
+    @Published var viewMode: ViewMode = .function
 
     private let lastRepoKey = "VerbinalLastRepo"
 
@@ -27,6 +28,12 @@ final class AppModel: ObservableObject {
            let r = RepoLoader.load(root: root) {
             setRepo(r)
         }
+    }
+
+    /// Switch between function-level and file-level board granularity.
+    func toggleViewMode() {
+        viewMode = viewMode.toggled
+        sceneVersion += 1   // rebuild the board at the new granularity
     }
 
     /// Show the folder chooser and load the picked repository.
