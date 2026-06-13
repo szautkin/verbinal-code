@@ -17,13 +17,22 @@ struct PickEntry {
     let target: HoverTarget
 }
 
+// A 3D line segment with an RGB color — the unit the EdgePass renders as a camera-facing
+// ribbon (call-flow arcs on the surface, import risers underground, event beams to the sky).
+struct LineSeg {
+    let a: SIMD3<Float>
+    let b: SIMD3<Float>
+    let color: SIMD3<Float>
+}
+
 // The renderable board: instances grouped by shape class (one draw call each), the pick
-// table, and the file/dir region outlines.
+// table, the file/dir region outlines, and the strata connector segments.
 struct BuiltBoard {
     var instancesByClass: [ShapeClass: [GPUInstance]]
     var picks: [PickEntry]
     var fileRegions: [Rect]
     var dirRegions: [Rect]
+    var segments: [LineSeg] = []
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

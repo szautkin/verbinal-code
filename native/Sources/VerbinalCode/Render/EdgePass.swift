@@ -1,0 +1,156 @@
+import Metal
+import simd
+
+/// Draws each `LineSeg` as a camera-facing ribbon: a flat quad whose width axis is
+/// recomputed per-frame to face the camera, so links read as solid connectors from
+/// any viewing angle (unlike 1px GPU lines, which thin out and alias edge-on).
+///
+/// The ribbon is built on the CPU as two endpoint-anchored triangles. The shader does
+/// the camera-facing work: it offsets each vertex along `cross(segmentDir, toCamera)`,
+/// which is the screen-perpendicular direction for that point, scaled by a half-width.
+final class EdgePass: ScenePass {
+
+    /// CPU-side vertex. Every field is a `SIMD4<Float>` so the Swift stride (48) matches
+    /// the MSL `VIn` layout exactly — three tightly packed `float4`s, 16-byte aligned.
+    struct EdgeVertex {
+        /// `.xyz` = the segment endpoint (`a` or `b`) this vertex sits on. `.w` unused.
+        var position: SIMD4<Float>
+        /// `.xyz` = the segment direction `(b - a)`, not normalized (shader normalizes).
+        /// `.w` = the side sign, `+1` or `-1`, selecting which edge of the ribbon.
+        var dirSide: SIMD4<Float>
+        /// `.xyz` = RGB color. `.w` unused.
+        var color: SIMD4<Float>
+    }
+
+    enum EdgePassError: Error { case build }
+
+    private let device: MTLDevice
+    private let pipeline: MTLRenderPipelineState
+    private let depthState: MTLDepthStencilState
+
+    private var vertexBuffer: MTLBuffer?
+    private var indexBuffer: MTLBuffer?
+    private var indexCount: Int = 0
+
+    init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
+        self.device = device
+
+        // Inline MSL. `U` mirrors the shared uniform struct; we bind the whole buffer and
+        // read only `viewProj` and `cameraPos`. The ribbon is widened in the vertex stage.
+        let source = """
+        #include <metal_stdlib>
+        using namespace metal;
+
+        struct U { float4x4 viewProj; float4 lightDir; float4 cameraPos; };
+        struct VIn { float4 position; float4 dirSide; float4 color; };
+        struct VOut { float4 position [[position]]; float3 color; };
+
+        vertex VOut edge_vertex(uint vid [[vertex_id]],
+                                device const VIn* v [[buffer(0)]],
+                                constant U& u [[buffer(1)]]) {
+            VIn in = v[vid];
+            float3 P = in.position.xyz;
+            float3 dir = normalize(in.dirSide.xyz);
+            float3 toCam = normalize(u.cameraPos.xyz - P);
+            float3 side = normalize(cross(dir, toCam));        // perpendicular, camera-facing
+            float halfWidth = 0.035;                            // world units
+            float3 world = P + side * (halfWidth * in.dirSide.w);
+            VOut o;
+            o.position = u.viewProj * float4(world, 1.0);
+            o.color = in.color.xyz;
+            return o;
+        }
+
+        fragment float4 edge_fragment(VOut in [[stage_in]]) {
+            return float4(in.color, 1.0);
+        }
+        """
+
+        let library = try device.makeLibrary(source: source, options: nil)
+        guard let vfn = library.makeFunction(name: "edge_vertex"),
+              let ffn = library.makeFunction(name: "edge_fragment") else {
+            throw EdgePassError.build
+        }
+
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vfn
+        desc.fragmentFunction = ffn
+        desc.colorAttachments[0].pixelFormat = colorFormat
+        desc.depthAttachmentPixelFormat = depthFormat
+        self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
+
+        // Edges layer over geometry but must not occlude one another, so we test against
+        // existing depth (lessEqual) without writing back.
+        let depthDesc = MTLDepthStencilDescriptor()
+        depthDesc.depthCompareFunction = .lessEqual
+        depthDesc.isDepthWriteEnabled = false
+        guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
+            throw EdgePassError.build
+        }
+        self.depthState = ds
+    }
+
+    /// Rebuild ribbon geometry for the given segments. Each segment becomes a quad of
+    /// 4 `EdgeVertex` (endpoints `a`/`b`, each with side `±1`) plus 6 indices forming
+    /// two triangles. `dirSide.xyz` is `b - a` for all four vertices. Empty input clears.
+    func setSegments(_ segments: [LineSeg], device: MTLDevice) {
+        guard !segments.isEmpty else {
+            vertexBuffer = nil
+            indexBuffer = nil
+            indexCount = 0
+            return
+        }
+
+        var verts: [EdgeVertex] = []
+        var indices: [UInt32] = []
+        verts.reserveCapacity(segments.count * 4)
+        indices.reserveCapacity(segments.count * 6)
+
+        for seg in segments {
+            let dir = seg.b - seg.a
+            let dir4 = SIMD4<Float>(dir.x, dir.y, dir.z, 0)
+            let col4 = SIMD4<Float>(seg.color.x, seg.color.y, seg.color.z, 1)
+            let a4 = SIMD4<Float>(seg.a.x, seg.a.y, seg.a.z, 1)
+            let b4 = SIMD4<Float>(seg.b.x, seg.b.y, seg.b.z, 1)
+
+            // Vertex order: a+ , a- , b+ , b-  (side sign packed into dirSide.w).
+            let base = UInt32(verts.count)
+            verts.append(EdgeVertex(position: a4, dirSide: SIMD4(dir4.x, dir4.y, dir4.z,  1), color: col4)) // 0: a+
+            verts.append(EdgeVertex(position: a4, dirSide: SIMD4(dir4.x, dir4.y, dir4.z, -1), color: col4)) // 1: a-
+            verts.append(EdgeVertex(position: b4, dirSide: SIMD4(dir4.x, dir4.y, dir4.z,  1), color: col4)) // 2: b+
+            verts.append(EdgeVertex(position: b4, dirSide: SIMD4(dir4.x, dir4.y, dir4.z, -1), color: col4)) // 3: b-
+
+            // Two triangles: (a+, a-, b+) and (b+, a-, b-).
+            indices.append(base + 0)
+            indices.append(base + 1)
+            indices.append(base + 2)
+            indices.append(base + 2)
+            indices.append(base + 1)
+            indices.append(base + 3)
+        }
+
+        vertexBuffer = device.makeBuffer(bytes: verts,
+                                         length: MemoryLayout<EdgeVertex>.stride * verts.count,
+                                         options: .storageModeShared)
+        indexBuffer = device.makeBuffer(bytes: indices,
+                                        length: MemoryLayout<UInt32>.stride * indices.count,
+                                        options: .storageModeShared)
+        indexCount = indices.count
+    }
+
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
+        guard let vertexBuffer = vertexBuffer,
+              let indexBuffer = indexBuffer,
+              indexCount > 0 else { return }
+
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setDepthStencilState(depthState)
+        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+        encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
+        encoder.drawIndexedPrimitives(type: .triangle,
+                                      indexCount: indexCount,
+                                      indexType: .uint32,
+                                      indexBuffer: indexBuffer,
+                                      indexBufferOffset: 0)
+    }
+}
