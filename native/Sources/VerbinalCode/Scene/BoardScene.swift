@@ -183,7 +183,7 @@ enum BoardScene {
     }
 
     private static func fileHeight(_ loc: Int) -> Float {
-        min(max(Float(loc) * 0.004, 0.3), 6.0)
+        min(max(Float(loc) * 0.01, 1.4), 8.0)   // chunky standing box so vertical stripes read
     }
 
     private static func fileBox(in rect: Rect, height: Float, path: String) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
