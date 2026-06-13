@@ -95,12 +95,12 @@ enum BoardScene {
         var linksByFunction: [String: [LineSeg]] = [:]
         for e in callEdges {
             guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
-            let sel = arc(a, b, color: Glossary.selectedLinkColor)
+            let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
             linksByFunction[e.fromID, default: []].append(contentsOf: sel)
             linksByFunction[e.toID, default: []].append(contentsOf: sel)
             // Default surface shows cross-file only (a readable overview).
             if e.fromID.prefix(while: { $0 != "#" }) != e.toID.prefix(while: { $0 != "#" }) {
-                segments.append(contentsOf: arc(a, b, color: Glossary.flowColor))
+                segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
             }
         }
 
@@ -205,7 +205,9 @@ enum BoardScene {
 
     // MARK: arcs
 
-    private static func arc(_ a: SIMD3<Float>, _ b: SIMD3<Float>, color: SIMD3<Float>) -> [LineSeg] {
+    // Lifted bézier arc with a per-segment color gradient from `from` (at a) to `to` (at b).
+    private static func arc(_ a: SIMD3<Float>, _ b: SIMD3<Float>,
+                            from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
         let dist = simd_length(b - a)
         let lift = min(max(dist * 0.28, 0.6), 4.5)
         let ctrl = (a + b) * 0.5 + SIMD3<Float>(0, lift, 0)
@@ -218,7 +220,10 @@ enum BoardScene {
             pts.append(u * u * a + 2 * u * t * ctrl + t * t * b)   // quadratic bézier
         }
         var segs: [LineSeg] = []
-        for i in 0..<pts.count - 1 { segs.append(LineSeg(a: pts[i], b: pts[i + 1], color: color)) }
+        for i in 0..<pts.count - 1 {
+            let t = (Float(i) + 0.5) / Float(steps)
+            segs.append(LineSeg(a: pts[i], b: pts[i + 1], color: from + (to - from) * t))
+        }
         return segs
     }
 }

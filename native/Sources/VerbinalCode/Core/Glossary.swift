@@ -50,9 +50,11 @@ enum Glossary {
         return bands
     }
 
-    // Surface call-flow arcs
-    static let flowColor = SIMD3<Float>(0.35, 0.75, 1.0)          // cross-file default (subtle)
-    static let selectedLinkColor = SIMD3<Float>(1.0, 0.85, 0.30)  // a selected function's own calls
+    // Call-flow arcs are gradient: LIGHT at the call site → DARK at the definition (direction cue).
+    static let flowFrom = SIMD3<Float>(0.45, 0.82, 1.0)   // caller / call site (light)
+    static let flowTo   = SIMD3<Float>(0.10, 0.24, 0.45)  // callee / definition (dark)
+    static let selFrom  = SIMD3<Float>(1.0, 0.88, 0.50)   // selected: call site (light)
+    static let selTo    = SIMD3<Float>(0.42, 0.26, 0.06)  // selected: definition (dark)
 
     // Sky channels
     static func channelColor(_ ch: ExternalChannel) -> SIMD3<Float> {

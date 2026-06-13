@@ -9,8 +9,6 @@ final class Camera {
     var elevation: Float = 0.5      // radians, above the ground plane
     var fov: Float = 60 * .pi / 180
     var isOrthographic = true
-    var near: Float = 0.05
-    var far: Float = 500
 
     var eye: SIMD3<Float> {
         let ce = cos(elevation), se = sin(elevation)
@@ -23,12 +21,17 @@ final class Camera {
     }
 
     func projection(aspect: Float) -> simd_float4x4 {
+        // Near/far track the eye distance so the scene never crosses a clip plane on zoom
+        // (the orthographic case allows a negative near, which is what fixes the cut-off).
+        let depthHalf: Float = 60
+        let far = distance + depthHalf
         if isOrthographic {
             let h = distance * 0.5          // tie ortho size to distance for parity on toggle
             let w = h * max(aspect, 0.0001)
-            return orthographicRH(left: -w, right: w, bottom: -h, top: h, near: near, far: far)
+            return orthographicRH(left: -w, right: w, bottom: -h, top: h, near: distance - depthHalf, far: far)
         } else {
-            return perspectiveRH(fovyRadians: fov, aspect: max(aspect, 0.0001), near: near, far: far)
+            return perspectiveRH(fovyRadians: fov, aspect: max(aspect, 0.0001),
+                                 near: max(0.05, distance - depthHalf), far: far)
         }
     }
 
