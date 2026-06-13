@@ -12,6 +12,9 @@ struct ContentView: View {
             ZStack(alignment: .topLeading) {
                 BoardViewport(repo: model.repo,
                               functionsByFile: model.functionsByFile,
+                              importsByFile: model.importsByFile,
+                              callEdges: model.callEdges,
+                              externalRefs: model.externalRefs,
                               version: model.sceneVersion,
                               onPick: { target in
                                   model.selectedPath = target?.filePath

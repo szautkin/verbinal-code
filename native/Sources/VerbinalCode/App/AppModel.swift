@@ -12,9 +12,12 @@ final class AppModel: ObservableObject {
     @Published var selectedPath: String?
     @Published var selectedFunction: FunctionSymbol?
 
-    // Functions per file (filled asynchronously after a repo loads); `sceneVersion` bumps
-    // whenever the board needs rebuilding (new repo, or extraction finished).
+    // Analysis (filled asynchronously after a repo loads). `sceneVersion` bumps whenever the
+    // board needs rebuilding (new repo, or analysis finished).
     @Published var functionsByFile: [String: [FunctionSymbol]] = [:]
+    @Published var importsByFile: [String: [ImportSpec]] = [:]
+    @Published var callEdges: [CallEdge] = []
+    @Published var externalRefs: [ExternalRef] = []
     @Published var sceneVersion = 0
 
     private let lastRepoKey = "VerbinalLastRepo"
@@ -45,25 +48,48 @@ final class AppModel: ObservableObject {
         selectedPath = nil
         selectedFunction = nil
         functionsByFile = [:]
+        importsByFile = [:]
+        callEdges = []
+        externalRefs = []
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
-        extractFunctions(r)
+        analyze(r)
     }
 
-    private func extractFunctions(_ r: RepoModel) {
+    private func analyze(_ r: RepoModel) {
         Task.detached(priority: .userInitiated) {
-            var map: [String: [FunctionSymbol]] = [:]
+            var functionsByFile: [String: [FunctionSymbol]] = [:]
+            var importsByFile: [String: [ImportSpec]] = [:]
+            var contentsByFile: [String: [String]] = [:]
             for f in r.files {
                 let full = r.root + "/" + f.path
                 guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
                       let content = String(data: data, encoding: .utf8) else { continue }
                 let syms = FunctionExtractor.extract(path: f.path, content: content)
-                if !syms.isEmpty { map[f.path] = syms }
+                let imps = ImportExtractor.extract(path: f.path, content: content)
+                if !syms.isEmpty { functionsByFile[f.path] = syms }
+                if !imps.isEmpty { importsByFile[f.path] = imps }
+                contentsByFile[f.path] = content.components(separatedBy: "\n")
             }
-            let result = map
+
+            let callEdges = CallGraph.extract(functionsByFile: functionsByFile, contentsByFile: contentsByFile)
+            var externalRefs: [ExternalRef] = []
+            for (path, syms) in functionsByFile {
+                let lines = contentsByFile[path] ?? []
+                for s in syms {
+                    let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
+                    guard lo < hi else { continue }
+                    externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
+                }
+            }
+
+            let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs
             await MainActor.run {
                 guard self.repo?.root == r.root else { return }   // ignore stale results
-                self.functionsByFile = result
+                self.functionsByFile = fbf
+                self.importsByFile = ibf
+                self.callEdges = ce
+                self.externalRefs = er
                 self.sceneVersion += 1
             }
         }

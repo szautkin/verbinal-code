@@ -14,5 +14,6 @@ struct GPUInstance {
 
 struct GPUUniforms {
     var viewProj: simd_float4x4
-    var lightDir: SIMD4<Float>   // xyz used; w padding
+    var lightDir: SIMD4<Float>    // xyz used; w padding
+    var cameraPos: SIMD4<Float>   // xyz = camera world pos (for the EdgePass ribbon billboard)
 }

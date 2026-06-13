@@ -129,7 +129,8 @@ final class Renderer: NSObject, MTKViewDelegate {
 
         let uniforms = GPUUniforms(
             viewProj: camera.viewProjection(aspect: aspect),
-            lightDir: SIMD4<Float>(-0.5, -1.0, -0.35, 0)
+            lightDir: SIMD4<Float>(-0.5, -1.0, -0.35, 0),
+            cameraPos: SIMD4<Float>(camera.eye, 1)
         )
         let ubuf = uniformBuffers[frameIndex]
         withUnsafeBytes(of: uniforms) { raw in

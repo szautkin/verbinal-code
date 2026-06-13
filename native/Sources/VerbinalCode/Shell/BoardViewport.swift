@@ -1,12 +1,15 @@
 import SwiftUI
 import MetalKit
 
-// Bridges the Metal board into SwiftUI. Rebuilds the scene when `version` changes (repo
-// load or async function extraction). Reports click/hover targets (functions or file slabs)
-// back up to SwiftUI.
+// Bridges the Metal board into SwiftUI. Rebuilds the scene when `version` changes (repo load
+// or async analysis), feeds the EdgePass its strata connector segments, and frames the camera
+// to show all three tiers (underground / surface / sky). Reports click/hover targets up.
 struct BoardViewport: NSViewRepresentable {
     let repo: RepoModel?
     let functionsByFile: [String: [FunctionSymbol]]
+    let importsByFile: [String: [ImportSpec]]
+    let callEdges: [CallEdge]
+    let externalRefs: [ExternalRef]
     let version: Int
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
@@ -35,7 +38,10 @@ struct BoardViewport: NSViewRepresentable {
             let regions = try RegionLinePass(device: device,
                                              colorFormat: view.colorPixelFormat,
                                              depthFormat: view.depthStencilPixelFormat)
-            renderer.setOverlays([baseplate, regions])
+            let edges = try EdgePass(device: device,
+                                     colorFormat: view.colorPixelFormat,
+                                     depthFormat: view.depthStencilPixelFormat)
+            renderer.setOverlays([baseplate, regions, edges])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -57,6 +63,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.camera = camera
             context.coordinator.renderer = renderer
             context.coordinator.regionPass = regions
+            context.coordinator.edgePass = edges
             applyScene(to: context.coordinator)
         } catch {
             fatalError("Renderer init failed: \(error)")
@@ -72,15 +79,22 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedVersion == version { return }
         coord.appliedVersion = version
 
-        let board = repo.map { BoardScene.build(repo: $0, functionsByFile: functionsByFile) } ?? .empty
+        let board = repo.map {
+            BoardScene.build(repo: $0,
+                             functionsByFile: functionsByFile,
+                             importsByFile: importsByFile,
+                             callEdges: callEdges,
+                             externalRefs: externalRefs)
+        } ?? .empty
         coord.renderer?.setScene(board)
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
+            coord.edgePass?.setSegments(board.segments, device: dev)
         }
         if repo != nil, let cam = coord.camera {
-            cam.target = SIMD3<Float>(0, 0, 0)
-            cam.distance = 30
-            cam.elevation = 0.7
+            cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
+            cam.distance = 46
+            cam.elevation = 0.5
             cam.azimuth = 0.7
         }
     }
@@ -90,6 +104,7 @@ struct BoardViewport: NSViewRepresentable {
         var renderer: Renderer?
         var camera: Camera?
         var regionPass: RegionLinePass?
+        var edgePass: EdgePass?
         var appliedVersion = -1
     }
 }
