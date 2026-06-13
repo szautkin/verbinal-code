@@ -83,11 +83,17 @@ final class BoardMTKView: MTKView {
         camera.zoom(Float(event.magnification) * 100)
     }
 
+    // Right-button drag pans the scene horizontally / vertically.
+    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseDragged(with event: NSEvent) {
+        camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))
+    }
+
     override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == "p" {
-            camera.isOrthographic.toggle()
-        } else {
-            super.keyDown(with: event)
+        switch event.charactersIgnoringModifiers {
+        case "p": camera.isOrthographic.toggle()
+        case "f": camera.goHome()           // reset to the home framing
+        default:  super.keyDown(with: event)
         }
     }
 }

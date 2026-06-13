@@ -58,4 +58,21 @@ final class Camera {
         target -= right * (dx * s)
         target += up * (dy * s)
     }
+
+    // MARK: home framing (the F key snaps back to this; set by the viewport on load)
+
+    private var homeTarget = SIMD3<Float>(0, 1.5, 0)
+    private var homeDistance: Float = 46
+    private var homeAzimuth: Float = 0.7
+    private var homeElevation: Float = 0.5
+
+    func saveHome() {
+        homeTarget = target; homeDistance = distance
+        homeAzimuth = azimuth; homeElevation = elevation
+    }
+
+    func goHome() {
+        target = homeTarget; distance = homeDistance
+        azimuth = homeAzimuth; elevation = homeElevation
+    }
 }

@@ -96,6 +96,7 @@ struct BoardViewport: NSViewRepresentable {
             cam.distance = 46
             cam.elevation = 0.5
             cam.azimuth = 0.7
+            cam.saveHome()                          // F snaps back here
         }
     }
 
