@@ -18,13 +18,24 @@ struct ContentView: View {
                               externalRefs: model.externalRefs,
                               version: model.sceneVersion,
                               onPick: { target in
-                                  model.selectedPath = target?.filePath
-                                  model.selectedFunction = target?.symbol
+                                  switch target {
+                                  case .function(let f):
+                                      model.selectedPath = f.filePath
+                                      model.selectedFunction = f
+                                  case .file(let p), .importMarker(_, _, let p):
+                                      model.selectedPath = p
+                                      model.selectedFunction = nil
+                                  case .channel:
+                                      break   // sky anchor — no file to show
+                                  case nil:
+                                      model.selectedPath = nil
+                                      model.selectedFunction = nil
+                                  }
                               },
                               onHover: { target, point in
                                   // Coalesce: only publish when the hovered target changes,
                                   // not on every mouse-move pixel (the card anchors to the shape).
-                                  let id = target.map { $0.symbol?.id ?? $0.filePath }
+                                  let id = target?.hoverID
                                   if id == hoveredID { return }
                                   hoveredID = id
                                   hoveredTarget = target
@@ -44,15 +55,22 @@ struct ContentView: View {
 
     @ViewBuilder private var hoverCard: some View {
         if let target = hoveredTarget {
-            Group {
-                if let symbol = target.symbol {
-                    FunctionCard(symbol: symbol)
-                } else if let repo = model.repo {
-                    ScreenCard(path: target.filePath, repo: repo)
-                }
-            }
-            .allowsHitTesting(false)
-            .position(x: hoverPoint.x, y: max(70, hoverPoint.y - 60))
+            cardView(for: target)
+                .allowsHitTesting(false)
+                .position(x: hoverPoint.x, y: max(70, hoverPoint.y - 60))
+        }
+    }
+
+    @ViewBuilder private func cardView(for target: HoverTarget) -> some View {
+        switch target {
+        case .function(let f):
+            FunctionCard(symbol: f)
+        case .file(let p):
+            if let repo = model.repo { ScreenCard(path: p, repo: repo) }
+        case .importMarker(let m, let ext, let f):
+            InfoCard.forImport(module: m, external: ext, file: f)
+        case .channel(let c):
+            InfoCard.forChannel(c)
         }
     }
 

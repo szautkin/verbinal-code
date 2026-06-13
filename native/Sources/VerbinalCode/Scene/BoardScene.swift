@@ -7,7 +7,8 @@ import simd
 //  • UNDERGROUND (y < 0): per-file package imports as markers + orange risers under each file.
 //  • SKY      (y > top): channel anchors (user-event / network / storage / console / timer);
 //                       entry/event functions and external-call sinks beam up to them.
-// All look-defining constants come from `Glossary`.
+// Every element (function, file, import, channel) is pickable so it has a hover card.
+// Look-defining constants come from `Glossary`.
 enum BoardScene {
 
     static func build(repo: RepoModel,
@@ -26,14 +27,11 @@ enum BoardScene {
         var segments: [LineSeg] = []
         var positions: [String: SIMD3<Float>] = [:]   // function id → top-centre (edge endpoint)
 
-        func add(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
+        func emit(_ shape: ShapeClass, _ inst: GPUInstance,
+                  _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
             let local = byClass[shape]?.count ?? 0
             byClass[shape, default: []].append(inst)
-            return local
-        }
-        func emit(_ shape: ShapeClass, _ inst: GPUInstance,
-                  mn: SIMD3<Float>, mx: SIMD3<Float>, target: HoverTarget) {
-            picks.append(PickEntry(shape: shape, local: add(shape, inst), mn: mn, mx: mx, target: target))
+            picks.append(PickEntry(shape: shape, local: local, mn: mn, mx: mx, target: target))
         }
 
         // ── Surface: functions + file slabs, and underground imports per file ──────────────
@@ -43,7 +41,7 @@ enum BoardScene {
 
             if funcs.isEmpty {
                 let (inst, mn, mx) = slab(in: fileRect)
-                emit(.prism, inst, mn: mn, mx: mx, target: HoverTarget(symbol: nil, filePath: file.path))
+                emit(.prism, inst, mn, mx, .file(file.path))
             } else {
                 fileRegions.append(fileRect)
                 let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
@@ -53,13 +51,13 @@ enum BoardScene {
                         let style = glyphStyle(for: fn.kind)
                         let h = funcHeight(fn.loc)
                         let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: style.shape, color: style.color)
-                        emit(style.shape, inst, mn: mn, mx: mx, target: HoverTarget(symbol: fn, filePath: fn.filePath))
+                        emit(style.shape, inst, mn, mx, .function(fn))
                         positions[fn.id] = SIMD3<Float>(rects[k].centerX, h + 0.15, rects[k].centerZ)
                     }
                 }
             }
 
-            emitImports(file: file, fileRect: fileRect, importsByFile: importsByFile, add: add, segments: &segments)
+            emitImports(file: file, fileRect: fileRect, importsByFile: importsByFile, emit: emit, segments: &segments)
         }
 
         // ── Sky: channel anchors + beams from functions to the outside world ───────────────
@@ -69,9 +67,13 @@ enum BoardScene {
             let p = Glossary.skyAnchorPosition(ch)
             anchorPos[ch] = p
             let c = Glossary.channelColor(ch)
-            _ = add(.capsule, GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
-                                              * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
-                                          color: SIMD4<Float>(c.x, c.y, c.z, 1)))
+            let inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
+                                       * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
+                                   color: SIMD4<Float>(c.x, c.y, c.z, 1))
+            emit(.capsule, inst,
+                 SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7),
+                 SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),
+                 .channel(ch))
         }
         for ref in externalRefs {
             guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
@@ -129,7 +131,7 @@ enum BoardScene {
 
     private static func emitImports(file: FileEntry, fileRect: Rect,
                                     importsByFile: [String: [ImportSpec]],
-                                    add: (ShapeClass, GPUInstance) -> Int,
+                                    emit: (ShapeClass, GPUInstance, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
                                     segments: inout [LineSeg]) {
         let imports = importsByFile[file.path] ?? []
         if imports.isEmpty { return }
@@ -141,9 +143,13 @@ enum BoardScene {
         for (i, imp) in imports.enumerated() {
             let c = cells[i]
             let mc = imp.isExternal ? Glossary.importExternalColor : Glossary.importInternalColor
-            _ = add(.prism, GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, -depth, c.centerZ))
-                                            * scaleMatrix(SIMD3<Float>(max(c.w * 0.7, 0.05), mh, max(c.d * 0.7, 0.05))),
-                                        color: SIMD4<Float>(mc.x, mc.y, mc.z, 1)))
+            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, -depth, c.centerZ))
+                                       * scaleMatrix(SIMD3<Float>(max(c.w * 0.7, 0.05), mh, max(c.d * 0.7, 0.05))),
+                                   color: SIMD4<Float>(mc.x, mc.y, mc.z, 1))
+            emit(.prism, inst,
+                 SIMD3<Float>(c.x, -depth, c.z),
+                 SIMD3<Float>(c.x + c.w, -depth + mh, c.z + c.d),
+                 .importMarker(module: imp.module, external: imp.isExternal, file: file.path))
             segments.append(LineSeg(a: fileTop, b: SIMD3<Float>(c.centerX, -depth + mh, c.centerZ),
                                     color: Glossary.importExternalColor))
         }

@@ -1,10 +1,21 @@
 import simd
 
-// What a click/hover resolves to: a function, or a file (slab) when the file has no
-// detected functions.
-struct HoverTarget {
-    let symbol: FunctionSymbol?   // nil ⇒ file slab
-    let filePath: String
+// What a click/hover resolves to — one case per strata element so every element is queryable.
+enum HoverTarget {
+    case function(FunctionSymbol)                                   // surface
+    case file(String)                                              // surface file slab (path)
+    case importMarker(module: String, external: Bool, file: String) // underground
+    case channel(ExternalChannel)                                  // sky
+
+    // Stable identity for hover coalescing.
+    var hoverID: String {
+        switch self {
+        case .function(let f):              return f.id
+        case .file(let p):                  return "file:\(p)"
+        case .importMarker(let m, _, let f): return "imp:\(f):\(m)"
+        case .channel(let c):               return "ch:\(c.rawValue)"
+        }
+    }
 }
 
 // One pickable instance, in global pick order. `shape`+`local` locate it in its
