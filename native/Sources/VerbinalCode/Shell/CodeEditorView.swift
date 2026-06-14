@@ -103,6 +103,21 @@ struct CodeEditorView: NSViewRepresentable {
             ruler?.needsDisplay = true
         }
 
+        func textViewDidChangeSelection(_ notification: Notification) { updateCurrentLine() }
+
+        /// Faint background behind the caret's line (only with a zero-length selection). Uses a
+        /// display-only temporary attribute, independent of the syntax/spotlight/squiggle layers.
+        private func updateCurrentLine() {
+            guard let tv = textView, let lm = tv.layoutManager else { return }
+            let ns = tv.string as NSString
+            lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: ns.length))
+            let sel = tv.selectedRange()
+            guard sel.length == 0 else { return }
+            let line = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+            lm.addTemporaryAttribute(.backgroundColor, value: NSColor.textColor.withAlphaComponent(0.06),
+                                     forCharacterRange: line)
+        }
+
         // MARK: highlight pipeline
 
         /// Buffer was replaced wholesale (file load / reload / save-reformat): drop stale tokens,
@@ -113,6 +128,7 @@ struct CodeEditorView: NSViewRepresentable {
             ruler?.diagnostics = []
             lastCenteredRange = nil
             applyAll()
+            updateCurrentLine()
             runHighlight()
         }
 
