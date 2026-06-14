@@ -64,12 +64,26 @@ struct ContentView: View {
         .frame(minWidth: 960, minHeight: 600)
     }
 
+    // The file shown in the pinned, interactive spray card — a file selected directly (clicking a
+    // box/slab), not via one of its functions. This is the single card for that file.
+    private var pinnedFilePath: String? {
+        guard model.selectedFunction == nil, let p = model.selectedPath,
+              model.repo?.files.contains(where: { $0.path == p }) == true else { return nil }
+        return p
+    }
+
     @ViewBuilder private var hoverCard: some View {
-        if let target = hoveredTarget {
+        // Don't float a hover card for the file the pinned spray card already shows (one card, not two).
+        if let target = hoveredTarget, !isPinned(target) {
             cardView(for: target)
                 .allowsHitTesting(false)
                 .position(x: hoverPoint.x, y: max(70, hoverPoint.y - 60))
         }
+    }
+
+    private func isPinned(_ t: HoverTarget) -> Bool {
+        if case .file(let p) = t { return p == pinnedFilePath }
+        return false
     }
 
     // Graffiti spray tags rendered on each tagged file box. A TimelineView re-projects every
@@ -95,8 +109,7 @@ struct ContentView: View {
     // Pinned, interactive card for the selected file — its Spray section lets you paint initials
     // + a color. Anchored bottom-leading so the text field keeps focus while you type.
     @ViewBuilder private var selectedFileCard: some View {
-        if let path = model.selectedPath, let repo = model.repo,
-           repo.files.contains(where: { $0.path == path }) {
+        if let path = pinnedFilePath, let repo = model.repo {
             VStack {
                 Spacer()
                 HStack {
