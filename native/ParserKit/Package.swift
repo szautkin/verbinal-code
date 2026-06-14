@@ -32,7 +32,8 @@ let package = Package(
         .target(name: "ParserKit", dependencies: ["SyntaxCore", "SwiftSyntaxAdapter"]),
 
         // Dev-only harness (not a product): `swift run Bench <dir>` over real repos.
-        .executableTarget(name: "Bench", dependencies: ["ParserKit"]),
+        .executableTarget(name: "Bench", dependencies: ["ParserKit"],
+                          swiftSettings: [.swiftLanguageMode(.v5)]),
 
         .testTarget(name: "ParserKitTests", dependencies: ["ParserKit"]),
     ]
