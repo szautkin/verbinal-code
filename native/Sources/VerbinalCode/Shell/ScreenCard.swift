@@ -11,6 +11,9 @@ struct ScreenCard: View {
     let path: String
     /// The repo this file belongs to; used to resolve metadata and the git root.
     let repo: RepoModel
+    /// When supplied, the card shows the graffiti "Spray" section (editable when the card
+    /// is hit-testable, i.e. the pinned selected-file card; read-only in the hover card).
+    var model: AppModel? = nil
 
     /// Last commit that touched `path`, loaded asynchronously on appearance.
     /// `nil` while loading (or if git found nothing) — see `body` for handling.
@@ -28,6 +31,9 @@ struct ScreenCard: View {
             }
             Divider().overlay(Color.white.opacity(0.08))
             commitSection
+            if let model {
+                SpraySection(model: model, path: path)
+            }
         }
         .padding(10)
         .frame(width: 260, alignment: .leading)

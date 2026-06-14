@@ -22,12 +22,32 @@ final class AppModel: ObservableObject {
     @Published var sceneVersion = 0
     @Published var viewMode: ViewMode = .function
 
+    // Graffiti "spray" tags the user paints on file boxes (path → tag), persisted per repo.
+    @Published var sprays: [String: SprayTag] = [:]
+    let probe = BoardProbe()   // projects board positions to screen for spray-label overlays
+
     private let lastRepoKey = "VerbinalLastRepo"
 
     private init() {
         if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot(),
            let r = RepoLoader.load(root: root) {
             setRepo(r)
+        }
+    }
+
+    /// Paint (or clear, when `tag` is nil) a graffiti spray on a file box. Persisted per repo.
+    func setSpray(_ path: String, _ tag: SprayTag?) {
+        if let tag { sprays[path] = tag } else { sprays[path] = nil }
+        guard let root = repo?.root, let data = try? JSONEncoder().encode(sprays) else { return }
+        UserDefaults.standard.set(data, forKey: "VerbinalSprays:" + root)
+    }
+
+    private func loadSprays(root: String) {
+        if let data = UserDefaults.standard.data(forKey: "VerbinalSprays:" + root),
+           let s = try? JSONDecoder().decode([String: SprayTag].self, from: data) {
+            sprays = s
+        } else {
+            sprays = [:]
         }
     }
 
@@ -61,6 +81,7 @@ final class AppModel: ObservableObject {
         importsByFile = [:]
         callEdges = []
         externalRefs = []
+        loadSprays(root: r.root)
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
         analyze(r)

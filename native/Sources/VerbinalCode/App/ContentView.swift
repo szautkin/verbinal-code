@@ -19,6 +19,7 @@ struct ContentView: View {
                               version: model.sceneVersion,
                               selectedID: model.selectedFocusID,
                               viewMode: model.viewMode,
+                              probe: model.probe,
                               onPick: { target in
                                   switch target {
                                   case .function(let f):
@@ -49,7 +50,9 @@ struct ContentView: View {
                                   if target != nil { hoverPoint = point }
                               })
                     .ignoresSafeArea()
+                sprayOverlay
                 hoverCard
+                selectedFileCard
                 hud
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
@@ -66,6 +69,42 @@ struct ContentView: View {
             cardView(for: target)
                 .allowsHitTesting(false)
                 .position(x: hoverPoint.x, y: max(70, hoverPoint.y - 60))
+        }
+    }
+
+    // Graffiti spray tags rendered on each tagged file box. A TimelineView re-projects every
+    // frame so labels track the boxes as the camera orbits/pans/zooms. Click-through.
+    @ViewBuilder private var sprayOverlay: some View {
+        if model.repo != nil, !model.sprays.isEmpty {
+            GeometryReader { geo in
+                TimelineView(.animation) { _ in
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(model.sprays.keys), id: \.self) { id in
+                            if let tag = model.sprays[id], let p = model.probe.project(id, size: geo.size) {
+                                SprayLabel(text: tag.text, colorIndex: tag.colorIndex)
+                                    .position(p)
+                            }
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    // Pinned, interactive card for the selected file — its Spray section lets you paint initials
+    // + a color. Anchored bottom-leading so the text field keeps focus while you type.
+    @ViewBuilder private var selectedFileCard: some View {
+        if let path = model.selectedPath, let repo = model.repo,
+           repo.files.contains(where: { $0.path == path }) {
+            VStack {
+                Spacer()
+                HStack {
+                    ScreenCard(path: path, repo: repo, model: model)
+                    Spacer()
+                }
+            }
+            .padding(12)
         }
     }
 
@@ -86,7 +125,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Verbinal Code — native macOS · repo viewer")
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · click: focus")
+            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · click: focus + spray")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
         }

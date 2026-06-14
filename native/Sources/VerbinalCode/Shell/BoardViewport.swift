@@ -13,6 +13,7 @@ struct BoardViewport: NSViewRepresentable {
     let version: Int
     let selectedID: String?        // function id (function view) or file path (file view)
     let viewMode: ViewMode
+    let probe: BoardProbe          // shared with ContentView for spray-label projection
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
 
@@ -23,6 +24,7 @@ struct BoardViewport: NSViewRepresentable {
             fatalError("Metal is not supported on this device")
         }
         let camera = Camera()
+        probe.camera = camera
         let view = BoardMTKView(frame: .zero, device: device, camera: camera)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
@@ -104,6 +106,7 @@ struct BoardViewport: NSViewRepresentable {
         } ?? .empty
         coord.renderer?.setScene(board)
         coord.linksBySelectable = board.linksBySelectable
+        probe.filePositions = board.filePositions
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
             coord.edgePass?.setSegments(board.segments, device: dev)

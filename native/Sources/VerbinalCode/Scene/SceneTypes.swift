@@ -46,6 +46,7 @@ struct BuiltBoard {
     var dirRegions: [Rect]
     var segments: [LineSeg] = []
     var linksBySelectable: [String: [LineSeg]] = [:]   // function id / file path → its links (focus)
+    var filePositions: [String: SIMD3<Float>] = [:]    // file path → world point above its box (spray anchors)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

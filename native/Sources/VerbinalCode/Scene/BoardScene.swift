@@ -30,6 +30,7 @@ enum BoardScene {
         var positions: [String: SIMD3<Float>] = [:]    // function id → top-centre (edge endpoint)
         var fileCenter: [String: SIMD3<Float>] = [:]    // file path → surface centre
         var filePos: [String: SIMD3<Float>] = [:]       // file path → top centre (file-mode links)
+        var fileTops: [String: SIMD3<Float>] = [:]      // file path → spray-label anchor (above the box)
         var linksBySelectable: [String: [LineSeg]] = [:] // function id / file path → its own links (focus)
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
@@ -58,6 +59,7 @@ enum BoardScene {
                                 functions: functionsByFile[file.path] ?? [],
                                 addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
+                fileTops[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.35, fileRect.centerZ)
                 continue
             }
 
@@ -67,19 +69,23 @@ enum BoardScene {
             if funcs.isEmpty {
                 let (inst, mn, mx) = slab(in: fileRect)
                 emit(.prism, inst, mn, mx, .file(file.path))
+                fileTops[file.path] = SIMD3<Float>(fileRect.centerX, Glossary.slabHeight + 0.4, fileRect.centerZ)
             } else {
                 fileRegions.append(fileRect)
                 let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+                var maxH: Float = 0
                 if inner.w > 0.001 && inner.d > 0.001 {
                     let rects = TreemapLayout.squarifyRects(funcs.map { Double($0.loc) }, in: inner)
                     for (k, fn) in funcs.enumerated() {
                         let style = glyphStyle(for: fn.kind)
                         let h = funcHeight(fn.loc)
+                        maxH = max(maxH, h)
                         let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: style.shape, color: style.color)
                         emit(style.shape, inst, mn, mx, .function(fn))
                         positions[fn.id] = SIMD3<Float>(rects[k].centerX, h + 0.15, rects[k].centerZ)
                     }
                 }
+                fileTops[file.path] = SIMD3<Float>(fileRect.centerX, maxH + 0.5, fileRect.centerZ)
             }
         }
 
@@ -110,7 +116,9 @@ enum BoardScene {
                       let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
                 let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
                 segments.append(beam)
-                linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)   // beams belong to the CHANNEL
+                // A beam belongs to BOTH ends: it glows when its channel OR its file is selected.
+                linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)
+                linksBySelectable[file, default: []].append(beam)
             }
         } else {
             for ref in externalRefs {
@@ -118,6 +126,7 @@ enum BoardScene {
                 let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
                 segments.append(beam)
                 linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)
+                linksBySelectable[ref.functionID, default: []].append(beam)
             }
         }
 
@@ -157,7 +166,8 @@ enum BoardScene {
                           fileRegions: fileRegions,
                           dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
                           segments: segments,
-                          linksBySelectable: linksBySelectable)
+                          linksBySelectable: linksBySelectable,
+                          filePositions: fileTops)
     }
 
     // MARK: surface helpers
