@@ -31,6 +31,14 @@ final class SwiftSyntaxAdapterTests: XCTestCase {
         XCTAssertEqual(kind(of: "hi", in: #"let s = "hi""#), .string)
     }
 
+    func testAttributeNamesAreAttributes() {
+        // SwiftSyntax models attribute names as type nodes; they must color as attributes, not types.
+        XCTAssertEqual(kind(of: "available", in: "@available(*, deprecated)\nfunc f() {}"), .attribute)
+        XCTAssertEqual(kind(of: "objc", in: "@objc func f() {}"), .attribute)
+        XCTAssertEqual(kind(of: "MainActor", in: "@MainActor\nclass C {}"), .attribute)
+        XCTAssertEqual(kind(of: "Foo", in: "let x: Foo = y"), .type)   // a real type position stays .type
+    }
+
     func testFunctionAndMemberClassification() {
         let src = """
         func declName() {}

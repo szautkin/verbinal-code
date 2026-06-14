@@ -140,10 +140,25 @@ public enum SwiftSyntaxAdapter {
     /// Identifier classification from the surrounding syntax: type positions → `.type`, function
     /// declaration names and call/method callees → `.function`, member accesses → `.property`,
     /// UpperCamelCase → `.type` (Swift convention), otherwise a plain identifier.
+    /// True when `node` (an IdentifierType/MemberType) is the `attributeName` of an enclosing
+    /// `@Attribute` — SwiftSyntax models attribute names as type nodes, which would otherwise color
+    /// `@available`, `@objc`, `@ReducerBuilder` as types.
+    private static func isAttributeName(_ node: Syntax) -> Bool {
+        var cur = node
+        while let p = cur.parent {
+            if let attr = p.as(AttributeSyntax.self) { return attr.attributeName.id == cur.id }
+            if p.kind == .memberType || p.kind == .identifierType { cur = p; continue }
+            return false
+        }
+        return false
+    }
+
     private static func classifyIdentifier(_ token: TokenSyntax) -> SyntaxCore.TokenKind {
         let parent = token.parent
 
-        if parent?.kind == .identifierType { return .type }                       // `: Foo`, `Foo<…>`
+        if let parent, parent.kind == .identifierType {                           // `: Foo`, `Foo<…>`, `@Foo`
+            return isAttributeName(parent) ? .attribute : .type
+        }
         if let fn = parent?.as(FunctionDeclSyntax.self), fn.name.id == token.id { return .function }
 
         if let ref = parent?.as(DeclReferenceExprSyntax.self) {

@@ -61,40 +61,64 @@ struct LexerHighlighter {
         }
 
         var i = 0
+        var prevDot = false   // member-access lookbehind: an identifier after `.` is a property
         while i < n {
             let c = s[i]
-            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }   // whitespace
+            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }   // whitespace (keeps prevDot)
 
             if !lc.isEmpty, matches(lc, at: i) {                              // line comment
                 var j = i
                 while j < n && s[j] != 10 { j += 1 }
-                add(i, j, .comment); i = j; continue
+                add(i, j, .comment); i = j; prevDot = false; continue
             }
             if let open = bcOpen, let close = bcClose, matches(open, at: i) { // block comment
                 var j = i + open.count
                 while j < n && !matches(close, at: j) { j += 1 }
                 let end = j < n ? j + close.count : n
-                add(i, end, .comment); i = end; continue
+                add(i, end, .comment); i = end; prevDot = false; continue
+            }
+            if c == 64 {                                                     // @decorator / @attribute
+                var j = i + 1
+                while j < n && (s[j] == 32 || s[j] == 9) { j += 1 }          // optional ws after @
+                if j < n && isIdentStart(s[j]) {
+                    while j < n && (isIdentCont(s[j]) || s[j] == 46) { j += 1 }   // dotted chain
+                    while j > i + 1 && s[j - 1] == 46 { j -= 1 }             // trim trailing dot
+                    add(i, j, .attribute); i = j; prevDot = false; continue
+                }
+                i += 1; prevDot = false; continue
+            }
+            // Python string prefix (f"…", rb'…', etc.): keep the prefix inside the string token.
+            if grammar.tripleQuotes, isPrefixLetter(c) {
+                var k = i, p = 0
+                while k < n && p < 2 && isPrefixLetter(s[k]) { k += 1; p += 1 }
+                if k < n && (s[k] == 34 || s[k] == 39) {
+                    let end = scanStringEnd(s, n, start: k, quote: s[k])
+                    add(i, end, .string); i = end; prevDot = false; continue
+                }
             }
             if c == 34 || c == 39 || (grammar.templateBacktick && c == 96) {  // " ' `
                 let end = scanStringEnd(s, n, start: i, quote: c)
-                add(i, end, .string); i = end; continue
+                add(i, end, .string); i = end; prevDot = false; continue
             }
             if c >= 48 && c <= 57 {                                           // number
                 var j = i
                 while j < n && isNumberChar(s[j]) { j += 1 }
-                add(i, j, .number); i = j; continue
+                add(i, j, .number); i = j; prevDot = false; continue
             }
-            if isIdentStart(c) {                                             // identifier / keyword / type
+            if isIdentStart(c) {
                 var j = i
                 while j < n && isIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                let kind: TokenKind = grammar.keywords.contains(word) ? .keyword
-                    : (word.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true ? .type
-                       : .identifier)
-                add(i, j, kind); i = j; continue
+                let kind: TokenKind
+                if prevDot { kind = .property }                              // `obj.member`
+                else if grammar.keywords.contains(word) { kind = .keyword }
+                else if isScreamingCase(word) { kind = .constant }           // SCREAMING_SNAKE_CASE
+                else if firstIsUpper(word) { kind = .type }                  // UpperCamelCase
+                else { kind = .identifier }
+                add(i, j, kind); i = j; prevDot = false; continue
             }
-            i += 1   // operator/punctuation → default color
+            prevDot = (c == 46)   // `.` → next identifier is a member; other punctuation resets
+            i += 1
         }
         return HighlightResult(tokens: tokens, diagnostics: [])
     }
@@ -126,5 +150,22 @@ struct LexerHighlighter {
     private func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) }
     private func isNumberChar(_ c: UInt16) -> Bool {
         (c >= 48 && c <= 57) || c == 46 || c == 95 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
+    }
+    // Python string-literal prefix letters: r R b B u U f F.
+    private func isPrefixLetter(_ c: UInt16) -> Bool {
+        c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85 || c == 102 || c == 70
+    }
+    private func firstIsUpper(_ w: String) -> Bool {
+        w.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true
+    }
+    // SCREAMING_SNAKE_CASE: ≥2 chars, at least one uppercase letter, no lowercase letters.
+    private func isScreamingCase(_ w: String) -> Bool {
+        guard w.count >= 2 else { return false }
+        var hasUpper = false
+        for ch in w.unicodeScalars {
+            if CharacterSet.lowercaseLetters.contains(ch) { return false }
+            if CharacterSet.uppercaseLetters.contains(ch) { hasUpper = true }
+        }
+        return hasUpper
     }
 }

@@ -36,6 +36,30 @@ final class LexerHighlighterTests: XCTestCase {
         XCTAssertEqual(kind(of: "7", in: src, .python), .number)
     }
 
+    // Mis-classifications found by auditing real repos (django/express/black) and fixed:
+
+    func testDecoratorsAreAttributes() {
+        XCTAssertEqual(kind(of: "@property", in: "@property\ndef f(): pass", .python), .attribute)
+        XCTAssertEqual(kind(of: "@functools.lru_cache", in: "@functools.lru_cache\ndef f(): pass", .python), .attribute)
+        XCTAssertEqual(kind(of: "@Component", in: "@Component({})\nclass X {}", .typescript), .attribute)
+    }
+
+    func testMemberAccessIsProperty() {
+        XCTAssertEqual(kind(of: "get", in: "this.get('x')", .javascript), .property)    // member, not the `get` keyword
+        XCTAssertEqual(kind(of: "NODE_ENV", in: "process.env.NODE_ENV", .javascript), .property)
+    }
+
+    func testScreamingCaseIsConstant() {
+        XCTAssertEqual(kind(of: "MAX_SIZE", in: "let x = MAX_SIZE", .javascript), .constant)
+        XCTAssertEqual(kind(of: "Foo", in: "class Foo {}", .javascript), .type)         // CamelCase stays a type
+        XCTAssertEqual(kind(of: "x", in: "let x = 1", .javascript), .identifier)        // lowercase stays identifier
+    }
+
+    func testPythonStringPrefixes() {
+        XCTAssertEqual(kind(of: "f\"hi {x}\"", in: "y = f\"hi {x}\"", .python), .string)
+        XCTAssertEqual(kind(of: "rb\"x\"", in: "y = rb\"x\"", .python), .string)
+    }
+
     // Escapes, block comments, and hex numbers must never produce out-of-bounds spans.
     func testLexerSpansInBounds() {
         let src = "const s = 'it\\'s ok'; /* x */ let n = 0xFF;\nlet t = `a\nb`;\n"
