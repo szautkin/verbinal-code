@@ -17,6 +17,9 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case rust
     case csharp
     case json
+    case toml
+    case ini
+    case dockerfile
     case markdown
     case plain
 
@@ -29,6 +32,12 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     }
 
     public static func detect(path: String) -> Language {
+        // Filename-based (no extension) first.
+        switch (path as NSString).lastPathComponent.lowercased() {
+        case "dockerfile", "containerfile":     return .dockerfile
+        case ".editorconfig", ".gitconfig":     return .ini
+        default: break
+        }
         switch (path as NSString).pathExtension.lowercased() {
         case "swift":               return .swift
         case "js", "mjs", "cjs":    return .javascript
@@ -47,6 +56,9 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "rs":                  return .rust
         case "cs", "csx":           return .csharp
         case "json":                return .json
+        case "toml":                return .toml
+        case "ini", "cfg", "properties", "editorconfig", "gitconfig":  return .ini
+        case "dockerfile":          return .dockerfile
         case "md", "markdown":      return .markdown
         default:                    return .plain
         }

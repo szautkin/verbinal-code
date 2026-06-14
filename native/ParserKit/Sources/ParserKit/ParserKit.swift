@@ -34,6 +34,12 @@ public enum ParserKit {
             return CSharpHighlighter.highlight(text)
         case .json:
             return JSONParser.highlight(text)
+        case .toml:
+            return TomlHighlighter.highlight(text)
+        case .ini:
+            return IniHighlighter.highlight(text)
+        case .dockerfile:
+            return DockerfileHighlighter.highlight(text)
         case .markdown:
             return MarkdownHighlighter.highlight(text)
         case .plain:
