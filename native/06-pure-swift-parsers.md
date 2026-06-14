@@ -24,6 +24,7 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `CSharpHighlighter` | ✅ | Dedicated C# highlighter (verbatim/interpolated/raw strings, `#` directives) **+ unterminated diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
 | — config/markup | ✅ | Highlighting-only: TOML, INI, Dockerfile, YAML, Shell, CSS, HTML/XML (no diagnostics). |
+| — `PhpHighlighter` / `RubyHighlighter` | ✅ | Highlighting-only (heredocs/percent-literals → no diagnostics). |
 | `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C/C++/Rust/C# vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
@@ -122,6 +123,10 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   **Dockerfile**, **YAML**, **Shell/bash**, **CSS**/SCSS/LESS, **HTML**/XML/SVG. So opening any
   common file in a repo gives sensible color. Validated by classification tests + a Bench no-OOB
   scan over thousands of real files (624 YAML, 1,571 shell, plus CSS/HTML/TOML).
+- **PHP / Ruby** (highlighting-only — heredocs and Ruby percent-literals/regex make a flat
+  delimiter-balance check false-positive-prone): PHP `<?php…?>` islands, `$vars`, comments, heredoc/
+  nowdoc; Ruby `#`+`=begin/=end`, `"…#{…}"`/`%w[…]`/heredoc strings, `:symbols`, `@ivar`/`$global`.
+  Bench-clean across ~5,500 real Ruby files (rails/brew) and ~13,600 PHP files (laravel/symfony).
 - Validated on **~6,000 files across 12 open repos** (swift-nio, TCA, zod, type-fest, django, black,
   …): zero out-of-bounds, zero invalid spans; an adversarial audit found+fixed 11 mis-classifications.
 

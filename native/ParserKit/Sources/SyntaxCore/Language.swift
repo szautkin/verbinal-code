@@ -24,6 +24,8 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case shell
     case css
     case html
+    case php
+    case ruby
     case markdown
     case plain
 
@@ -68,6 +70,8 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "sh", "bash", "zsh", "ksh":  return .shell
         case "css", "scss", "less":       return .css
         case "html", "htm", "xhtml", "xml", "svg", "vue", "xaml":  return .html
+        case "php", "phtml":        return .php
+        case "rb", "rake", "gemspec", "ru":  return .ruby
         case "md", "markdown":      return .markdown
         default:                    return .plain
         }

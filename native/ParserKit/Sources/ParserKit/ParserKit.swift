@@ -48,6 +48,10 @@ public enum ParserKit {
             return CssHighlighter.highlight(text)
         case .html:
             return HtmlHighlighter.highlight(text)
+        case .php:
+            return PhpHighlighter.highlight(text)
+        case .ruby:
+            return RubyHighlighter.highlight(text)
         case .markdown:
             return MarkdownHighlighter.highlight(text)
         case .plain:

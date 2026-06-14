@@ -97,6 +97,39 @@ final class ConfigHighlighterTests: XCTestCase {
         assertWellFormed(t, .html)
     }
 
+    func testPhp() {
+        let t = "<html>\n<?php\n// c\n$name = \"world\";\nfunction greet($x) { echo \"hi $x\"; }\n?>\n"
+        XCTAssertEqual(kind(of: "// c", in: t, .php), .comment)
+        XCTAssertEqual(kind(of: "$name", in: t, .php), .property)
+        XCTAssertEqual(kind(of: "function", in: t, .php), .keyword)
+        XCTAssertEqual(kind(of: "\"world\"", in: t, .php), .string)
+        assertWellFormed(t, .php)
+    }
+
+    func testPhpHeredoc() {
+        let t = "<?php\n$x = <<<EOT\nliteral } text with $no end\nEOT;\n$after = 1;\n"
+        XCTAssertEqual(kind(of: "$after", in: t, .php), .property)   // heredoc didn't run away
+        assertWellFormed(t, .php)
+    }
+
+    func testRuby() {
+        let t = "# c\nclass Foo\n  def bar(x)\n    @ivar = :sym\n    puts \"hi #{x}\"\n  end\nend\n"
+        XCTAssertEqual(kind(of: "# c", in: t, .ruby), .comment)
+        XCTAssertEqual(kind(of: "class", in: t, .ruby), .keyword)
+        XCTAssertEqual(kind(of: "def", in: t, .ruby), .keyword)
+        XCTAssertEqual(kind(of: "@ivar", in: t, .ruby), .property)
+        XCTAssertEqual(kind(of: ":sym", in: t, .ruby), .constant)
+        XCTAssertEqual(kind(of: "\"hi #{x}\"", in: t, .ruby), .string)
+        assertWellFormed(t, .ruby)
+    }
+
+    func testRubyPercentAndComment() {
+        let t = "=begin\nblock comment with def class\n=end\nw = %w[a b c]\nx = 1\n"
+        XCTAssertEqual(kind(of: "=begin", in: t, .ruby), .comment)
+        XCTAssertEqual(kind(of: "%w[a b c]", in: t, .ruby), .string)
+        assertWellFormed(t, .ruby)
+    }
+
     func testDetection() {
         XCTAssertEqual(Language.detect(path: "Cargo.toml"), .toml)
         XCTAssertEqual(Language.detect(path: "a/Dockerfile"), .dockerfile)
