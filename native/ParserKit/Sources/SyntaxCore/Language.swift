@@ -14,6 +14,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case kotlin
     case c
     case cpp
+    case rust
     case json
     case markdown
     case plain
@@ -42,6 +43,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         // would mis-scan in the many projects that put C++ in .h headers, e.g. protobuf).
         case "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h", "ipp", "tpp", "inl", "cppm", "ixx":
             return .cpp
+        case "rs":                  return .rust
         case "json":                return .json
         case "md", "markdown":      return .markdown
         default:                    return .plain
