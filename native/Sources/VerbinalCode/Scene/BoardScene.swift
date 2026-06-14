@@ -208,27 +208,27 @@ enum BoardScene {
         let mx = SIMD3<Float>(fileRect.x + fileRect.w, height, fileRect.z + fileRect.d)
         let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
-        let total = funcs.reduce(0) { $0 + $1.loc }
 
-        if funcs.isEmpty || total <= 0 || inner.w <= 0.01 {
+        if funcs.isEmpty || inner.w <= 0.01 {
             let (inst, _, _) = fileBox(in: fileRect, height: height, path: file.path)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path))
             return
         }
 
-        var x = inner.x
+        // Equal-width stripe per function, kind-colored, with a zebra brightness alternation so
+        // adjacent stripes read even when several functions share a kind (e.g. all impure = blue).
+        let n = funcs.count
+        let stripeW = inner.w / Float(n)
         var firstLocal = 0
-        var first = true
-        for fn in funcs {
-            let w = inner.w * Float(fn.loc) / Float(total)
-            if w < 0.001 { continue }
-            let c = glyphStyle(for: fn.kind).color
-            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x + w / 2, 0, inner.centerZ))
-                                       * scaleMatrix(SIMD3<Float>(max(w, 0.02), height, max(inner.d, 0.02))),
+        for (i, fn) in funcs.enumerated() {
+            let base = glyphStyle(for: fn.kind).color
+            let c = (i % 2 == 1) ? base * 0.7 : base
+            let x = inner.x + (Float(i) + 0.5) * stripeW
+            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, 0, inner.centerZ))
+                                       * scaleMatrix(SIMD3<Float>(max(stripeW, 0.02), height, max(inner.d, 0.02))),
                                    color: SIMD4<Float>(c.x, c.y, c.z, 1))
             let local = addInstance(.prism, inst)
-            if first { firstLocal = local; first = false }
-            x += w
+            if i == 0 { firstLocal = local }
         }
         addPick(.prism, firstLocal, mn, mx, .file(file.path))
     }
