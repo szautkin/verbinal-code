@@ -21,8 +21,9 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `KotlinHighlighter` | ✅ | Dedicated Kotlin highlighter (`${}` interpolation, nested comments, raw `"""`, backtick ids) **+ diagnostics**. |
 | — `CHighlighter` | ✅ | Dedicated C / C++ highlighter (digit separators, bounded chars, preprocessor, C++ raw strings) **+ unterminated diagnostics**. |
 | — `RustHighlighter` | ✅ | Dedicated Rust highlighter (lifetimes, raw strings + raw idents, nested comments) **+ full diagnostics**. |
+| — `CSharpHighlighter` | ✅ | Dedicated C# highlighter (verbatim/interpolated/raw strings, `#` directives) **+ unterminated diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
-| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C/C++/Rust vendored); the differential oracle. |
+| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C/C++/Rust/C# vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
 The app links only the ✅ products. `swift-tree-sitter` is *resolved* (cloned) by the app but never
@@ -68,6 +69,14 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   on classes/namespaces/templates) and FP-free across ~3,300 real C++ files (abseil/protobuf/fmt/
   json/leveldb/re2). `.h` headers route to C++ (a superset — handles the raw strings many projects
   put in `.h`).
+- **C#**: a **dedicated `CSharpHighlighter`** for its four string forms — **verbatim** `@"…"`
+  (literal `\`, `""` escape, multiline), **interpolated** `$"…{expr}…"` (brace-aware, recurses into
+  nested strings like `$"{dict["k"]}"`), **verbatim interpolated** `$@"…"`, and **raw** `"""…"""`
+  (C# 11). `#region`/`#error`/`#if` directive lines are skipped (their free-text labels hold
+  apostrophes and braces that aren't code). Unterminated-only diagnostics (preprocessor → no
+  delimiter-balance, like C). Validated against **vendored tree-sitter-c-sharp** and FP-free across
+  ~3,170 real C# files (Newtonsoft.Json/serilog/Dapper/AutoMapper/PowerShell) — the harness caught a
+  verbatim-string-misread-as-raw bug and the directive-label apostrophe FP.
 - **Rust**: a **dedicated `RustHighlighter`**. Three Rust-specific traps, each handled: **lifetimes/
   labels** (`'a`, `'static`) disambiguated from char literals (`'` + ASCII-ident-not-closed-by-`'` is
   a lifetime; emoji char literals like `'🎈'` — UTF-16 surrogate pairs — are *not* mistaken for one);
@@ -94,12 +103,13 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   **vendored tree-sitter-python** (`PythonConformanceTests`).
 - **Soundness harness** (`RealRepoSoundnessTests`, env-gated): walks real repos and asserts every
   file we flag is also flagged by the matching tree-sitter oracle — the gold-standard false-positive
-  check. **Zero false positives across ~28,000 files** (Python: django/black/flask/requests; JS:
+  check. **Zero false positives across ~31,000 files** (Python: django/black/flask/requests; JS:
   jquery/express/lodash/moment/d3/ramda/Chart.js/axios; Java: gson/retrofit/junit5/mockito/guava;
   Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go; C: redis/curl/git/jq; C++: abseil/protobuf/
-  fmt/json/leveldb/re2; Rust: ripgrep/tokio/serde/clippy); the only files we flag are genuinely
-  broken fixtures the oracle agrees are errors. (Kotlin is validated separately — no working oracle
-  — by its adversarial corpus + a Bench scan of ~2,700 files.)
+  fmt/json/leveldb/re2; Rust: ripgrep/tokio/serde/clippy; C#: Newtonsoft.Json/serilog/Dapper/
+  AutoMapper/PowerShell); the only files we flag are genuinely broken fixtures the oracle agrees are
+  errors. (Kotlin is validated separately — no working oracle — by its adversarial corpus + a Bench
+  scan of ~2,700 files.)
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.

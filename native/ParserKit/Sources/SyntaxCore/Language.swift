@@ -15,6 +15,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case c
     case cpp
     case rust
+    case csharp
     case json
     case markdown
     case plain
@@ -44,6 +45,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h", "ipp", "tpp", "inl", "cppm", "ixx":
             return .cpp
         case "rs":                  return .rust
+        case "cs", "csx":           return .csharp
         case "json":                return .json
         case "md", "markdown":      return .markdown
         default:                    return .plain

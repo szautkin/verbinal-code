@@ -69,6 +69,10 @@ let package = Package(
                 exclude: ["PROVENANCE.md"],
                 publicHeadersPath: "include",
                 cSettings: [.headerSearchPath(".")]),
+        .target(name: "TreeSitterCSharp",
+                exclude: ["PROVENANCE.md"],
+                publicHeadersPath: "include",
+                cSettings: [.headerSearchPath(".")]),
         .target(name: "TreeSitterRust",
                 exclude: ["PROVENANCE.md"],
                 publicHeadersPath: "include",
@@ -86,6 +90,7 @@ let package = Package(
             "TreeSitterC",
             "TreeSitterCpp",
             "TreeSitterRust",
+            "TreeSitterCSharp",
         ]),
         .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"]),
     ]

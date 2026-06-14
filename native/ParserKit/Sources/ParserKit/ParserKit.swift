@@ -30,6 +30,8 @@ public enum ParserKit {
             return CHighlighter.highlight(text, cpp: true)
         case .rust:
             return RustHighlighter.highlight(text)
+        case .csharp:
+            return CSharpHighlighter.highlight(text)
         case .json:
             return JSONParser.highlight(text)
         case .markdown:

@@ -45,6 +45,8 @@ final class RealRepoSoundnessTests: XCTestCase {
                     lang = .cpp; oracleHasError = CppOracle.hasError
                 } else if rel.hasSuffix(".rs") {
                     lang = .rust; oracleHasError = RustOracle.hasError
+                } else if rel.hasSuffix(".cs") {
+                    lang = .csharp; oracleHasError = CSharpOracle.hasError
                 } else { continue }
                 // Kotlin is intentionally absent: no working tree-sitter oracle (its external
                 // scanner misbehaves under this runtime). KotlinHighlighter is validated by its
