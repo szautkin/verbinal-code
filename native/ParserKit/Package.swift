@@ -18,6 +18,10 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-syntax.git", "603.0.0" ..< "604.0.0"),
+        // Test-only differential oracle — used ONLY by the Oracle target (reachable only from
+        // ConformanceTests). No library product exposes it, so the app never links tree-sitter.
+        .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter.git", from: "0.8.0"),
+        .package(url: "https://github.com/tree-sitter/tree-sitter-json.git", from: "0.20.0"),
     ],
     targets: [
         // Pure-Swift, shipped.
@@ -36,5 +40,13 @@ let package = Package(
                           swiftSettings: [.swiftLanguageMode(.v5)]),
 
         .testTarget(name: "ParserKitTests", dependencies: ["ParserKit"]),
+
+        // Test-support: the tree-sitter oracle. Reachable ONLY from ConformanceTests — no product
+        // depends on it, so the shipped app links zero tree-sitter (enforced by the pre-push nm scan).
+        .target(name: "Oracle", dependencies: [
+            .product(name: "SwiftTreeSitter", package: "SwiftTreeSitter"),
+            .product(name: "TreeSitterJSON", package: "tree-sitter-json"),
+        ]),
+        .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"]),
     ]
 )

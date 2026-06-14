@@ -22,15 +22,16 @@ final class LanguageTests: XCTestCase {
     }
 
     func testUnbackedLanguagesAreEmpty() {
-        // JSON / Markdown / plain have no backend yet → plain monospace.
-        XCTAssertTrue(ParserKit.highlight(text: "{\"a\":1}", path: "p.json").tokens.isEmpty)
+        // Markdown / plain still have no backend → plain monospace.
         XCTAssertTrue(ParserKit.highlight(text: "# title", path: "README.md").tokens.isEmpty)
+        XCTAssertTrue(ParserKit.highlight(text: "hello", path: "notes.txt").tokens.isEmpty)
     }
 
     func testBackedLanguagesHaveTokens() {
-        // Swift via SwiftSyntax; JS/TS/Python via the lexer.
+        // Swift via SwiftSyntax; JS/TS/Python via the lexer; JSON via the parser.
         XCTAssertFalse(ParserKit.highlight(text: "let x = 1", language: .swift).tokens.isEmpty)
         XCTAssertFalse(ParserKit.highlight(text: "const x = 1", path: "a.ts").tokens.isEmpty)
         XCTAssertFalse(ParserKit.highlight(text: "x = 1  # c", path: "a.py").tokens.isEmpty)
+        XCTAssertFalse(ParserKit.highlight(text: "{\"a\":1}", path: "p.json").tokens.isEmpty)
     }
 }
