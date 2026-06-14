@@ -85,11 +85,25 @@ public enum SwiftSyntaxAdapter {
         }
     }
 
-    /// Cheap identifier classification: a type if it sits in a type position or is UpperCamelCase
-    /// (Swift convention); otherwise a plain identifier. (Precise function/property roles come with
-    /// the full CST.)
+    /// Identifier classification from the surrounding syntax: type positions → `.type`, function
+    /// declaration names and call/method callees → `.function`, member accesses → `.property`,
+    /// UpperCamelCase → `.type` (Swift convention), otherwise a plain identifier.
     private static func classifyIdentifier(_ token: TokenSyntax) -> SyntaxCore.TokenKind {
-        if let parent = token.parent, parent.kind == .identifierType { return .type }
+        let parent = token.parent
+
+        if parent?.kind == .identifierType { return .type }                       // `: Foo`, `Foo<…>`
+        if let fn = parent?.as(FunctionDeclSyntax.self), fn.name.id == token.id { return .function }
+
+        if let ref = parent?.as(DeclReferenceExprSyntax.self) {
+            let grand = ref.parent
+            if let call = grand?.as(FunctionCallExprSyntax.self), call.calledExpression.id == ref.id {
+                return .function                                                  // `foo(…)`
+            }
+            if let member = grand?.as(MemberAccessExprSyntax.self), member.declName.id == ref.id {
+                return member.parent?.kind == .functionCallExpr ? .function : .property   // `x.method()` / `x.prop`
+            }
+        }
+
         if let first = token.text.first, first.isUppercase { return .type }
         return .identifier
     }

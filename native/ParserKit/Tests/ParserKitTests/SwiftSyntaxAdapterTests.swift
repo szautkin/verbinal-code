@@ -31,6 +31,20 @@ final class SwiftSyntaxAdapterTests: XCTestCase {
         XCTAssertEqual(kind(of: "hi", in: #"let s = "hi""#), .string)
     }
 
+    func testFunctionAndMemberClassification() {
+        let src = """
+        func declName() {}
+        called()
+        obj.propName
+        obj.methodName()
+        """
+        XCTAssertEqual(kind(of: "declName", in: src), .function)     // declaration name
+        XCTAssertEqual(kind(of: "called", in: src), .function)       // call callee
+        XCTAssertEqual(kind(of: "methodName", in: src), .function)   // method call
+        XCTAssertEqual(kind(of: "propName", in: src), .property)     // member property
+        XCTAssertEqual(kind(of: "obj", in: src), .identifier)        // base stays a plain identifier
+    }
+
     func testTokensSortedNonOverlappingInBounds() {
         let src = "let x = \"hi\" // tail\nfunc f() {}\n"
         let tokens = ParserKit.highlight(text: src, language: .swift).tokens
