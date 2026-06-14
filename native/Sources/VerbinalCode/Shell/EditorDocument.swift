@@ -15,6 +15,7 @@ final class EditorDocument: ObservableObject {
     @Published private(set) var isDirty = false
     @Published private(set) var bufferVersion = 0      // bumps on wholesale buffer replacement
     @Published private(set) var diagnostics: [Diagnostic] = []   // for the gutter / status
+    @Published private(set) var revealRequest = 0                // bumps when the UI asks to jump to the first diagnostic
 
     private(set) var text = ""                         // mirrors the NSTextView string
     private var diskText = ""                           // last-known on-disk content (post-format)
@@ -51,6 +52,9 @@ final class EditorDocument: ObservableObject {
     }
 
     func setDiagnostics(_ d: [Diagnostic]) { diagnostics = d }
+
+    /// Ask the editor to scroll to (and select) the first diagnostic — wired to the status badge.
+    func revealFirstDiagnostic() { if !diagnostics.isEmpty { revealRequest += 1 } }
 
     // MARK: save / external change
 

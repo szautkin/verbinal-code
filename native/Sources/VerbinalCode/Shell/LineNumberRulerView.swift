@@ -1,8 +1,8 @@
 import AppKit
 import ParserKit
 
-/// Vertical gutter for the code editor: 1-based line numbers, and (Phase 1) a red dot beside any
-/// line carrying an error diagnostic. Redraws on edit, scroll, and resize.
+/// Vertical gutter for the code editor: 1-based line numbers, and a severity-colored dot beside any
+/// line carrying a diagnostic (red for errors, amber for warnings). Redraws on edit, scroll, resize.
 final class LineNumberRulerView: NSRulerView {
     weak var codeView: NSTextView?
     var diagnostics: [Diagnostic] = [] { didSet { needsDisplay = true } }
@@ -54,8 +54,10 @@ final class LineNumberRulerView: NSRulerView {
             label.draw(at: NSPoint(x: self.ruleThickness - size.width - 8,
                                    y: yInRuler + (fragRect.height - size.height) / 2),
                        withAttributes: numberAttrs)
-            if self.diagnostics.contains(where: { $0.line == lineNo }) {
-                NSColor.systemRed.setFill()
+            let onLine = self.diagnostics.filter { $0.line == lineNo }
+            if !onLine.isEmpty {
+                let hasError = onLine.contains { $0.severity == .error }
+                (hasError ? NSColor.systemRed : NSColor.systemOrange).setFill()
                 NSBezierPath(ovalIn: NSRect(x: 5, y: yInRuler + fragRect.height / 2 - 2.5,
                                             width: 5, height: 5)).fill()
             }

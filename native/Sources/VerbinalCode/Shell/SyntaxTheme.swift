@@ -8,6 +8,7 @@ enum SyntaxTheme {
     static let dimmedPlain = NSColor.tertiaryLabelColor             // out-of-spotlight default text
     static let spotlightScrim = NSColor.controlAccentColor.withAlphaComponent(0.18)
     static let errorSquiggle = NSColor.systemRed
+    static let warningSquiggle = NSColor.systemOrange
 
     static func color(_ kind: TokenKind) -> NSColor {
         switch kind {
@@ -19,12 +20,17 @@ enum SyntaxTheme {
         case .comment:     return .secondaryLabelColor
         case .attribute:   return .systemPurple
         case .constant:    return .systemOrange
-        case .property:    return .systemBlue
+        case .property:    return .systemIndigo    // member access — distinct from .function blue
         case .operator:    return .labelColor
-        case .punctuation: return .secondaryLabelColor
+        case .punctuation: return .labelColor       // structural — distinct from the muted .comment gray
         case .identifier:  return .textColor
         case .plain:       return .textColor
         }
+    }
+
+    /// Squiggle + gutter color for a diagnostic's severity (errors red, warnings amber).
+    static func diagnosticColor(_ severity: Diagnostic.Severity) -> NSColor {
+        severity == .warning ? warningSquiggle : errorSquiggle
     }
 
     /// Fade a token color for text outside the function spotlight.

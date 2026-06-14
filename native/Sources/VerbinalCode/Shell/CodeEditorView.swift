@@ -72,6 +72,10 @@ struct CodeEditorView: NSViewRepresentable {
         } else {
             coord.refreshSpotlight()
         }
+        if coord.appliedRevealRequest != document.revealRequest {
+            coord.appliedRevealRequest = document.revealRequest
+            coord.revealFirstDiagnostic()
+        }
     }
 
     // MARK: - Coordinator
@@ -84,6 +88,7 @@ struct CodeEditorView: NSViewRepresentable {
         var spotlight: ClosedRange<Int>?
         var language: Language = .plain
         var appliedBufferVersion = -1
+        var appliedRevealRequest = 0
 
         private var tokens: [TokenSpan] = []
         private var diagnostics: [Diagnostic] = []
@@ -134,6 +139,16 @@ struct CodeEditorView: NSViewRepresentable {
 
         /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens.
         func refreshSpotlight() { applyAll() }
+
+        /// Scroll to + select the earliest diagnostic (badge "click to jump").
+        func revealFirstDiagnostic() {
+            guard let tv = textView, let scroll = scrollView,
+                  let d = diagnostics.min(by: { $0.range.location < $1.range.location }),
+                  let r = clamp(d.range, (tv.string as NSString).length) else { return }
+            tv.setSelectedRange(NSRange(location: r.location, length: 0))
+            Coordinator.center(range: r, tv: tv, scroll: scroll)
+            tv.window?.makeFirstResponder(tv)
+        }
 
         private func scheduleHighlight() {
             debounce?.cancel()
@@ -221,7 +236,7 @@ struct CodeEditorView: NSViewRepresentable {
                 lm.addTemporaryAttribute(.underlineStyle,
                                          value: NSUnderlineStyle.thick.rawValue | NSUnderlineStyle.patternDot.rawValue,
                                          forCharacterRange: r)
-                lm.addTemporaryAttribute(.underlineColor, value: SyntaxTheme.errorSquiggle, forCharacterRange: r)
+                lm.addTemporaryAttribute(.underlineColor, value: SyntaxTheme.diagnosticColor(d.severity), forCharacterRange: r)
                 let glyphRange = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
                 var rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
                 rect.origin.x += tv.textContainerInset.width
@@ -238,7 +253,8 @@ struct CodeEditorView: NSViewRepresentable {
             let p = NSPoint(x: point.x - tv.textContainerInset.width, y: point.y - tv.textContainerInset.height)
             let glyph = lm.glyphIndex(for: p, in: tc)
             let charIndex = lm.characterIndexForGlyph(at: glyph)
-            return diagnostics.first { NSLocationInRange(charIndex, $0.range) }?.message ?? ""
+            guard let d = diagnostics.first(where: { NSLocationInRange(charIndex, $0.range) }) else { return "" }
+            return "\(d.severity == .warning ? "Warning" : "Error"): \(d.message)"
         }
 
         // MARK: geometry helpers (spotlight + scroll)

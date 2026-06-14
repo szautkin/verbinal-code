@@ -90,14 +90,13 @@ struct SourceView: View {
             if document.isDirty {
                 Circle().fill(.orange).frame(width: 6, height: 6).help("Unsaved changes")
             }
-            if !document.diagnostics.isEmpty {
-                HStack(spacing: 3) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text("\(document.diagnostics.count)")
-                }
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(.red)
-                .help("\(document.diagnostics.count) syntax error\(document.diagnostics.count == 1 ? "" : "s")")
+            let errorCount = document.diagnostics.lazy.filter { $0.severity == .error }.count
+            let warningCount = document.diagnostics.count - errorCount
+            if errorCount > 0 {
+                diagBadge(icon: "xmark.circle.fill", count: errorCount, color: .red, noun: "error")
+            }
+            if warningCount > 0 {
+                diagBadge(icon: "exclamationmark.triangle.fill", count: warningCount, color: .orange, noun: "warning")
             }
             Spacer()
             if let fn = model.selectedFunction, fn.filePath == document.path {
@@ -108,6 +107,19 @@ struct SourceView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+    }
+
+    private func diagBadge(icon: String, count: Int, color: Color, noun: String) -> some View {
+        Button { document.revealFirstDiagnostic() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: icon)
+                Text("\(count)")
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(color)
+        }
+        .buttonStyle(.plain)
+        .help("\(count) \(noun)\(count == 1 ? "" : "s") · click to jump")
     }
 
     private var placeholder: some View {
