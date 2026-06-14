@@ -23,14 +23,18 @@ if CommandLine.arguments[1] == "--dump", CommandLine.arguments.count >= 3 {
         let frag = ns.substring(with: t.range).replacingOccurrences(of: "\n", with: "⏎")
         print("\("\(t.kind)".padding(toLength: 11, withPad: " ", startingAt: 0))\t«\(frag)»")
     }
-    for d in r.diagnostics { print("DIAG L\(d.line): \(d.message)") }
+    let _dn = ns.length
+    for d in r.diagnostics {
+        let _oob = (d.range.location < 0 || d.range.length < 0 || NSMaxRange(d.range) > _dn)
+        print("DIAG L\(d.line): range=\(d.range) maxRange=\(NSMaxRange(d.range)) srcLen=\(_dn) OOB=\(_oob): \(d.message)")
+    }
     exit(0)
 }
 
 let root = CommandLine.arguments[1]
 let label = (root as NSString).lastPathComponent
 
-let exts: Set<String> = ["swift", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "pyi"]
+let exts: Set<String> = ["swift", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "pyi", "kt", "kts", "cs", "csx", "c", "cpp", "cc", "cxx", "hpp", "h", "rs"]
 let fm = FileManager.default
 
 var files: [String] = []
@@ -66,8 +70,16 @@ for path in files {
     byLang[lang] = st
 
     // Robustness: token spans in bounds.
-    for tk in result.tokens where tk.range.location < 0 || NSMaxRange(tk.range) > nsLen {
+    for tk in result.tokens where tk.range.location < 0 || tk.range.length < 0 || NSMaxRange(tk.range) > nsLen {
         anomaly("OOB", path, "\(tk.range) len \(nsLen)")
+    }
+    // Robustness: token spans non-overlapping when sorted.
+    do {
+        var prevEnd = 0
+        for tk in result.tokens.sorted(by: { $0.range.location < $1.range.location }) {
+            if tk.range.location < prevEnd { anomaly("SPAN", path, "overlap \(tk.range) prevEnd \(prevEnd)") }
+            prevEnd = max(prevEnd, NSMaxRange(tk.range))
+        }
     }
     // A backed language with real content but zero tokens is a clear highlighter gap.
     if result.tokens.isEmpty, nsLen > 120, lang != .json, lang != .markdown, lang != .plain {

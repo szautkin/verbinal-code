@@ -136,7 +136,7 @@ enum PythonHighlighter {
     /// Dispatches to the brace-aware f/t scanner or the plain scanner. Returns nil when `pos` is a
     /// prefix letter NOT followed by a quote (i.e. it's actually an identifier). Mutually recursive
     /// with `scanFString` so nested f-strings work to any depth (PEP 701).
-    private static func scanQuoted(_ s: [UInt16], _ n: Int, at pos: Int) -> (end: Int, terminated: Bool)? {
+    private static func scanQuoted(_ s: [UInt16], _ n: Int, at pos: Int, depth: Int = 0) -> (end: Int, terminated: Bool)? {
         var k = pos, p = 0, interp = false
         while k < n && p < 2 && isPrefixLetter(s[k]) {
             if s[k] == 102 || s[k] == 70 || s[k] == 116 || s[k] == 84 { interp = true }   // f/F or t/T
@@ -145,9 +145,13 @@ enum PythonHighlighter {
         guard k < n && (s[k] == 34 || s[k] == 39) else { return nil }
         let q = s[k]
         let triple = (k + 2 < n && s[k + 1] == q && s[k + 2] == q)
-        return interp ? scanFString(s, n, quoteStart: k, quote: q, triple: triple)
+        return interp ? scanFString(s, n, quoteStart: k, quote: q, triple: triple, depth: depth)
                       : scanString(s, n, quoteStart: k, quote: q, triple: triple)
     }
+
+    /// Cap on nested-interpolation recursion — prevents a stack overflow on pathological input like
+    /// `f"{f"{f"{…` repeated thousands of times. Far beyond any real code.
+    private static let maxInterpDepth = 48
 
     /// End of a plain/raw/triple string, and whether it closed properly. `\` never terminates (even
     /// raw strings can't close on `\"`); a `\`+newline is a valid in-string line continuation.
@@ -171,7 +175,7 @@ enum PythonHighlighter {
     /// End of an f-string — brace-aware (PEP 701): `{…}` interpolations are consumed, including
     /// nested strings of the SAME quote, so the f-string ends at the right quote and inner braces
     /// don't leak into delimiter-balance.
-    private static func scanFString(_ s: [UInt16], _ n: Int, quoteStart: Int, quote: UInt16, triple: Bool) -> (end: Int, terminated: Bool) {
+    private static func scanFString(_ s: [UInt16], _ n: Int, quoteStart: Int, quote: UInt16, triple: Bool, depth: Int = 0) -> (end: Int, terminated: Bool) {
         var i = quoteStart + (triple ? 3 : 1)
         func atClose() -> Bool {
             if triple { return s[i] == quote && i + 2 < n && s[i + 1] == quote && s[i + 2] == quote }
@@ -195,7 +199,7 @@ enum PythonHighlighter {
                     if cc == 123 { depth += 1; i += 1 }
                     else if cc == 125 { depth -= 1; i += 1 }
                     else if cc == 34 || cc == 39 || isPrefixLetter(cc) { // nested string — recurse (handles f/t + same-quote)
-                        if let r = scanQuoted(s, n, at: i) { i = r.end } else { i += 1 }
+                        if depth < maxInterpDepth, let r = scanQuoted(s, n, at: i, depth: depth + 1) { i = r.end } else { i += 1 }
                     } else { i += 1 }
                 }
                 continue

@@ -8,6 +8,10 @@ import SyntaxCore
 /// first pure-Swift CST-grade backend; the engine for JS/TS/Python follows the same seam.
 enum JSONParser {
 
+    /// Recursion cap — past this nesting depth the parser skips iteratively rather than recursing, so
+    /// pathological input (`{`×10000) can't overflow the stack. Far beyond any real JSON.
+    static let maxDepth = 256
+
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16)
         var parser = Impl(s: s, tokens: Lexer.run(s))
@@ -102,8 +106,32 @@ enum JSONParser {
         mutating func emit(_ r: NSRange, _ k: TokenKind) { spans.append(TokenSpan(range: r, kind: k)) }
         mutating func error(_ msg: String) {
             guard diags.count < 50 else { return }
-            let r = cur.range.length > 0 ? cur.range : NSRange(location: max(0, cur.range.location - 1), length: 1)
-            diags.append(Diagnostic(range: r, line: lineOf(cur.range.location), message: msg, severity: .error))
+            // Widen a zero-width (EOF) span to 1 char for a visible squiggle, then clamp into bounds.
+            let n = s.count
+            let loc = min(cur.range.length > 0 ? cur.range.location : max(0, cur.range.location - 1), n)
+            let length = min(cur.range.length > 0 ? cur.range.length : 1, max(0, n - loc))
+            diags.append(Diagnostic(range: NSRange(location: loc, length: length),
+                                    line: lineOf(cur.range.location), message: msg, severity: .error))
+        }
+
+        /// Iteratively consume a balanced `{…}`/`[…]` (cur is the opener) without recursing — used
+        /// once nesting passes `maxDepth`, so the stack stays bounded on pathological input.
+        mutating func skipNested() {
+            error("structure nested too deeply")
+            var depth = 0
+            while cur.tok != .eof {
+                switch cur.tok {
+                case .lbrace, .lbracket: depth += 1; emit(cur.range, .punctuation)
+                case .rbrace, .rbracket: depth -= 1; emit(cur.range, .punctuation)
+                case .string:            emit(cur.range, .string)
+                case .number:            emit(cur.range, .number)
+                case .lit:               emit(cur.range, .constant)
+                case .colon, .comma:     emit(cur.range, .punctuation)
+                default:                 break
+                }
+                advance()
+                if depth == 0 { return }
+            }
         }
         func lineOf(_ off: Int) -> Int {
             var line = 1, i = 0
@@ -113,14 +141,14 @@ enum JSONParser {
 
         mutating func parseDocument() {
             if cur.tok == .eof { error("empty document"); return }
-            parseValue()
+            parseValue(0)
             if cur.tok != .eof { error("unexpected content after the top-level value") }
         }
 
-        mutating func parseValue() {
+        mutating func parseValue(_ depth: Int) {
             switch cur.tok {
-            case .lbrace:   parseObject()
-            case .lbracket: parseArray()
+            case .lbrace:   if depth >= JSONParser.maxDepth { skipNested() } else { parseObject(depth + 1) }
+            case .lbracket: if depth >= JSONParser.maxDepth { skipNested() } else { parseArray(depth + 1) }
             case .string:   if !cur.valid { error("unterminated string") }; emit(cur.range, .string); advance()
             case .number:   if !cur.valid { error("invalid number") }; emit(cur.range, .number); advance()
             case .lit:      if cur.valid { emit(cur.range, .constant) } else { error("expected true, false, or null") }; advance()
@@ -128,7 +156,7 @@ enum JSONParser {
             }
         }
 
-        mutating func parseObject() {
+        mutating func parseObject(_ depth: Int) {
             emit(cur.range, .punctuation); advance()                  // {
             if cur.tok == .rbrace { emit(cur.range, .punctuation); advance(); return }
             while true {
@@ -137,7 +165,7 @@ enum JSONParser {
                     emit(cur.range, .property); advance()
                 } else { error("expected a string key"); }
                 if cur.tok == .colon { emit(cur.range, .punctuation); advance() } else { error("expected ':'") }
-                parseValue()
+                parseValue(depth)
                 if cur.tok == .comma {
                     emit(cur.range, .punctuation); advance()
                     if cur.tok == .rbrace { error("trailing comma"); emit(cur.range, .punctuation); advance(); return }
@@ -149,11 +177,11 @@ enum JSONParser {
             }
         }
 
-        mutating func parseArray() {
+        mutating func parseArray(_ depth: Int) {
             emit(cur.range, .punctuation); advance()                  // [
             if cur.tok == .rbracket { emit(cur.range, .punctuation); advance(); return }
             while true {
-                parseValue()
+                parseValue(depth)
                 if cur.tok == .comma {
                     emit(cur.range, .punctuation); advance()
                     if cur.tok == .rbracket { error("trailing comma"); emit(cur.range, .punctuation); advance(); return }

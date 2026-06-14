@@ -32,18 +32,31 @@ public enum SwiftSyntaxAdapter {
         }
 
         let converter = SourceLocationConverter(fileName: "", tree: tree)
+        let len = (source as NSString).length
         var diagnostics: [SyntaxCore.Diagnostic] = []
         for d in ParseDiagnosticsGenerator.diagnostics(for: tree) where d.diagMessage.severity == .error {
             let node = d.node
             let lo = node.positionAfterSkippingLeadingTrivia.utf8Offset
             let hi = node.endPositionBeforeTrailingTrivia.utf8Offset
-            // Empty/MISSING nodes report a zero-width span; nudge to 1 char so a squiggle is visible.
-            let range = map.nsRange(lo, max(lo + 1, hi)) ?? NSRange(location: 0, length: 0)
+            // Empty/MISSING nodes report a zero-width span; nudge to 1 char so a squiggle is visible,
+            // then clamp into the source bounds (a diagnostic at EOF must not overrun the text end).
+            let raw = map.nsRange(lo, max(lo + 1, hi)) ?? NSRange(location: 0, length: 0)
             let line = converter.location(for: d.position).line
-            diagnostics.append(SyntaxCore.Diagnostic(range: range, line: line, message: d.message, severity: .error))
+            diagnostics.append(SyntaxCore.Diagnostic(range: clampedDiagnostic(raw, len: len),
+                                                     line: line, message: d.message, severity: .error))
         }
 
         return HighlightResult(tokens: tokens, diagnostics: diagnostics)
+    }
+
+    /// Clamp a diagnostic range into `[0, len]`, keeping it one char wide where possible so the
+    /// editor still draws a squiggle (a zero-width range renders nothing).
+    private static func clampedDiagnostic(_ r: NSRange, len: Int) -> NSRange {
+        guard len > 0 else { return NSRange(location: 0, length: 0) }
+        var loc = max(0, min(r.location, len))
+        var end = max(loc, min(NSMaxRange(r), len))
+        if end == loc { loc = max(0, min(loc, len - 1)); end = min(loc + 1, len) }
+        return NSRange(location: loc, length: end - loc)
     }
 
     // MARK: declarations (for the board's accurate function spans — fixes the brace-heuristic bug)

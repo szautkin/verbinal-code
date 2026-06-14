@@ -111,13 +111,16 @@ enum KotlinHighlighter {
 
     /// `"…"` (regular: `\` escapes, single-line) or `"""…"""` (raw: no escapes, multiline). Both
     /// support `${…}` interpolation. Returns the index past the close and whether it closed.
-    private static func scanString(_ s: [UInt16], _ n: Int, quoteStart: Int, triple: Bool) -> (end: Int, terminated: Bool) {
+    /// Cap on nested-interpolation recursion — prevents a stack overflow on pathological input.
+    private static let maxInterpDepth = 48
+
+    private static func scanString(_ s: [UInt16], _ n: Int, quoteStart: Int, triple: Bool, depth: Int = 0) -> (end: Int, terminated: Bool) {
         var i = quoteStart + (triple ? 3 : 1)
         while i < n {
             let c = s[i]
             if !triple && c == 92 { i += 2; continue }                  // escape (regular only)
             if c == 36 && i + 1 < n && s[i + 1] == 123 {                // ${ interpolation
-                i = scanInterpolation(s, n, i + 2); continue
+                i = scanInterpolation(s, n, i + 2, depth: depth); continue
             }
             if triple {
                 if c == 34 {                                            // run of ≥3 quotes closes (extras are content)
@@ -138,16 +141,18 @@ enum KotlinHighlighter {
 
     /// Body of a `${…}` interpolation starting just after `${`. Brace-depth tracked; recurses into
     /// nested strings/chars/backticks (which may hold braces and quotes). Returns the index past `}`.
-    private static func scanInterpolation(_ s: [UInt16], _ n: Int, _ start: Int) -> Int {
+    private static func scanInterpolation(_ s: [UInt16], _ n: Int, _ start: Int, depth: Int = 0) -> Int {
         var i = start
-        var depth = 1
-        while i < n && depth > 0 {
+        var braces = 1
+        while i < n && braces > 0 {
             let c = s[i]
-            if c == 123 { depth += 1; i += 1 }
-            else if c == 125 { depth -= 1; i += 1 }
+            if c == 123 { braces += 1; i += 1 }
+            else if c == 125 { braces -= 1; i += 1 }
             else if c == 34 {
-                let triple = (i + 2 < n && s[i + 1] == 34 && s[i + 2] == 34)
-                i = scanString(s, n, quoteStart: i, triple: triple).end
+                if depth < maxInterpDepth {
+                    let triple = (i + 2 < n && s[i + 1] == 34 && s[i + 2] == 34)
+                    i = scanString(s, n, quoteStart: i, triple: triple, depth: depth + 1).end
+                } else { i += 1 }
             }
             else if c == 39 { i = scanChar(s, n, i).end }
             else if c == 96 { i = scanBacktick(s, n, i).end }

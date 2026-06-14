@@ -119,7 +119,10 @@ enum CSharpHighlighter {
 
     /// Scan a string starting at the run of opening quotes `quoteStart`. ≥3 quotes → raw string;
     /// otherwise a single-quote regular/verbatim/interpolated string.
-    private static func scanString(_ s: [UInt16], _ n: Int, _ quoteStart: Int, verbatim: Bool, dollars: Int) -> (end: Int, terminated: Bool) {
+    /// Cap on nested-interpolation recursion — prevents a stack overflow on pathological input.
+    private static let maxInterpDepth = 48
+
+    private static func scanString(_ s: [UInt16], _ n: Int, _ quoteStart: Int, verbatim: Bool, dollars: Int, depth: Int = 0) -> (end: Int, terminated: Bool) {
         // Raw-string / empty-string quote-run detection applies ONLY when NOT verbatim: in a verbatim
         // string `@"…"` a run like `@"""` is `@"` + `""` (an escaped quote), not a `"""` raw delimiter.
         if !verbatim {
@@ -148,7 +151,7 @@ enum CSharpHighlighter {
             }
             if dollars > 0 && c == 123 {                                // { interpolation
                 if i + 1 < n && s[i + 1] == 123 { i += 2; continue }    // {{ literal
-                i = scanInterpolation(s, n, i + 1); continue
+                i = scanInterpolation(s, n, i + 1, depth: depth); continue
             }
             if dollars > 0 && c == 125 {                                // } (}} literal / stray)
                 if i + 1 < n && s[i + 1] == 125 { i += 2; continue }
@@ -161,16 +164,17 @@ enum CSharpHighlighter {
     }
 
     /// Body of `{…}` interpolation (after `{`). Brace-aware; recurses into nested strings/chars.
-    private static func scanInterpolation(_ s: [UInt16], _ n: Int, _ start: Int) -> Int {
-        var i = start, depth = 1
-        while i < n && depth > 0 {
+    private static func scanInterpolation(_ s: [UInt16], _ n: Int, _ start: Int, depth: Int = 0) -> Int {
+        var i = start, braces = 1
+        while i < n && braces > 0 {
             let c = s[i]
-            if c == 123 { depth += 1; i += 1 }
-            else if c == 125 { depth -= 1; i += 1 }
+            if c == 123 { braces += 1; i += 1 }
+            else if c == 125 { braces -= 1; i += 1 }
             else if c == 34 || c == 64 || c == 36 {
                 let pre = stringPrefix(s, n, i)
-                if pre.quoteStart >= 0 { i = scanString(s, n, pre.quoteStart, verbatim: pre.verbatim, dollars: pre.dollars).end }
-                else { i += 1 }
+                if pre.quoteStart >= 0 && depth < maxInterpDepth {
+                    i = scanString(s, n, pre.quoteStart, verbatim: pre.verbatim, dollars: pre.dollars, depth: depth + 1).end
+                } else { i += 1 }
             }
             else if c == 39 { i = scanChar(s, n, i).end }
             else { i += 1 }
