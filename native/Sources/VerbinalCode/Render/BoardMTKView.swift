@@ -9,6 +9,7 @@ final class BoardMTKView: MTKView {
     var onPickRay: ((SIMD3<Float>, SIMD3<Float>, Int) -> Void)?   // origin, dir, clickCount
     var onHoverRay: ((SIMD3<Float>, SIMD3<Float>, CGSize) -> Void)?
     var onHoverExit: (() -> Void)?
+    var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
 
     private var didDrag = false
 
@@ -58,6 +59,7 @@ final class BoardMTKView: MTKView {
         } else {
             camera.orbit(dx: dx, dy: dy)
         }
+        onCameraMove?()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -77,22 +79,25 @@ final class BoardMTKView: MTKView {
 
     override func scrollWheel(with event: NSEvent) {
         camera.zoom(Float(event.scrollingDeltaY))
+        onCameraMove?()
     }
 
     override func magnify(with event: NSEvent) {
         camera.zoom(Float(event.magnification) * 100)
+        onCameraMove?()
     }
 
     // Right-button drag pans the scene horizontally / vertically.
     override func rightMouseDown(with event: NSEvent) {}
     override func rightMouseDragged(with event: NSEvent) {
         camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))
+        onCameraMove?()
     }
 
     override func keyDown(with event: NSEvent) {
         switch event.charactersIgnoringModifiers {
-        case "p": camera.isOrthographic.toggle()
-        case "f": camera.goHome()           // reset to the home framing
+        case "p": camera.isOrthographic.toggle(); onCameraMove?()
+        case "f": camera.goHome(); onCameraMove?()   // reset to the home framing
         default:  super.keyDown(with: event)
         }
     }

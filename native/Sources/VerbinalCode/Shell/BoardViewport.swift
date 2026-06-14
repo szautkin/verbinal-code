@@ -16,6 +16,7 @@ struct BoardViewport: NSViewRepresentable {
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
+    let onCameraMove: () -> Void   // orbit/pan/zoom → dismiss any hover card
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -69,6 +70,8 @@ struct BoardViewport: NSViewRepresentable {
                 }
             }
             view.onHoverExit = { hover(nil, .zero) }
+            let cameraMove = onCameraMove
+            view.onCameraMove = { cameraMove() }
 
             context.coordinator.device = device
             context.coordinator.camera = camera
@@ -135,8 +138,10 @@ struct BoardViewport: NSViewRepresentable {
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
         coord.packageDecals = board.packageLabels.compactMap { label in
             guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
-            let side = max(label.half * 2 * 0.95, 0.08)
-            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(side, 1, side)),
+            let side = max(label.half * 2 * 0.85, 0.08)
+            // Negative X mirrors the quad: the labels sit on the resistor BOTTOM and are read from
+            // below the board, so they must be flipped to come out upright (not mirrored).
+            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(-side, 1, side)),
                                    texture: tex)
         }
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces

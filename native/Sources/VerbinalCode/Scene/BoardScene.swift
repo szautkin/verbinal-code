@@ -309,11 +309,10 @@ enum BoardScene {
                     .package(module: pkg, external: isExt, importers: importers[pkg]!.count),
                     bands)
 
-            // Default name decal just under the resistor's bottom (abbreviated for long names).
-            // Sized to most of the package's cell — wider than the cylinder — so the name reads
-            // past the resistor's silhouette instead of hiding directly behind it.
-            packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, -depth - 0.08, c.centerZ),
-                                              half: max(min(c.w, c.d) * 0.46, rad),
+            // Default name decal on the resistor's bottom cap (abbreviated for long names),
+            // sized to the cap so it reads when inspecting the underground.
+            packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, -depth - 0.04, c.centerZ),
+                                              half: max(rad, 0.05),
                                               text: Glossary.abbreviatePackage(pkg)))
 
             // One link per importing file → this single package marker.

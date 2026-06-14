@@ -55,7 +55,8 @@ struct ContentView: View {
                                       cancelShow()                         // left the box before it showed
                                       scheduleClear()                      // dismiss after moving away
                                   }
-                              })
+                              },
+                              onCameraMove: { dismissCard() })
                     .ignoresSafeArea()
                 hoverCard
                 hud
@@ -123,6 +124,13 @@ struct ContentView: View {
         closedID = hoveredTarget?.hoverID   // don't immediately reshow while the cursor stays on it
         cancelShow(); cancelClear()
         withAnimation(.easeIn(duration: 0.2)) { hoveredTarget = nil }
+    }
+
+    // Camera moved (orbit/pan/zoom): hide the card immediately — its box anchor is now stale and
+    // a panel over a moving scene is noise.
+    private func dismissCard() {
+        cancelShow(); cancelClear()
+        if hoveredTarget != nil { hoveredTarget = nil }
     }
 
     @ViewBuilder private func cardView(for target: HoverTarget) -> some View {
