@@ -27,6 +27,8 @@ struct CodeEditorView: NSViewRepresentable {
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
         tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.usesFindBar = true                       // ⌘F find bar (NSTextFinder)
+        tv.isIncrementalSearchingEnabled = true
         tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.isHorizontallyResizable = true

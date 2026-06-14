@@ -90,6 +90,15 @@ struct SourceView: View {
             if document.isDirty {
                 Circle().fill(.orange).frame(width: 6, height: 6).help("Unsaved changes")
             }
+            if !document.diagnostics.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text("\(document.diagnostics.count)")
+                }
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(.red)
+                .help("\(document.diagnostics.count) syntax error\(document.diagnostics.count == 1 ? "" : "s")")
+            }
             Spacer()
             if let fn = model.selectedFunction, fn.filePath == document.path {
                 Text("\(fn.name)  ·  L\(fn.startLine)–\(fn.endLine)")

@@ -90,6 +90,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        // Find — routes to the text view's NSTextFinder (the editor sets usesFindBar = true).
+        let findSel = Selector(("performTextFinderAction:"))
+        let find = NSMenuItem(title: "Find…", action: findSel, keyEquivalent: "f")
+        find.tag = NSTextFinder.Action.showFindInterface.rawValue
+        editMenu.addItem(find)
+        let findNext = NSMenuItem(title: "Find Next", action: findSel, keyEquivalent: "g")
+        findNext.tag = NSTextFinder.Action.nextMatch.rawValue
+        editMenu.addItem(findNext)
+        let findPrev = NSMenuItem(title: "Find Previous", action: findSel, keyEquivalent: "G")
+        findPrev.tag = NSTextFinder.Action.previousMatch.rawValue
+        editMenu.addItem(findPrev)
 
         NSApp.mainMenu = mainMenu
     }
