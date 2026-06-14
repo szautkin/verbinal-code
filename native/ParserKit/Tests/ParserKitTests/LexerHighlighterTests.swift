@@ -66,6 +66,20 @@ final class LexerHighlighterTests: XCTestCase {
         XCTAssertEqual(kind(of: "/x/", in: "return /x/.test(y)", .javascript), .string)     // regex after `return`
     }
 
+    func testJSBracketDiagnostics() {
+        XCTAssertFalse(ParserKit.highlight(text: "function f() { return (1 + 2 }", language: .javascript).diagnostics.isEmpty)  // unbalanced
+        XCTAssertTrue(ParserKit.highlight(text: "function f() { return (1 + 2); }", language: .javascript).diagnostics.isEmpty) // balanced
+        // brackets inside strings / regex / comments / templates must not count:
+        XCTAssertTrue(ParserKit.highlight(text: "const r = /[)]/; const s = \"(\"; const t = `${x}}`; // }",
+                                          language: .javascript).diagnostics.isEmpty)
+    }
+
+    func testPythonHasNoBracketDiagnostics() {
+        // Bracket-balance is JS/TS-only (Python f-strings would false-positive), so even an
+        // unbalanced paren yields no diagnostic here.
+        XCTAssertTrue(ParserKit.highlight(text: "def f(:\n    pass", language: .python).diagnostics.isEmpty)
+    }
+
     func testDivisionIsNotRegex() {
         // `a / b / c` — every `/` is division; nothing should be tokenized as a regex string.
         let tokens = ParserKit.highlight(text: "let r = a / b / c", language: .javascript).tokens

@@ -32,8 +32,10 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   + live parse diagnostics. The board's function spans also run through SwiftSyntax (fixes the
   brace-desync bug; M5 of doc 05 — done for Swift).
 - **JS/TS/Python**: lexer highlighting — decorators, member access, SCREAMING_CASE constants,
-  Python string prefixes, JS/TS regex literals. **No diagnostics yet** (a tokenizer can't reliably
-  detect syntax errors without false positives).
+  Python string prefixes, JS/TS regex literals. **JS/TS also get delimiter-balance diagnostics**
+  (unbalanced `()[]{}`) — a safe subset of error detection, validated false-positive-free on ~1,000
+  real files (brackets in strings/comments/regex/templates don't count). Python is excluded (its
+  PEP 701/750 f-strings defeat the flat string scan). Full diagnostics await the per-language parsers.
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.

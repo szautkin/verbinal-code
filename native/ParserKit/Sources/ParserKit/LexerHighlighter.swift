@@ -46,6 +46,11 @@ struct LexerHighlighter {
         let n = s.count
         var tokens: [TokenSpan] = []
         tokens.reserveCapacity(n / 6)
+        // Delimiter-balance diagnostics: brackets are tracked only in real code (strings/comments/
+        // regex/templates are consumed by their scanners), so an imbalance is a genuine error with
+        // no false positives — a safe subset of full parsing.
+        var diags: [Diagnostic] = []
+        var brackets: [(open: UInt16, pos: Int)] = []
 
         let lc = Array(grammar.lineComment.utf16)
         let bcOpen = grammar.blockComment.map { Array($0.open.utf16) }
@@ -124,11 +129,23 @@ struct LexerHighlighter {
                 regexOK = Self.regexAllowingKeywords.contains(word)          // a regex may follow `return`, `typeof`, …
                 continue
             }
+            // Bracket-balance only for JS/TS. Python is excluded: its PEP 701/750 f-strings (nested
+            // quotes/braces) defeat the lexer's flat string scan and would false-positive.
+            if grammar.templateBacktick {
+                if c == 40 || c == 91 || c == 123 {                  // ( [ {
+                    brackets.append((c, i))
+                } else if c == 41 || c == 93 || c == 125 {           // ) ] }
+                    let open: UInt16 = c == 41 ? 40 : (c == 93 ? 91 : 123)
+                    if brackets.last?.open == open { brackets.removeLast() }
+                    else if diags.count < 50 { diags.append(bracketDiag(c, i, s, closing: true)) }
+                }
+            }
             prevDot = (c == 46)                  // `.` → next identifier is a member
             regexOK = !(c == 41 || c == 93)      // a regex can't follow `)` or `]` (those end a value)
             i += 1
         }
-        return HighlightResult(tokens: tokens, diagnostics: [])
+        for b in brackets where diags.count < 50 { diags.append(bracketDiag(b.open, b.pos, s, closing: false)) }
+        return HighlightResult(tokens: tokens, diagnostics: diags)
     }
 
     /// Index just past the end of a string literal beginning at `start`. Pure (no token mutation) so
@@ -150,6 +167,14 @@ struct LexerHighlighter {
             j += 1
         }
         return min(j, n)
+    }
+
+    private func bracketDiag(_ ch: UInt16, _ pos: Int, _ s: [UInt16], closing: Bool) -> Diagnostic {
+        var line = 1, k = 0
+        while k < pos && k < s.count { if s[k] == 10 { line += 1 }; k += 1 }
+        let c = Character(UnicodeScalar(ch) ?? " ")
+        return Diagnostic(range: NSRange(location: pos, length: 1), line: line,
+                          message: closing ? "unbalanced '\(c)'" : "unclosed '\(c)'", severity: .error)
     }
 
     /// JS/TS keywords after which a `/` begins a regex literal (an expression position).
