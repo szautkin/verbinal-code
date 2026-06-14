@@ -18,8 +18,9 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX + Java + Go (+ delimiter & unterminated diagnostics). |
 | — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
+| — `KotlinHighlighter` | ✅ | Dedicated Kotlin highlighter (`${}` interpolation, nested comments, raw `"""`, backtick ids) **+ diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
-| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python + JavaScript vendored); the differential oracle. |
+| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
 The app links only the ✅ products. `swift-tree-sitter` is *resolved* (cloned) by the app but never
@@ -47,6 +48,14 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   raw strings ending in `\`, or containing unbalanced delimiters / comment bytes, never false-flag.
   `/` is division (no regex scanning). Validated against **vendored tree-sitter-go**
   (`GoConformanceTests`) and FP-free across ~5,850 real Go files.
+- **Kotlin**: too complex for the shared lexer, so a **dedicated `KotlinHighlighter`** (modeled on
+  `PythonHighlighter`): `${…}`/`$id` string interpolation (brace-aware, recurses into nested
+  strings), raw `"""` strings (no escapes; ≥3-quote close), **nested** `/* */` comments, backtick
+  `` `identifiers` ``, char literals — plus the same delimiter-balance + unterminated diagnostics.
+  **No tree-sitter oracle**: both Kotlin grammars mis-parse class bodies under this runtime (their
+  external scanner misbehaves), so Kotlin is validated instead by its adversarial corpus
+  (`KotlinHighlighterTests`, the review's defect-tripping cases) and a **Bench DIAG scan — zero
+  false positives across ~2,700 real Kotlin files** (okhttp/kotlinx.coroutines/leakcanary/Exposed).
 - **Python**: a dedicated `PythonHighlighter` with **brace-aware f/t-string scanning** (PEP-701
   same-quote nesting to any depth, `\{{`/`}}` brace pairs, PEP-750 t-strings, triple-quotes,
   prefixes), correct logical-line + line-continuation handling, and a **high-confidence, false-

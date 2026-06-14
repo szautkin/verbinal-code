@@ -39,6 +39,9 @@ final class RealRepoSoundnessTests: XCTestCase {
                 } else if rel.hasSuffix(".go") {
                     lang = .go; oracleHasError = GoOracle.hasError
                 } else { continue }
+                // Kotlin is intentionally absent: no working tree-sitter oracle (its external
+                // scanner misbehaves under this runtime). KotlinHighlighter is validated by its
+                // adversarial corpus (KotlinHighlighterTests) + a real-repo flag scan via the Bench.
 
                 let full = (dir as NSString).appendingPathComponent(rel)
                 guard let text = try? String(contentsOfFile: full, encoding: .utf8) else { continue }
