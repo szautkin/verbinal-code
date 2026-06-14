@@ -38,8 +38,11 @@ final class RealRepoSoundnessTests: XCTestCase {
                     lang = .java; oracleHasError = JavaOracle.hasError
                 } else if rel.hasSuffix(".go") {
                     lang = .go; oracleHasError = GoOracle.hasError
-                } else if rel.hasSuffix(".c") || rel.hasSuffix(".h") {
+                } else if rel.hasSuffix(".c") {
                     lang = .c; oracleHasError = COracle.hasError
+                } else if rel.hasSuffix(".cpp") || rel.hasSuffix(".cc") || rel.hasSuffix(".cxx")
+                            || rel.hasSuffix(".hpp") || rel.hasSuffix(".hh") || rel.hasSuffix(".h") {
+                    lang = .cpp; oracleHasError = CppOracle.hasError
                 } else { continue }
                 // Kotlin is intentionally absent: no working tree-sitter oracle (its external
                 // scanner misbehaves under this runtime). KotlinHighlighter is validated by its

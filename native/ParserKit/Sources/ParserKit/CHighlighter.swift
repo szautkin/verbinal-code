@@ -1,8 +1,10 @@
 import Foundation
 import SyntaxCore
 
-/// Pure-Swift C highlighter + structural checker. C defeats the flat shared lexer in ways the
-/// adversarial review pinned down, each handled here: (1) **C23 digit separators** (`1'000`,
+/// Pure-Swift C / C++ highlighter + structural checker (C++ via `cpp: true`, which switches the
+/// keyword set and enables raw string literals `R"delim(…)delim"`). C defeats the flat shared lexer
+/// in ways the adversarial review pinned down, each handled here: (1) **C23 digit separators**
+/// (`1'000`,
 /// `0xDE'AD`) — the `'` between digits is consumed by the number scanner, so it never opens a
 /// phantom char literal; (2) **bounded char-literal scan** — a `'` that doesn't close nearby is
 /// treated as a stray apostrophe (no phantom string, no diagnostic); (3) **`#error`/`#warning`
@@ -31,9 +33,29 @@ enum CHighlighter {
         "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "max_align_t", "NULL", "FILE",
     ]
 
-    static func highlight(_ source: String) -> HighlightResult {
+    static let cppKeywords: Set<String> = [
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break",
+        "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "co_await", "co_return",
+        "co_yield", "compl", "concept", "const", "consteval", "constexpr", "constinit", "const_cast",
+        "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
+        "explicit", "export", "extern", "false", "final", "float", "for", "friend", "goto", "if",
+        "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq",
+        "nullptr", "operator", "or", "or_eq", "override", "private", "protected", "public",
+        "register", "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static",
+        "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local",
+        "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using",
+        "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq", "int8_t", "int16_t",
+        "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "intptr_t", "uintptr_t",
+        "size_t", "ssize_t", "ptrdiff_t", "nullptr_t", "max_align_t",
+    ]
+    /// Encoding-prefix forms that introduce a C++ raw string literal: (L|u|U|u8)?R immediately
+    /// followed by `"`.
+    private static let rawStringPrefixes: Set<String> = ["R", "LR", "uR", "UR", "u8R"]
+
+    static func highlight(_ source: String, cpp: Bool = false) -> HighlightResult {
         let s = Array(source.utf16)
         let n = s.count
+        let keywords = cpp ? cppKeywords : Self.keywords
         var tokens: [TokenSpan] = []
         var diags: [Diagnostic] = []
 
@@ -115,9 +137,15 @@ enum CHighlighter {
             if isIdentStart(c) {
                 var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
+                if cpp, j < n, s[j] == 34, Self.rawStringPrefixes.contains(word) {   // C++ R"delim(...)delim"
+                    let (end, ok) = scanRawString(s, n, j)
+                    add(i, end, .string)
+                    if !ok { diag(i, "unterminated raw string literal") }
+                    i = end; prevDot = false; continue
+                }
                 let kind: TokenKind
                 if prevDot { kind = .property }
-                else if Self.keywords.contains(word) { kind = .keyword }
+                else if keywords.contains(word) { kind = .keyword }
                 else if isScreamingCase(word) { kind = .constant }
                 else if firstIsUpper(word) { kind = .type }
                 else { kind = .identifier }
@@ -161,6 +189,25 @@ enum CHighlighter {
             i += 1; count += 1
         }
         return (start + 1, false)
+    }
+
+    /// C++ raw string `R"delim(…)delim"` — `start` is the opening `"`. The body is fully literal
+    /// (may hold unbalanced delimiters, lone quotes, `\`, `*/`); it ends only at `)delim"`.
+    private static func scanRawString(_ s: [UInt16], _ n: Int, _ start: Int) -> (end: Int, terminated: Bool) {
+        var i = start + 1
+        var delim: [UInt16] = []
+        while i < n, s[i] != 40, s[i] != 10, s[i] != 92, delim.count <= 16 { delim.append(s[i]); i += 1 }   // d-chars until (
+        guard i < n, s[i] == 40 else { return (i, false) }
+        i += 1                                                          // past (
+        while i < n {
+            if s[i] == 41 {                                            // ) — does )delim" follow?
+                var k = i + 1, m = 0
+                while m < delim.count, k < n, s[k] == delim[m] { k += 1; m += 1 }
+                if m == delim.count, k < n, s[k] == 34 { return (k + 1, true) }
+            }
+            i += 1
+        }
+        return (n, false)
     }
 
     private static func scanBlock(_ s: [UInt16], _ n: Int, _ start: Int) -> (end: Int, terminated: Bool) {

@@ -19,9 +19,9 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
 | — `KotlinHighlighter` | ✅ | Dedicated Kotlin highlighter (`${}` interpolation, nested comments, raw `"""`, backtick ids) **+ diagnostics**. |
-| — `CHighlighter` | ✅ | Dedicated C highlighter (digit separators, bounded chars, preprocessor) **+ unterminated diagnostics**. |
+| — `CHighlighter` | ✅ | Dedicated C / C++ highlighter (digit separators, bounded chars, preprocessor, C++ raw strings) **+ unterminated diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
-| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C vendored); the differential oracle. |
+| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C/C++ vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
 The app links only the ✅ products. `swift-tree-sitter` is *resolved* (cloned) by the app but never
@@ -59,6 +59,14 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   real error (tree-sitter-c shares the blind spot). Validated against **vendored tree-sitter-c** and
   FP-free across ~2,940 real C files (redis/curl/git/jq) — the harness surfaced the preprocessor
   issue, which a hand corpus never would.
+- **C++**: the same `CHighlighter` in `cpp` mode — C++ keyword set + **raw string literals**
+  `R"delim(…)delim"` (bodies hold unbalanced delimiters, lone quotes, `\`, `*/`, even
+  nested-looking raw strings; terminated only by `)delim"`). Digit separators and char literals are
+  already handled by the C scanner. Same unterminated-only diagnostics (preprocessor → no delimiter-
+  balance). Validated against **vendored tree-sitter-cpp** (whose scanner *does* work here, verified
+  on classes/namespaces/templates) and FP-free across ~3,300 real C++ files (abseil/protobuf/fmt/
+  json/leveldb/re2). `.h` headers route to C++ (a superset — handles the raw strings many projects
+  put in `.h`).
 - **Kotlin**: too complex for the shared lexer, so a **dedicated `KotlinHighlighter`** (modeled on
   `PythonHighlighter`): `${…}`/`$id` string interpolation (brace-aware, recurses into nested
   strings), raw `"""` strings (no escapes; ≥3-quote close), **nested** `/* */` comments, backtick
@@ -76,11 +84,12 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   **vendored tree-sitter-python** (`PythonConformanceTests`).
 - **Soundness harness** (`RealRepoSoundnessTests`, env-gated): walks real repos and asserts every
   file we flag is also flagged by the matching tree-sitter oracle — the gold-standard false-positive
-  check. **Zero false positives across ~21,500 files** (Python: django/black/flask/requests; JS:
+  check. **Zero false positives across ~24,800 files** (Python: django/black/flask/requests; JS:
   jquery/express/lodash/moment/d3/ramda/Chart.js/axios; Java: gson/retrofit/junit5/mockito/guava;
-  Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go; C: redis/curl/git/jq); the only files we flag
-  are genuinely broken fixtures the oracle agrees are errors. (Kotlin is validated separately — no
-  working oracle — by its adversarial corpus + a Bench scan of ~2,700 files.)
+  Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go; C: redis/curl/git/jq; C++: abseil/protobuf/
+  fmt/json/leveldb/re2); the only files we flag are genuinely broken fixtures the oracle agrees are
+  errors. (Kotlin is validated separately — no working oracle — by its adversarial corpus + a Bench
+  scan of ~2,700 files.)
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.

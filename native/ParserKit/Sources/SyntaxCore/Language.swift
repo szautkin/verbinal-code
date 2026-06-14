@@ -13,6 +13,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case go
     case kotlin
     case c
+    case cpp
     case json
     case markdown
     case plain
@@ -36,7 +37,11 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "java":                return .java
         case "go":                  return .go
         case "kt", "kts":           return .kotlin
-        case "c", "h":              return .c
+        case "c":                   return .c
+        // `.h` is ambiguous C/C++; default to C++ (a superset — handles raw strings that C-mode
+        // would mis-scan in the many projects that put C++ in .h headers, e.g. protobuf).
+        case "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h", "ipp", "tpp", "inl", "cppm", "ixx":
+            return .cpp
         case "json":                return .json
         case "md", "markdown":      return .markdown
         default:                    return .plain

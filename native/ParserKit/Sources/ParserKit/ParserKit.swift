@@ -26,6 +26,8 @@ public enum ParserKit {
             return KotlinHighlighter.highlight(text)
         case .c:
             return CHighlighter.highlight(text)
+        case .cpp:
+            return CHighlighter.highlight(text, cpp: true)
         case .json:
             return JSONParser.highlight(text)
         case .markdown:

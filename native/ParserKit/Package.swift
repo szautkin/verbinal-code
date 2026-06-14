@@ -65,6 +65,10 @@ let package = Package(
                 exclude: ["PROVENANCE.md"],
                 publicHeadersPath: "include",
                 cSettings: [.headerSearchPath(".")]),
+        .target(name: "TreeSitterCpp",
+                exclude: ["PROVENANCE.md"],
+                publicHeadersPath: "include",
+                cSettings: [.headerSearchPath(".")]),
 
         // Test-support: the tree-sitter oracle. Reachable ONLY from ConformanceTests — no product
         // depends on it, so the shipped app links zero tree-sitter (enforced by the pre-push nm scan).
@@ -76,6 +80,7 @@ let package = Package(
             "TreeSitterJava",
             "TreeSitterGo",
             "TreeSitterC",
+            "TreeSitterCpp",
         ]),
         .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"]),
     ]
