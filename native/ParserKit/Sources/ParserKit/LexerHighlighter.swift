@@ -80,8 +80,11 @@ struct LexerHighlighter {
             if let open = bcOpen, let close = bcClose, matches(open, at: i) { // block comment (state unchanged)
                 var j = i + open.count
                 while j < n && !matches(close, at: j) { j += 1 }
-                let end = j < n ? j + close.count : n
-                add(i, end, .comment); i = end; prevDot = false; continue
+                let terminated = j < n
+                let end = terminated ? j + close.count : n
+                add(i, end, .comment)
+                if !terminated && diags.count < 50 { diags.append(diagAt(i, s, "unterminated block comment")) }
+                i = end; prevDot = false; continue
             }
             if grammar.templateBacktick, c == 47, regexOK,                   // JS/TS regex literal
                let end = scanRegexEnd(s, n, start: i) {
@@ -102,13 +105,17 @@ struct LexerHighlighter {
                 var k = i, p = 0
                 while k < n && p < 2 && isPrefixLetter(s[k]) { k += 1; p += 1 }
                 if k < n && (s[k] == 34 || s[k] == 39) {
-                    let end = scanStringEnd(s, n, start: k, quote: s[k])
+                    let (end, _) = scanStringEnd(s, n, start: k, quote: s[k])
                     add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
                 }
             }
             if c == 34 || c == 39 || (grammar.templateBacktick && c == 96) {  // " ' `
-                let end = scanStringEnd(s, n, start: i, quote: c)
-                add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
+                let (end, terminated) = scanStringEnd(s, n, start: i, quote: c)
+                add(i, end, .string)
+                if !terminated && diags.count < 50 {
+                    diags.append(diagAt(i, s, c == 96 ? "unterminated template literal" : "unterminated string literal"))
+                }
+                i = end; prevDot = false; regexOK = false; continue
             }
             if c >= 48 && c <= 57 {                                           // number
                 var j = i
@@ -148,33 +155,38 @@ struct LexerHighlighter {
         return HighlightResult(tokens: tokens, diagnostics: diags)
     }
 
-    /// Index just past the end of a string literal beginning at `start`. Pure (no token mutation) so
-    /// it can't overlap the caller's access to the token array.
-    private func scanStringEnd(_ s: [UInt16], _ n: Int, start: Int, quote: UInt16) -> Int {
+    /// Index just past the end of a string literal beginning at `start`, and whether it was properly
+    /// terminated (a closing quote/backtick — not a newline or EOF). Pure (no token mutation) so it
+    /// can't overlap the caller's access to the token array.
+    private func scanStringEnd(_ s: [UInt16], _ n: Int, start: Int, quote: UInt16) -> (end: Int, terminated: Bool) {
         // Python triple-quote.
         if grammar.tripleQuotes, (quote == 34 || quote == 39), start + 2 < n,
            s[start + 1] == quote, s[start + 2] == quote {
             var j = start + 3
             while j + 2 < n && !(s[j] == quote && s[j + 1] == quote && s[j + 2] == quote) { j += 1 }
-            return j + 2 < n ? j + 3 : n
+            return j + 2 < n ? (j + 3, true) : (n, false)
         }
         var j = start + 1
         while j < n {
             let ch = s[j]
-            if ch == 92 { j += 2; continue }                  // escape
-            if ch == quote { j += 1; break }
-            if ch == 10 && quote != 96 { break }              // unterminated single-line string
+            if ch == 92 { j += 2; continue }                  // escape (also line continuation `\`+NL)
+            if ch == quote { return (j + 1, true) }           // closed
+            if ch == 10 && quote != 96 { return (j, false) }  // unterminated single-line string
             j += 1
         }
-        return min(j, n)
+        return (min(j, n), false)                             // EOF without a close
+    }
+
+    private func diagAt(_ pos: Int, _ s: [UInt16], _ message: String) -> Diagnostic {
+        var line = 1, k = 0
+        while k < pos && k < s.count { if s[k] == 10 { line += 1 }; k += 1 }
+        return Diagnostic(range: NSRange(location: min(pos, max(0, s.count - 1)), length: 1), line: line,
+                          message: message, severity: .error)
     }
 
     private func bracketDiag(_ ch: UInt16, _ pos: Int, _ s: [UInt16], closing: Bool) -> Diagnostic {
-        var line = 1, k = 0
-        while k < pos && k < s.count { if s[k] == 10 { line += 1 }; k += 1 }
         let c = Character(UnicodeScalar(ch) ?? " ")
-        return Diagnostic(range: NSRange(location: pos, length: 1), line: line,
-                          message: closing ? "unbalanced '\(c)'" : "unclosed '\(c)'", severity: .error)
+        return diagAt(pos, s, closing ? "unbalanced '\(c)'" : "unclosed '\(c)'")
     }
 
     /// JS/TS keywords after which a `/` begins a regex literal (an expression position).

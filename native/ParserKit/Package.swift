@@ -44,8 +44,12 @@ let package = Package(
 
         .testTarget(name: "ParserKitTests", dependencies: ["ParserKit"]),
 
-        // Vendored tree-sitter Python grammar (C). Test-only: reachable only via Oracle below.
+        // Vendored tree-sitter grammars (C). Test-only: reachable only via Oracle below.
         .target(name: "TreeSitterPython",
+                exclude: ["PROVENANCE.md"],
+                publicHeadersPath: "include",
+                cSettings: [.headerSearchPath(".")]),
+        .target(name: "TreeSitterJavaScript",
                 exclude: ["PROVENANCE.md"],
                 publicHeadersPath: "include",
                 cSettings: [.headerSearchPath(".")]),
@@ -56,6 +60,7 @@ let package = Package(
             .product(name: "SwiftTreeSitter", package: "SwiftTreeSitter"),
             .product(name: "TreeSitterJSON", package: "tree-sitter-json"),
             "TreeSitterPython",
+            "TreeSitterJavaScript",
         ]),
         .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"]),
     ]

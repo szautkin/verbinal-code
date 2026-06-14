@@ -1,0 +1,56 @@
+import XCTest
+import ParserKit
+import Oracle
+
+/// Differential SOUNDNESS over real repositories — the gold-standard false-positive check. Walk a
+/// corpus and assert that every file we emit a diagnostic on is ALSO flagged by the matching
+/// tree-sitter oracle. A file we flag that the oracle accepts is a false positive — exactly the
+/// thing an editor must never do. The diagnostics we ship (unbalanced delimiters, missing `:`) are
+/// hard syntax errors tree-sitter reliably models, so the implication is meaningful in this
+/// direction. Point it at cloned repos:
+///
+///   REPO_CORPUS=/tmp/py,/tmp/js swift test --filter RealRepoSoundnessTests
+///
+/// Skipped when REPO_CORPUS is unset (it needs checkouts that aren't part of the repo).
+final class RealRepoSoundnessTests: XCTestCase {
+
+    private struct FalsePositive { let path: String; let messages: [String] }
+
+    func testDiagnosticsAreSoundOnRealRepos() throws {
+        guard let raw = ProcessInfo.processInfo.environment["REPO_CORPUS"], !raw.isEmpty else {
+            throw XCTSkip("set REPO_CORPUS=/path1,/path2 to run the real-repo soundness harness")
+        }
+        let dirs = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let fm = FileManager.default
+        var scanned = 0, flagged = 0
+        var falsePositives: [FalsePositive] = []
+
+        for dir in dirs {
+            guard let walker = fm.enumerator(atPath: dir) else { continue }
+            for case let rel as String in walker {
+                let lang: Language
+                let oracleHasError: (String) -> Bool
+                if rel.hasSuffix(".py") {
+                    lang = .python; oracleHasError = PythonOracle.hasError
+                } else if rel.hasSuffix(".js") || rel.hasSuffix(".jsx") || rel.hasSuffix(".mjs") || rel.hasSuffix(".cjs") {
+                    lang = .javascript; oracleHasError = JSOracle.hasError
+                } else { continue }
+
+                let full = (dir as NSString).appendingPathComponent(rel)
+                guard let text = try? String(contentsOfFile: full, encoding: .utf8) else { continue }
+                scanned += 1
+                let diags = ParserKit.highlight(text: text, language: lang).diagnostics
+                guard !diags.isEmpty else { continue }
+                flagged += 1
+                if !oracleHasError(text) {
+                    falsePositives.append(.init(path: full, messages: diags.prefix(5).map { "L\($0.line): \($0.message)" }))
+                }
+            }
+        }
+
+        print("[soundness] scanned=\(scanned) flagged=\(flagged) falsePositives=\(falsePositives.count)")
+        for fp in falsePositives.prefix(25) { print("[soundness] FP \(fp.path) :: \(fp.messages)") }
+        XCTAssertGreaterThan(scanned, 0, "corpus produced no scannable files — check REPO_CORPUS paths")
+        XCTAssertEqual(falsePositives.count, 0, "false positives (we flag, tree-sitter accepts): \(falsePositives.count)")
+    }
+}

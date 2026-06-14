@@ -71,6 +71,15 @@ final class PythonConformanceTests: XCTestCase {
         "v = ]\n",
     ]
 
+    /// Unterminated string literals — we must catch these, and tree-sitter must agree.
+    private let unterminated = [
+        "s = \"abc\n",
+        "s = 'abc\n",
+        "s = f\"abc {x}\n",
+        "s = \"\"\"abc\n",          // triple, EOF
+        "s = f'''abc {x}\n",       // triple f-string, EOF
+    ]
+
     private func ourDiags(_ src: String) -> [Diagnostic] {
         ParserKit.highlight(text: src, language: .python).diagnostics
     }
@@ -105,10 +114,18 @@ final class PythonConformanceTests: XCTestCase {
         }
     }
 
+    func testUnterminatedStringsAreCaught() {
+        for src in unterminated {
+            XCTAssertTrue(ourDiags(src).contains { $0.message.contains("unterminated") },
+                          "we missed an unterminated string in \(src.debugDescription)")
+            XCTAssertTrue(PythonOracle.hasError(src), "tree-sitter unexpectedly accepted \(src.debugDescription)")
+        }
+    }
+
     /// Soundness (the subset direction): everything we flag, tree-sitter agrees is an error. We never
     /// emit a diagnostic on code tree-sitter considers valid → no false positives, by construction.
     func testEveryDiagnosticIsARealError() {
-        for src in valid + missingColon + unbalanced where !ourDiags(src).isEmpty {
+        for src in valid + missingColon + unbalanced + unterminated where !ourDiags(src).isEmpty {
             XCTAssertTrue(PythonOracle.hasError(src), "we flagged code tree-sitter accepts: \(src.debugDescription)")
         }
     }

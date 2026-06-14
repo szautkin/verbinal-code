@@ -78,17 +78,10 @@ enum PythonHighlighter {
             }
             // String (optional prefix r/b/u/f/t, single or triple quote).
             if c == 34 || c == 39 || isPrefixLetter(c) {
-                var k = i, p = 0, interp = false
-                while k < n && p < 2 && isPrefixLetter(s[k]) {
-                    if s[k] == 102 || s[k] == 70 || s[k] == 116 || s[k] == 84 { interp = true }   // f/F or t/T → braces interpolate
-                    k += 1; p += 1
-                }
-                if k < n && (s[k] == 34 || s[k] == 39) {
-                    let q = s[k]
-                    let triple = (k + 2 < n && s[k + 1] == q && s[k + 2] == q)
-                    let end = interp ? scanFString(s, n, quoteStart: k, quote: q, triple: triple)
-                                     : scanString(s, n, quoteStart: k, quote: q, triple: triple)
-                    add(i, end, .string); startContent(i, word: nil); i = end; prevDot = false; continue
+                if let (end, terminated) = scanQuoted(s, n, at: i) {
+                    add(i, end, .string)
+                    if !terminated { diag(i, "unterminated string literal") }
+                    startContent(i, word: nil); i = end; prevDot = false; continue
                 }
                 // a prefix letter that wasn't a string → it's an identifier; fall through.
             }
@@ -139,28 +132,46 @@ enum PythonHighlighter {
 
     // MARK: string scanners
 
-    /// End of a plain/raw/triple string. `\` never terminates (even raw strings can't close on `\"`).
-    private static func scanString(_ s: [UInt16], _ n: Int, quoteStart: Int, quote: UInt16, triple: Bool) -> Int {
+    /// Scan any string literal beginning at `pos` (optional r/b/u/f/t prefix + single/triple quote).
+    /// Dispatches to the brace-aware f/t scanner or the plain scanner. Returns nil when `pos` is a
+    /// prefix letter NOT followed by a quote (i.e. it's actually an identifier). Mutually recursive
+    /// with `scanFString` so nested f-strings work to any depth (PEP 701).
+    private static func scanQuoted(_ s: [UInt16], _ n: Int, at pos: Int) -> (end: Int, terminated: Bool)? {
+        var k = pos, p = 0, interp = false
+        while k < n && p < 2 && isPrefixLetter(s[k]) {
+            if s[k] == 102 || s[k] == 70 || s[k] == 116 || s[k] == 84 { interp = true }   // f/F or t/T
+            k += 1; p += 1
+        }
+        guard k < n && (s[k] == 34 || s[k] == 39) else { return nil }
+        let q = s[k]
+        let triple = (k + 2 < n && s[k + 1] == q && s[k + 2] == q)
+        return interp ? scanFString(s, n, quoteStart: k, quote: q, triple: triple)
+                      : scanString(s, n, quoteStart: k, quote: q, triple: triple)
+    }
+
+    /// End of a plain/raw/triple string, and whether it closed properly. `\` never terminates (even
+    /// raw strings can't close on `\"`); a `\`+newline is a valid in-string line continuation.
+    private static func scanString(_ s: [UInt16], _ n: Int, quoteStart: Int, quote: UInt16, triple: Bool) -> (end: Int, terminated: Bool) {
         var i = quoteStart + (triple ? 3 : 1)
         while i < n {
             let c = s[i]
             if c == 92 { i += 2; continue }
             if triple {
-                if c == quote && i + 2 < n && s[i + 1] == quote && s[i + 2] == quote { return i + 3 }
+                if c == quote && i + 2 < n && s[i + 1] == quote && s[i + 2] == quote { return (i + 3, true) }
                 i += 1
             } else {
-                if c == 10 { return i }                  // unterminated single-line
-                if c == quote { return i + 1 }
+                if c == 10 { return (i, false) }         // unterminated single-line
+                if c == quote { return (i + 1, true) }
                 i += 1
             }
         }
-        return n
+        return (n, false)                                // EOF without a close
     }
 
     /// End of an f-string — brace-aware (PEP 701): `{…}` interpolations are consumed, including
     /// nested strings of the SAME quote, so the f-string ends at the right quote and inner braces
     /// don't leak into delimiter-balance.
-    private static func scanFString(_ s: [UInt16], _ n: Int, quoteStart: Int, quote: UInt16, triple: Bool) -> Int {
+    private static func scanFString(_ s: [UInt16], _ n: Int, quoteStart: Int, quote: UInt16, triple: Bool) -> (end: Int, terminated: Bool) {
         var i = quoteStart + (triple ? 3 : 1)
         func atClose() -> Bool {
             if triple { return s[i] == quote && i + 2 < n && s[i + 1] == quote && s[i + 2] == quote }
@@ -168,9 +179,13 @@ enum PythonHighlighter {
         }
         while i < n {
             let c = s[i]
-            if c == 92 { i += 2; continue }
-            if !triple && c == 10 { return i }
-            if atClose() { return triple ? i + 3 : i + 1 }
+            if c == 92 {                                    // backslash escape — but `\` never escapes a
+                if i + 1 < n && (s[i + 1] == 123 || s[i + 1] == 125) { i += 1 }   // brace; `{{`/`}}` still pair
+                else { i += 2 }
+                continue
+            }
+            if !triple && c == 10 { return (i, false) }
+            if atClose() { return (triple ? i + 3 : i + 1, true) }
             if c == 123 {                                   // {
                 if i + 1 < n && s[i + 1] == 123 { i += 2; continue }     // {{ literal
                 i += 1
@@ -179,9 +194,8 @@ enum PythonHighlighter {
                     let cc = s[i]
                     if cc == 123 { depth += 1; i += 1 }
                     else if cc == 125 { depth -= 1; i += 1 }
-                    else if cc == 34 || cc == 39 {                       // nested string inside the expression
-                        let tri = (i + 2 < n && s[i + 1] == cc && s[i + 2] == cc)
-                        i = scanString(s, n, quoteStart: i, quote: cc, triple: tri)
+                    else if cc == 34 || cc == 39 || isPrefixLetter(cc) { // nested string — recurse (handles f/t + same-quote)
+                        if let r = scanQuoted(s, n, at: i) { i = r.end } else { i += 1 }
                     } else { i += 1 }
                 }
                 continue
@@ -189,7 +203,7 @@ enum PythonHighlighter {
             if c == 125 { if i + 1 < n && s[i + 1] == 125 { i += 2; continue }; i += 1; continue }   // }} or stray
             i += 1
         }
-        return n
+        return (n, false)
     }
 
     // MARK: predicates
