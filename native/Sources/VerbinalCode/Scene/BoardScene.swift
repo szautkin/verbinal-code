@@ -96,8 +96,10 @@ enum BoardScene {
         }
 
         // ── Underground: one resistor per package, links from every importing file ──────────
+        var packageLabels: [PackageLabel] = []
         emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board,
-                     addInstance: addInstance, addPick: addPick, segments: &segments, linksByFile: &linksBySelectable)
+                     addInstance: addInstance, addPick: addPick, segments: &segments,
+                     linksByFile: &linksBySelectable, packageLabels: &packageLabels)
 
         // ── Sky: channel anchors + beams from functions to the outside world ───────────────
         let usedChannels = Set(externalRefs.map { $0.channel })
@@ -173,7 +175,8 @@ enum BoardScene {
                           dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
                           segments: segments,
                           linksBySelectable: linksBySelectable,
-                          fileFaces: fileFaces)
+                          fileFaces: fileFaces,
+                          packageLabels: packageLabels)
     }
 
     // MARK: surface helpers
@@ -264,7 +267,8 @@ enum BoardScene {
                                      addInstance: (ShapeClass, GPUInstance) -> Int,
                                      addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                      segments: inout [LineSeg],
-                                     linksByFile: inout [String: [LineSeg]]) {
+                                     linksByFile: inout [String: [LineSeg]],
+                                     packageLabels: inout [PackageLabel]) {
         // Dedupe: module → (external?, importing files).
         var external: [String: Bool] = [:]
         var importers: [String: [String]] = [:]
@@ -304,6 +308,13 @@ enum BoardScene {
                     SIMD3<Float>(c.centerX + rad, -depth + h, c.centerZ + rad),
                     .package(module: pkg, external: isExt, importers: importers[pkg]!.count),
                     bands)
+
+            // Default name decal just under the resistor's bottom (abbreviated for long names).
+            // Sized to most of the package's cell — wider than the cylinder — so the name reads
+            // past the resistor's silhouette instead of hiding directly behind it.
+            packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, -depth - 0.08, c.centerZ),
+                                              half: max(min(c.w, c.d) * 0.46, rad),
+                                              text: Glossary.abbreviatePackage(pkg)))
 
             // One link per importing file → this single package marker.
             let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor

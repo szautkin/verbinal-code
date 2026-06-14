@@ -105,7 +105,7 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedSpraysSig == sig { return }
         coord.appliedSpraysSig = sig
 
-        var decals: [DecalPass.Decal] = []
+        var decals = coord.packageDecals   // default package labels + the user's sprays
         for (path, tag) in sprays {
             guard let face = coord.fileFaces[path],
                   let tex = coord.textureCache?.texture(text: tag.text, colorIndex: tag.colorIndex) else { continue }
@@ -132,6 +132,13 @@ struct BoardViewport: NSViewRepresentable {
         coord.renderer?.setScene(board)
         coord.linksBySelectable = board.linksBySelectable
         coord.fileFaces = board.fileFaces
+        // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
+        coord.packageDecals = board.packageLabels.compactMap { label in
+            guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
+            let side = max(label.half * 2 * 0.95, 0.08)
+            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(side, 1, side)),
+                                   texture: tex)
+        }
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
@@ -161,6 +168,7 @@ struct BoardViewport: NSViewRepresentable {
         var decalPass: DecalPass?
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
+        var packageDecals: [DecalPass.Decal] = []
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
         var appliedSpraysSig: String?

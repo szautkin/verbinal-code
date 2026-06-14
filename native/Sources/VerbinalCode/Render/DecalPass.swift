@@ -79,8 +79,10 @@ final class DecalPass: ScenePass {
         guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw PassError.build }
         self.depthState = ds
 
-        // Unit quad on XZ, centered at origin, with UVs. Two triangles (6 verts). v flips so the
-        // text reads upright when viewed from the default top-down orbit.
+        // Unit quad on XZ, centered at origin, with UVs (two triangles, 6 verts). v increases with
+        // +Z; combined with MTKTextureLoader's default top-left origin and the upright CGImage from
+        // SprayTexture, the tag reads upright/non-mirrored from the default top-down orbit. (Don't
+        // "fix" a missing v-flip here — there isn't one, and adding it renders the tags upside-down.)
         let verts: [QuadVertex] = [
             QuadVertex(pos: SIMD2(-0.5, -0.5), uv: SIMD2(0, 0)),
             QuadVertex(pos: SIMD2( 0.5, -0.5), uv: SIMD2(1, 0)),

@@ -46,6 +46,14 @@ struct FileFace {
     let halfZ: Float
 }
 
+// A default name decal sprayed under each underground package resistor (so you can tell the
+// packages apart). `text` is already abbreviated for long module names.
+struct PackageLabel {
+    let center: SIMD3<Float>   // world point just below the resistor
+    let half: Float            // square half-extent
+    let text: String
+}
+
 // The renderable board: instances grouped by shape class (one draw call each), the pick
 // table, the file/dir region outlines, and the strata connector segments.
 struct BuiltBoard {
@@ -56,6 +64,7 @@ struct BuiltBoard {
     var segments: [LineSeg] = []
     var linksBySelectable: [String: [LineSeg]] = [:]   // function id / file path → its links (focus)
     var fileFaces: [String: FileFace] = [:]            // file path → top-face placement (spray decal)
+    var packageLabels: [PackageLabel] = []             // default name decals under package resistors
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

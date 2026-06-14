@@ -42,4 +42,20 @@ final class SprayDecalTests: XCTestCase {
         XCTAssertEqual(sprayRGBclamped(-5), sprayRGB.first)
         XCTAssertEqual(sprayRGBclamped(999), sprayRGB.last)
     }
+
+    // Package name decals abbreviate long names: whole when ≤5, else initials from
+    // camelCase/separator segments, else a clip — always ≤5 chars, uppercased.
+    func testAbbreviatePackage() {
+        XCTAssertEqual(Glossary.abbreviatePackage("UIKit"), "UIKIT")        // ≤5 whole
+        XCTAssertEqual(Glossary.abbreviatePackage("Foundation"), "FOUND")  // single run → clip
+        XCTAssertEqual(Glossary.abbreviatePackage("SwiftUI"), "SUI")       // camelCase initials
+        XCTAssertEqual(Glossary.abbreviatePackage("react-dom"), "RD")      // separator initials
+        XCTAssertTrue(Glossary.abbreviatePackage("a-very-long-package-name").count <= 5)
+    }
+
+    func testLongLabelTextureGenerates() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let cache = SprayTextureCache(device: device)
+        XCTAssertNotNil(cache.texture(text: "FOUND", colorIndex: 6))   // 5-char white package label
+    }
 }

@@ -41,12 +41,17 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(data, forKey: "VerbinalSprays:" + root)
     }
 
-    private func loadSprays(root: String) {
+    private func loadSprays(root: String, validPaths: Set<String>) {
+        var loaded: [String: SprayTag] = [:]
         if let data = UserDefaults.standard.data(forKey: "VerbinalSprays:" + root),
            let s = try? JSONDecoder().decode([String: SprayTag].self, from: data) {
-            sprays = s
-        } else {
-            sprays = [:]
+            loaded = s
+        }
+        // Drop tags whose file was renamed/deleted so UserDefaults can't accumulate dead keys.
+        let pruned = loaded.filter { validPaths.contains($0.key) }
+        sprays = pruned
+        if pruned.count != loaded.count, let data = try? JSONEncoder().encode(pruned) {
+            UserDefaults.standard.set(data, forKey: "VerbinalSprays:" + root)
         }
     }
 
@@ -80,7 +85,7 @@ final class AppModel: ObservableObject {
         importsByFile = [:]
         callEdges = []
         externalRefs = []
-        loadSprays(root: r.root)
+        loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
         analyze(r)

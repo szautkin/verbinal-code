@@ -33,6 +33,7 @@ struct SpraySection: View {
     let path: String
     @State private var text = ""
     @State private var colorIndex = 0
+    @State private var sprayWork: DispatchWorkItem?
 
     private var defaultInitials: String {
         String((path.split(separator: "/").last ?? "").prefix(2)).uppercased()
@@ -60,7 +61,7 @@ struct SpraySection: View {
                         .overlay(Circle().stroke(.white.opacity(colorIndex == i ? 0.95 : 0.25),
                                                  lineWidth: colorIndex == i ? 2.5 : 1))
                         .contentShape(Circle())
-                        .onTapGesture { colorIndex = i; spray() }
+                        .onTapGesture { colorIndex = i; debouncedSpray() }
                 }
             }
             // Full-width initials field below.
@@ -70,20 +71,29 @@ struct SpraySection: View {
                 .frame(maxWidth: .infinity)
                 .onChange(of: text) { _, v in
                     if v.count > 3 { text = String(v.prefix(3)) }
-                    spray()
+                    debouncedSpray()
                 }
         }
-        .onAppear {
-            if let t = model.sprays[path] { text = t.text; colorIndex = t.colorIndex }
-        }
+        .onAppear { seed(path) }
+        // The single card keeps its identity when it switches files — re-seed the fields so they
+        // don't show (or worse, persist) the previous file's tag.
+        .onChange(of: path) { _, p in seed(p) }
     }
 
-    private func spray() {
-        let initials = text.trimmingCharacters(in: .whitespaces)
-        if initials.isEmpty {
-            model.setSpray(path, nil)
-        } else {
-            model.setSpray(path, SprayTag(text: initials, colorIndex: colorIndex))
+    private func seed(_ p: String) {
+        if let t = model.sprays[p] { text = t.text; colorIndex = t.colorIndex }
+        else { text = ""; colorIndex = 0 }
+    }
+
+    // Debounce the live paint so a fresh texture is built once you pause, not on every keystroke.
+    private func debouncedSpray() {
+        sprayWork?.cancel()
+        let p = path, t = text, ci = colorIndex
+        let work = DispatchWorkItem {
+            let initials = t.trimmingCharacters(in: .whitespaces)
+            model.setSpray(p, initials.isEmpty ? nil : SprayTag(text: initials, colorIndex: ci))
         }
+        sprayWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 }

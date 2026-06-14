@@ -4,10 +4,12 @@ import SwiftUI
 // panel. The board's smallest unit is the function; hovering shows a function (or file) card.
 struct ContentView: View {
     @ObservedObject private var model = AppModel.shared
-    @State private var hoveredTarget: HoverTarget?
+    @State private var hoveredTarget: HoverTarget?     // the SHOWN card
     @State private var hoverPoint: CGPoint = .zero
-    @State private var hoveredID: String?
-    @State private var hoverClearWork: DispatchWorkItem?
+    @State private var hoveringID: String?             // shape currently under the cursor (coalescing)
+    @State private var showWork: DispatchWorkItem?     // pending delayed show
+    @State private var clearWork: DispatchWorkItem?    // pending away dismiss
+    @State private var closedID: String?               // user-closed card: suppress reshow while still on it
 
     var body: some View {
         HSplitView {
@@ -42,16 +44,23 @@ struct ContentView: View {
                                   }
                               },
                               onHover: { target, point in
+                                  let id = target?.hoverID
+                                  if id == hoveringID { return }          // same shape — ignore repeats
+                                  hoveringID = id
+                                  if id != closedID { closedID = nil }    // moved off the closed card's shape
                                   if let target {
-                                      cancelHoverClear()
-                                      // Anchor the card only when the hovered shape changes (not per pixel).
-                                      if target.hoverID == hoveredID { return }
-                                      hoveredID = target.hoverID
-                                      hoveredTarget = target
-                                      hoverPoint = point
+                                      cancelClear()                        // over a shape: not "away"
+                                      if hoveredTarget?.hoverID == target.hoverID { cancelShow(); return }
+                                      if target.hoverID == closedID { cancelShow(); return }   // still suppressed
+                                      if hoveredTarget != nil {
+                                          cancelShow()
+                                          hoveredTarget = target; hoverPoint = point   // a card is up: switch now
+                                      } else {
+                                          scheduleShow(target, point)                  // delay before first show
+                                      }
                                   } else {
-                                      // Left all shapes: keep the card briefly so the mouse can reach it.
-                                      scheduleHoverClear()
+                                      cancelShow()                         // left the box before it showed
+                                      scheduleClear()                      // dismiss after 250ms away
                                   }
                               })
                     .ignoresSafeArea()
@@ -67,41 +76,53 @@ struct ContentView: View {
         .frame(minWidth: 960, minHeight: 600)
     }
 
-    // The single card. File cards carry the interactive Spray section, so they're hit-testable
-    // and held open by a short grace timer that lets the mouse travel from the box onto the card
-    // (and stay while you hover it). Other cards are transient, click-through previews.
+    // The single card: a hover-intent delay before it shows, then it sticks — interactive (you can
+    // spray) with a close button — until the cursor is away for 250ms or you close it. Anchored
+    // above the shape so it overlaps the board as little as possible.
     @ViewBuilder private var hoverCard: some View {
         if let target = hoveredTarget {
-            let isFile = isFileTarget(target)
             cardView(for: target)
-                .allowsHitTesting(isFile)
-                .onHover { inside in
-                    guard isFile else { return }
-                    if inside { cancelHoverClear() } else { scheduleHoverClear() }
+                .overlay(alignment: .topTrailing) {
+                    Button(action: closeCard) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .padding(5)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close")
                 }
-                .position(x: hoverPoint.x, y: max(90, hoverPoint.y - 70))
+                .onHover { inside in
+                    if inside { cancelClear() } else { scheduleClear() }   // keep open while hovered
+                }
+                .position(x: hoverPoint.x, y: max(120, hoverPoint.y - 110))
         }
     }
 
-    private func isFileTarget(_ t: HoverTarget) -> Bool {
-        if case .file = t { return true }
-        return false
-    }
-
-    private func scheduleHoverClear() {
-        guard hoverClearWork == nil else { return }   // idempotent: don't keep pushing the deadline
+    private func scheduleShow(_ target: HoverTarget, _ point: CGPoint) {
+        cancelShow()
         let work = DispatchWorkItem {
-            hoveredTarget = nil
-            hoveredID = nil
-            hoverClearWork = nil
+            hoveredTarget = target; hoverPoint = point; showWork = nil
         }
-        hoverClearWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        showWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)   // hover-intent delay
     }
+    private func cancelShow() { showWork?.cancel(); showWork = nil }
 
-    private func cancelHoverClear() {
-        hoverClearWork?.cancel()
-        hoverClearWork = nil
+    private func scheduleClear() {
+        guard clearWork == nil else { return }   // idempotent: don't keep pushing the deadline
+        let work = DispatchWorkItem {
+            hoveredTarget = nil; hoveringID = nil; clearWork = nil
+        }
+        clearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)   // 250ms away → dismiss
+    }
+    private func cancelClear() { clearWork?.cancel(); clearWork = nil }
+
+    private func closeCard() {
+        closedID = hoveredTarget?.hoverID   // don't immediately reshow while the cursor stays on it
+        cancelShow(); cancelClear()
+        hoveredTarget = nil
     }
 
     @ViewBuilder private func cardView(for target: HoverTarget) -> some View {

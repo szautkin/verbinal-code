@@ -15,19 +15,20 @@ import simd
 final class SprayTextureCache {
     private let device: MTLDevice
     private let loader: MTKTextureLoader
-    private var cache: [String: MTLTexture] = [:]
+    private let cache = NSCache<NSString, MTLTexture>()   // bounded, LRU-evicting
 
     init(device: MTLDevice) {
         self.device = device
         self.loader = MTKTextureLoader(device: device)
+        cache.countLimit = 96   // ~1 MB each; evicts least-recently-used so editing can't leak VRAM
     }
 
     func texture(text: String, colorIndex: Int) -> MTLTexture? {
-        let key = "\(colorIndex)|\(text)"
-        if let t = cache[key] { return t }
+        let key = "\(colorIndex)|\(text)" as NSString
+        if let t = cache.object(forKey: key) { return t }
         guard let cg = Self.renderImage(text: text, colorIndex: colorIndex),
               let tex = try? loader.newTexture(cgImage: cg, options: [.SRGB: false]) else { return nil }
-        cache[key] = tex
+        cache.setObject(tex, forKey: key)
         return tex
     }
 
@@ -38,11 +39,11 @@ final class SprayTextureCache {
     private static func renderImage(text: String, colorIndex: Int) -> CGImage? {
         let S = dim
         let rgb = sprayRGBclamped(colorIndex)
-        let display = String(text.prefix(3)).uppercased()
+        let display = String(text.uppercased().prefix(5))   // uppercase FIRST (ß→SS) then clip to 5
         guard !display.isEmpty else { return nil }
 
-        // Heavy, slightly slanted graffiti lettering, sized to the character count.
-        let fontSize: CGFloat = display.count >= 3 ? 215 : (display.count == 2 ? 285 : 350)
+        // Heavy, slightly slanted graffiti lettering, sized down as the label grows (1→350 … 5→140).
+        let fontSize: CGFloat = min(350, 700 / CGFloat(display.count))
         let font = NSFont.systemFont(ofSize: fontSize, weight: .black)
         let slant: CGFloat = -7 * .pi / 180
 
@@ -76,31 +77,38 @@ final class SprayTextureCache {
 
         let R = CGFloat(rgb.x), G = CGFloat(rgb.y), B = CGFloat(rgb.z)
 
-        // Overspray: many tiny dots. On-glyph dots are denser/stronger; a softer halo is thrown
-        // just outside the letters by sampling a random nearby mask point.
-        let dots = 14000
+        // Overspray: tiny dots, denser/stronger on the letters, with a softer halo just outside
+        // them (sampled from a nearby mask point). Collected into a few alpha buckets so we issue
+        // ~8 batched fills instead of thousands of setFillColor/fill calls — fast enough for a
+        // live edit (a few ms) instead of the tens of ms a per-dot loop cost.
+        let dots = 8000
+        let buckets = 8
+        var rects = [[CGRect]](repeating: [], count: buckets)
         for _ in 0..<dots {
             let x = Int(rnd() * Float(S - 1))
             let y = Int(rnd() * Float(S - 1))
             let m = Float(mask[y * S + x]) / 255.0
-            var alpha: CGFloat = 0
-            var radius: CGFloat = 0
+            var alpha: Float = 0
+            var radius: Float = 0
             if m > 0.5 {
-                // on the letter — dense speckle that builds up the paint body
-                if rnd() < 0.85 { alpha = CGFloat(0.12 + rnd() * 0.30); radius = CGFloat(0.6 + rnd() * 1.7) }
+                if rnd() < 0.85 { alpha = 0.12 + rnd() * 0.30; radius = 0.6 + rnd() * 1.7 }
             } else {
-                // possible halo — check a nearby point a few px away
                 let ox = x + Int((rnd() - 0.5) * 26)
                 let oy = y + Int((rnd() - 0.5) * 26)
                 if ox >= 0, ox < S, oy >= 0, oy < S, mask[oy * S + ox] > 128, rnd() < 0.5 {
-                    alpha = CGFloat(0.05 + rnd() * 0.16); radius = CGFloat(0.5 + rnd() * 1.3)
+                    alpha = 0.05 + rnd() * 0.16; radius = 0.5 + rnd() * 1.3
                 }
             }
             if alpha > 0 {
-                ctx.setFillColor(red: R, green: G, blue: B, alpha: alpha)
-                ctx.fillEllipse(in: CGRect(x: CGFloat(x) - radius, y: CGFloat(y) - radius,
-                                           width: radius * 2, height: radius * 2))
+                let b = min(buckets - 1, Int(alpha * Float(buckets)))
+                rects[b].append(CGRect(x: CGFloat(x) - CGFloat(radius), y: CGFloat(y) - CGFloat(radius),
+                                       width: CGFloat(radius * 2), height: CGFloat(radius * 2)))
             }
+        }
+        for b in 0..<buckets where !rects[b].isEmpty {
+            ctx.setFillColor(red: R, green: G, blue: B, alpha: CGFloat((Float(b) + 0.5) / Float(buckets)))
+            for r in rects[b] { ctx.addEllipse(in: r) }
+            ctx.fillPath()
         }
 
         // Core glyphs: a few jittered low-alpha stamps feather the edges, then one near-solid

@@ -56,6 +56,27 @@ enum Glossary {
         resistorBands(module).first ?? SIMD3<Float>(0.6, 0.6, 0.6)
     }
 
+    /// Short label for the package name decal: keep short names whole, otherwise build initials
+    /// from camelCase/separator segments (URLSession → URLS) or just clip. Always ≤ 5 chars.
+    static func abbreviatePackage(_ s: String) -> String {
+        if s.count <= 5 { return s.uppercased() }
+        var segs = s.split(whereSeparator: { "._-/ ".contains($0) }).map(String.init)
+        if segs.count == 1 {   // split camelCase runs (FooBar → Foo, Bar)
+            var cur = ""; var out: [String] = []
+            for ch in s {
+                if ch.isUppercase, !cur.isEmpty { out.append(cur); cur = "" }
+                cur.append(ch)
+            }
+            if !cur.isEmpty { out.append(cur) }
+            segs = out
+        }
+        if segs.count > 1 {
+            let initials = segs.map { String($0.prefix(1)) }.joined().uppercased()
+            if initials.count >= 2 { return String(initials.prefix(5)) }
+        }
+        return String(s.prefix(5)).uppercased()
+    }
+
     // File-level view: tint each file box by its top-level directory (district).
     static let districtPalette: [SIMD3<Float>] = [
         SIMD3<Float>(0.40, 0.52, 0.74), SIMD3<Float>(0.62, 0.66, 0.72), SIMD3<Float>(0.45, 0.66, 0.62),
