@@ -13,9 +13,11 @@ struct LexerHighlighter {
         let lineComment: String
         let blockComment: (open: String, close: String)?
         let tripleQuotes: Bool        // triple-quoted strings (Python """/''' ; Java text blocks """)
-        let templateBacktick: Bool    // JS/TS `template literals` (also gates regex-literal scanning)
+        let regexLiterals: Bool       // JS/TS `/regex/` scanning (an expression-position `/`)
+        let backtickStrings: Bool     // backtick-delimited strings (JS template literals; Go raw strings)
+        let rawBacktick: Bool         // backtick strings are RAW — Go: `\` is literal, multiline, close on next `\``
         let bracketDiagnostics: Bool  // emit delimiter-balance diagnostics (safe where strings/
-                                      // comments are fully scanned — JS/TS, Java; not Python's lexer)
+                                      // comments are fully scanned — JS/TS, Java, Go, C/C++; not Python's lexer)
         let stringPrefixes: Bool      // Python string-literal prefixes (f"…", rb'…') — Python only
 
         static let javascript = Grammar(
@@ -31,7 +33,8 @@ struct LexerHighlighter {
                 "while", "with", "yield",
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
-            templateBacktick: true, bracketDiagnostics: true, stringPrefixes: false)
+            regexLiterals: true, backtickStrings: true, rawBacktick: false,
+            bracketDiagnostics: true, stringPrefixes: false)
 
         static let python = Grammar(
             keywords: [
@@ -41,7 +44,8 @@ struct LexerHighlighter {
                 "or", "pass", "raise", "return", "try", "while", "with", "yield",
             ],
             lineComment: "#", blockComment: nil, tripleQuotes: true,
-            templateBacktick: false, bracketDiagnostics: false, stringPrefixes: true)
+            regexLiterals: false, backtickStrings: false, rawBacktick: false,
+            bracketDiagnostics: false, stringPrefixes: true)
 
         static let java = Grammar(
             keywords: [
@@ -55,7 +59,23 @@ struct LexerHighlighter {
                 "uses", "var", "void", "volatile", "while", "with", "yield", "true", "false", "null",
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: true,
-            templateBacktick: false, bracketDiagnostics: true, stringPrefixes: false)
+            regexLiterals: false, backtickStrings: false, rawBacktick: false,
+            bracketDiagnostics: true, stringPrefixes: false)
+
+        static let go = Grammar(
+            keywords: [
+                "break", "case", "chan", "const", "continue", "default", "defer", "else",
+                "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map",
+                "package", "range", "return", "select", "struct", "switch", "type", "var", "nil",
+                "true", "false", "iota", "bool", "byte", "rune", "string", "error", "int", "int8",
+                "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+                "float32", "float64", "complex64", "complex128", "any", "comparable", "append",
+                "cap", "clear", "close", "complex", "copy", "delete", "imag", "len", "make", "max",
+                "min", "new", "panic", "print", "println", "real", "recover",
+            ],
+            lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
+            regexLiterals: false, backtickStrings: true, rawBacktick: true,
+            bracketDiagnostics: true, stringPrefixes: false)
     }
 
     let grammar: Grammar
@@ -105,7 +125,7 @@ struct LexerHighlighter {
                 if !terminated && diags.count < 50 { diags.append(diagAt(i, s, "unterminated block comment")) }
                 i = end; prevDot = false; continue
             }
-            if grammar.templateBacktick, c == 47, regexOK,                   // JS/TS regex literal
+            if grammar.regexLiterals, c == 47, regexOK,                      // JS/TS regex literal
                let end = scanRegexEnd(s, n, start: i) {
                 add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
             }
@@ -128,11 +148,11 @@ struct LexerHighlighter {
                     add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
                 }
             }
-            if c == 34 || c == 39 || (grammar.templateBacktick && c == 96) {  // " ' `
+            if c == 34 || c == 39 || (grammar.backtickStrings && c == 96) {   // " ' `
                 let (end, terminated) = scanStringEnd(s, n, start: i, quote: c)
                 add(i, end, .string)
                 if !terminated && diags.count < 50 {
-                    diags.append(diagAt(i, s, c == 96 ? "unterminated template literal" : "unterminated string literal"))
+                    diags.append(diagAt(i, s, "unterminated string literal"))
                 }
                 i = end; prevDot = false; regexOK = false; continue
             }
@@ -189,6 +209,12 @@ struct LexerHighlighter {
                 if j + 2 < n && s[j] == quote && s[j + 1] == quote && s[j + 2] == quote { return (j + 3, true) }
                 j += 1
             }
+            return (n, false)
+        }
+        // Go raw string: backtick-delimited, no escape processing, multiline; closes on the next `.
+        if quote == 96 && grammar.rawBacktick {
+            var j = start + 1
+            while j < n { if s[j] == 96 { return (j + 1, true) }; j += 1 }
             return (n, false)
         }
         var j = start + 1

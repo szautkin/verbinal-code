@@ -15,7 +15,7 @@ the test target** as a differential validation oracle. It is never linked into t
 | `SyntaxCore` | ✅ | `TokenKind`/`TokenSpan`/`Diagnostic`/`HighlightResult`, `Language`, `CSTNode`, `SwiftDecl`. No deps. |
 | `SwiftSyntaxAdapter` | ✅ | Swift highlighting + diagnostics + accurate decl spans, via **swift-syntax** (pinned 603.x). |
 | `ParserKit` (umbrella) | ✅ | `highlight(text:language:)`; dispatches per language. Also `swiftDecls` (board). |
-| — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX + Java (+ delimiter & unterminated diagnostics). |
+| — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX + Java + Go (+ delimiter & unterminated diagnostics). |
 | — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
@@ -42,6 +42,11 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   diagnostics — delimiter-balance and **unterminated strings / char literals / text blocks (`"""`,
   escape-aware) / block comments**. Clean fit for the lexer approach (no regex/template/f-string
   traps). Validated against **vendored tree-sitter-java** (`JavaConformanceTests`).
+- **Go**: lexer highlighting + the same safe diagnostics. The one Go-specific addition is a **raw
+  backtick-string scanner** (`` `...` `` — multiline, no escapes, closes on the next backtick), so
+  raw strings ending in `\`, or containing unbalanced delimiters / comment bytes, never false-flag.
+  `/` is division (no regex scanning). Validated against **vendored tree-sitter-go**
+  (`GoConformanceTests`) and FP-free across ~5,850 real Go files.
 - **Python**: a dedicated `PythonHighlighter` with **brace-aware f/t-string scanning** (PEP-701
   same-quote nesting to any depth, `\{{`/`}}` brace pairs, PEP-750 t-strings, triple-quotes,
   prefixes), correct logical-line + line-continuation handling, and a **high-confidence, false-
@@ -51,9 +56,10 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   **vendored tree-sitter-python** (`PythonConformanceTests`).
 - **Soundness harness** (`RealRepoSoundnessTests`, env-gated): walks real repos and asserts every
   file we flag is also flagged by the matching tree-sitter oracle — the gold-standard false-positive
-  check. **Zero false positives across ~12,800 files** (Python: django/black/flask/requests; JS:
-  jquery/express/lodash/moment/d3/ramda/Chart.js/axios; Java: gson/retrofit/junit5/mockito/guava);
-  the only files we flag are genuinely broken fixtures the oracle agrees are errors.
+  check. **Zero false positives across ~18,600 files** (Python: django/black/flask/requests; JS:
+  jquery/express/lodash/moment/d3/ramda/Chart.js/axios; Java: gson/retrofit/junit5/mockito/guava;
+  Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go); the only files we flag are genuinely broken
+  fixtures the oracle agrees are errors.
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.

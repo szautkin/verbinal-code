@@ -36,6 +36,8 @@ final class RealRepoSoundnessTests: XCTestCase {
                     lang = .javascript; oracleHasError = JSOracle.hasError
                 } else if rel.hasSuffix(".java") {
                     lang = .java; oracleHasError = JavaOracle.hasError
+                } else if rel.hasSuffix(".go") {
+                    lang = .go; oracleHasError = GoOracle.hasError
                 } else { continue }
 
                 let full = (dir as NSString).appendingPathComponent(rel)
