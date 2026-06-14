@@ -15,9 +15,10 @@ the test target** as a differential validation oracle. It is never linked into t
 | `SyntaxCore` | ✅ | `TokenKind`/`TokenSpan`/`Diagnostic`/`HighlightResult`, `Language`, `CSTNode`, `SwiftDecl`. No deps. |
 | `SwiftSyntaxAdapter` | ✅ | Swift highlighting + diagnostics + accurate decl spans, via **swift-syntax** (pinned 603.x). |
 | `ParserKit` (umbrella) | ✅ | `highlight(text:language:)`; dispatches per language. Also `swiftDecls` (board). |
-| — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX/Python (no diagnostics). |
+| — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX (+ JS/TS delimiter diagnostics). |
+| — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
-| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C; the differential oracle. |
+| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON dep; Python vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
 The app links only the ✅ products. `swift-tree-sitter` is *resolved* (cloned) by the app but never
@@ -31,11 +32,18 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
 - **Swift**: full SwiftSyntax tokens (keywords/types/functions/members/attributes/strings/comments)
   + live parse diagnostics. The board's function spans also run through SwiftSyntax (fixes the
   brace-desync bug; M5 of doc 05 — done for Swift).
-- **JS/TS/Python**: lexer highlighting — decorators, member access, SCREAMING_CASE constants,
-  Python string prefixes, JS/TS regex literals. **JS/TS also get delimiter-balance diagnostics**
-  (unbalanced `()[]{}`) — a safe subset of error detection, validated false-positive-free on ~1,000
-  real files (brackets in strings/comments/regex/templates don't count). Python is excluded (its
-  PEP 701/750 f-strings defeat the flat string scan). Full diagnostics await the per-language parsers.
+- **JS/TS**: lexer highlighting — decorators, member access, SCREAMING_CASE constants, regex
+  literals. **Plus delimiter-balance diagnostics** (unbalanced `()[]{}`) — a safe subset of error
+  detection, validated false-positive-free on ~1,000 real files (brackets in strings/comments/regex/
+  templates don't count).
+- **Python**: a dedicated `PythonHighlighter` with **brace-aware f/t-string scanning** (PEP-701
+  same-quote nesting, PEP-750 t-strings, triple-quotes, prefixes), correct logical-line + line-
+  continuation handling, and a **high-confidence, false-positive-free diagnostic subset**:
+  delimiter-balance (now safe — f-string braces no longer leak) and compound statements missing
+  their `:` (FP-free: only the reserved compound keywords, `async`-as-identifier handled, `match`/
+  `case` soft keywords excluded). Validated against **vendored tree-sitter-python** (`PythonConformanceTests`
+  — soundness: everything we flag, tree-sitter agrees) and **zero false positives across
+  django/black/flask/requests** (~3,000 files) via the bench.
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.

@@ -74,10 +74,13 @@ final class LexerHighlighterTests: XCTestCase {
                                           language: .javascript).diagnostics.isEmpty)
     }
 
-    func testPythonHasNoBracketDiagnostics() {
-        // Bracket-balance is JS/TS-only (Python f-strings would false-positive), so even an
-        // unbalanced paren yields no diagnostic here.
-        XCTAssertTrue(ParserKit.highlight(text: "def f(:\n    pass", language: .python).diagnostics.isEmpty)
+    func testPythonDiagnostics() {
+        // f-string braces — including PEP-701 same-quote nesting — must not be miscounted as
+        // delimiters (this is exactly what defeated the old flat scan).
+        XCTAssertTrue(ParserKit.highlight(text: "x = f\"{a}\" + f\"{f\"{b}\"}\"", language: .python).diagnostics.isEmpty)
+        // Genuine imbalance and a compound statement missing its `:` are caught.
+        XCTAssertFalse(ParserKit.highlight(text: "x = (1 + 2", language: .python).diagnostics.isEmpty)
+        XCTAssertFalse(ParserKit.highlight(text: "if x\n    pass", language: .python).diagnostics.isEmpty)
     }
 
     func testDivisionIsNotRegex() {

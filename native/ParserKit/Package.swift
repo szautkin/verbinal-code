@@ -22,6 +22,9 @@ let package = Package(
         // ConformanceTests). No library product exposes it, so the app never links tree-sitter.
         .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter.git", from: "0.8.0"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-json.git", from: "0.20.0"),
+        // tree-sitter-python is VENDORED as the local `TreeSitterPython` C target (below) instead of
+        // an SPM dependency: upstream's manifest gates scanner.c behind a relative-path fileExists
+        // check that fails under Swift-6.3 SwiftPM, leaving the external scanner unlinked.
     ],
     targets: [
         // Pure-Swift, shipped.
@@ -41,11 +44,18 @@ let package = Package(
 
         .testTarget(name: "ParserKitTests", dependencies: ["ParserKit"]),
 
+        // Vendored tree-sitter Python grammar (C). Test-only: reachable only via Oracle below.
+        .target(name: "TreeSitterPython",
+                exclude: ["PROVENANCE.md"],
+                publicHeadersPath: "include",
+                cSettings: [.headerSearchPath(".")]),
+
         // Test-support: the tree-sitter oracle. Reachable ONLY from ConformanceTests — no product
         // depends on it, so the shipped app links zero tree-sitter (enforced by the pre-push nm scan).
         .target(name: "Oracle", dependencies: [
             .product(name: "SwiftTreeSitter", package: "SwiftTreeSitter"),
             .product(name: "TreeSitterJSON", package: "tree-sitter-json"),
+            "TreeSitterPython",
         ]),
         .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"]),
     ]
