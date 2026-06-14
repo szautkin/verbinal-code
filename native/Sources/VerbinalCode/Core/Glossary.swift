@@ -68,11 +68,12 @@ enum Glossary {
         return districtPalette[Int(h % UInt64(districtPalette.count))]
     }
 
-    // Call-flow arcs are gradient: LIGHT at the call site → DARK at the definition (direction cue).
-    static let flowFrom = SIMD3<Float>(0.45, 0.82, 1.0)   // caller / call site (light)
-    static let flowTo   = SIMD3<Float>(0.10, 0.24, 0.45)  // callee / definition (dark)
-    static let selFrom  = SIMD3<Float>(1.0, 0.88, 0.50)   // selected: call site (light)
-    static let selTo    = SIMD3<Float>(0.42, 0.26, 0.06)  // selected: definition (dark)
+    // Call-flow arcs are gradient: DARK at the call site (caller) → LIGHT at the definition (callee).
+    // `from` colors the caller end (arc start), `to` colors the callee/definition end (arc end).
+    static let flowFrom = SIMD3<Float>(0.10, 0.24, 0.45)  // caller / call site (dark)
+    static let flowTo   = SIMD3<Float>(0.45, 0.82, 1.0)   // callee / definition (light)
+    static let selFrom  = SIMD3<Float>(0.42, 0.26, 0.06)  // selected: call site (dark)
+    static let selTo    = SIMD3<Float>(1.0, 0.88, 0.50)   // selected: definition (light)
 
     // Sky channels
     static func channelColor(_ ch: ExternalChannel) -> SIMD3<Float> {
