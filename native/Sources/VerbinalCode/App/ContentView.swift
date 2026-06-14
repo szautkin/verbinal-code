@@ -17,21 +17,26 @@ struct ContentView: View {
                               callEdges: model.callEdges,
                               externalRefs: model.externalRefs,
                               version: model.sceneVersion,
-                              selectedID: model.viewMode == .file ? model.selectedPath : model.selectedFunction?.id,
+                              selectedID: model.selectedFocusID,
                               viewMode: model.viewMode,
                               onPick: { target in
                                   switch target {
                                   case .function(let f):
                                       model.selectedPath = f.filePath
                                       model.selectedFunction = f
+                                      model.selectedFocusID = f.id
                                   case .file(let p):
                                       model.selectedPath = p
                                       model.selectedFunction = nil
-                                  case .package, .channel:
-                                      break   // package / sky anchor — no file to show
+                                      model.selectedFocusID = p
+                                  case .package(let m, _, _):
+                                      model.selectedFocusID = "pkg:\(m)"          // glow this package's import links
+                                  case .channel(let c):
+                                      model.selectedFocusID = "ch:\(c.rawValue)"  // glow this channel's beams
                                   case nil:
                                       model.selectedPath = nil
                                       model.selectedFunction = nil
+                                      model.selectedFocusID = nil
                                   }
                               },
                               onHover: { target, point in

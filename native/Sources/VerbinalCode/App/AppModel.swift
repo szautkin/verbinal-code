@@ -11,6 +11,7 @@ final class AppModel: ObservableObject {
     @Published var tree: [FileTreeNode] = []
     @Published var selectedPath: String?
     @Published var selectedFunction: FunctionSymbol?
+    @Published var selectedFocusID: String?   // file / function / "pkg:X" / "ch:Y" — drives link focus
 
     // Analysis (filled asynchronously after a repo loads). `sceneVersion` bumps whenever the
     // board needs rebuilding (new repo, or analysis finished).
@@ -33,7 +34,8 @@ final class AppModel: ObservableObject {
     /// Switch between function-level and file-level board granularity.
     func toggleViewMode() {
         viewMode = viewMode.toggled
-        sceneVersion += 1   // rebuild the board at the new granularity
+        selectedFocusID = nil   // focus keys differ between modes
+        sceneVersion += 1       // rebuild the board at the new granularity
     }
 
     /// Show the folder chooser and load the picked repository.
@@ -54,6 +56,7 @@ final class AppModel: ObservableObject {
         tree = FileTree.build(from: r.files)
         selectedPath = nil
         selectedFunction = nil
+        selectedFocusID = nil
         functionsByFile = [:]
         importsByFile = [:]
         callEdges = []

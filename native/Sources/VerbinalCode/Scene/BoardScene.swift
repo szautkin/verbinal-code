@@ -110,14 +110,14 @@ enum BoardScene {
                       let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
                 let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
                 segments.append(beam)
-                linksBySelectable[file, default: []].append(beam)
+                linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)   // beams belong to the CHANNEL
             }
         } else {
             for ref in externalRefs {
                 guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
                 let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
                 segments.append(beam)
-                linksBySelectable[ref.functionID, default: []].append(beam)
+                linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)
             }
         }
 
@@ -292,11 +292,12 @@ enum BoardScene {
             // One link per importing file → this single package marker.
             let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor
             let top = SIMD3<Float>(c.centerX, -depth + h, c.centerZ)
+            let pkgKey = "pkg:\(pkg)"   // import links belong to the PACKAGE, not the files
             for f in importers[pkg]! {
                 guard let fc = fileCenter[f] else { continue }
                 let link = LineSeg(a: SIMD3<Float>(fc.x, -0.05, fc.z), b: top, color: linkColor)
                 segments.append(link)
-                linksByFile[f, default: []].append(link)
+                linksByFile[pkgKey, default: []].append(link)
             }
         }
     }
