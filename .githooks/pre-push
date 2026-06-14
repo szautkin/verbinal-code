@@ -1,0 +1,18 @@
+#!/bin/sh
+# Verbinal Code — full test gate on push.
+# The native test suite must pass before anything leaves the machine.
+# Bypass in an emergency with:  git push --no-verify
+set -eu
+
+REPO="$(git rev-parse --show-toplevel)"
+[ -d "$REPO/native" ] || exit 0
+
+echo "🧪 pre-push: swift test…"
+if ! ( cd "$REPO/native" && swift test ) >/tmp/verbinal-prepush.log 2>&1; then
+  echo "❌ pre-push: tests failed:"
+  grep -E 'error:|failed|XCTAssert|Test Suite .* failed' /tmp/verbinal-prepush.log | head -30
+  echo "   (full log: /tmp/verbinal-prepush.log)"
+  exit 1
+fi
+
+echo "✅ pre-push: tests pass"

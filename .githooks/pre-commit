@@ -1,0 +1,30 @@
+#!/bin/sh
+# Verbinal Code — fast code-quality gate on commit.
+# Runs only when native/ Swift sources change: no debug leftovers may be committed and the
+# Swift package must compile. Full tests run on push (see .githooks/pre-push).
+# Bypass in an emergency with:  git commit --no-verify
+set -eu
+
+REPO="$(git rev-parse --show-toplevel)"
+
+staged_swift="$(git diff --cached --name-only --diff-filter=ACM | grep -E '^native/.*\.swift$' || true)"
+[ -z "$staged_swift" ] && exit 0
+
+# 1) No "do-not-commit" markers in the lines this commit adds.
+markers="$(git diff --cached -U0 -- $staged_swift | grep -E '^\+' | grep -nE 'TEMP-SPRAY|FIXME|XXX|HACK' || true)"
+if [ -n "$markers" ]; then
+  echo "❌ pre-commit: do-not-commit markers in staged Swift:"
+  echo "$markers"
+  echo "   remove them, or use 'git commit --no-verify' if intentional."
+  exit 1
+fi
+
+# 2) The package must build.
+echo "🔨 pre-commit: swift build…"
+if ! ( cd "$REPO/native" && swift build ) >/tmp/verbinal-precommit.log 2>&1; then
+  echo "❌ pre-commit: build failed:"
+  grep -E 'error:' /tmp/verbinal-precommit.log | head -20
+  exit 1
+fi
+
+echo "✅ pre-commit: build clean"
