@@ -80,12 +80,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         return best
     }
 
-    /// Click: pick a function/file, toggle its highlight, return what was hit.
-    func clickHighlight(origin: SIMD3<Float>, dir: SIMD3<Float>) -> HoverTarget? {
+    /// Click: pick a function/file. On a double-click (`glow`) the hit instance glows — a
+    /// render flag the shader brightens, leaving the instance's colour unchanged. Returns the hit.
+    func click(origin: SIMD3<Float>, dir: SIMD3<Float>, glow: Bool) -> HoverTarget? {
         let gi = pickIndex(origin: origin, dir: dir)
-        if gi != selectedGlobal {
-            if let old = selectedGlobal { setHighlight(old, on: false) }
-            if let gi { setHighlight(gi, on: true) }
+        if glow && gi != selectedGlobal {
+            if let old = selectedGlobal { writeFlag(0, at: old) }
+            if let gi { writeFlag(1, at: gi) }
             selectedGlobal = gi
         }
         if let gi { return picks[gi].target }
@@ -106,18 +107,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         return (e.target, CGPoint(x: px, y: py))
     }
 
-    private func setHighlight(_ gi: Int, on: Bool) {
+    private func writeFlag(_ value: UInt32, at gi: Int) {
         let e = picks[gi]
-        let base = baseColorsByClass[e.shape]?[e.local] ?? highlight
-        writeColor(on ? highlight : base, shape: e.shape, local: e.local)
-    }
-
-    private func writeColor(_ color: SIMD4<Float>, shape: ShapeClass, local: Int) {
-        guard let buf = groups[shape]?.buffer, local < (groups[shape]?.count ?? 0) else { return }
-        let colorOffset = MemoryLayout<simd_float4x4>.stride   // color follows the model matrix (=64)
-        let byteOffset = MemoryLayout<GPUInstance>.stride * local + colorOffset
-        withUnsafeBytes(of: color) { raw in
-            buf.contents().advanced(by: byteOffset).copyMemory(from: raw.baseAddress!, byteCount: raw.count)
+        guard let buf = groups[e.shape]?.buffer, e.local < (groups[e.shape]?.count ?? 0) else { return }
+        let byteOffset = MemoryLayout<GPUInstance>.stride * e.local + 84   // flags = model(64)+color(16)+id(4)
+        withUnsafeBytes(of: value) { raw in
+            buf.contents().advanced(by: byteOffset).copyMemory(from: raw.baseAddress!, byteCount: 4)
         }
     }
 

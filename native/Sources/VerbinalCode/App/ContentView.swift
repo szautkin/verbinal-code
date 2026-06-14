@@ -81,7 +81,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Verbinal Code — native macOS · repo viewer")
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · click/hover")
+            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · dbl-click: glow")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
         }

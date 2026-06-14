@@ -13,6 +13,7 @@ struct VOut {
     float4 position [[position]];
     float3 normalWS;
     float4 color;
+    uint flags [[flat]];
 };
 
 vertex VOut vmain(uint vid [[vertex_id]],
@@ -30,6 +31,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.position = u.viewProj * worldPos;
     o.normalWS = nWS;
     o.color = inst.color;
+    o.flags = inst.flags;
     return o;
 }
 
@@ -41,6 +43,10 @@ fragment float4 fmain(VOut in [[stage_in]],
     float ndl = max(dot(N, L), 0.0);
     float ambient = 0.28;
     float shade = ambient + (1.0 - ambient) * ndl;
-    return float4(in.color.rgb * shade, in.color.a);
+    float3 rgb = in.color.rgb * shade;
+    if ((in.flags & 1u) != 0u) {
+        rgb += in.color.rgb * 0.5 + 0.12;   // double-click glow: brighten, keep the hue
+    }
+    return float4(rgb, in.color.a);
 }
 """

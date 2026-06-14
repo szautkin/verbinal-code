@@ -51,8 +51,9 @@ struct BoardViewport: NSViewRepresentable {
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
             let pick = onPick
-            view.onPickRay = { [weak renderer] origin, dir in
-                pick(renderer?.clickHighlight(origin: origin, dir: dir))
+            view.onPickRay = { [weak renderer] origin, dir, clickCount in
+                // single click selects (panel/links); double click also glows the box.
+                pick(renderer?.click(origin: origin, dir: dir, glow: clickCount >= 2))
             }
             let hover = onHover
             view.onHoverRay = { [weak renderer] origin, dir, size in
