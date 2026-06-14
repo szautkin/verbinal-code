@@ -18,6 +18,8 @@ public enum ParserKit {
             return LexerHighlighter(grammar: .javascript).highlight(text)
         case .python:
             return PythonHighlighter.highlight(text)
+        case .java:
+            return LexerHighlighter(grammar: .java).highlight(text)
         case .json:
             return JSONParser.highlight(text)
         case .markdown, .plain:

@@ -12,8 +12,11 @@ struct LexerHighlighter {
         let keywords: Set<String>
         let lineComment: String
         let blockComment: (open: String, close: String)?
-        let tripleQuotes: Bool        // Python """ / ''' strings
-        let templateBacktick: Bool    // JS/TS `template literals`
+        let tripleQuotes: Bool        // triple-quoted strings (Python """/''' ; Java text blocks """)
+        let templateBacktick: Bool    // JS/TS `template literals` (also gates regex-literal scanning)
+        let bracketDiagnostics: Bool  // emit delimiter-balance diagnostics (safe where strings/
+                                      // comments are fully scanned — JS/TS, Java; not Python's lexer)
+        let stringPrefixes: Bool      // Python string-literal prefixes (f"…", rb'…') — Python only
 
         static let javascript = Grammar(
             keywords: [
@@ -27,7 +30,8 @@ struct LexerHighlighter {
                 "true", "try", "type", "typeof", "undefined", "unique", "unknown", "var", "void",
                 "while", "with", "yield",
             ],
-            lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false, templateBacktick: true)
+            lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
+            templateBacktick: true, bracketDiagnostics: true, stringPrefixes: false)
 
         static let python = Grammar(
             keywords: [
@@ -36,7 +40,22 @@ struct LexerHighlighter {
                 "from", "global", "if", "import", "in", "is", "lambda", "match", "nonlocal", "not",
                 "or", "pass", "raise", "return", "try", "while", "with", "yield",
             ],
-            lineComment: "#", blockComment: nil, tripleQuotes: true, templateBacktick: false)
+            lineComment: "#", blockComment: nil, tripleQuotes: true,
+            templateBacktick: false, bracketDiagnostics: false, stringPrefixes: true)
+
+        static let java = Grammar(
+            keywords: [
+                "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
+                "const", "continue", "default", "do", "double", "else", "enum", "exports", "extends",
+                "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof",
+                "int", "interface", "long", "module", "native", "new", "non-sealed", "open", "opens",
+                "package", "permits", "private", "protected", "provides", "public", "record",
+                "requires", "return", "sealed", "short", "static", "strictfp", "super", "switch",
+                "synchronized", "this", "throw", "throws", "to", "transient", "transitive", "try",
+                "uses", "var", "void", "volatile", "while", "with", "yield", "true", "false", "null",
+            ],
+            lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: true,
+            templateBacktick: false, bracketDiagnostics: true, stringPrefixes: false)
     }
 
     let grammar: Grammar
@@ -101,7 +120,7 @@ struct LexerHighlighter {
                 prevDot = false; regexOK = false; continue
             }
             // Python string prefix (f"…", rb'…', etc.): keep the prefix inside the string token.
-            if grammar.tripleQuotes, isPrefixLetter(c) {
+            if grammar.stringPrefixes, isPrefixLetter(c) {
                 var k = i, p = 0
                 while k < n && p < 2 && isPrefixLetter(s[k]) { k += 1; p += 1 }
                 if k < n && (s[k] == 34 || s[k] == 39) {
@@ -136,9 +155,10 @@ struct LexerHighlighter {
                 regexOK = Self.regexAllowingKeywords.contains(word)          // a regex may follow `return`, `typeof`, …
                 continue
             }
-            // Bracket-balance only for JS/TS. Python is excluded: its PEP 701/750 f-strings (nested
-            // quotes/braces) defeat the lexer's flat string scan and would false-positive.
-            if grammar.templateBacktick {
+            // Delimiter-balance (JS/TS, Java). Safe because strings/comments/regex/templates are
+            // consumed by their scanners, so a stray bracket here is genuine code. (Python's lexer
+            // is excluded — handled instead by the dedicated PythonHighlighter.)
+            if grammar.bracketDiagnostics {
                 if c == 40 || c == 91 || c == 123 {                  // ( [ {
                     brackets.append((c, i))
                 } else if c == 41 || c == 93 || c == 125 {           // ) ] }
@@ -159,12 +179,17 @@ struct LexerHighlighter {
     /// terminated (a closing quote/backtick — not a newline or EOF). Pure (no token mutation) so it
     /// can't overlap the caller's access to the token array.
     private func scanStringEnd(_ s: [UInt16], _ n: Int, start: Int, quote: UInt16) -> (end: Int, terminated: Bool) {
-        // Python triple-quote.
+        // Triple-quoted string / Java text block. Honor `\` escapes so an escaped `\"` (or `\"""`)
+        // doesn't count toward the closing `"""`.
         if grammar.tripleQuotes, (quote == 34 || quote == 39), start + 2 < n,
            s[start + 1] == quote, s[start + 2] == quote {
             var j = start + 3
-            while j + 2 < n && !(s[j] == quote && s[j + 1] == quote && s[j + 2] == quote) { j += 1 }
-            return j + 2 < n ? (j + 3, true) : (n, false)
+            while j < n {
+                if s[j] == 92 { j += 2; continue }                                              // escape
+                if j + 2 < n && s[j] == quote && s[j + 1] == quote && s[j + 2] == quote { return (j + 3, true) }
+                j += 1
+            }
+            return (n, false)
         }
         var j = start + 1
         while j < n {

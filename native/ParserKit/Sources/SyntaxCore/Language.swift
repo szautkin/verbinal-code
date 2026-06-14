@@ -9,6 +9,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case jsx
     case tsx
     case python
+    case java
     case json
     case markdown
     case plain
@@ -29,6 +30,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "ts", "mts", "cts":    return .typescript
         case "tsx":                 return .tsx
         case "py", "pyi":           return .python
+        case "java":                return .java
         case "json":                return .json
         case "md", "markdown":      return .markdown
         default:                    return .plain
