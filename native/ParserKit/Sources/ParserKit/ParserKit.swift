@@ -24,6 +24,8 @@ public enum ParserKit {
             return LexerHighlighter(grammar: .go).highlight(text)
         case .kotlin:
             return KotlinHighlighter.highlight(text)
+        case .c:
+            return CHighlighter.highlight(text)
         case .json:
             return JSONParser.highlight(text)
         case .markdown:

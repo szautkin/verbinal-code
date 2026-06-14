@@ -19,8 +19,9 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
 | — `KotlinHighlighter` | ✅ | Dedicated Kotlin highlighter (`${}` interpolation, nested comments, raw `"""`, backtick ids) **+ diagnostics**. |
+| — `CHighlighter` | ✅ | Dedicated C highlighter (digit separators, bounded chars, preprocessor) **+ unterminated diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
-| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go vendored); the differential oracle. |
+| `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
 The app links only the ✅ products. `swift-tree-sitter` is *resolved* (cloned) by the app but never
@@ -48,6 +49,16 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   raw strings ending in `\`, or containing unbalanced delimiters / comment bytes, never false-flag.
   `/` is division (no regex scanning). Validated against **vendored tree-sitter-go**
   (`GoConformanceTests`) and FP-free across ~5,850 real Go files.
+- **C**: a **dedicated `CHighlighter`** handling the constructs that break a flat lexer — C23 digit
+  separators (`1'000`; the `'` is eaten by the number scanner, never opening a phantom char), a
+  **bounded** char-literal scan (a stray `'` that doesn't close nearby is harmless), `#error`/
+  `#warning` free-text, line-comment splices, and string line-continuations. Diagnostics are
+  **unterminated strings/comments only** — **delimiter-balance is deliberately omitted**: the
+  preprocessor routinely yields lexically-unbalanced braces in valid code (macros continuing another
+  macro's `{`, `#if`/`#else`/`#endif` splitting a brace pair), which a flat checker can't tell from a
+  real error (tree-sitter-c shares the blind spot). Validated against **vendored tree-sitter-c** and
+  FP-free across ~2,940 real C files (redis/curl/git/jq) — the harness surfaced the preprocessor
+  issue, which a hand corpus never would.
 - **Kotlin**: too complex for the shared lexer, so a **dedicated `KotlinHighlighter`** (modeled on
   `PythonHighlighter`): `${…}`/`$id` string interpolation (brace-aware, recurses into nested
   strings), raw `"""` strings (no escapes; ≥3-quote close), **nested** `/* */` comments, backtick
@@ -65,10 +76,11 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   **vendored tree-sitter-python** (`PythonConformanceTests`).
 - **Soundness harness** (`RealRepoSoundnessTests`, env-gated): walks real repos and asserts every
   file we flag is also flagged by the matching tree-sitter oracle — the gold-standard false-positive
-  check. **Zero false positives across ~18,600 files** (Python: django/black/flask/requests; JS:
+  check. **Zero false positives across ~21,500 files** (Python: django/black/flask/requests; JS:
   jquery/express/lodash/moment/d3/ramda/Chart.js/axios; Java: gson/retrofit/junit5/mockito/guava;
-  Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go); the only files we flag are genuinely broken
-  fixtures the oracle agrees are errors.
+  Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go; C: redis/curl/git/jq); the only files we flag
+  are genuinely broken fixtures the oracle agrees are errors. (Kotlin is validated separately — no
+  working oracle — by its adversarial corpus + a Bench scan of ~2,700 files.)
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.

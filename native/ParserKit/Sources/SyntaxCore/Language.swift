@@ -12,6 +12,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case java
     case go
     case kotlin
+    case c
     case json
     case markdown
     case plain
@@ -35,6 +36,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "java":                return .java
         case "go":                  return .go
         case "kt", "kts":           return .kotlin
+        case "c", "h":              return .c
         case "json":                return .json
         case "md", "markdown":      return .markdown
         default:                    return .plain

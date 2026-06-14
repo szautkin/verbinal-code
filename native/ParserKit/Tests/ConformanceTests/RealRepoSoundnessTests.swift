@@ -38,6 +38,8 @@ final class RealRepoSoundnessTests: XCTestCase {
                     lang = .java; oracleHasError = JavaOracle.hasError
                 } else if rel.hasSuffix(".go") {
                     lang = .go; oracleHasError = GoOracle.hasError
+                } else if rel.hasSuffix(".c") || rel.hasSuffix(".h") {
+                    lang = .c; oracleHasError = COracle.hasError
                 } else { continue }
                 // Kotlin is intentionally absent: no working tree-sitter oracle (its external
                 // scanner misbehaves under this runtime). KotlinHighlighter is validated by its
@@ -49,8 +51,11 @@ final class RealRepoSoundnessTests: XCTestCase {
                 let diags = ParserKit.highlight(text: text, language: lang).diagnostics
                 guard !diags.isEmpty else { continue }
                 flagged += 1
+                let msgs = diags.prefix(5).map { "L\($0.line): \($0.message)" }
                 if !oracleHasError(text) {
-                    falsePositives.append(.init(path: full, messages: diags.prefix(5).map { "L\($0.line): \($0.message)" }))
+                    falsePositives.append(.init(path: full, messages: msgs))
+                } else if ProcessInfo.processInfo.environment["SOUNDNESS_LIST_FLAGGED"] != nil {
+                    print("[soundness] flagged(real) \(full) :: \(msgs)")
                 }
             }
         }
