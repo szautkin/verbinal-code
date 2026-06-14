@@ -42,7 +42,7 @@ Every web-stack choice and its native equivalent. Where native is *better*, it's
 | Picking | GPU color-ID FBO | Render IDs to `R32Uint` `MTLTexture`, read texel under cursor | Standard; throttle to frame |
 | Camera | custom ortho + controls | `simd_float4x4` matrices; SwiftUI/NSEvent gestures | Ortho default, perspective toggle |
 | Background work | Web Workers + comlink + COOP/COEP | **Swift Concurrency** (`Task`, actors) / GCD | No SharedArrayBuffer dance ✅ |
-| Syntax/struct | web-tree-sitter (WASM) | **swift-tree-sitter** + C grammars | Native speed, no WASM ✅ |
+| Syntax/struct | web-tree-sitter (WASM) | ~~swift-tree-sitter in the app~~ → **pure-Swift parsers** (SwiftSyntax + a pure-Swift engine); tree-sitter is **test-only** (oracle). See [`06-pure-swift-parsers.md`](06-pure-swift-parsers.md). | Pure-Swift product ✅ |
 | Import edges | es-module-lexer / oxc-resolver (WASM) | tree-sitter import queries; later **oxc** via FFI or `oxc_resolver` crate over a C ABI | Start with tree-sitter queries |
 | Precise calls | (web can't run LSP) | **spawn real LSP servers** (tsserver, rust-analyzer) | Native superpower; later track ✅ |
 | Repo data | Octokit (GitHub API, tokens, rate limits) | **libgit2 / `git`** on the local `.git` | Offline, instant, no tokens ✅; GitHub adapter later |
@@ -101,7 +101,7 @@ Tests/         LayoutDeterminismTests, DriftMetricTests, DeltaEngineTests,
 | View + mesh loading | **MetalKit** (`MTKView`, `MTKMesh`) | Apple | The view + loop + ModelIO bridge |
 | Primitive meshes | **ModelIO** (`MDLMesh`) | Apple | Generates box/cylinder/cone/ellipsoid; rest hand-rolled |
 | Math | **`simd`** | Apple | `simd_float4x4`, vectors — built in |
-| Syntax/structure | **swift-tree-sitter** (ChimeHQ) + grammars | MIT | Function kinds, import sites; native |
+| Syntax/structure | **SwiftSyntax** (app) + a pure-Swift engine; swift-tree-sitter is **test-only** | Apache/MIT | Function kinds via SwiftSyntax; tree-sitter as the conformance oracle (doc 06) |
 | Git | **libgit2** (via SwiftGit2) and/or `git` CLI through `Process` | libgit2: GPL-with-linking-exception | Tree/blob/history/diff; local-first |
 | Cache | **GRDB.swift** | MIT | SQLite, content-hash keyed |
 | Updates (later) | **Sparkle 2** | MIT | Notarized auto-update |
