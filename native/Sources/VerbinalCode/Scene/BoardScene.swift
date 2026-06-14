@@ -49,10 +49,12 @@ enum BoardScene {
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
 
             if mode == .file {
-                // File-level: one box per file (height ∝ LOC) striped vertically by its imports.
+                // File-level: one box per file (height ∝ LOC), striped VERTICALLY by its FUNCTIONS
+                // (kind-colored, width ∝ LOC) — functions collapsed into the file cube. No
+                // functions ⇒ a solid district-tinted box.
                 let h = fileHeight(file.loc)
                 emitFileStripes(file: file, fileRect: fileRect, height: h,
-                                imports: importsByFile[file.path] ?? [],
+                                functions: functionsByFile[file.path] ?? [],
                                 addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
                 continue
@@ -195,34 +197,38 @@ enum BoardScene {
                 SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
     }
 
-    // A file box striped VERTICALLY — one stripe per imported package, colored to match the
-    // underground resistor (orthogonal to the resistors' horizontal bands). One pick = the file.
+    // A file box striped VERTICALLY by its functions — one flush stripe per function (width ∝ LOC,
+    // colored by kind), tiling into one solid block, orthogonal to the underground resistors'
+    // horizontal bands. No functions ⇒ a solid district box. One pick = the file.
     private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float,
-                                        imports: [ImportSpec],
+                                        functions: [FunctionSymbol],
                                         addInstance: (ShapeClass, GPUInstance) -> Int,
                                         addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void) {
         let mn = SIMD3<Float>(fileRect.x, 0, fileRect.z)
         let mx = SIMD3<Float>(fileRect.x + fileRect.w, height, fileRect.z + fileRect.d)
         let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+        let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
+        let total = funcs.reduce(0) { $0 + $1.loc }
 
-        if imports.isEmpty || inner.w <= 0.01 {
+        if funcs.isEmpty || total <= 0 || inner.w <= 0.01 {
             let (inst, _, _) = fileBox(in: fileRect, height: height, path: file.path)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path))
             return
         }
 
-        // Flush stripes that tile into ONE solid block (no gaps between them).
-        let n = imports.count
-        let stripeW = inner.w / Float(n)
+        var x = inner.x
         var firstLocal = 0
-        for (i, imp) in imports.enumerated() {
-            let c = Glossary.packageColor(imp.module)
-            let x = inner.x + (Float(i) + 0.5) * stripeW
-            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, 0, inner.centerZ))
-                                       * scaleMatrix(SIMD3<Float>(max(stripeW, 0.02), height, max(inner.d, 0.02))),
+        var first = true
+        for fn in funcs {
+            let w = inner.w * Float(fn.loc) / Float(total)
+            if w < 0.001 { continue }
+            let c = glyphStyle(for: fn.kind).color
+            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x + w / 2, 0, inner.centerZ))
+                                       * scaleMatrix(SIMD3<Float>(max(w, 0.02), height, max(inner.d, 0.02))),
                                    color: SIMD4<Float>(c.x, c.y, c.z, 1))
             let local = addInstance(.prism, inst)
-            if i == 0 { firstLocal = local }
+            if first { firstLocal = local; first = false }
+            x += w
         }
         addPick(.prism, firstLocal, mn, mx, .file(file.path))
     }
