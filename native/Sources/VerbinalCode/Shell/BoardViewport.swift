@@ -13,7 +13,7 @@ struct BoardViewport: NSViewRepresentable {
     let version: Int
     let selectedID: String?        // function id (function view) or file path (file view)
     let viewMode: ViewMode
-    let probe: BoardProbe          // shared with ContentView for spray-label projection
+    let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
 
@@ -24,7 +24,6 @@ struct BoardViewport: NSViewRepresentable {
             fatalError("Metal is not supported on this device")
         }
         let camera = Camera()
-        probe.camera = camera
         let view = BoardMTKView(frame: .zero, device: device, camera: camera)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
@@ -48,7 +47,11 @@ struct BoardViewport: NSViewRepresentable {
             let selectionEdges = try EdgePass(device: device,
                                               colorFormat: view.colorPixelFormat,
                                               depthFormat: view.depthStencilPixelFormat)
-            renderer.setOverlays([baseplate, regions, edges, selectionEdges])
+            let decals = try DecalPass(device: device,
+                                       colorFormat: view.colorPixelFormat,
+                                       depthFormat: view.depthStencilPixelFormat)
+            // Decals paint on box top faces, under the arcs; selection ribbons stay on top.
+            renderer.setOverlays([baseplate, regions, decals, edges, selectionEdges])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -73,6 +76,8 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.regionPass = regions
             context.coordinator.edgePass = edges
             context.coordinator.selectionEdges = selectionEdges
+            context.coordinator.decalPass = decals
+            context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
         } catch {
             fatalError("Renderer init failed: \(error)")
@@ -82,14 +87,34 @@ struct BoardViewport: NSViewRepresentable {
 
     func updateNSView(_ nsView: MTKView, context: Context) {
         applyScene(to: context.coordinator)
-        // Focus: the selected file/function's links go bold+bright; everything else dims.
         let coord = context.coordinator
+        // Focus: the selected file/function's links go bold+bright; everything else dims.
         if coord.appliedSelectionID != selectedID {
             coord.appliedSelectionID = selectedID
             let segs = selectedID.flatMap { coord.linksBySelectable[$0] } ?? []
             if let dev = coord.device { coord.selectionEdges?.setSegments(segs, device: dev) }
             coord.edgePass?.brightness = segs.isEmpty ? 1.0 : 0.18
         }
+        rebuildDecals(coord)
+    }
+
+    // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
+    // current board's file faces, with textures from the cache.
+    private func rebuildDecals(_ coord: Coordinator) {
+        let sig = sprays.map { "\($0.key)=\($0.value.text)/\($0.value.colorIndex)" }.sorted().joined(separator: ";")
+        if coord.appliedSpraysSig == sig { return }
+        coord.appliedSpraysSig = sig
+
+        var decals: [DecalPass.Decal] = []
+        for (path, tag) in sprays {
+            guard let face = coord.fileFaces[path],
+                  let tex = coord.textureCache?.texture(text: tag.text, colorIndex: tag.colorIndex) else { continue }
+            let side = max(min(face.halfX, face.halfZ) * 2 * 0.9, 0.08)
+            let model = translationMatrix(SIMD3<Float>(face.center.x, face.center.y + 0.03, face.center.z))
+                      * scaleMatrix(SIMD3<Float>(side, 1, side))
+            decals.append(DecalPass.Decal(model: model, texture: tex))
+        }
+        coord.decalPass?.setDecals(decals)
     }
 
     private func applyScene(to coord: Coordinator) {
@@ -106,7 +131,8 @@ struct BoardViewport: NSViewRepresentable {
         } ?? .empty
         coord.renderer?.setScene(board)
         coord.linksBySelectable = board.linksBySelectable
-        probe.filePositions = board.filePositions
+        coord.fileFaces = board.fileFaces
+        coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
             coord.edgePass?.setSegments(board.segments, device: dev)
@@ -132,8 +158,12 @@ struct BoardViewport: NSViewRepresentable {
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?
+        var decalPass: DecalPass?
+        var textureCache: SprayTextureCache?
+        var fileFaces: [String: FileFace] = [:]
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
+        var appliedSpraysSig: String?
         var appliedVersion = -1
     }
 }

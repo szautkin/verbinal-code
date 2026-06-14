@@ -37,6 +37,15 @@ struct LineSeg {
     let color: SIMD3<Float>
 }
 
+// The top face of a file box (file view) or the top of a function-cluster region (function
+// view) — where a graffiti spray decal is painted. `center` is world-space; halfX/halfZ are
+// the face half-extents on X/Z, so the DecalPass can size and place the painted quad.
+struct FileFace {
+    let center: SIMD3<Float>
+    let halfX: Float
+    let halfZ: Float
+}
+
 // The renderable board: instances grouped by shape class (one draw call each), the pick
 // table, the file/dir region outlines, and the strata connector segments.
 struct BuiltBoard {
@@ -46,7 +55,7 @@ struct BuiltBoard {
     var dirRegions: [Rect]
     var segments: [LineSeg] = []
     var linksBySelectable: [String: [LineSeg]] = [:]   // function id / file path → its links (focus)
-    var filePositions: [String: SIMD3<Float>] = [:]    // file path → world point above its box (spray anchors)
+    var fileFaces: [String: FileFace] = [:]            // file path → top-face placement (spray decal)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

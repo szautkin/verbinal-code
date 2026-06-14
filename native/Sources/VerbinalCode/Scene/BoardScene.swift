@@ -30,7 +30,7 @@ enum BoardScene {
         var positions: [String: SIMD3<Float>] = [:]    // function id → top-centre (edge endpoint)
         var fileCenter: [String: SIMD3<Float>] = [:]    // file path → surface centre
         var filePos: [String: SIMD3<Float>] = [:]       // file path → top centre (file-mode links)
-        var fileTops: [String: SIMD3<Float>] = [:]      // file path → spray-label anchor (above the box)
+        var fileFaces: [String: FileFace] = [:]         // file path → top-face placement (spray decal)
         var linksBySelectable: [String: [LineSeg]] = [:] // function id / file path → its own links (focus)
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
@@ -59,7 +59,9 @@ enum BoardScene {
                                 functions: functionsByFile[file.path] ?? [],
                                 addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
-                fileTops[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.35, fileRect.centerZ)
+                let fi = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, h, fileRect.centerZ),
+                                                halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
                 continue
             }
 
@@ -69,7 +71,9 @@ enum BoardScene {
             if funcs.isEmpty {
                 let (inst, mn, mx) = slab(in: fileRect)
                 emit(.prism, inst, mn, mx, .file(file.path))
-                fileTops[file.path] = SIMD3<Float>(fileRect.centerX, Glossary.slabHeight + 0.4, fileRect.centerZ)
+                let fi = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, Glossary.slabHeight, fileRect.centerZ),
+                                                halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
             } else {
                 fileRegions.append(fileRect)
                 let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
@@ -85,7 +89,9 @@ enum BoardScene {
                         positions[fn.id] = SIMD3<Float>(rects[k].centerX, h + 0.15, rects[k].centerZ)
                     }
                 }
-                fileTops[file.path] = SIMD3<Float>(fileRect.centerX, maxH + 0.5, fileRect.centerZ)
+                // Function view: float the decal just above the tallest glyph in the cluster.
+                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, maxH + 0.1, fileRect.centerZ),
+                                                halfX: max(inner.w * 0.5, 0.05), halfZ: max(inner.d * 0.5, 0.05))
             }
         }
 
@@ -167,7 +173,7 @@ enum BoardScene {
                           dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
                           segments: segments,
                           linksBySelectable: linksBySelectable,
-                          filePositions: fileTops)
+                          fileFaces: fileFaces)
     }
 
     // MARK: surface helpers

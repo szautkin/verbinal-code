@@ -24,7 +24,6 @@ final class AppModel: ObservableObject {
 
     // Graffiti "spray" tags the user paints on file boxes (path → tag), persisted per repo.
     @Published var sprays: [String: SprayTag] = [:]
-    let probe = BoardProbe()   // projects board positions to screen for spray-label overlays
 
     private let lastRepoKey = "VerbinalLastRepo"
 

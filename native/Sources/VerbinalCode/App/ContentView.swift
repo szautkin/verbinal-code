@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var hoveredTarget: HoverTarget?
     @State private var hoverPoint: CGPoint = .zero
     @State private var hoveredID: String?
+    @State private var hoverClearWork: DispatchWorkItem?
 
     var body: some View {
         HSplitView {
@@ -19,7 +20,7 @@ struct ContentView: View {
                               version: model.sceneVersion,
                               selectedID: model.selectedFocusID,
                               viewMode: model.viewMode,
-                              probe: model.probe,
+                              sprays: model.sprays,
                               onPick: { target in
                                   switch target {
                                   case .function(let f):
@@ -41,18 +42,20 @@ struct ContentView: View {
                                   }
                               },
                               onHover: { target, point in
-                                  // Coalesce: only publish when the hovered target changes,
-                                  // not on every mouse-move pixel (the card anchors to the shape).
-                                  let id = target?.hoverID
-                                  if id == hoveredID { return }
-                                  hoveredID = id
-                                  hoveredTarget = target
-                                  if target != nil { hoverPoint = point }
+                                  if let target {
+                                      cancelHoverClear()
+                                      // Anchor the card only when the hovered shape changes (not per pixel).
+                                      if target.hoverID == hoveredID { return }
+                                      hoveredID = target.hoverID
+                                      hoveredTarget = target
+                                      hoverPoint = point
+                                  } else {
+                                      // Left all shapes: keep the card briefly so the mouse can reach it.
+                                      scheduleHoverClear()
+                                  }
                               })
                     .ignoresSafeArea()
-                sprayOverlay
                 hoverCard
-                selectedFileCard
                 hud
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
@@ -64,61 +67,41 @@ struct ContentView: View {
         .frame(minWidth: 960, minHeight: 600)
     }
 
-    // The file shown in the pinned, interactive spray card — a file selected directly (clicking a
-    // box/slab), not via one of its functions. This is the single card for that file.
-    private var pinnedFilePath: String? {
-        guard model.selectedFunction == nil, let p = model.selectedPath,
-              model.repo?.files.contains(where: { $0.path == p }) == true else { return nil }
-        return p
-    }
-
+    // The single card. File cards carry the interactive Spray section, so they're hit-testable
+    // and held open by a short grace timer that lets the mouse travel from the box onto the card
+    // (and stay while you hover it). Other cards are transient, click-through previews.
     @ViewBuilder private var hoverCard: some View {
-        // Don't float a hover card for the file the pinned spray card already shows (one card, not two).
-        if let target = hoveredTarget, !isPinned(target) {
+        if let target = hoveredTarget {
+            let isFile = isFileTarget(target)
             cardView(for: target)
-                .allowsHitTesting(false)
-                .position(x: hoverPoint.x, y: max(70, hoverPoint.y - 60))
+                .allowsHitTesting(isFile)
+                .onHover { inside in
+                    guard isFile else { return }
+                    if inside { cancelHoverClear() } else { scheduleHoverClear() }
+                }
+                .position(x: hoverPoint.x, y: max(90, hoverPoint.y - 70))
         }
     }
 
-    private func isPinned(_ t: HoverTarget) -> Bool {
-        if case .file(let p) = t { return p == pinnedFilePath }
+    private func isFileTarget(_ t: HoverTarget) -> Bool {
+        if case .file = t { return true }
         return false
     }
 
-    // Graffiti spray tags rendered on each tagged file box. A TimelineView re-projects every
-    // frame so labels track the boxes as the camera orbits/pans/zooms. Click-through.
-    @ViewBuilder private var sprayOverlay: some View {
-        if model.repo != nil, !model.sprays.isEmpty {
-            GeometryReader { geo in
-                TimelineView(.animation) { _ in
-                    ZStack(alignment: .topLeading) {
-                        ForEach(Array(model.sprays.keys), id: \.self) { id in
-                            if let tag = model.sprays[id], let p = model.probe.project(id, size: geo.size) {
-                                SprayLabel(text: tag.text, colorIndex: tag.colorIndex)
-                                    .position(p)
-                            }
-                        }
-                    }
-                }
-            }
-            .allowsHitTesting(false)
+    private func scheduleHoverClear() {
+        guard hoverClearWork == nil else { return }   // idempotent: don't keep pushing the deadline
+        let work = DispatchWorkItem {
+            hoveredTarget = nil
+            hoveredID = nil
+            hoverClearWork = nil
         }
+        hoverClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    // Pinned, interactive card for the selected file — its Spray section lets you paint initials
-    // + a color. Anchored bottom-leading so the text field keeps focus while you type.
-    @ViewBuilder private var selectedFileCard: some View {
-        if let path = pinnedFilePath, let repo = model.repo {
-            VStack {
-                Spacer()
-                HStack {
-                    ScreenCard(path: path, repo: repo, model: model)
-                    Spacer()
-                }
-            }
-            .padding(12)
-        }
+    private func cancelHoverClear() {
+        hoverClearWork?.cancel()
+        hoverClearWork = nil
     }
 
     @ViewBuilder private func cardView(for target: HoverTarget) -> some View {
@@ -126,7 +109,7 @@ struct ContentView: View {
         case .function(let f):
             FunctionCard(symbol: f)
         case .file(let p):
-            if let repo = model.repo { ScreenCard(path: p, repo: repo) }
+            if let repo = model.repo { ScreenCard(path: p, repo: repo, model: model) }
         case .package(let m, let ext, let n):
             InfoCard.forPackage(module: m, external: ext, importers: n)
         case .channel(let c):
