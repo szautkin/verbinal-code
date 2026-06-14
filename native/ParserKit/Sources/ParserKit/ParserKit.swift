@@ -22,7 +22,9 @@ public enum ParserKit {
             return LexerHighlighter(grammar: .java).highlight(text)
         case .json:
             return JSONParser.highlight(text)
-        case .markdown, .plain:
+        case .markdown:
+            return MarkdownHighlighter.highlight(text)
+        case .plain:
             return .empty
         }
     }

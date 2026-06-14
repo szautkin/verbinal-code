@@ -18,6 +18,7 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX + Java (+ delimiter & unterminated diagnostics). |
 | — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
+| — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
 | `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python + JavaScript vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
@@ -56,6 +57,9 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
 - **JSON**: complete parser → highlighting **+ diagnostics**, validated as a strict superset of
   tree-sitter (`ConformanceTests`). This proves the parser→CST→diagnostics→editor pipeline + the
   oracle end-to-end on the simplest language.
+- **Markdown**: line-oriented highlighter — headings, fenced code blocks, blockquotes, thematic
+  breaks, list markers, and inline code/bold/italic/links — mapped onto existing `TokenKind`s. No
+  diagnostics (Markdown has no syntax errors). Covers the docs/READMEs you open in a repo editor.
 - Validated on **~6,000 files across 12 open repos** (swift-nio, TCA, zod, type-fest, django, black,
   …): zero out-of-bounds, zero invalid spans; an adversarial audit found+fixed 11 mis-classifications.
 
