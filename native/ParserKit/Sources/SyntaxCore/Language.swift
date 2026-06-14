@@ -20,6 +20,10 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
     case toml
     case ini
     case dockerfile
+    case yaml
+    case shell
+    case css
+    case html
     case markdown
     case plain
 
@@ -36,6 +40,7 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         switch (path as NSString).lastPathComponent.lowercased() {
         case "dockerfile", "containerfile":     return .dockerfile
         case ".editorconfig", ".gitconfig":     return .ini
+        case ".bashrc", ".zshrc", ".bash_profile", ".profile":  return .shell
         default: break
         }
         switch (path as NSString).pathExtension.lowercased() {
@@ -59,6 +64,10 @@ public enum Language: String, Sendable, Hashable, CaseIterable {
         case "toml":                return .toml
         case "ini", "cfg", "properties", "editorconfig", "gitconfig":  return .ini
         case "dockerfile":          return .dockerfile
+        case "yaml", "yml":         return .yaml
+        case "sh", "bash", "zsh", "ksh":  return .shell
+        case "css", "scss", "less":       return .css
+        case "html", "htm", "xhtml", "xml", "svg", "vue", "xaml":  return .html
         case "md", "markdown":      return .markdown
         default:                    return .plain
         }

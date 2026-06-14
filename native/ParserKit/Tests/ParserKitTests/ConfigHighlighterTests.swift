@@ -56,10 +56,55 @@ final class ConfigHighlighterTests: XCTestCase {
         assertWellFormed(t, .dockerfile)
     }
 
+    func testYaml() {
+        let t = "# comment\nname: verbinal\nversion: 1.0\nenabled: true\nlist:\n  - one\n  - \"two\"\nref: &anchor\n"
+        XCTAssertEqual(kind(of: "# comment", in: t, .yaml), .comment)
+        XCTAssertEqual(kind(of: "name", in: t, .yaml), .property)
+        XCTAssertEqual(kind(of: "true", in: t, .yaml), .constant)
+        XCTAssertEqual(kind(of: "\"two\"", in: t, .yaml), .string)
+        XCTAssertEqual(kind(of: "&anchor", in: t, .yaml), .attribute)
+        assertWellFormed(t, .yaml)
+    }
+
+    func testShell() {
+        let t = "#!/bin/bash\n# a comment\nif [ -n $HOME ]; then\n  echo 'hi'\nfi\n"
+        XCTAssertEqual(kind(of: "if", in: t, .shell), .keyword)
+        XCTAssertEqual(kind(of: "then", in: t, .shell), .keyword)
+        XCTAssertEqual(kind(of: "echo", in: t, .shell), .keyword)
+        XCTAssertEqual(kind(of: "$HOME", in: t, .shell), .property)
+        XCTAssertEqual(kind(of: "'hi'", in: t, .shell), .string)
+        assertWellFormed(t, .shell)
+    }
+
+    func testCss() {
+        let t = "/* c */\n@media screen {\n  .box { color: #fff; width: 10px; }\n}\n"
+        XCTAssertEqual(kind(of: "/* c */", in: t, .css), .comment)
+        XCTAssertEqual(kind(of: "@media", in: t, .css), .keyword)
+        XCTAssertEqual(kind(of: ".box", in: t, .css), .type)
+        XCTAssertEqual(kind(of: "color", in: t, .css), .property)
+        XCTAssertEqual(kind(of: "#fff", in: t, .css), .constant)
+        XCTAssertEqual(kind(of: "10px", in: t, .css), .number)
+        assertWellFormed(t, .css)
+    }
+
+    func testHtml() {
+        let t = "<!-- c -->\n<div class=\"box\" id='x'>text &amp; more</div>\n"
+        XCTAssertEqual(kind(of: "<!-- c -->", in: t, .html), .comment)
+        XCTAssertEqual(kind(of: "<div", in: t, .html), .keyword)
+        XCTAssertEqual(kind(of: "class", in: t, .html), .property)
+        XCTAssertEqual(kind(of: "\"box\"", in: t, .html), .string)
+        XCTAssertEqual(kind(of: "&amp;", in: t, .html), .constant)
+        assertWellFormed(t, .html)
+    }
+
     func testDetection() {
         XCTAssertEqual(Language.detect(path: "Cargo.toml"), .toml)
         XCTAssertEqual(Language.detect(path: "a/Dockerfile"), .dockerfile)
         XCTAssertEqual(Language.detect(path: ".editorconfig"), .ini)
         XCTAssertEqual(Language.detect(path: "setup.cfg"), .ini)
+        XCTAssertEqual(Language.detect(path: ".github/workflows/ci.yml"), .yaml)
+        XCTAssertEqual(Language.detect(path: "build.sh"), .shell)
+        XCTAssertEqual(Language.detect(path: "styles/app.scss"), .css)
+        XCTAssertEqual(Language.detect(path: "index.html"), .html)
     }
 }

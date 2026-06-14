@@ -23,6 +23,7 @@ the test target** as a differential validation oracle. It is never linked into t
 | — `RustHighlighter` | ✅ | Dedicated Rust highlighter (lifetimes, raw strings + raw idents, nested comments) **+ full diagnostics**. |
 | — `CSharpHighlighter` | ✅ | Dedicated C# highlighter (verbatim/interpolated/raw strings, `#` directives) **+ unterminated diagnostics**. |
 | — `MarkdownHighlighter` | ✅ | Pure-Swift Markdown highlighter (blocks + inline spans; no diagnostics). |
+| — config/markup | ✅ | Highlighting-only: TOML, INI, Dockerfile, YAML, Shell, CSS, HTML/XML (no diagnostics). |
 | `Oracle` | 🚫 test-only | swift-tree-sitter + grammar C (JSON via SPM; Python/JS/Java/Go/C/C++/Rust/C# vendored); the differential oracle. |
 | `Bench` | 🚫 dev-only | `swift run Bench <dir>` / `--dump <file>` over real repos. |
 
@@ -116,6 +117,11 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
 - **Markdown**: line-oriented highlighter — headings, fenced code blocks, blockquotes, thematic
   breaks, list markers, and inline code/bold/italic/links — mapped onto existing `TokenKind`s. No
   diagnostics (Markdown has no syntax errors). Covers the docs/READMEs you open in a repo editor.
+- **Config / markup / scripts** (highlighting-only, no diagnostics — these formats have no flat
+  syntax-error notion, so they're FP-free by construction): **TOML**, **INI**/.editorconfig,
+  **Dockerfile**, **YAML**, **Shell/bash**, **CSS**/SCSS/LESS, **HTML**/XML/SVG. So opening any
+  common file in a repo gives sensible color. Validated by classification tests + a Bench no-OOB
+  scan over thousands of real files (624 YAML, 1,571 shell, plus CSS/HTML/TOML).
 - Validated on **~6,000 files across 12 open repos** (swift-nio, TCA, zod, type-fest, django, black,
   …): zero out-of-bounds, zero invalid spans; an adversarial audit found+fixed 11 mis-classifications.
 

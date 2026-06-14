@@ -40,6 +40,14 @@ public enum ParserKit {
             return IniHighlighter.highlight(text)
         case .dockerfile:
             return DockerfileHighlighter.highlight(text)
+        case .yaml:
+            return YamlHighlighter.highlight(text)
+        case .shell:
+            return ShellHighlighter.highlight(text)
+        case .css:
+            return CssHighlighter.highlight(text)
+        case .html:
+            return HtmlHighlighter.highlight(text)
         case .markdown:
             return MarkdownHighlighter.highlight(text)
         case .plain:
