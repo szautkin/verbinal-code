@@ -1,0 +1,130 @@
+import Foundation
+import SyntaxCore
+
+/// A pure-Swift, lexer-only highlighter for languages without a full parser yet (JS/TS/Python).
+/// It produces token colors — keywords, strings, comments, numbers, identifiers/types — but no
+/// diagnostics (a tokenizer can't reliably detect syntax errors; that arrives with the engine).
+///
+/// Scans the source in UTF-16 units so it emits `NSRange`s directly (no byte↔UTF-16 conversion).
+struct LexerHighlighter {
+
+    struct Grammar {
+        let keywords: Set<String>
+        let lineComment: String
+        let blockComment: (open: String, close: String)?
+        let tripleQuotes: Bool        // Python """ / ''' strings
+        let templateBacktick: Bool    // JS/TS `template literals`
+
+        static let javascript = Grammar(
+            keywords: [
+                "abstract", "any", "as", "asserts", "async", "await", "boolean", "break", "case",
+                "catch", "class", "const", "continue", "debugger", "declare", "default", "delete",
+                "do", "else", "enum", "export", "extends", "false", "finally", "for", "from",
+                "function", "get", "if", "implements", "import", "in", "infer", "instanceof",
+                "interface", "is", "keyof", "let", "namespace", "never", "new", "null", "number",
+                "object", "of", "override", "private", "protected", "public", "readonly", "return",
+                "satisfies", "set", "static", "string", "super", "switch", "symbol", "this", "throw",
+                "true", "try", "type", "typeof", "undefined", "unique", "unknown", "var", "void",
+                "while", "with", "yield",
+            ],
+            lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false, templateBacktick: true)
+
+        static let python = Grammar(
+            keywords: [
+                "False", "None", "True", "and", "as", "assert", "async", "await", "break", "case",
+                "class", "continue", "def", "del", "elif", "else", "except", "finally", "for",
+                "from", "global", "if", "import", "in", "is", "lambda", "match", "nonlocal", "not",
+                "or", "pass", "raise", "return", "try", "while", "with", "yield",
+            ],
+            lineComment: "#", blockComment: nil, tripleQuotes: true, templateBacktick: false)
+    }
+
+    let grammar: Grammar
+
+    func highlight(_ source: String) -> HighlightResult {
+        let s = Array(source.utf16)
+        let n = s.count
+        var tokens: [TokenSpan] = []
+        tokens.reserveCapacity(n / 6)
+
+        let lc = Array(grammar.lineComment.utf16)
+        let bcOpen = grammar.blockComment.map { Array($0.open.utf16) }
+        let bcClose = grammar.blockComment.map { Array($0.close.utf16) }
+
+        func matches(_ pat: [UInt16], at idx: Int) -> Bool {
+            guard idx + pat.count <= n else { return false }
+            for k in 0..<pat.count where s[idx + k] != pat[k] { return false }
+            return true
+        }
+        func add(_ start: Int, _ end: Int, _ kind: TokenKind) {
+            if end > start { tokens.append(TokenSpan(range: NSRange(location: start, length: end - start), kind: kind)) }
+        }
+
+        var i = 0
+        while i < n {
+            let c = s[i]
+            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }   // whitespace
+
+            if !lc.isEmpty, matches(lc, at: i) {                              // line comment
+                var j = i
+                while j < n && s[j] != 10 { j += 1 }
+                add(i, j, .comment); i = j; continue
+            }
+            if let open = bcOpen, let close = bcClose, matches(open, at: i) { // block comment
+                var j = i + open.count
+                while j < n && !matches(close, at: j) { j += 1 }
+                let end = j < n ? j + close.count : n
+                add(i, end, .comment); i = end; continue
+            }
+            if c == 34 || c == 39 || (grammar.templateBacktick && c == 96) {  // " ' `
+                let end = scanStringEnd(s, n, start: i, quote: c)
+                add(i, end, .string); i = end; continue
+            }
+            if c >= 48 && c <= 57 {                                           // number
+                var j = i
+                while j < n && isNumberChar(s[j]) { j += 1 }
+                add(i, j, .number); i = j; continue
+            }
+            if isIdentStart(c) {                                             // identifier / keyword / type
+                var j = i
+                while j < n && isIdentCont(s[j]) { j += 1 }
+                let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
+                let kind: TokenKind = grammar.keywords.contains(word) ? .keyword
+                    : (word.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true ? .type
+                       : .identifier)
+                add(i, j, kind); i = j; continue
+            }
+            i += 1   // operator/punctuation → default color
+        }
+        return HighlightResult(tokens: tokens, diagnostics: [])
+    }
+
+    /// Index just past the end of a string literal beginning at `start`. Pure (no token mutation) so
+    /// it can't overlap the caller's access to the token array.
+    private func scanStringEnd(_ s: [UInt16], _ n: Int, start: Int, quote: UInt16) -> Int {
+        // Python triple-quote.
+        if grammar.tripleQuotes, (quote == 34 || quote == 39), start + 2 < n,
+           s[start + 1] == quote, s[start + 2] == quote {
+            var j = start + 3
+            while j + 2 < n && !(s[j] == quote && s[j + 1] == quote && s[j + 2] == quote) { j += 1 }
+            return j + 2 < n ? j + 3 : n
+        }
+        var j = start + 1
+        while j < n {
+            let ch = s[j]
+            if ch == 92 { j += 2; continue }                  // escape
+            if ch == quote { j += 1; break }
+            if ch == 10 && quote != 96 { break }              // unterminated single-line string
+            j += 1
+        }
+        return min(j, n)
+    }
+
+    private func isIdentStart(_ c: UInt16) -> Bool {
+        (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 || c > 127
+    }
+    private func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) }
+    private func isNumberChar(_ c: UInt16) -> Bool {
+        (c >= 48 && c <= 57) || c == 46 || c == 95 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
+    }
+}

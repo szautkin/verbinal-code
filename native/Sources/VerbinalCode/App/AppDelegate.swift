@@ -28,6 +28,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.promptAndLoad()
     }
 
+    @MainActor @objc private func saveFile() {
+        switch AppModel.shared.document.save() {
+        case .externalConflict:
+            let alert = NSAlert()
+            alert.messageText = "This file changed on disk"
+            alert.informativeText = "It was modified outside the editor. Reload from disk (losing your edits) or keep editing?"
+            alert.addButton(withTitle: "Keep Editing")
+            alert.addButton(withTitle: "Reload from Disk")
+            if alert.runModal() == .alertSecondButtonReturn { AppModel.shared.document.reloadFromDisk() }
+        case .failed(let message):
+            let alert = NSAlert()
+            alert.messageText = "Couldn't save"
+            alert.informativeText = message
+            alert.runModal()
+        case .saved, .noChange, .noFile:
+            break
+        }
+    }
+
+    // Enable Save only when there are unsaved edits (the standard Edit items validate themselves
+    // through the responder chain on the text view).
+    @MainActor @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(saveFile) { return AppModel.shared.document.isDirty }
+        return true
+    }
+
     private func buildMenu() {
         let mainMenu = NSMenu()
 
@@ -47,6 +73,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Open Folder…", action: #selector(openFolder), keyEquivalent: "o")
         open.target = self
         fileMenu.addItem(open)
+        let save = NSMenuItem(title: "Save", action: #selector(saveFile), keyEquivalent: "s")
+        save.target = self
+        fileMenu.addItem(save)
+
+        // Edit menu — standard responder-chain editing actions reach the focused text view; ⌘Z/⌘⇧Z
+        // drive NSTextView's native undo (the editor sets allowsUndo = true).
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editItem.submenu = editMenu
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
         NSApp.mainMenu = mainMenu
     }

@@ -1,0 +1,262 @@
+import SwiftUI
+import AppKit
+import ParserKit
+
+/// The editable Code panel: an `NSTextView` (monospaced, non-wrapping, native undo) with a
+/// line-number gutter, wired to the shared `EditorDocument`. It applies syntax highlighting +
+/// error squiggles from `ParserKit` (debounced + off-main) and keeps the function-"spotlight"
+/// (dim the file, light the selected function, scroll to center) layered over the colors.
+struct CodeEditorView: NSViewRepresentable {
+    @ObservedObject var document: EditorDocument
+    var highlight: ClosedRange<Int>?     // selected-function line range to spotlight
+    var language: Language
+
+    func makeCoordinator() -> Coordinator { Coordinator(document: document) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        guard let tv = scroll.documentView as? NSTextView else { return scroll }
+
+        tv.isEditable = true
+        tv.isSelectable = true
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tv.textContainerInset = NSSize(width: 8, height: 8)
+        tv.isHorizontallyResizable = true
+        tv.textContainer?.widthTracksTextView = false
+        tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                                 height: CGFloat.greatestFiniteMagnitude)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.delegate = context.coordinator
+        tv.string = document.text
+
+        let ruler = LineNumberRulerView(scrollView: scroll, textView: tv)
+        scroll.verticalRulerView = ruler
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = true
+
+        let coord = context.coordinator
+        coord.textView = tv
+        coord.scrollView = scroll
+        coord.ruler = ruler
+        coord.spotlight = highlight
+        coord.language = language
+        coord.appliedBufferVersion = document.bufferVersion
+        coord.onBufferReplaced()
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let coord = context.coordinator
+        guard let tv = coord.textView else { return }
+        coord.spotlight = highlight
+        coord.language = language
+        // Replace the buffer ONLY on a wholesale change (file switch / reload / save-reformat),
+        // never on per-keystroke @Published churn — otherwise SwiftUI fights the typist.
+        if coord.appliedBufferVersion != document.bufferVersion {
+            coord.appliedBufferVersion = document.bufferVersion
+            let caret = min(tv.selectedRange().location, (document.text as NSString).length)
+            tv.string = document.text
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+            tv.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            coord.onBufferReplaced()
+        } else {
+            coord.refreshSpotlight()
+        }
+    }
+
+    // MARK: - Coordinator
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        let document: EditorDocument
+        weak var textView: NSTextView?
+        weak var scrollView: NSScrollView?
+        var ruler: LineNumberRulerView?
+        var spotlight: ClosedRange<Int>?
+        var language: Language = .plain
+        var appliedBufferVersion = -1
+
+        private var tokens: [TokenSpan] = []
+        private var diagnostics: [Diagnostic] = []
+        private var highlightGen = 0
+        private var debounce: DispatchWorkItem?
+        private var lastCenteredRange: NSRange?
+
+        init(document: EditorDocument) { self.document = document }
+
+        // MARK: editing
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = textView else { return }
+            document.markEdited(tv.string)
+            highlightGen += 1               // invalidate any in-flight highlight
+            scheduleHighlight()
+            ruler?.needsDisplay = true
+        }
+
+        // MARK: highlight pipeline
+
+        /// Buffer was replaced wholesale (file load / reload / save-reformat): drop stale tokens,
+        /// paint plain + spotlight immediately, then re-highlight without waiting for the debounce.
+        func onBufferReplaced() {
+            tokens = []
+            diagnostics = []
+            ruler?.diagnostics = []
+            lastCenteredRange = nil
+            applyAll()
+            runHighlight()
+        }
+
+        /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens.
+        func refreshSpotlight() { applyAll() }
+
+        private func scheduleHighlight() {
+            debounce?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.runHighlight() }
+            debounce = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+
+        private func runHighlight() {
+            guard let tv = textView else { return }
+            let snapshot = tv.string
+            let lang = language
+            let gen = highlightGen                  // captured AFTER the edit that triggered us
+            Task.detached(priority: .userInitiated) {
+                let result = ParserKit.highlight(text: snapshot, language: lang)
+                await MainActor.run { [weak self] in
+                    guard let self, gen == self.highlightGen else { return }   // superseded by a newer edit
+                    self.tokens = result.tokens
+                    self.diagnostics = result.diagnostics
+                    self.document.setDiagnostics(result.diagnostics)
+                    self.applyAll()
+                }
+            }
+        }
+
+        // MARK: attribute application
+
+        private func applyAll() {
+            applyForeground()
+            applySquiggles()
+        }
+
+        /// Layered foreground: per-token colors, with everything outside the function spotlight
+        /// dimmed; the spotlight range also gets the accent scrim and is scrolled to center.
+        private func applyForeground() {
+            guard let tv = textView, let ts = tv.textStorage else { return }
+            let len = ts.length
+            let full = NSRange(location: 0, length: len)
+            let spot = spotlight.flatMap { charRange(forLines: $0, in: tv.string) }.flatMap { clamp($0, len) }
+
+            ts.beginEditing()
+            if let spot {
+                ts.addAttribute(.foregroundColor, value: SyntaxTheme.dimmedPlain, range: full)
+                ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: spot)
+            } else {
+                ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: full)
+            }
+            for token in tokens {
+                guard let r = clamp(token.range, len), r.length > 0 else { continue }
+                let base = SyntaxTheme.color(token.kind)
+                let inSpot = (spot == nil) || NSIntersectionRange(r, spot!).length > 0
+                ts.addAttribute(.foregroundColor, value: inSpot ? base : SyntaxTheme.dimmed(base), range: r)
+            }
+            ts.removeAttribute(.backgroundColor, range: full)
+            if let spot {
+                ts.addAttribute(.backgroundColor, value: SyntaxTheme.spotlightScrim, range: spot)
+            }
+            ts.endEditing()
+
+            if let spot, spot != lastCenteredRange {
+                lastCenteredRange = spot
+                if let scroll = scrollView {
+                    DispatchQueue.main.async { [weak tv, weak scroll] in
+                        guard let tv, let scroll else { return }
+                        Coordinator.center(range: spot, tv: tv, scroll: scroll)
+                    }
+                }
+            } else if spot == nil {
+                lastCenteredRange = nil
+            }
+        }
+
+        /// Error squiggles via display-only temporary attributes (no text-storage / undo impact),
+        /// plus gutter dots and a hover tooltip per diagnostic.
+        private func applySquiggles() {
+            guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+            let len = (tv.string as NSString).length
+            let full = NSRange(location: 0, length: len)
+            lm.removeTemporaryAttribute(.underlineStyle, forCharacterRange: full)
+            lm.removeTemporaryAttribute(.underlineColor, forCharacterRange: full)
+            tv.removeAllToolTips()
+
+            for d in diagnostics {
+                guard let r = clamp(d.range, len), r.length > 0 else { continue }
+                lm.addTemporaryAttribute(.underlineStyle,
+                                         value: NSUnderlineStyle.thick.rawValue | NSUnderlineStyle.patternDot.rawValue,
+                                         forCharacterRange: r)
+                lm.addTemporaryAttribute(.underlineColor, value: SyntaxTheme.errorSquiggle, forCharacterRange: r)
+                let glyphRange = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+                var rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
+                rect.origin.x += tv.textContainerInset.width
+                rect.origin.y += tv.textContainerInset.height
+                tv.addToolTip(rect, owner: self, userData: nil)
+            }
+            ruler?.diagnostics = diagnostics
+        }
+
+        // NSView tool-tip owner: return the diagnostic message under the cursor.
+        @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
+                        point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+            guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return "" }
+            let p = NSPoint(x: point.x - tv.textContainerInset.width, y: point.y - tv.textContainerInset.height)
+            let glyph = lm.glyphIndex(for: p, in: tc)
+            let charIndex = lm.characterIndexForGlyph(at: glyph)
+            return diagnostics.first { NSLocationInRange(charIndex, $0.range) }?.message ?? ""
+        }
+
+        // MARK: geometry helpers (spotlight + scroll)
+
+        private func clamp(_ r: NSRange, _ len: Int) -> NSRange? {
+            let lo = max(0, min(r.location, len))
+            let hi = max(lo, min(NSMaxRange(r), len))
+            return NSRange(location: lo, length: hi - lo)
+        }
+
+        private func charRange(forLines lines: ClosedRange<Int>, in s: String) -> NSRange? {
+            let ns = s as NSString
+            var ranges: [NSRange] = []
+            ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length),
+                                   options: [.byLines, .substringNotRequired]) { _, _, enclosing, _ in
+                ranges.append(enclosing)
+            }
+            guard !ranges.isEmpty else { return nil }
+            let lo = min(max(1, lines.lowerBound), ranges.count)
+            let hi = min(max(lo, lines.upperBound), ranges.count)
+            let start = ranges[lo - 1].location
+            let end = ranges[hi - 1].location + ranges[hi - 1].length
+            return NSRange(location: start, length: max(0, end - start))
+        }
+
+        private static func center(range r: NSRange, tv: NSTextView, scroll: NSScrollView) {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else {
+                tv.scrollRangeToVisible(r); return
+            }
+            let glyphRange = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            var rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
+            rect.origin.y += tv.textContainerInset.height
+            let clip = scroll.contentView
+            let targetY = max(0, rect.midY - clip.bounds.height / 2)
+            clip.scroll(to: NSPoint(x: 0, y: targetY))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+}

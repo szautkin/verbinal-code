@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     // Graffiti "spray" tags the user paints on file boxes (path → tag), persisted per repo.
     @Published var sprays: [String: SprayTag] = [:]
 
+    // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
+    let document = EditorDocument()
+
     private let lastRepoKey = "VerbinalLastRepo"
     private var loadGen = 0                       // bumps per load; discriminates analysis results
     private var analysisTask: Task<Void, Never>?  // in-flight analysis, cancelled on a new load

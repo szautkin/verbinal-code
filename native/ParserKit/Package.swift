@@ -1,0 +1,39 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+// ParserKit — the pure-Swift parsing/highlighting library Verbinal Code links.
+//
+// INVARIANT: only the library products below (all pure Swift) are vended. tree-sitter is added
+// later ONLY as a dependency of a test-support `Oracle` target (differential validation oracle),
+// so it can never enter a consumer's link graph. The shipped app contains zero tree-sitter.
+//
+// swift-syntax is pinned to the Swift-6.3-aligned major (603.x). It is a compiler-coupled pin:
+// bump it in lockstep with the toolchain.
+let package = Package(
+    name: "ParserKit",
+    platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "ParserKit", targets: ["ParserKit"]),
+        .library(name: "SyntaxCore", targets: ["SyntaxCore"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", "603.0.0" ..< "604.0.0"),
+    ],
+    targets: [
+        // Pure-Swift, shipped.
+        .target(name: "SyntaxCore"),
+        .target(name: "SwiftSyntaxAdapter", dependencies: [
+            "SyntaxCore",
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftParser", package: "swift-syntax"),
+            .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+            .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
+        ]),
+        .target(name: "ParserKit", dependencies: ["SyntaxCore", "SwiftSyntaxAdapter"]),
+
+        // Dev-only harness (not a product): `swift run Bench <dir>` over real repos.
+        .executableTarget(name: "Bench", dependencies: ["ParserKit"]),
+
+        .testTarget(name: "ParserKitTests", dependencies: ["ParserKit"]),
+    ]
+)
