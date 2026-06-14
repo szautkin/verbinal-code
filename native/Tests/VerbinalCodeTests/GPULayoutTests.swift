@@ -21,4 +21,12 @@ final class GPULayoutTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightDir) ?? -1, 64)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.cameraPos) ?? -1, 80)
     }
+
+    // The mesh vertex buffer feeds MSL `VertexIn { float3 position; float3 normal; }` — float3 is
+    // 16-byte aligned, so position@0, normal@16, stride 32.
+    func testGPUVertexLayout() {
+        XCTAssertEqual(MemoryLayout<GPUVertex>.stride, 32)
+        XCTAssertEqual(MemoryLayout<GPUVertex>.offset(of: \.position) ?? -1, 0)
+        XCTAssertEqual(MemoryLayout<GPUVertex>.offset(of: \.normal) ?? -1, 16)
+    }
 }

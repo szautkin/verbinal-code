@@ -59,7 +59,7 @@ enum BoardScene {
                                 functions: functionsByFile[file.path] ?? [],
                                 addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
-                let fi = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+                let fi = innerRect(fileRect)
                 fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, h, fileRect.centerZ),
                                                 halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
                 continue
@@ -71,12 +71,12 @@ enum BoardScene {
             if funcs.isEmpty {
                 let (inst, mn, mx) = slab(in: fileRect)
                 emit(.prism, inst, mn, mx, .file(file.path))
-                let fi = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+                let fi = innerRect(fileRect)
                 fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, Glossary.slabHeight, fileRect.centerZ),
                                                 halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
             } else {
                 fileRegions.append(fileRect)
-                let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+                let inner = innerRect(fileRect)
                 var maxH: Float = 0
                 if inner.w > 0.001 && inner.d > 0.001 {
                     let rects = TreemapLayout.squarifyRects(funcs.map { Double($0.loc) }, in: inner)
@@ -211,11 +211,16 @@ enum BoardScene {
     }
 
     private static func fileHeight(_ loc: Int) -> Float {
-        min(max(Float(loc) * 0.01, 1.4), 8.0)   // chunky standing box so vertical stripes read
+        min(max(Float(loc) * Glossary.fileHeightPerLOC, Glossary.minFileHeight), Glossary.maxFileHeight)
+    }
+
+    /// The inset region where a file cell seats its function glyphs / stripes.
+    private static func innerRect(_ r: Rect) -> Rect {
+        r.inset(by: min(Glossary.fileInsetMax, r.w * Glossary.fileInsetFrac))
     }
 
     private static func fileBox(in rect: Rect, height: Float, path: String) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
-        let gap: Float = 0.14
+        let gap = Glossary.fileBoxGap
         let c = Glossary.districtColor(String(path.prefix(while: { $0 != "/" })))
         let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
@@ -232,7 +237,7 @@ enum BoardScene {
                                         addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
         let mn = SIMD3<Float>(fileRect.x, 0, fileRect.z)
         let mx = SIMD3<Float>(fileRect.x + fileRect.w, height, fileRect.z + fileRect.d)
-        let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
+        let inner = innerRect(fileRect)
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
 
         if funcs.isEmpty || inner.w <= 0.01 {
@@ -311,7 +316,7 @@ enum BoardScene {
 
             // Default name decal on the resistor's bottom cap (abbreviated for long names),
             // sized to the cap so it reads when inspecting the underground.
-            packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, -depth - 0.04, c.centerZ),
+            packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, -depth - Glossary.packageLabelDrop, c.centerZ),
                                               half: max(rad, 0.05),
                                               text: Glossary.abbreviatePackage(pkg)))
 

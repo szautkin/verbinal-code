@@ -36,7 +36,8 @@ final class SprayTextureCache {
 
     private static let dim = 512
 
-    private static func renderImage(text: String, colorIndex: Int) -> CGImage? {
+    // Internal (not private) so tests can verify the paint is deterministic at the pixel level.
+    static func renderImage(text: String, colorIndex: Int) -> CGImage? {
         let S = dim
         let rgb = sprayRGBclamped(colorIndex)
         let display = String(text.uppercased().prefix(5))   // uppercase FIRST (ß→SS) then clip to 5

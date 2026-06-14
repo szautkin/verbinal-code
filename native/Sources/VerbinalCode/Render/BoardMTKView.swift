@@ -87,7 +87,7 @@ final class BoardMTKView: MTKView {
         onCameraMove?()
     }
 
-    // Right-button drag pans the scene horizontally / vertically.
+    // Right-button drag pans the scene (rightMouseDown is a no-op stub so AppKit delivers the drag).
     override func rightMouseDown(with event: NSEvent) {}
     override func rightMouseDragged(with event: NSEvent) {
         camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))

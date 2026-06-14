@@ -23,10 +23,11 @@ enum ExternalChannel: String, Sendable {
 }
 
 /// A function's interaction with an external channel.
-/// `outbound` is true when the function reaches out (e.g. network write),
-/// false when it receives (e.g. a user event handler).
 struct ExternalRef: Hashable, Sendable {
     let functionID: String
     let channel: ExternalChannel
+    /// Reserved: true when the function reaches out (e.g. network write), false when it receives
+    /// (e.g. a user-event handler). Not yet consumed — beams render the same in both directions;
+    /// kept for a future directional look (arrowheads / hue).
     let outbound: Bool
 }

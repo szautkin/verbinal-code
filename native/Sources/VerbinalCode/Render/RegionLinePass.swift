@@ -100,6 +100,7 @@ final class RegionLinePass: ScenePass {
         guard let lineBuffer = lineBuffer, count > 0 else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
+        encoder.setCullMode(.none)   // explicit: don't inherit a culled state from the main pass
         encoder.setVertexBuffer(lineBuffer, offset: 0, index: 0)
         encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
         encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: count)

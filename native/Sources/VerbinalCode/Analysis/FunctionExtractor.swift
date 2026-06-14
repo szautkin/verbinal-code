@@ -422,8 +422,8 @@ enum FunctionExtractor {
             let isDef = stripped.hasPrefix("def ") || stripped.hasPrefix("def\t")
             guard isAsyncDef || isDef else { continue }
 
-            let keyword = isAsyncDef ? "def" : "def"
-            guard let name = identifier(in: raw, after: keyword, terminator: "(") else { continue }
+            // The name follows `def` in both the sync and `async def` forms.
+            guard let name = identifier(in: raw, after: "def", terminator: "(") else { continue }
 
             let defIndent = indentWidth(raw)
             let end = pythonBlockEnd(lines: lines, defIndex: idx, defIndent: defIndent)

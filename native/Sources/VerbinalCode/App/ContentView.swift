@@ -130,6 +130,7 @@ struct ContentView: View {
     // a panel over a moving scene is noise.
     private func dismissCard() {
         cancelShow(); cancelClear()
+        closedID = nil   // the box moved; don't let close-suppression outlive the interaction
         if hoveredTarget != nil { hoveredTarget = nil }
     }
 

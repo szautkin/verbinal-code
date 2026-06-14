@@ -108,15 +108,6 @@ struct FunctionCard: View {
         return Color(red: r, green: g, blue: b)
     }
 
-    /// Last "/"-separated component of the file path (the bare filename).
-    private var fileName: String {
-        String(symbol.filePath.split(separator: "/").last ?? Substring(symbol.filePath))
-    }
-
-    /// The directory containing the file, or "·root" at the repository top level.
-    private var parentDirectory: String {
-        guard let slash = symbol.filePath.lastIndex(of: "/") else { return "·root" }
-        let dir = String(symbol.filePath[..<slash])
-        return dir.isEmpty ? "·root" : dir
-    }
+    private var fileName: String { symbol.filePath.pathFileName }
+    private var parentDirectory: String { symbol.filePath.pathParentOrRoot }
 }

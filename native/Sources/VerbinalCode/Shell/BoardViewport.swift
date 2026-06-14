@@ -112,8 +112,8 @@ struct BoardViewport: NSViewRepresentable {
         for (path, tag) in sprays {
             guard let face = coord.fileFaces[path],
                   let tex = coord.textureCache?.texture(text: tag.text, colorIndex: tag.colorIndex) else { continue }
-            let side = max(min(face.halfX, face.halfZ) * 2 * 0.9, 0.08)
-            let model = translationMatrix(SIMD3<Float>(face.center.x, face.center.y + 0.03, face.center.z))
+            let side = max(min(face.halfX, face.halfZ) * 2 * Glossary.sprayDecalScale, 0.08)
+            let model = translationMatrix(SIMD3<Float>(face.center.x, face.center.y + Glossary.decalLift, face.center.z))
                       * scaleMatrix(SIMD3<Float>(side, 1, side))
             decals.append(DecalPass.Decal(model: model, texture: tex))
         }
@@ -138,7 +138,7 @@ struct BoardViewport: NSViewRepresentable {
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
         coord.packageDecals = board.packageLabels.compactMap { label in
             guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
-            let side = max(label.half * 2 * 0.85, 0.08)
+            let side = max(label.half * 2 * Glossary.packageLabelScale, 0.08)
             // Negative X mirrors the quad: the labels sit on the resistor BOTTOM and are read from
             // below the board, so they must be flipped to come out upright (not mirrored).
             return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(-side, 1, side)),
@@ -154,7 +154,10 @@ struct BoardViewport: NSViewRepresentable {
         coord.selectionEdges?.halfWidth = 0.06    // bolder focus ribbons
         coord.selectionEdges?.brightness = 1.4
         coord.appliedSelectionID = nil   // re-apply selection against the rebuilt board
-        if repo != nil, let cam = coord.camera {
+        // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
+        // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
+        if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
+            coord.appliedRepoRoot = r.root
             cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
             cam.distance = 46
             cam.elevation = 0.5
@@ -174,6 +177,7 @@ struct BoardViewport: NSViewRepresentable {
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
         var packageDecals: [DecalPass.Decal] = []
+        var appliedRepoRoot: String?   // frame the camera once per repo, not per version bump
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
         var appliedSpraysSig: String?

@@ -4,8 +4,8 @@ import simd
 // numbers that decision #14 (04-risks-and-spec-sharing.md §3) says must not be scattered
 // across renderer/scene code. Backing this with `glossary/*.json` (so the future web
 // renderer reads the same values) is the next step; centralizing here makes that mechanical.
-// (Function-kind shape/hue mapping lives in FunctionGlyph.swift; APWA/MSL colors that live
-// inside shader strings are not yet hoisted — tracked.)
+// Carve-outs that deliberately live elsewhere: function-kind shape/hue mapping (FunctionGlyph.swift)
+// and the APWA/MSL colors baked into shader strings (Render/*Pass.swift, Shaders.swift).
 enum Glossary {
     // Board + strata
     static let boardSize: Float = 24
@@ -21,6 +21,21 @@ enum Glossary {
     // File slabs (files with no functions)
     static let slabGap: Float = 0.12
     static let slabHeight: Float = 0.22
+
+    // File-level boxes (file view): height ∝ LOC, chunky so vertical stripes read.
+    static let fileHeightPerLOC: Float = 0.01
+    static let minFileHeight: Float = 1.4
+    static let maxFileHeight: Float = 8.0
+    static let fileBoxGap: Float = 0.14
+    // Inner inset used to seat function glyphs / stripes inside a file cell.
+    static let fileInsetMax: Float = 0.08
+    static let fileInsetFrac: Float = 0.06
+
+    // Spray / package-name paint decals.
+    static let decalLift: Float = 0.03         // file spray sits this far above the box top face
+    static let packageLabelDrop: Float = 0.04  // package label sits this far below the resistor cap
+    static let sprayDecalScale: Float = 0.9    // file spray quad as a fraction of the face
+    static let packageLabelScale: Float = 0.85 // package label quad as a fraction of the cap
 
     // Underground packages (one resistor per package, with a color-band code)
     static let packageHeight: Float = 1.4

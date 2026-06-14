@@ -72,4 +72,13 @@ final class GeometryTests: XCTestCase {
         let mesh = ShapeMesh.cappedPrism()
         assertMeshValid("cappedPrism", vertices: mesh.vertices, indices: mesh.indices)
     }
+
+    // The box is the highest-traffic mesh (both .prism and .panel map to it: every function glyph,
+    // file slab, and file stripe), yet was the only one untested.
+    func testBox() {
+        let mesh = BoxMesh.make()
+        assertMeshValid("box", vertices: mesh.vertices, indices: mesh.indices)
+        XCTAssertEqual(mesh.vertices.count, 24, "6 faces × 4 verts (per-face normals)")
+        XCTAssertEqual(mesh.indices.count, 36, "6 faces × 2 triangles")
+    }
 }

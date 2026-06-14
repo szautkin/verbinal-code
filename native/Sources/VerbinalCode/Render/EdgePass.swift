@@ -147,6 +147,7 @@ final class EdgePass: ScenePass {
 
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
+        encoder.setCullMode(.none)   // explicit: don't inherit a culled state from the main pass
         encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
         encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
         var hw = halfWidth

@@ -104,18 +104,8 @@ struct ScreenCard: View {
 
     // MARK: - Path helpers
 
-    /// Last "/"-separated component of `path` (the bare filename).
-    private var fileName: String {
-        String(path.split(separator: "/").last ?? Substring(path))
-    }
-
-    /// The directory containing the file, or "·root" when the file sits at the
-    /// repository top level (no slash in the path).
-    private var parentDirectory: String {
-        guard let slash = path.lastIndex(of: "/") else { return "·root" }
-        let dir = String(path[..<slash])
-        return dir.isEmpty ? "·root" : dir
-    }
+    private var fileName: String { path.pathFileName }
+    private var parentDirectory: String { path.pathParentOrRoot }
 
     // MARK: - Formatting helpers
 

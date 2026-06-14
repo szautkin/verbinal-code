@@ -26,6 +26,8 @@ final class AppModel: ObservableObject {
     @Published var sprays: [String: SprayTag] = [:]
 
     private let lastRepoKey = "VerbinalLastRepo"
+    private var loadGen = 0                       // bumps per load; discriminates analysis results
+    private var analysisTask: Task<Void, Never>?  // in-flight analysis, cancelled on a new load
 
     private init() {
         if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot(),
@@ -88,15 +90,18 @@ final class AppModel: ObservableObject {
         loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
-        analyze(r)
+        analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
+        loadGen += 1
+        analyze(r, gen: loadGen)
     }
 
-    private func analyze(_ r: RepoModel) {
-        Task.detached(priority: .userInitiated) {
+    private func analyze(_ r: RepoModel, gen: Int) {
+        analysisTask = Task.detached(priority: .userInitiated) {
             var functionsByFile: [String: [FunctionSymbol]] = [:]
             var importsByFile: [String: [ImportSpec]] = [:]
             var contentsByFile: [String: [String]] = [:]
             for f in r.files {
+                if Task.isCancelled { return }   // a newer load superseded this analysis
                 let full = r.root + "/" + f.path
                 guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
                       let content = String(data: data, encoding: .utf8) else { continue }
@@ -120,7 +125,7 @@ final class AppModel: ObservableObject {
 
             let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs
             await MainActor.run {
-                guard self.repo?.root == r.root else { return }   // ignore stale results
+                guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
                 self.functionsByFile = fbf
                 self.importsByFile = ibf
                 self.callEdges = ce

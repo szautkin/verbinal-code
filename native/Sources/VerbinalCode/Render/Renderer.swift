@@ -80,8 +80,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         return best
     }
 
-    /// Click: pick a function/file. On a double-click (`glow`) the hit instance glows — a
-    /// render flag the shader brightens, leaving the instance's colour unchanged. Returns the hit.
+    /// Click: pick a function/file and (when `glow`) glow the whole hit instance — a render flag
+    /// the shader brightens, leaving the instance's colour unchanged. Clicking empty space clears
+    /// the previous glow. Returns the hit. (`glow` is currently always true; reserved for a future
+    /// pick-without-highlight mode.)
     func click(origin: SIMD3<Float>, dir: SIMD3<Float>, glow: Bool) -> HoverTarget? {
         let gi = pickIndex(origin: origin, dir: dir)
         if glow && gi != selectedGlobal {
@@ -107,6 +109,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         return (e.target, CGPoint(x: px, y: py))
     }
 
+    // Writes the glow flag into the shared instance buffer. This buffer is single-buffered and may
+    // be read by an in-flight frame, but each write is a single 4-byte store to a 4-byte-aligned
+    // offset (stride 96 and offset 84 are both multiples of 4), which is atomic on Apple Silicon —
+    // so the GPU reads either the old or new flag, never a torn value. Worst case is one frame of
+    // stale glow on a click, which is imperceptible; no other instance field is touched.
     private func writeFlag(_ value: UInt32, at gi: Int) {
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }

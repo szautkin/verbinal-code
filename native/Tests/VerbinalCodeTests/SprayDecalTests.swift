@@ -1,11 +1,12 @@
 import XCTest
 import Metal
+import CoreGraphics
 import simd
 @testable import VerbinalCode
 
-// Exercises the GPU spray path that the default (sprayless) app run never touches: the
-// decal pipeline must compile, and the Core Graphics → MTLTexture generator must produce a
-// correctly-sized, cached texture.
+// Exercises the GPU spray path that the default (sprayless) app run never touches: the decal
+// pipeline must compile, the generator must produce a correctly-sized cached texture, and — the
+// documented contract — the paint must be pixel-deterministic for a given (text, color).
 final class SprayDecalTests: XCTestCase {
 
     func testSprayTextureGeneratesAndCaches() throws {
@@ -43,19 +44,33 @@ final class SprayDecalTests: XCTestCase {
         XCTAssertEqual(sprayRGBclamped(999), sprayRGB.last)
     }
 
-    // Package name decals abbreviate long names: whole when ≤5, else initials from
-    // camelCase/separator segments, else a clip — always ≤5 chars, uppercased.
-    func testAbbreviatePackage() {
-        XCTAssertEqual(Glossary.abbreviatePackage("UIKit"), "UIKIT")        // ≤5 whole
-        XCTAssertEqual(Glossary.abbreviatePackage("Foundation"), "FOUND")  // single run → clip
-        XCTAssertEqual(Glossary.abbreviatePackage("SwiftUI"), "SUI")       // camelCase initials
-        XCTAssertEqual(Glossary.abbreviatePackage("react-dom"), "RD")      // separator initials
-        XCTAssertTrue(Glossary.abbreviatePackage("a-very-long-package-name").count <= 5)
-    }
-
     func testLongLabelTextureGenerates() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
         let cache = SprayTextureCache(device: device)
         XCTAssertNotNil(cache.texture(text: "FOUND", colorIndex: 6))   // 5-char white package label
+    }
+
+    // The seeded paint must be byte-for-byte reproducible — otherwise the cache key would map to a
+    // shifting image and live editing would flicker. Tested at the CGImage level (no GPU needed).
+    func testSprayPaintIsPixelDeterministic() {
+        guard let a = SprayTextureCache.renderImage(text: "RE", colorIndex: 0),
+              let b = SprayTextureCache.renderImage(text: "RE", colorIndex: 0),
+              let c = SprayTextureCache.renderImage(text: "RE", colorIndex: 1) else {
+            return XCTFail("spray image should render")
+        }
+        XCTAssertEqual(pixels(a), pixels(b), "same text+color → identical pixels")
+        XCTAssertNotEqual(pixels(a), pixels(c), "different color → different pixels")
+    }
+
+    private func pixels(_ img: CGImage) -> [UInt8] {
+        let w = img.width, h = img.height
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        buf.withUnsafeMutableBytes { raw in
+            let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            ctx?.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return buf
     }
 }
