@@ -60,6 +60,18 @@ final class LexerHighlighterTests: XCTestCase {
         XCTAssertEqual(kind(of: "rb\"x\"", in: "y = rb\"x\"", .python), .string)
     }
 
+    func testRegexLiterals() {
+        XCTAssertEqual(kind(of: "/ab+c/gi", in: "const re = /ab+c/gi", .javascript), .string)
+        XCTAssertEqual(kind(of: "/a\\/b/", in: "x = /a\\/b/", .javascript), .string)        // escaped slash
+        XCTAssertEqual(kind(of: "/x/", in: "return /x/.test(y)", .javascript), .string)     // regex after `return`
+    }
+
+    func testDivisionIsNotRegex() {
+        // `a / b / c` — every `/` is division; nothing should be tokenized as a regex string.
+        let tokens = ParserKit.highlight(text: "let r = a / b / c", language: .javascript).tokens
+        XCTAssertFalse(tokens.contains { $0.kind == .string }, "division must not be read as a regex")
+    }
+
     // Escapes, block comments, and hex numbers must never produce out-of-bounds spans.
     func testLexerSpansInBounds() {
         let src = "const s = 'it\\'s ok'; /* x */ let n = 0xFF;\nlet t = `a\nb`;\n"

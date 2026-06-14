@@ -62,20 +62,25 @@ struct LexerHighlighter {
 
         var i = 0
         var prevDot = false   // member-access lookbehind: an identifier after `.` is a property
+        var regexOK = true    // JS/TS: is a `/` here the start of a regex literal (vs. division)?
         while i < n {
             let c = s[i]
-            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }   // whitespace (keeps prevDot)
+            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }   // whitespace (keeps state)
 
-            if !lc.isEmpty, matches(lc, at: i) {                              // line comment
+            if !lc.isEmpty, matches(lc, at: i) {                              // line comment (state unchanged)
                 var j = i
                 while j < n && s[j] != 10 { j += 1 }
                 add(i, j, .comment); i = j; prevDot = false; continue
             }
-            if let open = bcOpen, let close = bcClose, matches(open, at: i) { // block comment
+            if let open = bcOpen, let close = bcClose, matches(open, at: i) { // block comment (state unchanged)
                 var j = i + open.count
                 while j < n && !matches(close, at: j) { j += 1 }
                 let end = j < n ? j + close.count : n
                 add(i, end, .comment); i = end; prevDot = false; continue
+            }
+            if grammar.templateBacktick, c == 47, regexOK,                   // JS/TS regex literal
+               let end = scanRegexEnd(s, n, start: i) {
+                add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
             }
             if c == 64 {                                                     // @decorator / @attribute
                 var j = i + 1
@@ -83,9 +88,9 @@ struct LexerHighlighter {
                 if j < n && isIdentStart(s[j]) {
                     while j < n && (isIdentCont(s[j]) || s[j] == 46) { j += 1 }   // dotted chain
                     while j > i + 1 && s[j - 1] == 46 { j -= 1 }             // trim trailing dot
-                    add(i, j, .attribute); i = j; prevDot = false; continue
-                }
-                i += 1; prevDot = false; continue
+                    add(i, j, .attribute); i = j
+                } else { i += 1 }
+                prevDot = false; regexOK = false; continue
             }
             // Python string prefix (f"…", rb'…', etc.): keep the prefix inside the string token.
             if grammar.tripleQuotes, isPrefixLetter(c) {
@@ -93,17 +98,17 @@ struct LexerHighlighter {
                 while k < n && p < 2 && isPrefixLetter(s[k]) { k += 1; p += 1 }
                 if k < n && (s[k] == 34 || s[k] == 39) {
                     let end = scanStringEnd(s, n, start: k, quote: s[k])
-                    add(i, end, .string); i = end; prevDot = false; continue
+                    add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
                 }
             }
             if c == 34 || c == 39 || (grammar.templateBacktick && c == 96) {  // " ' `
                 let end = scanStringEnd(s, n, start: i, quote: c)
-                add(i, end, .string); i = end; prevDot = false; continue
+                add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
             }
             if c >= 48 && c <= 57 {                                           // number
                 var j = i
                 while j < n && isNumberChar(s[j]) { j += 1 }
-                add(i, j, .number); i = j; prevDot = false; continue
+                add(i, j, .number); i = j; prevDot = false; regexOK = false; continue
             }
             if isIdentStart(c) {
                 var j = i
@@ -115,9 +120,12 @@ struct LexerHighlighter {
                 else if isScreamingCase(word) { kind = .constant }           // SCREAMING_SNAKE_CASE
                 else if firstIsUpper(word) { kind = .type }                  // UpperCamelCase
                 else { kind = .identifier }
-                add(i, j, kind); i = j; prevDot = false; continue
+                add(i, j, kind); i = j; prevDot = false
+                regexOK = Self.regexAllowingKeywords.contains(word)          // a regex may follow `return`, `typeof`, …
+                continue
             }
-            prevDot = (c == 46)   // `.` → next identifier is a member; other punctuation resets
+            prevDot = (c == 46)                  // `.` → next identifier is a member
+            regexOK = !(c == 41 || c == 93)      // a regex can't follow `)` or `]` (those end a value)
             i += 1
         }
         return HighlightResult(tokens: tokens, diagnostics: [])
@@ -142,6 +150,34 @@ struct LexerHighlighter {
             j += 1
         }
         return min(j, n)
+    }
+
+    /// JS/TS keywords after which a `/` begins a regex literal (an expression position).
+    static let regexAllowingKeywords: Set<String> = [
+        "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "do", "else",
+        "yield", "await", "case", "throw",
+    ]
+
+    /// Index just past a JS/TS regex literal `/…/flags`, or nil if `/` doesn't start one (newline
+    /// before the close, or unterminated). Honors `\` escapes and `[…]` classes (which may hold `/`).
+    private func scanRegexEnd(_ s: [UInt16], _ n: Int, start: Int) -> Int? {
+        var j = start + 1
+        guard j < n else { return nil }
+        var inClass = false
+        while j < n {
+            let ch = s[j]
+            if ch == 10 { return nil }                       // newline → not a regex
+            if ch == 92 { j += 2; continue }                 // escape
+            if ch == 91 { inClass = true }                   // [
+            else if ch == 93 { inClass = false }             // ]
+            else if ch == 47 && !inClass {                   // closing /
+                j += 1
+                while j < n && isIdentCont(s[j]) { j += 1 }  // flags
+                return j
+            }
+            j += 1
+        }
+        return nil   // unterminated → treat the `/` as division
     }
 
     private func isIdentStart(_ c: UInt16) -> Bool {
