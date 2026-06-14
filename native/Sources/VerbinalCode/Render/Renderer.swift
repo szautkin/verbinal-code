@@ -109,10 +109,13 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private func writeFlag(_ value: UInt32, at gi: Int) {
         let e = picks[gi]
-        guard let buf = groups[e.shape]?.buffer, e.local < (groups[e.shape]?.count ?? 0) else { return }
-        let byteOffset = MemoryLayout<GPUInstance>.stride * e.local + 84   // flags = model(64)+color(16)+id(4)
-        withUnsafeBytes(of: value) { raw in
-            buf.contents().advanced(by: byteOffset).copyMemory(from: raw.baseAddress!, byteCount: 4)
+        guard let buf = groups[e.shape]?.buffer else { return }
+        let bound = groups[e.shape]?.count ?? 0
+        for k in e.local..<(e.local + e.count) where k < bound {   // whole file / resistor, not one slice
+            let byteOffset = MemoryLayout<GPUInstance>.stride * k + 84   // flags = model(64)+color(16)+id(4)
+            withUnsafeBytes(of: value) { raw in
+                buf.contents().advanced(by: byteOffset).copyMemory(from: raw.baseAddress!, byteCount: 4)
+            }
         }
     }
 

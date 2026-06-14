@@ -17,7 +17,7 @@ struct ContentView: View {
                               callEdges: model.callEdges,
                               externalRefs: model.externalRefs,
                               version: model.sceneVersion,
-                              selectedFunctionID: model.selectedFunction?.id,
+                              selectedID: model.viewMode == .file ? model.selectedPath : model.selectedFunction?.id,
                               viewMode: model.viewMode,
                               onPick: { target in
                                   switch target {
@@ -81,7 +81,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Verbinal Code — native macOS · repo viewer")
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · dbl-click: glow")
+            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · click: focus")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
         }

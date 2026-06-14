@@ -22,7 +22,8 @@ enum HoverTarget {
 // per-class instance buffer (for highlight); mn/mx are its world AABB (for ray-pick).
 struct PickEntry {
     let shape: ShapeClass
-    let local: Int
+    let local: Int           // first instance in its class buffer
+    let count: Int           // contiguous instances this pick owns (file stripes / resistor bands)
     let mn: SIMD3<Float>
     let mx: SIMD3<Float>
     let target: HoverTarget
@@ -44,7 +45,7 @@ struct BuiltBoard {
     var fileRegions: [Rect]
     var dirRegions: [Rect]
     var segments: [LineSeg] = []
-    var linksByFunction: [String: [LineSeg]] = [:]   // a function id → arcs of all its calls (in+out)
+    var linksBySelectable: [String: [LineSeg]] = [:]   // function id / file path → its links (focus)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

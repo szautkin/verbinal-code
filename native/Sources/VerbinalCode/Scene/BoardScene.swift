@@ -30,14 +30,15 @@ enum BoardScene {
         var positions: [String: SIMD3<Float>] = [:]    // function id → top-centre (edge endpoint)
         var fileCenter: [String: SIMD3<Float>] = [:]    // file path → surface centre
         var filePos: [String: SIMD3<Float>] = [:]       // file path → top centre (file-mode links)
+        var linksBySelectable: [String: [LineSeg]] = [:] // function id / file path → its own links (focus)
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
             byClass[shape, default: []].append(inst)
             return local
         }
-        func addPick(_ shape: ShapeClass, _ local: Int, _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
-            picks.append(PickEntry(shape: shape, local: local, mn: mn, mx: mx, target: target))
+        func addPick(_ shape: ShapeClass, _ local: Int, _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget, _ count: Int = 1) {
+            picks.append(PickEntry(shape: shape, local: local, count: count, mn: mn, mx: mx, target: target))
         }
         func emit(_ shape: ShapeClass, _ inst: GPUInstance,
                   _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
@@ -84,7 +85,7 @@ enum BoardScene {
 
         // ── Underground: one resistor per package, links from every importing file ──────────
         emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board,
-                     addInstance: addInstance, addPick: addPick, segments: &segments)
+                     addInstance: addInstance, addPick: addPick, segments: &segments, linksByFile: &linksBySelectable)
 
         // ── Sky: channel anchors + beams from functions to the outside world ───────────────
         let usedChannels = Set(externalRefs.map { $0.channel })
@@ -107,17 +108,20 @@ enum BoardScene {
                 let file = String(ref.functionID.prefix(while: { $0 != "#" }))
                 guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
                       let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
-                segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
+                let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
+                segments.append(beam)
+                linksBySelectable[file, default: []].append(beam)
             }
         } else {
             for ref in externalRefs {
                 guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
-                segments.append(LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1))
+                let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
+                segments.append(beam)
+                linksBySelectable[ref.functionID, default: []].append(beam)
             }
         }
 
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
-        var linksByFunction: [String: [LineSeg]] = [:]
         if mode == .file {
             // File-level: aggregate cross-file call edges to one arc per file pair.
             var seen = Set<String>()
@@ -127,14 +131,17 @@ enum BoardScene {
                 if fa == fb { continue }
                 guard seen.insert(fa + "→" + fb).inserted,
                       let a = filePos[fa], let b = filePos[fb] else { continue }
-                segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
+                let segs = arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo)
+                segments.append(contentsOf: segs)
+                linksBySelectable[fa, default: []].append(contentsOf: segs)
+                linksBySelectable[fb, default: []].append(contentsOf: segs)
             }
         } else {
             for e in callEdges {
                 guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
                 let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
-                linksByFunction[e.fromID, default: []].append(contentsOf: sel)
-                linksByFunction[e.toID, default: []].append(contentsOf: sel)
+                linksBySelectable[e.fromID, default: []].append(contentsOf: sel)
+                linksBySelectable[e.toID, default: []].append(contentsOf: sel)
                 // Default surface shows cross-file only (a readable overview).
                 if e.fromID.prefix(while: { $0 != "#" }) != e.toID.prefix(while: { $0 != "#" }) {
                     segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
@@ -150,7 +157,7 @@ enum BoardScene {
                           fileRegions: fileRegions,
                           dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
                           segments: segments,
-                          linksByFunction: linksByFunction)
+                          linksBySelectable: linksBySelectable)
     }
 
     // MARK: surface helpers
@@ -203,7 +210,7 @@ enum BoardScene {
     private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float,
                                         functions: [FunctionSymbol],
                                         addInstance: (ShapeClass, GPUInstance) -> Int,
-                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void) {
+                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
         let mn = SIMD3<Float>(fileRect.x, 0, fileRect.z)
         let mx = SIMD3<Float>(fileRect.x + fileRect.w, height, fileRect.z + fileRect.d)
         let inner = fileRect.inset(by: min(0.08, fileRect.w * 0.06))
@@ -211,7 +218,7 @@ enum BoardScene {
 
         if funcs.isEmpty || inner.w <= 0.01 {
             let (inst, _, _) = fileBox(in: fileRect, height: height, path: file.path)
-            addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path))
+            addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path), 1)
             return
         }
 
@@ -230,7 +237,7 @@ enum BoardScene {
             let local = addInstance(.prism, inst)
             if i == 0 { firstLocal = local }
         }
-        addPick(.prism, firstLocal, mn, mx, .file(file.path))
+        addPick(.prism, firstLocal, mn, mx, .file(file.path), n)
     }
 
     // MARK: underground packages
@@ -239,8 +246,9 @@ enum BoardScene {
                                      fileCenter: [String: SIMD3<Float>],
                                      depth: Float, board: Float,
                                      addInstance: (ShapeClass, GPUInstance) -> Int,
-                                     addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
-                                     segments: inout [LineSeg]) {
+                                     addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
+                                     segments: inout [LineSeg],
+                                     linksByFile: inout [String: [LineSeg]]) {
         // Dedupe: module → (external?, importing files).
         var external: [String: Bool] = [:]
         var importers: [String: [String]] = [:]
@@ -278,14 +286,17 @@ enum BoardScene {
             addPick(.cylinder, firstLocal,
                     SIMD3<Float>(c.centerX - rad, -depth, c.centerZ - rad),
                     SIMD3<Float>(c.centerX + rad, -depth + h, c.centerZ + rad),
-                    .package(module: pkg, external: isExt, importers: importers[pkg]!.count))
+                    .package(module: pkg, external: isExt, importers: importers[pkg]!.count),
+                    bands)
 
             // One link per importing file → this single package marker.
             let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor
             let top = SIMD3<Float>(c.centerX, -depth + h, c.centerZ)
             for f in importers[pkg]! {
                 guard let fc = fileCenter[f] else { continue }
-                segments.append(LineSeg(a: SIMD3<Float>(fc.x, -0.05, fc.z), b: top, color: linkColor))
+                let link = LineSeg(a: SIMD3<Float>(fc.x, -0.05, fc.z), b: top, color: linkColor)
+                segments.append(link)
+                linksByFile[f, default: []].append(link)
             }
         }
     }

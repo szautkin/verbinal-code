@@ -11,7 +11,7 @@ struct BoardViewport: NSViewRepresentable {
     let callEdges: [CallEdge]
     let externalRefs: [ExternalRef]
     let version: Int
-    let selectedFunctionID: String?
+    let selectedID: String?        // function id (function view) or file path (file view)
     let viewMode: ViewMode
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
@@ -51,9 +51,9 @@ struct BoardViewport: NSViewRepresentable {
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
             let pick = onPick
-            view.onPickRay = { [weak renderer] origin, dir, clickCount in
-                // single click selects (panel/links); double click also glows the box.
-                pick(renderer?.click(origin: origin, dir: dir, glow: clickCount >= 2))
+            view.onPickRay = { [weak renderer] origin, dir, _ in
+                // selecting a box = glow the whole box + focus its links (clicking empty clears it).
+                pick(renderer?.click(origin: origin, dir: dir, glow: true))
             }
             let hover = onHover
             view.onHoverRay = { [weak renderer] origin, dir, size in
@@ -80,12 +80,13 @@ struct BoardViewport: NSViewRepresentable {
 
     func updateNSView(_ nsView: MTKView, context: Context) {
         applyScene(to: context.coordinator)
-        // Selection-scoped links: show the selected function's own calls (in + out).
+        // Focus: the selected file/function's links go bold+bright; everything else dims.
         let coord = context.coordinator
-        if coord.appliedSelectionID != selectedFunctionID {
-            coord.appliedSelectionID = selectedFunctionID
-            let segs = selectedFunctionID.flatMap { coord.linksByFunction[$0] } ?? []
+        if coord.appliedSelectionID != selectedID {
+            coord.appliedSelectionID = selectedID
+            let segs = selectedID.flatMap { coord.linksBySelectable[$0] } ?? []
             if let dev = coord.device { coord.selectionEdges?.setSegments(segs, device: dev) }
+            coord.edgePass?.brightness = segs.isEmpty ? 1.0 : 0.18
         }
     }
 
@@ -102,12 +103,15 @@ struct BoardViewport: NSViewRepresentable {
                              mode: viewMode)
         } ?? .empty
         coord.renderer?.setScene(board)
-        coord.linksByFunction = board.linksByFunction
+        coord.linksBySelectable = board.linksBySelectable
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
             coord.edgePass?.setSegments(board.segments, device: dev)
-            coord.selectionEdges?.setSegments([], device: dev)   // cleared until a function is selected
+            coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
         }
+        coord.edgePass?.brightness = 1.0
+        coord.selectionEdges?.halfWidth = 0.06    // bolder focus ribbons
+        coord.selectionEdges?.brightness = 1.4
         coord.appliedSelectionID = nil   // re-apply selection against the rebuilt board
         if repo != nil, let cam = coord.camera {
             cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
@@ -125,7 +129,7 @@ struct BoardViewport: NSViewRepresentable {
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?
-        var linksByFunction: [String: [LineSeg]] = [:]
+        var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
         var appliedVersion = -1
     }

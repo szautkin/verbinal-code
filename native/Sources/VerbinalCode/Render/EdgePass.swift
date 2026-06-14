@@ -31,6 +31,8 @@ final class EdgePass: ScenePass {
     private var vertexBuffer: MTLBuffer?
     private var indexBuffer: MTLBuffer?
     private var indexCount: Int = 0
+    var halfWidth: Float = 0.035   // ribbon width (bolder for the focused pass)
+    var brightness: Float = 1.0    // color multiplier (dim the non-focused links on selection)
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
         self.device = device
@@ -47,13 +49,13 @@ final class EdgePass: ScenePass {
 
         vertex VOut edge_vertex(uint vid [[vertex_id]],
                                 device const VIn* v [[buffer(0)]],
-                                constant U& u [[buffer(1)]]) {
+                                constant U& u [[buffer(1)]],
+                                constant float& halfWidth [[buffer(2)]]) {
             VIn in = v[vid];
             float3 P = in.position.xyz;
             float3 dir = normalize(in.dirSide.xyz);
             float3 toCam = normalize(u.cameraPos.xyz - P);
             float3 side = normalize(cross(dir, toCam));        // perpendicular, camera-facing
-            float halfWidth = 0.035;                            // world units
             float3 world = P + side * (halfWidth * in.dirSide.w);
             VOut o;
             o.position = u.viewProj * float4(world, 1.0);
@@ -61,8 +63,8 @@ final class EdgePass: ScenePass {
             return o;
         }
 
-        fragment float4 edge_fragment(VOut in [[stage_in]]) {
-            return float4(in.color, 1.0);
+        fragment float4 edge_fragment(VOut in [[stage_in]], constant float& brightness [[buffer(0)]]) {
+            return float4(in.color * brightness, 1.0);
         }
         """
 
@@ -147,6 +149,10 @@ final class EdgePass: ScenePass {
         encoder.setDepthStencilState(depthState)
         encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
         encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
+        var hw = halfWidth
+        encoder.setVertexBytes(&hw, length: MemoryLayout<Float>.stride, index: 2)
+        var b = brightness
+        encoder.setFragmentBytes(&b, length: MemoryLayout<Float>.stride, index: 0)
         encoder.drawIndexedPrimitives(type: .triangle,
                                       indexCount: indexCount,
                                       indexType: .uint32,
