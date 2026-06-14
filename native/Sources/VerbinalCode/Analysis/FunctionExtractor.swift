@@ -1,9 +1,10 @@
 import Foundation
+import ParserKit
 
-/// Layer-0 heuristic function extractor. Detects function-like declarations by
-/// language and computes approximate spans (brace matching, or indentation for
-/// Python). A tree-sitter implementation will later replace this behind the same
-/// `extract(path:content:)` interface, so callers depend only on the signature.
+/// Layer-0 function extractor. Swift uses SwiftSyntax (via ParserKit) for accurate spans + the
+/// canonical decl set; JS/TS/Python remain heuristic (brace/indentation) until the pure-Swift
+/// engine lands. The kind classification stays header-string-based, so the board's shapes/colors
+/// are unchanged — only Swift spans/coverage improve.
 enum FunctionExtractor {
 
     static func extract(path: String, content: String) -> [FunctionSymbol] {
@@ -101,16 +102,6 @@ enum FunctionExtractor {
         return out
     }
 
-    /// Net brace delta (`{` minus `}`) for an already-sanitized line.
-    private static func braceDelta(_ sanitized: String) -> Int {
-        var delta = 0
-        for ch in sanitized {
-            if ch == "{" { delta += 1 }
-            else if ch == "}" { delta -= 1 }
-        }
-        return delta
-    }
-
     /// Given the header line index (0-based) of a brace-delimited body, returns
     /// the 1-based end line by running a brace counter forward. Assumes the body
     /// opens on or after the header line. If braces never balance, the span ends
@@ -192,48 +183,19 @@ enum FunctionExtractor {
     // MARK: - Swift
 
     private static func extractSwift(path: String, content: String) -> [FunctionSymbol] {
-        let lines = content.components(separatedBy: "\n")
-        var symbols: [FunctionSymbol] = []
-
-        for (idx, raw) in lines.enumerated() {
-            let line = raw
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-
-            // --- func declarations (incl. static/private/public/mutating/etc.) ---
-            if let r = line.range(of: "func ") ?? line.range(of: "func\t"),
-               isWordBoundaryBefore(line, r.lowerBound) {
-                guard let name = identifier(in: line, after: "func", terminator: "(") else { continue }
-                let end = braceMatchedEnd(lines: lines, headerIndex: idx)
-                let isAsync = headerIsAsync(line)
-                let isExported = headerIsExported(line)
-                let kind = swiftKind(name: name, header: line, isComputedVar: false, isBody: false)
-                symbols.append(FunctionSymbol(name: name, filePath: path, startLine: idx + 1,
-                                              endLine: end, kind: kind, isAsync: isAsync, isExported: isExported))
-                continue
+        ParserKit.swiftDecls(content).map { d in
+            let kind: FunctionKind
+            switch d.role {
+            case .initializer:
+                kind = .factory
+            case .computedProperty:
+                kind = swiftKind(name: d.name, header: d.header, isComputedVar: true, isBody: d.name == "body")
+            case .function:
+                kind = swiftKind(name: d.name, header: d.header, isComputedVar: false, isBody: false)
             }
-
-            // --- initializers: init( / init?( / convenience init( ---
-            if let initName = swiftInitName(line) {
-                let end = braceMatchedEnd(lines: lines, headerIndex: idx)
-                symbols.append(FunctionSymbol(name: initName, filePath: path, startLine: idx + 1,
-                                              endLine: end, kind: .factory,
-                                              isAsync: headerIsAsync(line), isExported: headerIsExported(line)))
-                continue
-            }
-
-            // --- computed properties: `var NAME ... {` (declaration line ends with `{`) ---
-            if let varName = swiftComputedVarName(line) {
-                let end = braceMatchedEnd(lines: lines, headerIndex: idx)
-                let isBody = (varName == "body")
-                let kind = swiftKind(name: varName, header: line, isComputedVar: true, isBody: isBody)
-                symbols.append(FunctionSymbol(name: varName, filePath: path, startLine: idx + 1,
-                                              endLine: end, kind: kind,
-                                              isAsync: headerIsAsync(line), isExported: headerIsExported(line)))
-                continue
-            }
+            return FunctionSymbol(name: d.name, filePath: path, startLine: d.startLine, endLine: d.endLine,
+                                  kind: kind, isAsync: headerIsAsync(d.header), isExported: headerIsExported(d.header))
         }
-        return symbols
     }
 
     private static func headerIsAsync(_ header: String) -> Bool {
@@ -259,32 +221,6 @@ enum FunctionExtractor {
         guard idx > line.startIndex else { return true }
         let prev = line[line.index(before: idx)]
         return !(prev.isLetter || prev.isNumber || prev == "_" || prev == ".")
-    }
-
-    private static func swiftInitName(_ line: String) -> String? {
-        // Match init at a token boundary, optionally followed by `?` then `(`.
-        guard let r = line.range(of: "init") else { return nil }
-        guard isWordBoundaryBefore(line, r.lowerBound) else { return nil }
-        var rest = line[r.upperBound...]
-        if let q = rest.first, q == "?" { rest = rest[rest.index(after: rest.startIndex)...] }
-        // Allow whitespace before "(".
-        let after = rest.drop(while: { $0 == " " || $0 == "\t" })
-        return after.first == "(" ? "init" : nil
-    }
-
-    /// Returns the name of a computed property if `line` declares `var NAME ... {`
-    /// (i.e. a getter body opens on this line). Stored properties without a
-    /// trailing `{` return nil.
-    private static func swiftComputedVarName(_ line: String) -> String? {
-        guard let r = line.range(of: "var ") ?? line.range(of: "var\t"),
-              isWordBoundaryBefore(line, r.lowerBound) else { return nil }
-        let sanitized = sanitizedBraceLine(line)
-        // Must open a brace on this line and not contain `=` before it (which would
-        // indicate a stored property with an initializer, e.g. `var x = { ... }()`).
-        guard let braceIdx = sanitized.firstIndex(of: "{") else { return nil }
-        let prefix = sanitized[..<braceIdx]
-        if prefix.contains("=") { return nil }
-        return identifier(in: line, after: "var", terminator: ":")
     }
 
     private static func swiftKind(name: String, header: String, isComputedVar: Bool, isBody: Bool) -> FunctionKind {

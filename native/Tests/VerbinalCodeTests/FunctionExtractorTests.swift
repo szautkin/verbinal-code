@@ -1,11 +1,28 @@
 import XCTest
 @testable import VerbinalCode
 
-/// Golden tests for the Layer-0 heuristic extractors. These pin the kind
-/// classification and the async/exported flags on small, hand-written snippets.
-/// Line spans are best-effort (brace heuristic), so we assert names + kinds +
-/// flags rather than exact end lines.
+/// Golden tests for the Layer-0 extractors: kind classification + async/exported flags. Swift
+/// now uses SwiftSyntax (via ParserKit) so its spans are exact; JS/TS/Python spans remain
+/// best-effort (brace/indentation), asserted by names + kinds + flags.
 final class FunctionExtractorTests: XCTestCase {
+
+    // Swift spans are exact now — a `}` inside a multi-line string no longer desyncs the end line
+    // (the documented brace-heuristic bug). Kinds/flags are unchanged from the old heuristic.
+    func testSwiftSpansSurviveBraceInMultilineString() {
+        let src = """
+        func tricky() {
+            let s = \"\"\"
+            a } b
+            \"\"\"
+        }
+        func after() {}
+        """
+        let syms = FunctionExtractor.extract(path: "X.swift", content: src)
+        let tricky = syms.first { $0.name == "tricky" }
+        XCTAssertEqual(tricky?.startLine, 1)
+        XCTAssertEqual(tricky?.endLine, 5, "must end at the real closing brace, not the `}` in the string")
+        XCTAssertNotNil(syms.first { $0.name == "after" }, "the function after the tricky one is still found")
+    }
 
     // MARK: - Swift kind detection
 

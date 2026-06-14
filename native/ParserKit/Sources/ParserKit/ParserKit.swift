@@ -27,4 +27,9 @@ public enum ParserKit {
     public static func highlight(text: String, path: String, range: NSRange? = nil) -> HighlightResult {
         highlight(text: text, language: Language.detect(path: path), range: range)
     }
+
+    /// Accurate Swift function-like declarations (for the 3D board's glyph spans), via SwiftSyntax.
+    public static func swiftDecls(_ source: String) -> [SwiftDecl] {
+        SwiftSyntaxAdapter.swiftDecls(source)
+    }
 }

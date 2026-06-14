@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
         // Find — routes to the text view's NSTextFinder (the editor sets usesFindBar = true).
-        let findSel = Selector(("performTextFinderAction:"))
+        let findSel = #selector(NSTextView.performTextFinderAction(_:))
         let find = NSMenuItem(title: "Find…", action: findSel, keyEquivalent: "f")
         find.tag = NSTextFinder.Action.showFindInterface.rawValue
         editMenu.addItem(find)

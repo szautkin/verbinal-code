@@ -46,6 +46,58 @@ public enum SwiftSyntaxAdapter {
         return HighlightResult(tokens: tokens, diagnostics: diagnostics)
     }
 
+    // MARK: declarations (for the board's accurate function spans — fixes the brace-heuristic bug)
+
+    /// Function-like Swift declarations (funcs, initializers, computed properties) with accurate
+    /// 1-based line spans and a reconstructed `header` signature for the caller's kind heuristics.
+    public static func swiftDecls(_ source: String) -> [SwiftDecl] {
+        let tree = Parser.parse(source: source)
+        let collector = DeclCollector(converter: SourceLocationConverter(fileName: "", tree: tree))
+        collector.walk(tree)
+        return collector.decls
+    }
+
+    private final class DeclCollector: SyntaxVisitor {
+        let converter: SourceLocationConverter
+        var decls: [SwiftDecl] = []
+
+        init(converter: SourceLocationConverter) {
+            self.converter = converter
+            super.init(viewMode: .sourceAccurate)
+        }
+
+        private func span(_ node: some SyntaxProtocol) -> (Int, Int) {
+            (converter.location(for: node.positionAfterSkippingLeadingTrivia).line,
+             converter.location(for: node.endPositionBeforeTrailingTrivia).line)
+        }
+
+        override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+            let (s, e) = span(node)
+            let header = "\(node.attributes.trimmedDescription) \(node.modifiers.trimmedDescription) func \(node.name.text)\(node.signature.trimmedDescription)"
+            decls.append(SwiftDecl(name: node.name.text, startLine: s, endLine: e, header: header, role: .function))
+            return .visitChildren
+        }
+
+        override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
+            let (s, e) = span(node)
+            let header = "\(node.attributes.trimmedDescription) \(node.modifiers.trimmedDescription) init\(node.signature.trimmedDescription)"
+            decls.append(SwiftDecl(name: "init", startLine: s, endLine: e, header: header, role: .initializer))
+            return .visitChildren
+        }
+
+        override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+            guard node.bindingSpecifier.text == "var",
+                  let binding = node.bindings.first, binding.accessorBlock != nil,
+                  let id = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else {
+                return .visitChildren
+            }
+            let (s, e) = span(node)
+            let header = "\(node.attributes.trimmedDescription) \(node.modifiers.trimmedDescription) var \(id)"
+            decls.append(SwiftDecl(name: id, startLine: s, endLine: e, header: header, role: .computedProperty))
+            return .visitChildren
+        }
+    }
+
     // MARK: classification
 
     private static func appendComments(_ trivia: Trivia, startByte: Int,
