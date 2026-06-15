@@ -16,8 +16,12 @@ struct LexerHighlighter {
         let regexLiterals: Bool       // JS/TS `/regex/` scanning (an expression-position `/`)
         let backtickStrings: Bool     // backtick-delimited strings (JS template literals; Go raw strings)
         let rawBacktick: Bool         // backtick strings are RAW — Go: `\` is literal, multiline, close on next `\``
-        let bracketDiagnostics: Bool  // emit delimiter-balance diagnostics (safe where strings/
-                                      // comments are fully scanned — JS/TS, Java, Go, C/C++; not Python's lexer)
+        let diagnostics: Bool         // emit delimiter-balance + unterminated diagnostics. ON only for
+                                      // Java/Go (proven FP-free). OFF for JS/TS — JSX text apostrophes,
+                                      // JSX bracket/arrow balance, and template-literal interpolation
+                                      // make a flat-lexer diagnostic false-positive-prone (a real-repo
+                                      // sweep over JSX/webpack/prisma flushed out dozens of FPs); JS/TS
+                                      // diagnostics need a real parser, so they're highlighting-only.
         let stringPrefixes: Bool      // Python string-literal prefixes (f"…", rb'…') — Python only
 
         static let javascript = Grammar(
@@ -34,7 +38,7 @@ struct LexerHighlighter {
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
             regexLiterals: true, backtickStrings: true, rawBacktick: false,
-            bracketDiagnostics: true, stringPrefixes: false)
+            diagnostics: false, stringPrefixes: false)   // JS/TS: highlighting-only (see `diagnostics`)
 
         static let python = Grammar(
             keywords: [
@@ -45,7 +49,7 @@ struct LexerHighlighter {
             ],
             lineComment: "#", blockComment: nil, tripleQuotes: true,
             regexLiterals: false, backtickStrings: false, rawBacktick: false,
-            bracketDiagnostics: false, stringPrefixes: true)
+            diagnostics: false, stringPrefixes: true)
 
         static let java = Grammar(
             keywords: [
@@ -60,7 +64,7 @@ struct LexerHighlighter {
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: true,
             regexLiterals: false, backtickStrings: false, rawBacktick: false,
-            bracketDiagnostics: true, stringPrefixes: false)
+            diagnostics: true, stringPrefixes: false)
 
         static let go = Grammar(
             keywords: [
@@ -75,7 +79,7 @@ struct LexerHighlighter {
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
             regexLiterals: false, backtickStrings: true, rawBacktick: true,
-            bracketDiagnostics: true, stringPrefixes: false)
+            diagnostics: true, stringPrefixes: false)
     }
 
     let grammar: Grammar
@@ -122,7 +126,7 @@ struct LexerHighlighter {
                 let terminated = j < n
                 let end = terminated ? j + close.count : n
                 add(i, end, .comment)
-                if !terminated && diags.count < 50 { diags.append(diagAt(i, s, "unterminated block comment")) }
+                if grammar.diagnostics && !terminated && diags.count < 50 { diags.append(diagAt(i, s, "unterminated block comment")) }
                 i = end; prevDot = false; continue
             }
             if grammar.regexLiterals, c == 47, regexOK,                      // JS/TS regex literal
@@ -151,7 +155,7 @@ struct LexerHighlighter {
             if c == 34 || c == 39 || (grammar.backtickStrings && c == 96) {   // " ' `
                 let (end, terminated) = scanStringEnd(s, n, start: i, quote: c)
                 add(i, end, .string)
-                if !terminated && diags.count < 50 {
+                if grammar.diagnostics && !terminated && diags.count < 50 {
                     diags.append(diagAt(i, s, "unterminated string literal"))
                 }
                 i = end; prevDot = false; regexOK = false; continue
@@ -178,7 +182,7 @@ struct LexerHighlighter {
             // Delimiter-balance (JS/TS, Java). Safe because strings/comments/regex/templates are
             // consumed by their scanners, so a stray bracket here is genuine code. (Python's lexer
             // is excluded — handled instead by the dedicated PythonHighlighter.)
-            if grammar.bracketDiagnostics {
+            if grammar.diagnostics {
                 if c == 40 || c == 91 || c == 123 {                  // ( [ {
                     brackets.append((c, i))
                 } else if c == 41 || c == 93 || c == 125 {           // ) ] }

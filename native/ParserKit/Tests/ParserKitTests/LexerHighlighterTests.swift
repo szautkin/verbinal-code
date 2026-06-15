@@ -66,12 +66,19 @@ final class LexerHighlighterTests: XCTestCase {
         XCTAssertEqual(kind(of: "/x/", in: "return /x/.test(y)", .javascript), .string)     // regex after `return`
     }
 
-    func testJSBracketDiagnostics() {
-        XCTAssertFalse(ParserKit.highlight(text: "function f() { return (1 + 2 }", language: .javascript).diagnostics.isEmpty)  // unbalanced
-        XCTAssertTrue(ParserKit.highlight(text: "function f() { return (1 + 2); }", language: .javascript).diagnostics.isEmpty) // balanced
-        // brackets inside strings / regex / comments / templates must not count:
-        XCTAssertTrue(ParserKit.highlight(text: "const r = /[)]/; const s = \"(\"; const t = `${x}}`; // }",
-                                          language: .javascript).diagnostics.isEmpty)
+    func testJSIsHighlightingOnly() {
+        // JS/TS are highlighting-only — JSX/templates/regex make flat-lexer diagnostics FP-prone, so
+        // we never emit a JS diagnostic (no false positives possible), even on broken input.
+        for src in ["function f() { return (1 + 2 }", "const s = \"unterminated\n", "let x = [1, 2"] {
+            let r = ParserKit.highlight(text: src, language: .javascript)
+            XCTAssertTrue(r.diagnostics.isEmpty, "JS must not flag: \(src.debugDescription)")
+            XCTAssertFalse(r.tokens.isEmpty, "JS should still tokenize: \(src.debugDescription)")
+        }
+        // ...and no diagnostics even on pure-punctuation garbage.
+        XCTAssertTrue(ParserKit.highlight(text: "(((  ][ }", language: .javascript).diagnostics.isEmpty)
+        // Java/Go DO still emit (proven FP-free) — the flag is per-grammar.
+        XCTAssertFalse(ParserKit.highlight(text: "class A { void f() { (1 + 2; }", language: .java).diagnostics.isEmpty)
+        XCTAssertFalse(ParserKit.highlight(text: "package p\nvar x = (1 + 2\n", language: .go).diagnostics.isEmpty)
     }
 
     func testPythonDiagnostics() {

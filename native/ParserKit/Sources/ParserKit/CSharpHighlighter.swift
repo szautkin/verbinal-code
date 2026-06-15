@@ -129,6 +129,10 @@ enum CSharpHighlighter {
             var q = quoteStart; while q < n && s[q] == 34 { q += 1 }
             let open = q - quoteStart
             if open >= 3 {                                              // raw string """…"""
+                // KNOWN LIMITATION: this raw scan isn't interpolation-aware, so a `$$"""…"""` raw-
+                // INTERPOLATED string whose `{{…}}` holes contain NESTED `"""` raw strings (e.g.
+                // `…Replace("""…""", …)`) closes at the inner `"""`. Only Roslyn's own compiler
+                // torture tests do this; a correct fix needs full hole-aware raw scanning.
                 var i = q
                 while i < n {
                     if s[i] == 34 {

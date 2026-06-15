@@ -85,9 +85,11 @@ enum CHighlighter {
         var i = 0
         var prevDot = false
         var atLineStart = true
+        var inDirective = false   // inside a `#…` line: the preprocessor is lenient about unterminated
+                                  // strings/comments (e.g. `#pragma message("x`), so don't flag them
         while i < n {
             let c = s[i]
-            if c == 10 { atLineStart = true; i += 1; continue }
+            if c == 10 { atLineStart = true; inDirective = false; i += 1; continue }
             if c == 32 || c == 9 || c == 13 { i += 1; continue }
 
             if c == 35 && atLineStart {                                 // # preprocessor directive
@@ -100,9 +102,8 @@ enum CHighlighter {
                     let end = endOfLogicalLine(i)
                     add(i, end, .comment); i = end; atLineStart = false; continue
                 }
-                add(i, d, .attribute); i = d; atLineStart = false; prevDot = false; continue
+                add(i, d, .attribute); i = d; atLineStart = false; inDirective = true; prevDot = false; continue
             }
-            atLineStart = false
 
             if c == 47 && i + 1 < n && s[i + 1] == 47 {                 // // line comment (splice-aware)
                 let end = endOfLogicalLine(i)
@@ -110,12 +111,15 @@ enum CHighlighter {
             }
             if c == 47 && i + 1 < n && s[i + 1] == 42 {                 // /* block comment */
                 let (end, ok) = scanBlock(s, n, i)
-                add(i, end, .comment); if !ok { diag(i, "unterminated block comment") }
+                add(i, end, .comment); if !ok && !inDirective { diag(i, "unterminated block comment") }
                 i = end; prevDot = false; continue
             }
+            // A leading `/* */` comment is whitespace for directive purposes (`/* c */ #define X "x`),
+            // so a `#` stays a line-start directive past it — only real code below clears atLineStart.
+            atLineStart = false
             if c == 34 {                                               // "string" (escapes incl. \<NL>)
                 let (end, ok) = scanString(s, n, i)
-                add(i, end, .string); if !ok { diag(i, "unterminated string literal") }
+                add(i, end, .string); if !ok && !inDirective { diag(i, "unterminated string literal") }
                 i = end; prevDot = false; continue
             }
             if c == 39 {                                               // 'char' — bounded; stray ' is harmless
@@ -166,7 +170,11 @@ enum CHighlighter {
         var i = start + 1
         while i < n {
             let c = s[i]
-            if c == 92 { i += 2; continue }
+            if c == 92 {                                            // backslash escape / line continuation
+                if i + 2 < n && s[i + 1] == 13 && s[i + 2] == 10 { i += 3 }   // \ + CRLF (don't strand the LF)
+                else { i += 2 }
+                continue
+            }
             if c == 10 { return (i, false) }
             if c == 34 { return (i + 1, true) }
             i += 1

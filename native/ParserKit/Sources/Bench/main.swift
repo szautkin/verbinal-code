@@ -23,18 +23,20 @@ if CommandLine.arguments[1] == "--dump", CommandLine.arguments.count >= 3 {
         let frag = ns.substring(with: t.range).replacingOccurrences(of: "\n", with: "⏎")
         print("\("\(t.kind)".padding(toLength: 11, withPad: " ", startingAt: 0))\t«\(frag)»")
     }
-    let _dn = ns.length
-    for d in r.diagnostics {
-        let _oob = (d.range.location < 0 || d.range.length < 0 || NSMaxRange(d.range) > _dn)
-        print("DIAG L\(d.line): range=\(d.range) maxRange=\(NSMaxRange(d.range)) srcLen=\(_dn) OOB=\(_oob): \(d.message)")
-    }
+    for d in r.diagnostics { print("DIAG L\(d.line): \(d.message)") }
     exit(0)
 }
 
 let root = CommandLine.arguments[1]
 let label = (root as NSString).lastPathComponent
 
-let exts: Set<String> = ["swift", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "pyi", "kt", "kts", "cs", "csx", "c", "cpp", "cc", "cxx", "hpp", "h", "rs"]
+let exts: Set<String> = [
+    "swift", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "pyi", "kt", "kts",
+    "cs", "csx", "c", "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h", "ipp", "tpp", "inl",
+    "rs", "java", "go", "php", "phtml", "rb", "rake", "gemspec",
+    "json", "md", "markdown", "toml", "ini", "cfg", "properties", "yaml", "yml",
+    "sh", "bash", "zsh", "css", "scss", "less", "html", "htm", "xml", "svg", "vue",
+]
 let fm = FileManager.default
 
 var files: [String] = []

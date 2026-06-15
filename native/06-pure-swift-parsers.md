@@ -15,7 +15,7 @@ the test target** as a differential validation oracle. It is never linked into t
 | `SyntaxCore` | ✅ | `TokenKind`/`TokenSpan`/`Diagnostic`/`HighlightResult`, `Language`, `CSTNode`, `SwiftDecl`. No deps. |
 | `SwiftSyntaxAdapter` | ✅ | Swift highlighting + diagnostics + accurate decl spans, via **swift-syntax** (pinned 603.x). |
 | `ParserKit` (umbrella) | ✅ | `highlight(text:language:)`; dispatches per language. Also `swiftDecls` (board). |
-| — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX + Java + Go (+ delimiter & unterminated diagnostics). |
+| — `LexerHighlighter` | ✅ | Pure-Swift tokenizer for JS/TS/JSX/TSX (highlighting-only) + Java + Go (+ diagnostics). |
 | — `PythonHighlighter` | ✅ | Pure-Swift Python tokenizer (PEP-701/750 brace-aware f/t-strings) **+ structural diagnostics**. |
 | — `JSONParser` | ✅ | Complete pure-Swift JSON parser → tokens **+ structural diagnostics**. |
 | — `KotlinHighlighter` | ✅ | Dedicated Kotlin highlighter (`${}` interpolation, nested comments, raw `"""`, backtick ids) **+ diagnostics**. |
@@ -39,11 +39,12 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
 - **Swift**: full SwiftSyntax tokens (keywords/types/functions/members/attributes/strings/comments)
   + live parse diagnostics. The board's function spans also run through SwiftSyntax (fixes the
   brace-desync bug; M5 of doc 05 — done for Swift).
-- **JS/TS**: lexer highlighting — decorators, member access, SCREAMING_CASE constants, regex
-  literals. **Plus diagnostics**: delimiter-balance (unbalanced `()[]{}`) and **unterminated
-  strings / template literals / block comments** — a safe subset of error detection (brackets and
-  quotes in strings/comments/regex/templates don't count). Validated against **vendored
-  tree-sitter-javascript** (`JSConformanceTests`).
+- **JS/TS** (incl. JSX/TSX): lexer **highlighting only** — decorators, member access,
+  SCREAMING_CASE constants, regex literals. **No diagnostics.** A real-repo sweep over JSX/webpack/
+  prisma/excalidraw showed that JSX text (apostrophes like `You've`; `<>`/arrow-body bracket balance)
+  and template-literal interpolation (`${ \`nested\` }`) make a flat-lexer diagnostic
+  false-positive-prone — trustworthy JS/TS diagnostics need a real parser, so we ship none
+  (`JSConformanceTests` verifies highlighting works and that nothing is ever flagged).
 - **Java**: lexer highlighting (keywords, types, annotations, SCREAMING_CASE) with the same safe
   diagnostics — delimiter-balance and **unterminated strings / char literals / text blocks (`"""`,
   escape-aware) / block comments**. Clean fit for the lexer approach (no regex/template/f-string
@@ -103,9 +104,15 @@ compiled or linked — verified: `nm` on the executable shows zero tree-sitter s
   compound statements missing their `:` (only reserved compound keywords; `async`-as-identifier
   handled; `match`/`case` soft keywords excluded), and **unterminated strings**. Validated against
   **vendored tree-sitter-python** (`PythonConformanceTests`).
+- **Robustness** (`FuzzRobustnessTests`): every language × pathological inputs (lone openers,
+  unterminated everything, deep nesting, emoji/surrogates, huge tokens) must terminate with in-bounds,
+  non-overlapping spans. It found + drove fixes for two crash classes (stack overflow on deeply-
+  nested JSON / f-string-interpolation — now depth-capped) and OOB diagnostic ranges at EOF.
 - **Soundness harness** (`RealRepoSoundnessTests`, env-gated): walks real repos and asserts every
   file we flag is also flagged by the matching tree-sitter oracle — the gold-standard false-positive
-  check. **Zero false positives across ~31,000 files** (Python: django/black/flask/requests; JS:
+  check. A fresh diverse sweep of **381,172 files** (14 languages, agent-cloned) drove the JS/TS
+  decision above to **zero false positives** (1 documented Roslyn `$$"""`-torture-test limitation
+  allowlisted). Earlier curated runs: **zero across ~31,000 files** (Python: django/black/flask/requests; JS:
   jquery/express/lodash/moment/d3/ramda/Chart.js/axios; Java: gson/retrofit/junit5/mockito/guava;
   Go: terraform/etcd/cli/cobra/gin/prometheus/grpc-go; C: redis/curl/git/jq; C++: abseil/protobuf/
   fmt/json/leveldb/re2; Rust: ripgrep/tokio/serde/clippy; C#: Newtonsoft.Json/serilog/Dapper/

@@ -127,6 +127,7 @@ enum MarkdownHighlighter {
                         if s[k] == 91 { depth += 1 } else if s[k] == 93 { depth -= 1; if depth == 0 { break } }
                         k += 1
                     }
+                    var advanceTo = max(j + 1, k)              // at least past the scanned `[…]`
                     if k < end, s[k] == 93, k + 1 < end, s[k + 1] == 40 {   // ](
                         var u = k + 2
                         while u < end && s[u] != 41 && s[u] != 10 { u += 1 }
@@ -135,7 +136,11 @@ enum MarkdownHighlighter {
                             add(k + 1, u + 1, .property)       // (url)
                             j = u + 1; continue
                         }
+                        advanceTo = max(advanceTo, u)         // ...and past the scanned `(…)` url
                     }
+                    // Not a link: resume past everything we scanned, never at j+1 — otherwise a line of
+                    // many `[`/`![…](` rescans to end-of-line each time (O(n²)).
+                    j = advanceTo; continue
                 }
                 j += 1; continue
             }

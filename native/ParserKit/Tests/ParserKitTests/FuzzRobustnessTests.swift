@@ -17,11 +17,17 @@ final class FuzzRobustnessTests: XCTestCase {
         "\"unterminated string", "'unterminated char", "`unterminated template",
         "/* unterminated block", "\"\"\"unterminated raw", "@\"unterminated verbatim",
         "func f() { (((", ")))]]}", "<tag attr=\"", "key: \"unterminated",
-        // deep nesting (must not stack-overflow or hang)
-        String(repeating: "${", count: 800), String(repeating: "f\"{", count: 400),
-        String(repeating: "/*", count: 800), String(repeating: "(", count: 8000),
+        // deep nesting — must not stack-overflow (counts chosen ABOVE the native recursion-crash
+        // threshold so a broken depth cap fails this test, not just hangs)
+        String(repeating: "${", count: 8000), String(repeating: "f\"{", count: 8000),
+        String(repeating: "\"${", count: 8000),                  // nested interpolation inside a string (Kotlin/C#)
+        String(repeating: "/*", count: 8000), String(repeating: "(", count: 8000),
         String(repeating: "\"", count: 4000), String(repeating: "{", count: 8000),
         String(repeating: "r#", count: 400) + "\"raw", String(repeating: "#", count: 2000),
+        // NB: deep `[`-runs are tested Markdown-only (testMarkdownLinkScanIsLinear) — they're NOT in
+        // this cross-language battery because SwiftSyntax's array-nesting recursion overflows on them
+        // (an external-parser limit, not ours; `()`/`{}` survive to 8000+).
+        "str\\\r\nmore\"", "x = \"a\\\r\nb\";\n",                                          // CRLF in-string continuation
         // unicode / surrogates / zero-width
         String(repeating: "🎈", count: 2000), "héllo wörld λ 漢字 \u{200B}\u{FEFF}",
         "'🎈' '\u{1F600}' \"\u{1F4A9}\"", "\u{0000}\u{FFFF}\u{1F600}\u{10FFFF}",
@@ -55,6 +61,20 @@ final class FuzzRobustnessTests: XCTestCase {
                         "\(lang): OUT OF BOUNDS diagnostic on \(src.prefix(24).debugDescription) — \(d.range) vs len \(len)")
                 }
             }
+        }
+    }
+
+    /// The Markdown inline link scan must be linear, not O(n²): a line of N `[` once rescanned to
+    /// end-of-line on every `[`. A 200k-`[` line should finish well under a second; O(n²) would take
+    /// minutes. (Markdown-only — not run through SwiftSyntax, whose deep-array recursion is separate.)
+    func testMarkdownLinkScanIsLinear() {
+        for input in [String(repeating: "[", count: 200_000),
+                      String(repeating: "![x](", count: 100_000),
+                      String(repeating: "[a](", count: 100_000)] {
+            let start = ProcessInfo.processInfo.systemUptime
+            _ = ParserKit.highlight(text: input, language: .markdown)
+            XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 2.0,
+                              "Markdown link scan looks superlinear on \(input.count) chars")
         }
     }
 }

@@ -193,11 +193,11 @@ enum PythonHighlighter {
             if c == 123 {                                   // {
                 if i + 1 < n && s[i + 1] == 123 { i += 2; continue }     // {{ literal
                 i += 1
-                var depth = 1
-                while i < n && depth > 0 {
+                var braceDepth = 1                          // brace nesting WITHIN this interpolation
+                while i < n && braceDepth > 0 {             // (must NOT shadow the `depth` recursion param)
                     let cc = s[i]
-                    if cc == 123 { depth += 1; i += 1 }
-                    else if cc == 125 { depth -= 1; i += 1 }
+                    if cc == 123 { braceDepth += 1; i += 1 }
+                    else if cc == 125 { braceDepth -= 1; i += 1 }
                     else if cc == 34 || cc == 39 || isPrefixLetter(cc) { // nested string — recurse (handles f/t + same-quote)
                         if depth < maxInterpDepth, let r = scanQuoted(s, n, at: i, depth: depth + 1) { i = r.end } else { i += 1 }
                     } else { i += 1 }
