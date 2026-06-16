@@ -110,6 +110,8 @@ final class EditorScrollTests: XCTestCase {
         scroll.reflectScrolledClipView(scroll.contentView)
         spin()
         XCTAssertLessThan(scroll.documentVisibleRect.minY, 5, "viewport not pinned to top")
+        // NOTE: documentVisibleRect.minX is the ruler's inherent -46 inset, not a scroll position —
+        // scroll(to:.zero) cannot change it and it does not hide text. So we assert Y/top only.
         XCTAssertTrue(scroll.documentVisibleRect.intersects(lineRect(1, tv, doc)), "line 1 not visible")
     }
 }

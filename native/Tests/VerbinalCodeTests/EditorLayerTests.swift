@@ -54,6 +54,17 @@ final class EditorLayerTests: XCTestCase {
         return light
     }
 
+    /// The offscreen layer.render() harness below CANNOT reproduce the real-window SwiftUI-TabView
+    /// compositing fault, so it can't guard the fix behaviorally (it passes with or without
+    /// wantsLayer). Guard the production property CONTRACT instead: dropping the layer-backing that
+    /// makes glyphs composite in the host must fail CI.
+    func testFactoryEstablishesLayerBackingContract() throws {
+        guard let (_, tv, _) = CodeEditorView.makeEditorScrollView() else { return XCTFail("nil factory") }
+        XCTAssertTrue(tv.wantsLayer, "text view must be explicitly layer-backed to composite in the SwiftUI host")
+        XCTAssertEqual(tv.layerContentsRedrawPolicy, .onSetNeedsDisplay,
+                       "redraw policy must repaint the layer on invalidation")
+    }
+
     func testTextViewLayerShowsGlyphs() throws {
         let doc = try loadDoc(sample, "main")
         guard let (scroll, tv, ruler) = CodeEditorView.makeEditorScrollView() else { return XCTFail() }

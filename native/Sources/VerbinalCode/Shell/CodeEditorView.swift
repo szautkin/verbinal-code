@@ -93,23 +93,7 @@ struct CodeEditorView: NSViewRepresentable {
         coord.language = language
         coord.appliedBufferVersion = document.bufferVersion
         coord.onBufferReplaced()
-
-        // After NSHostingView/SwiftUI gives the scroll view its real size, reconcile the ruler/clip
-        // geometry (tile) and, when no function is spotlit, pin the viewport to the top-left so line
-        // 1 is visible. The hand-built scroll view otherwise leaves the clip parked off the text on
-        // first display, reading as a blank panel. A spotlight, if set, is centered by
-        // applyForeground's own deferred + clip-size-guarded center().
-        let hasSpotlight = highlight != nil
-        DispatchQueue.main.async { [weak scroll, weak tv] in
-            guard let scroll, let tv, let tc = tv.textContainer else { return }
-            scroll.tile()
-            tv.layoutManager?.ensureLayout(for: tc)
-            if !hasSpotlight {
-                scroll.contentView.scroll(to: .zero)
-                scroll.reflectScrolledClipView(scroll.contentView)
-            }
-            tv.needsDisplay = true
-        }
+        coord.pinViewport(hasSpotlight: highlight != nil)
         return scroll
     }
 
@@ -125,8 +109,10 @@ struct CodeEditorView: NSViewRepresentable {
             let caret = min(tv.selectedRange().location, (document.text as NSString).length)
             tv.string = document.text
             tv.setSelectedRange(NSRange(location: caret, length: 0))
-            tv.scrollRangeToVisible(NSRange(location: 0, length: 0))
             coord.onBufferReplaced()
+            // Pin to the top on a file switch too (not just first mount), so a previously-scrolled
+            // file doesn't open mid-document. A spotlight, if set, is centered by applyForeground.
+            coord.pinViewport(hasSpotlight: highlight != nil)
         } else {
             coord.refreshSpotlight()
         }
@@ -423,6 +409,27 @@ struct CodeEditorView: NSViewRepresentable {
             let start = ranges[lo - 1].location
             let end = ranges[hi - 1].location + ranges[hi - 1].length
             return NSRange(location: start, length: max(0, end - start))
+        }
+
+        /// After the host sizes the scroll view, reconcile the ruler/clip geometry (tile) and, when
+        /// no function is spotlit, pin the viewport to the top (scroll to origin). Deferred so it runs
+        /// after the SwiftUI layout pass. Used on first mount AND on every file switch — the
+        /// hand-built scroll view otherwise parks the clip off the text (the blank panel). A
+        /// spotlight, if set, is centered by applyForeground's clip-size-guarded center() instead.
+        /// (documentVisibleRect.minX reports the ruler's fixed -46 inset; that's geometry, not a
+        /// scroll offset, and doesn't hide text.)
+        func pinViewport(hasSpotlight: Bool) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let scroll = self.scrollView, let tv = self.textView,
+                      let tc = tv.textContainer else { return }
+                scroll.tile()
+                tv.layoutManager?.ensureLayout(for: tc)
+                if !hasSpotlight {
+                    scroll.contentView.scroll(to: .zero)
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                }
+                tv.needsDisplay = true
+            }
         }
 
         static func center(range r: NSRange, tv: NSTextView, scroll: NSScrollView, attempt: Int = 0) {
