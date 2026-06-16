@@ -13,11 +13,14 @@ struct CodeEditorView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(document: document) }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    /// Build the editor's scroll view + non-wrapping monospaced text view + line-number ruler with
+    /// the exact configuration the panel uses. Extracted from `makeNSView` so tests can exercise the
+    /// real setup (and render it offscreen). Returns nil only if AppKit fails to vend the doc view.
+    static func makeEditorScrollView() -> (scroll: NSScrollView, textView: NSTextView, ruler: LineNumberRulerView)? {
         let scroll = NSTextView.scrollableTextView()
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = true
-        guard let tv = scroll.documentView as? NSTextView else { return scroll }
+        guard let tv = scroll.documentView as? NSTextView else { return nil }
 
         tv.isEditable = true
         tv.isSelectable = true
@@ -30,19 +33,30 @@ struct CodeEditorView: NSViewRepresentable {
         tv.usesFindBar = true                       // ⌘F find bar (NSTextFinder)
         tv.isIncrementalSearchingEnabled = true
         tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tv.textColor = SyntaxTheme.plain            // explicit default so glyphs never inherit an invisible color
+        tv.drawsBackground = true
+        tv.backgroundColor = .textBackgroundColor
+        tv.insertionPointColor = .textColor
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.isHorizontallyResizable = true
         tv.textContainer?.widthTracksTextView = false
         tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
                                                  height: CGFloat.greatestFiniteMagnitude)
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.delegate = context.coordinator
-        tv.string = document.text
 
         let ruler = LineNumberRulerView(scrollView: scroll, textView: tv)
         scroll.verticalRulerView = ruler
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
+        return (scroll, tv, ruler)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        guard let (scroll, tv, ruler) = CodeEditorView.makeEditorScrollView() else {
+            return NSTextView.scrollableTextView()
+        }
+        tv.delegate = context.coordinator
+        tv.string = document.text
 
         let coord = context.coordinator
         coord.textView = tv
@@ -135,6 +149,35 @@ struct CodeEditorView: NSViewRepresentable {
             applyAll()
             updateCurrentLine()
             runHighlight()
+            logEditorDiagnostics()
+        }
+
+        /// One-shot runtime diagnostic for the "blank Code panel" report: prints the live appearance,
+        /// the resolved foreground/background RGB, and the text-view geometry to stderr. The headless
+        /// render tests prove the color path works, so if the panel is still blank this reveals the
+        /// environmental cause (e.g. a light/dark appearance mismatch or a zero frame). Logs up to 4×.
+        private static var diagCount = 0
+        private func logEditorDiagnostics() {
+            guard Coordinator.diagCount < 4, let tv = textView else { return }
+            Coordinator.diagCount += 1
+            // Defer one tick so the view is in the window hierarchy with a real frame.
+            DispatchQueue.main.async { [weak tv] in
+                guard let tv else { return }
+                func rgb(_ c: NSColor) -> String {
+                    guard let d = c.usingColorSpace(.deviceRGB) else { return "n/a" }
+                    return String(format: "%.2f/%.2f/%.2f", d.redComponent, d.greenComponent, d.blueComponent)
+                }
+                var fg = "?", bg = "?"
+                tv.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    fg = rgb(SyntaxTheme.plain)
+                    bg = rgb(NSColor.textBackgroundColor)
+                }
+                let msg = "[verbinal-editor] appearance=\(tv.effectiveAppearance.name.rawValue) " +
+                          "fgRGB=\(fg) bgRGB=\(bg) draws=\(tv.drawsBackground) " +
+                          "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
+                          "window=\(tv.window != nil) visible=\(NSStringFromRect(tv.visibleRect))\n"
+                FileHandle.standardError.write(Data(msg.utf8))
+            }
         }
 
         /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens.
