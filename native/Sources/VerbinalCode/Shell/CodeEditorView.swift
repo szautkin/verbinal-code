@@ -179,24 +179,57 @@ struct CodeEditorView: NSViewRepresentable {
         /// environmental cause (e.g. a light/dark appearance mismatch or a zero frame). Logs up to 4×.
         private static var diagCount = 0
         private func logEditorDiagnostics() {
-            guard Coordinator.diagCount < 4, let tv = textView else { return }
+            guard Coordinator.diagCount < 3, let tv = textView else { return }
             Coordinator.diagCount += 1
             // Defer one tick so the view is in the window hierarchy with a real frame.
             DispatchQueue.main.async { [weak tv] in
                 guard let tv else { return }
                 func rgb(_ c: NSColor) -> String {
                     guard let d = c.usingColorSpace(.deviceRGB) else { return "n/a" }
-                    return String(format: "%.2f/%.2f/%.2f", d.redComponent, d.greenComponent, d.blueComponent)
+                    return String(format: "%.2f/%.2f/%.2f/a%.2f", d.redComponent, d.greenComponent, d.blueComponent, d.alphaComponent)
                 }
-                var fg = "?", bg = "?"
+                var fg = "?", bg = "?", attrFg = "none"
                 tv.effectiveAppearance.performAsCurrentDrawingAppearance {
                     fg = rgb(SyntaxTheme.plain)
                     bg = rgb(NSColor.textBackgroundColor)
+                    if let ts = tv.textStorage, ts.length > 0,
+                       let c = ts.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor {
+                        attrFg = rgb(c)
+                    }
                 }
-                let msg = "[verbinal-editor] stack=TK1 appearance=\(tv.effectiveAppearance.name.rawValue) " +
-                          "fgRGB=\(fg) bgRGB=\(bg) draws=\(tv.drawsBackground) " +
+                let glyphs = tv.layoutManager?.numberOfGlyphs ?? -1
+                // DECISIVE probe: render the text view live and count light (glyph) pixels. >0 means
+                // glyphs DO paint into a bitmap here → the blankness is a screen-compositing issue;
+                // 0 means drawing itself fails in this live context.
+                var liveLightPx = -1
+                let rr = tv.visibleRect.isEmpty ? tv.bounds : tv.visibleRect
+                let renderRect = NSRect(x: max(0, rr.minX), y: max(0, rr.minY),
+                                        width: min(max(rr.width, 1), 320), height: min(max(rr.height, 1), 320))
+                if renderRect.width > 1, renderRect.height > 1,
+                   let rep = tv.bitmapImageRepForCachingDisplay(in: renderRect) {
+                    tv.cacheDisplay(in: renderRect, to: rep)
+                    var light = 0
+                    for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
+                        for y in stride(from: 0, to: rep.pixelsHigh, by: 3) {
+                            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                            if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
+                        }
+                    }
+                    liveLightPx = light
+                }
+                // Superview visibility/alpha chain — catches a hidden or transparent ancestor.
+                var chain = ""
+                var v: NSView? = tv, depth = 0
+                while let cur = v, depth < 8 {
+                    chain += "\(type(of: cur))(h\(cur.isHidden ? 1 : 0),a\(String(format: "%.1f", cur.alphaValue))) "
+                    v = cur.superview; depth += 1
+                }
+                let msg = "[verbinal-editor] stack=TK1 app=\(tv.effectiveAppearance.name.rawValue) " +
+                          "fg=\(fg) attrFg=\(attrFg) bg=\(bg) draws=\(tv.drawsBackground) " +
+                          "hidden=\(tv.isHidden) alpha=\(tv.alphaValue) wantsLayer=\(tv.wantsLayer) layer=\(tv.layer != nil) " +
+                          "glyphs=\(glyphs) liveLightPx=\(liveLightPx) " +
                           "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
-                          "window=\(tv.window != nil) visible=\(NSStringFromRect(tv.visibleRect))\n"
+                          "vis=\(NSStringFromRect(tv.visibleRect))\n          chain=\(chain)\n"
                 FileHandle.standardError.write(Data(msg.utf8))
                 // Also append to a fixed file so the diagnostic can be read back without scraping stderr.
                 let logURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("verbinal-editor-diag.log")
