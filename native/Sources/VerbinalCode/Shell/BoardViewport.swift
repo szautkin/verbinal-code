@@ -18,6 +18,10 @@ struct BoardViewport: NSViewRepresentable {
     let onHover: (HoverTarget?, CGPoint) -> Void
     let onCameraMove: () -> Void   // orbit/pan/zoom → dismiss any hover card
 
+    /// Default brightness for the (many) import/beam links when nothing is selected — kept low so
+    /// the wiring reads as an ambient texture instead of a crisscrossing tangle.
+    private static let ambientLinkBrightness: Float = 0.5
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> MTKView {
@@ -97,7 +101,9 @@ struct BoardViewport: NSViewRepresentable {
             coord.appliedSelectionID = selectedID
             let segs = selectedID.flatMap { coord.linksBySelectable[$0] } ?? []
             if let dev = coord.device { coord.selectionEdges?.setSegments(segs, device: dev) }
-            coord.edgePass?.brightness = segs.isEmpty ? 1.0 : 0.18
+            // Ambient wiring stays subtle by default; on selection the rest fades further so the
+            // focused links stand out. (Hundreds of import/beam links at full strength were a mess.)
+            coord.edgePass?.brightness = segs.isEmpty ? Self.ambientLinkBrightness : 0.12
         }
         rebuildDecals(coord)
     }
@@ -151,9 +157,10 @@ struct BoardViewport: NSViewRepresentable {
             coord.edgePass?.setSegments(board.segments, device: dev)
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
         }
-        coord.edgePass?.brightness = 1.0
+        coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
+        coord.edgePass?.brightness = Self.ambientLinkBrightness
         coord.selectionEdges?.halfWidth = 0.06    // bolder focus ribbons
-        coord.selectionEdges?.brightness = 1.4
+        coord.selectionEdges?.brightness = 1.5
         coord.appliedSelectionID = nil   // re-apply selection against the rebuilt board
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
