@@ -3,6 +3,15 @@ import MetalKit
 
 enum MetalError: Error { case noQueue, noLibrary, noFunctions, noBuffer, noDepthState }
 
+/// Whole-board render configuration. `sampleCount` drives 4× MSAA — universally supported on
+/// Apple Silicon and the rasterized equivalent of the CubeViewer's jittered AA: it smooths the
+/// geometry/edge aliasing that made boxes and ribbons look jagged. The MTKView's `sampleCount`
+/// auto-manages the multisample color/depth targets and the resolve into the drawable; every
+/// pipeline's `rasterSampleCount` must match this value or pipeline creation fails.
+enum RenderConfig {
+    static let sampleCount = 4
+}
+
 struct MeshBuffers {
     let vertex: MTLBuffer
     let index: MTLBuffer
@@ -33,6 +42,7 @@ final class MetalContext {
         pd.fragmentFunction = ffn
         pd.colorAttachments[0].pixelFormat = colorPixelFormat
         pd.depthAttachmentPixelFormat = depthPixelFormat
+        pd.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
 
         let dsd = MTLDepthStencilDescriptor()

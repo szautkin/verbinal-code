@@ -55,7 +55,19 @@ final class EdgePass: ScenePass {
             float3 P = in.position.xyz;
             float3 dir = normalize(in.dirSide.xyz);
             float3 toCam = normalize(u.cameraPos.xyz - P);
-            float3 side = normalize(cross(dir, toCam));        // perpendicular, camera-facing
+            // Camera-facing width axis = cross(dir, toCam). When the camera looks down the
+            // length of a segment (dir ~parallel to toCam) this cross product collapses to
+            // ~0, and normalize() of it yields NaN — which rasterizes as giant screen-spanning
+            // shards. Guard the degenerate case with a stable fallback perpendicular to dir.
+            float3 axis = cross(dir, toCam);
+            float axisLen = length(axis);
+            float3 side;
+            if (axisLen > 1e-3) {
+                side = axis / axisLen;
+            } else {
+                float3 up = abs(dir.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                side = normalize(cross(dir, up));              // ribbon seen edge-on; any perp will do
+            }
             float3 world = P + side * (halfWidth * in.dirSide.w);
             VOut o;
             o.position = u.viewProj * float4(world, 1.0);
@@ -79,6 +91,7 @@ final class EdgePass: ScenePass {
         desc.fragmentFunction = ffn
         desc.colorAttachments[0].pixelFormat = colorFormat
         desc.depthAttachmentPixelFormat = depthFormat
+        desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
         // Edges layer over geometry but must not occlude one another, so we test against

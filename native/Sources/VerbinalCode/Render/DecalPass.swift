@@ -62,6 +62,7 @@ final class DecalPass: ScenePass {
         desc.vertexFunction = vfn
         desc.fragmentFunction = ffn
         desc.depthAttachmentPixelFormat = depthFormat
+        desc.rasterSampleCount = RenderConfig.sampleCount
         let ca = desc.colorAttachments[0]!
         ca.pixelFormat = colorFormat
         ca.isBlendingEnabled = true

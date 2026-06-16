@@ -50,6 +50,7 @@ final class RegionLinePass: ScenePass {
         desc.fragmentFunction = ffn
         desc.colorAttachments[0].pixelFormat = colorFormat
         desc.depthAttachmentPixelFormat = depthFormat
+        desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
         // Lines sit just above the plate; don't fight depth (lessEqual, no write).

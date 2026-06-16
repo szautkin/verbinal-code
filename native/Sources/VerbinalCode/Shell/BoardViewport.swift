@@ -28,6 +28,7 @@ struct BoardViewport: NSViewRepresentable {
         let view = BoardMTKView(frame: .zero, device: device, camera: camera)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
+        view.sampleCount = RenderConfig.sampleCount   // 4× MSAA: smooth edges (matches every pipeline)
         view.clearColor = MTLClearColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 1.0)
         view.preferredFramesPerSecond = 60
 

@@ -78,6 +78,7 @@ final class BaseplatePass: ScenePass {
         desc.fragmentFunction = ffn
         desc.colorAttachments[0].pixelFormat = colorFormat
         desc.depthAttachmentPixelFormat = depthFormat
+        desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
         let depthDesc = MTLDepthStencilDescriptor()
