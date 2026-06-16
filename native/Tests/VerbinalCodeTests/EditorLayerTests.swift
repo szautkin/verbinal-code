@@ -2,11 +2,12 @@ import XCTest
 import AppKit
 @testable import VerbinalCode
 
-/// Reproduces the REAL blank-panel bug: the editor's NSTextView is layer-backed by ancestry (the
-/// SwiftUI NSHostingView forces it), and its glyph drawing reaches its drawRect (cacheDisplay sees
-/// it) but NOT its compositing layer — so on screen the text is invisible while the dark scroll/clip
-/// background shows through. These tests render via the LAYER path (the compositing path the screen
-/// uses), unlike EditorRenderTests/EditorScrollTests which use cacheDisplay (the drawRect path).
+/// Structural guards for the editor's text stack. NOTE: the actual "blank Code panel" was NOT a
+/// text-view layer-compositing fault (the text view's own layer always held the glyphs); it was the
+/// line-number gutter filling an oversized rect and corrupting the document's compositing — see
+/// `EditorGutterCompositeTests` for the real regression guard and `LineNumberRulerView` for the fix.
+/// These tests still assert useful invariants (the factory's vended scroll view + visible ruler, and
+/// that the text view's layer renders glyphs at all).
 @MainActor
 final class EditorLayerTests: XCTestCase {
 

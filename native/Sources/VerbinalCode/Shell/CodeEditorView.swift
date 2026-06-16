@@ -17,12 +17,10 @@ struct CodeEditorView: NSViewRepresentable {
     /// the exact configuration the panel uses. Extracted from `makeNSView` so tests can exercise the
     /// real setup (and render it offscreen).
     ///
-    /// Uses `NSTextView.scrollableTextView()` — the AppKit-vended scroll view — exactly like the
-    /// original (working) read-only source view did. A hand-built NSScrollView with forced
-    /// wantsLayer broke clip→scroll layer compositing in the SwiftUI/NSHostingView tree: the glyphs
-    /// reached the clip view's layer but never the scroll view's layer (the per-level diagnostic
-    /// showed clipLayerPx>0, scrollLayerPx=0 → blank panel). The vended scroll view composites
-    /// correctly. TextKit version is irrelevant here (the old read-only view used this same factory).
+    /// Uses `NSTextView.scrollableTextView()` — the AppKit-vended scroll view — like the original
+    /// read-only source view did. (The earlier "blank Code panel" was NOT a scroll-view or
+    /// layer-backing fault, despite a long hunt in that direction; it was the line-number gutter
+    /// filling an oversized rect — see `LineNumberRulerView.drawHashMarksAndLabels`.)
     static func makeEditorScrollView() -> (scroll: NSScrollView, textView: NSTextView, ruler: LineNumberRulerView)? {
         let scroll = NSTextView.scrollableTextView()
         scroll.hasVerticalScroller = true
@@ -54,7 +52,10 @@ struct CodeEditorView: NSViewRepresentable {
         tv.drawsBackground = true
         tv.backgroundColor = .textBackgroundColor
         tv.insertionPointColor = .textColor
-        tv.textContainerInset = NSSize(width: 8, height: 8)
+        // Inset the text past the line-number gutter: the ruler is drawn OVER the document's left
+        // edge (NSScrollView doesn't reserve space for it), so without this the gutter hides the
+        // start of every line. +6 leaves a small breathing gap after the gutter.
+        tv.textContainerInset = NSSize(width: LineNumberRulerView.gutterWidth + 6, height: 8)
 
         let ruler = LineNumberRulerView(scrollView: scroll, textView: tv)
         scroll.verticalRulerView = ruler
@@ -164,105 +165,6 @@ struct CodeEditorView: NSViewRepresentable {
             applyAll()
             updateCurrentLine()
             runHighlight()
-            logEditorDiagnostics()
-        }
-
-        /// One-shot runtime diagnostic for the "blank Code panel" report: prints the live appearance,
-        /// the resolved foreground/background RGB, and the text-view geometry to stderr. The headless
-        /// render tests prove the color path works, so if the panel is still blank this reveals the
-        /// environmental cause (e.g. a light/dark appearance mismatch or a zero frame). Logs up to 4×.
-        private static var diagCount = 0
-        private func logEditorDiagnostics() {
-            guard Coordinator.diagCount < 3, let tv = textView else { return }
-            Coordinator.diagCount += 1
-            // Defer one tick so the view is in the window hierarchy with a real frame.
-            DispatchQueue.main.async { [weak tv] in
-                guard let tv else { return }
-                func rgb(_ c: NSColor) -> String {
-                    guard let d = c.usingColorSpace(.deviceRGB) else { return "n/a" }
-                    return String(format: "%.2f/%.2f/%.2f/a%.2f", d.redComponent, d.greenComponent, d.blueComponent, d.alphaComponent)
-                }
-                var fg = "?", bg = "?", attrFg = "none"
-                tv.effectiveAppearance.performAsCurrentDrawingAppearance {
-                    fg = rgb(SyntaxTheme.plain)
-                    bg = rgb(NSColor.textBackgroundColor)
-                    if let ts = tv.textStorage, ts.length > 0,
-                       let c = ts.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor {
-                        attrFg = rgb(c)
-                    }
-                }
-                let glyphs = tv.layoutManager?.numberOfGlyphs ?? -1
-                // DECISIVE probe: render the text view live and count light (glyph) pixels. >0 means
-                // glyphs DO paint into a bitmap here → the blankness is a screen-compositing issue;
-                // 0 means drawing itself fails in this live context.
-                var liveLightPx = -1
-                let rr = tv.visibleRect.isEmpty ? tv.bounds : tv.visibleRect
-                let renderRect = NSRect(x: max(0, rr.minX), y: max(0, rr.minY),
-                                        width: min(max(rr.width, 1), 320), height: min(max(rr.height, 1), 320))
-                if renderRect.width > 1, renderRect.height > 1,
-                   let rep = tv.bitmapImageRepForCachingDisplay(in: renderRect) {
-                    tv.cacheDisplay(in: renderRect, to: rep)
-                    var light = 0
-                    for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
-                        for y in stride(from: 0, to: rep.pixelsHigh, by: 3) {
-                            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                            if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
-                        }
-                    }
-                    liveLightPx = light
-                }
-                // COMPOSITING probe: render the text view's LAYER (the path the screen composites),
-                // not drawRect. If layerLightPx==0 while liveLightPx>0, the glyphs draw but never
-                // reach the screen layer → a layer-backing compositing bug (the wantsLayer fix target).
-                // Render a CALayer in isolation and count light (glyph) pixels. By probing each level
-                // — text view, clip view, scroll view — we find WHERE in the layer tree the glyphs
-                // disappear: if tv>0 but clip==0, the clip view isn't compositing the document layer.
-                func layerLight(_ layer: CALayer?, _ w: Int, _ h: Int) -> Int {
-                    guard let layer, w > 1, h > 1,
-                          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
-                                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                                     isPlanar: false, colorSpaceName: .deviceRGB,
-                                                     bytesPerRow: 0, bitsPerPixel: 0),
-                          let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return -1 }
-                    layer.render(in: ctx.cgContext)
-                    var light = 0
-                    for x in stride(from: 0, to: w, by: 3) {
-                        for y in stride(from: 0, to: h, by: 3) {
-                            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                            if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
-                        }
-                    }
-                    return light
-                }
-                let lw = min(Int(tv.bounds.width), 400), lh = min(Int(tv.bounds.height), 320)
-                let layerLightPx = layerLight(tv.layer, lw, lh)
-                let clip = tv.enclosingScrollView?.contentView
-                let clipLightPx = layerLight(clip?.layer, min(Int(clip?.bounds.width ?? 0), 400), min(Int(clip?.bounds.height ?? 0), 320))
-                let scrollV = tv.enclosingScrollView
-                let scrollLightPx = layerLight(scrollV?.layer, min(Int(scrollV?.bounds.width ?? 0), 400), min(Int(scrollV?.bounds.height ?? 0), 320))
-                let tvLayerInfo = tv.layer.map { "f\(NSStringFromRect($0.frame))mask\($0.masksToBounds ? 1 : 0)op\(String(format: "%.1f", $0.opacity))sub\($0.sublayers?.count ?? 0)cont\($0.contents != nil ? 1 : 0)" } ?? "nil"
-                // Superview visibility/alpha chain — catches a hidden or transparent ancestor.
-                var chain = ""
-                var v: NSView? = tv, depth = 0
-                while let cur = v, depth < 8 {
-                    chain += "\(type(of: cur))(h\(cur.isHidden ? 1 : 0),a\(String(format: "%.1f", cur.alphaValue))) "
-                    v = cur.superview; depth += 1
-                }
-                let msg = "[verbinal-editor] stack=TK1 app=\(tv.effectiveAppearance.name.rawValue) " +
-                          "fg=\(fg) attrFg=\(attrFg) bg=\(bg) draws=\(tv.drawsBackground) " +
-                          "hidden=\(tv.isHidden) alpha=\(tv.alphaValue) wantsLayer=\(tv.wantsLayer) layer=\(tv.layer != nil) " +
-                          "glyphs=\(glyphs) liveLightPx=\(liveLightPx) tvLayerPx=\(layerLightPx) clipLayerPx=\(clipLightPx) scrollLayerPx=\(scrollLightPx) " +
-                          "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
-                          "tvLayer=[\(tvLayerInfo)] vis=\(NSStringFromRect(tv.visibleRect))\n          chain=\(chain)\n"
-                FileHandle.standardError.write(Data(msg.utf8))
-                // Also append to a fixed file so the diagnostic can be read back without scraping stderr.
-                let logURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("verbinal-editor-diag.log")
-                if let h = try? FileHandle(forWritingTo: logURL) {
-                    h.seekToEndOfFile(); h.write(Data(msg.utf8)); try? h.close()
-                } else {
-                    try? Data(msg.utf8).write(to: logURL)
-                }
-            }
         }
 
         /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens.
@@ -433,8 +335,9 @@ struct CodeEditorView: NSViewRepresentable {
             // far off the text — the "blank Code panel" (the diagnostic caught the clip ~70% down a
             // 34381pt-tall document while every glyph sat above it). Retry over real time (one frame
             // apart, so a layout pass can intervene) until the clip has a real height, then center.
-            // If it never sizes, fail SAFE to the top — never park. x stays 0 so the ruler strip
-            // never overlaps line starts.
+            // If it never sizes, fail SAFE to the top — never park. (x stays 0: that's the home
+            // horizontal position; the text's left inset, not the scroll offset, keeps line starts
+            // clear of the gutter — see makeEditorScrollView.)
             let clip = scroll.contentView
             if clip.bounds.height <= 1 {
                 guard attempt < 60 else {
@@ -449,7 +352,10 @@ struct CodeEditorView: NSViewRepresentable {
             let glyphRange = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             var rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
             rect.origin.y += tv.textContainerInset.height
-            let targetY = max(0, rect.midY - clip.bounds.height / 2)
+            // Center the range, but clamp to the document so a function near the END of the file isn't
+            // scrolled past the last line (which would show a blank strip below it).
+            let maxY = max(0, tv.frame.height - clip.bounds.height)
+            let targetY = min(max(0, rect.midY - clip.bounds.height / 2), maxY)
             clip.scroll(to: NSPoint(x: 0, y: targetY))
             scroll.reflectScrolledClipView(clip)
         }

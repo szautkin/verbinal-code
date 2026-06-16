@@ -4,6 +4,11 @@ import ParserKit
 /// Vertical gutter for the code editor: 1-based line numbers, and a severity-colored dot beside any
 /// line carrying a diagnostic (red for errors, amber for warnings). Redraws on edit, scroll, resize.
 final class LineNumberRulerView: NSRulerView {
+    /// Gutter width. The text view must inset its left edge by at least this much, because an
+    /// NSRulerView is drawn OVER the document's left edge (NSScrollView does not inset content for a
+    /// ruler) — otherwise the gutter hides the start of every line. See `makeEditorScrollView`.
+    static let gutterWidth: CGFloat = 46
+
     weak var codeView: NSTextView?
     var diagnostics: [Diagnostic] = [] { didSet { needsDisplay = true } }
 
@@ -11,7 +16,7 @@ final class LineNumberRulerView: NSRulerView {
         codeView = textView
         super.init(scrollView: scrollView, orientation: .verticalRuler)
         clientView = textView
-        ruleThickness = 46
+        ruleThickness = LineNumberRulerView.gutterWidth
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(redraw), name: NSText.didChangeNotification, object: textView)
@@ -27,8 +32,13 @@ final class LineNumberRulerView: NSRulerView {
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv = codeView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
 
+        // Fill the ruler's OWN bounds — never the `rect` AppKit hands us. That argument is the full
+        // scroll-view width (e.g. 560pt), far wider than this 46pt gutter; filling it paints an opaque
+        // rectangle across the document column, and inside the layer-backed NSScrollView/NSHostingView
+        // tree that corrupts the text view's layer compositing — the document never reaches the screen
+        // (the long-standing "blank Code panel"). `bounds.fill()` stays inside the gutter and composites.
         NSColor.textBackgroundColor.setFill()
-        rect.fill()
+        bounds.fill()
 
         let ns = tv.string as NSString
         let inset = tv.textContainerInset.height
