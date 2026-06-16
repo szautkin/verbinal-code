@@ -1,0 +1,52 @@
+import Metal
+import CoreGraphics
+
+/// Owns every offscreen texture the frame renders through, (re)allocated when the drawable resizes.
+/// View-independent (built from a `device` + a `size`) so the render-snapshot harness can drive the
+/// full pipeline headlessly.
+///
+/// A2 allocates the HDR scene target + its MSAA source + depth. Later steps grow this with the shadow
+/// map (A3), the SSAO depth/AO textures (A4), and the bloom chain (A6).
+final class RenderTargets {
+    let device: MTLDevice
+    private(set) var size = CGSize.zero
+
+    // Main pass: 4× MSAA HDR color (memoryless tile RAM) resolved into a sampleable 1× HDR texture.
+    private(set) var hdrColorMS: MTLTexture?
+    private(set) var hdrColor: MTLTexture?
+    private(set) var depthMS: MTLTexture?
+
+    init(device: MTLDevice) { self.device = device }
+
+    /// (Re)allocate for `size` (pixels). No-op when the size is unchanged. Safe to call every frame.
+    func ensure(size newSize: CGSize) {
+        let w = max(1, Int(newSize.width.rounded())), h = max(1, Int(newSize.height.rounded()))
+        if hdrColor != nil, Int(size.width) == w, Int(size.height) == h { return }
+        size = CGSize(width: w, height: h)
+
+        // 4× MSAA HDR color — transient (only feeds the resolve), so memoryless on Apple-Silicon TBDR.
+        let ms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                          width: w, height: h, mipmapped: false)
+        ms.textureType = .type2DMultisample
+        ms.sampleCount = RenderConfig.sampleCount
+        ms.usage = [.renderTarget]
+        ms.storageMode = .memoryless
+        hdrColorMS = device.makeTexture(descriptor: ms)
+
+        // Resolved 1× HDR — sampled by SSAO/bloom/composite.
+        let res = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                           width: w, height: h, mipmapped: false)
+        res.usage = [.renderTarget, .shaderRead]
+        res.storageMode = .private
+        hdrColor = device.makeTexture(descriptor: res)
+
+        // 4× MSAA depth — transient (never read after the pass), memoryless.
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
+                                                         width: w, height: h, mipmapped: false)
+        d.textureType = .type2DMultisample
+        d.sampleCount = RenderConfig.sampleCount
+        d.usage = [.renderTarget]
+        d.storageMode = .memoryless
+        depthMS = device.makeTexture(descriptor: d)
+    }
+}

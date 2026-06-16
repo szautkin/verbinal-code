@@ -30,32 +30,26 @@ struct BoardViewport: NSViewRepresentable {
         }
         let camera = Camera()
         let view = BoardMTKView(frame: .zero, device: device, camera: camera)
-        view.colorPixelFormat = .bgra8Unorm
-        view.depthStencilPixelFormat = .depth32Float
-        view.sampleCount = RenderConfig.sampleCount   // 4× MSAA: smooth edges (matches every pipeline)
-        view.clearColor = MTLClearColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 1.0)
+        // The MTKView drawable is now only the COMPOSITE target: single-sample sRGB, no depth. All MSAA
+        // + depth + HDR live on the renderer's offscreen targets (the scene renders there, then a
+        // fullscreen tonemap pass writes the drawable). Every scene/overlay pipeline therefore targets
+        // the HDR format, not the view's.
+        view.colorPixelFormat = RenderConfig.drawableFormat
+        view.depthStencilPixelFormat = .invalid
+        view.sampleCount = 1
+        view.clearColor = MTLClearColor(red: 0.012, green: 0.015, blue: 0.025, alpha: 1.0)
         view.preferredFramesPerSecond = 60
 
+        let hdr = RenderConfig.hdrFormat
+        let depth = RenderConfig.depthFormat
         do {
-            let ctx = try MetalContext(device: device,
-                                       colorPixelFormat: view.colorPixelFormat,
-                                       depthPixelFormat: view.depthStencilPixelFormat)
-            let renderer = Renderer(context: ctx, camera: camera)
-            let baseplate = try BaseplatePass(device: device,
-                                              colorFormat: view.colorPixelFormat,
-                                              depthFormat: view.depthStencilPixelFormat)
-            let regions = try RegionLinePass(device: device,
-                                             colorFormat: view.colorPixelFormat,
-                                             depthFormat: view.depthStencilPixelFormat)
-            let edges = try EdgePass(device: device,
-                                     colorFormat: view.colorPixelFormat,
-                                     depthFormat: view.depthStencilPixelFormat)
-            let selectionEdges = try EdgePass(device: device,
-                                              colorFormat: view.colorPixelFormat,
-                                              depthFormat: view.depthStencilPixelFormat)
-            let decals = try DecalPass(device: device,
-                                       colorFormat: view.colorPixelFormat,
-                                       depthFormat: view.depthStencilPixelFormat)
+            let ctx = try MetalContext(device: device, colorPixelFormat: hdr, depthPixelFormat: depth)
+            let renderer = try Renderer(context: ctx, camera: camera)
+            let baseplate = try BaseplatePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let regions = try RegionLinePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let selectionEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             // Decals paint on box top faces, under the arcs; selection ribbons stay on top.
             renderer.setOverlays([baseplate, regions, decals, edges, selectionEdges])
             view.delegate = renderer

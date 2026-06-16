@@ -8,18 +8,27 @@ import simd
 final class GPULayoutTests: XCTestCase {
 
     func testGPUInstanceLayout() {
-        XCTAssertEqual(MemoryLayout<GPUInstance>.stride, 96, "Instance stride must match MSL")
+        XCTAssertEqual(MemoryLayout<GPUInstance>.stride, 112, "Instance stride must match MSL (7×16)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.color) ?? -1, 64, "color must stay at 64 (writeColor patches there)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.id) ?? -1, 80)
-        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.flags) ?? -1, 84)
+        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.flags) ?? -1, 84, "flags must stay at 84 (writeFlag pokes there)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.fade) ?? -1, 88)
+        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.roughness) ?? -1, 92)
+        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.metalness) ?? -1, 96)
+        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.appearDelay) ?? -1, 100)
     }
 
     func testGPUUniformsLayout() {
-        // viewProj(64) + lightDir(16) + cameraPos(16)
-        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 96)
+        // viewProj(64) + lightDir(16) + cameraPos(16) + lightViewProj(64) + 5×float4(80)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 240)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightDir) ?? -1, 64)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.cameraPos) ?? -1, 80)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightViewProj) ?? -1, 96)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.skyColor) ?? -1, 160)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.groundColor) ?? -1, 176)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightColor) ?? -1, 192)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.params0) ?? -1, 208)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.params1) ?? -1, 224)
     }
 
     // The mesh vertex buffer feeds MSL `VertexIn { float3 position; float3 normal; }` — float3 is

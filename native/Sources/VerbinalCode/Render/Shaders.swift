@@ -6,7 +6,8 @@ let shaderSource = """
 using namespace metal;
 
 struct VertexIn { float3 position; float3 normal; };
-struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade; float pad; };
+struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
+                  float roughness; float metalness; float appearDelay; float pad0; float pad1; };
 struct Uniforms { float4x4 viewProj; float4 lightDir; };
 
 struct VOut {

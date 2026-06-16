@@ -16,6 +16,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var frameIndex = 0
     private var aspect: Float = 1
 
+    // HDR pipeline: offscreen targets + the tonemap/composite pass (A2).
+    let targets: RenderTargets
+    private let composite: CompositePass
+
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
@@ -26,10 +30,12 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private var overlays: [ScenePass] = []
 
-    init(context: MetalContext, camera: Camera) {
+    init(context: MetalContext, camera: Camera) throws {
         self.context = context
         self.camera = camera
         self.semaphore = DispatchSemaphore(value: maxInFlight)
+        self.targets = RenderTargets(device: context.device)
+        self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
         super.init()
         for _ in 0..<maxInFlight {
             guard let b = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
@@ -42,6 +48,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
+        targets.ensure(size: size)
     }
 
     func setOverlays(_ passes: [ScenePass]) { overlays = passes }
@@ -130,34 +137,76 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         _ = semaphore.wait(timeout: .distantFuture)
-        frameIndex = (frameIndex + 1) % maxInFlight
-
-        let uniforms = GPUUniforms(
-            viewProj: camera.viewProjection(aspect: aspect),
-            lightDir: SIMD4<Float>(-0.5, -1.0, -0.35, 0),
-            cameraPos: SIMD4<Float>(camera.eye, 1)
-        )
-        let ubuf = uniformBuffers[frameIndex]
-        withUnsafeBytes(of: uniforms) { raw in
-            ubuf.contents().copyMemory(from: raw.baseAddress!, byteCount: raw.count)
-        }
-
         let sem = semaphore
-        guard let rpd = view.currentRenderPassDescriptor,
-              let drawable = view.currentDrawable,
+        frameIndex = (frameIndex + 1) % maxInFlight
+        let ubuf = uniformBuffers[frameIndex]
+
+        guard let drawable = view.currentDrawable,
               let cmd = context.queue.makeCommandBuffer() else {
             sem.signal(); return
         }
         cmd.addCompletedHandler { _ in sem.signal() }
 
-        guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else {
-            sem.signal(); return
+        let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+        targets.ensure(size: size)
+        writeUniforms(into: ubuf)
+        renderFrame(into: RenderDestination(colorTexture: drawable.texture, size: size),
+                    commandBuffer: cmd, uniformBuffer: ubuf)
+        cmd.present(drawable)
+        cmd.commit()
+    }
+
+    /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the
+    /// offscreen snapshot harness. Builds the per-pass encoders into `cmd`; does not commit/present.
+    func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer) {
+        guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
+              let depthMS = targets.depthMS else { return }
+
+        // P4 — main pass: solids (+ overlays) into the 4× HDR target, resolved to 1× hdrColor.
+        let main = MTLRenderPassDescriptor()
+        main.colorAttachments[0].texture = hdrColorMS
+        main.colorAttachments[0].resolveTexture = hdrColor
+        main.colorAttachments[0].loadAction = .clear
+        main.colorAttachments[0].clearColor = MTLClearColor(red: 0.012, green: 0.015, blue: 0.025, alpha: 1)
+        main.colorAttachments[0].storeAction = .multisampleResolve
+        main.depthAttachment.texture = depthMS
+        main.depthAttachment.loadAction = .clear
+        main.depthAttachment.clearDepth = 1.0
+        main.depthAttachment.storeAction = .dontCare
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
+            encodeSolids(into: enc, uniformBuffer: ubuf)
+            for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf) }
+            enc.endEncoding()
         }
 
-        // Functions/files: one instanced draw per shape class.
+        // P6 — composite/tonemap into the sRGB destination.
+        let comp = MTLRenderPassDescriptor()
+        comp.colorAttachments[0].texture = dest.colorTexture
+        comp.colorAttachments[0].loadAction = .dontCare   // fullscreen pass overwrites every pixel
+        comp.colorAttachments[0].storeAction = .store
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: comp) {
+            composite.encode(into: enc, hdr: hdrColor)
+            enc.endEncoding()
+        }
+    }
+
+    /// Headless render to `colorTexture` (the snapshot harness). Synchronous: commits + waits.
+    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize) {
+        aspect = size.height > 0 ? Float(size.width / size.height) : 1
+        targets.ensure(size: size)
+        let ubuf = uniformBuffers[0]
+        writeUniforms(into: ubuf)
+        guard let cmd = context.queue.makeCommandBuffer() else { return }
+        renderFrame(into: RenderDestination(colorTexture: colorTexture, size: size),
+                    commandBuffer: cmd, uniformBuffer: ubuf)
+        cmd.commit()
+        cmd.waitUntilCompleted()
+    }
+
+    private func encodeSolids(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
         enc.setRenderPipelineState(context.pipeline)
         enc.setDepthStencilState(context.depthState)
-        enc.setCullMode(.none)   // enable back-face culling at the N4 look pass
+        enc.setCullMode(.none)
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
         enc.setFragmentBuffer(ubuf, offset: 0, index: 2)
         for cls in ShapeClass.allCases {
@@ -165,23 +214,21 @@ final class Renderer: NSObject, MTKViewDelegate {
                   let mesh = context.meshes[cls] else { continue }
             enc.setVertexBuffer(mesh.vertex, offset: 0, index: 0)
             enc.setVertexBuffer(buf, offset: 0, index: 1)
-            enc.drawIndexedPrimitives(
-                type: .triangle,
-                indexCount: mesh.indexCount,
-                indexType: .uint16,
-                indexBuffer: mesh.index,
-                indexBufferOffset: 0,
-                instanceCount: g.count
-            )
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint16,
+                                      indexBuffer: mesh.index, indexBufferOffset: 0, instanceCount: g.count)
         }
+    }
 
-        // Baseplate + region outlines (always — gives an empty drafting table with no repo).
-        for pass in overlays {
-            pass.encode(into: enc, uniformBuffer: ubuf)
-        }
-
-        enc.endEncoding()
-        cmd.present(drawable)
-        cmd.commit()
+    private func writeUniforms(into ubuf: MTLBuffer) {
+        var u = GPUUniforms(viewProj: camera.viewProjection(aspect: aspect),
+                            lightDir: SIMD4<Float>(-0.5, -1.0, -0.35, 0),
+                            cameraPos: SIMD4<Float>(camera.eye, 1))
+        // Lighting/ambient (consumed by PBR in A5; harmless to the current flat shader).
+        u.skyColor = SIMD4<Float>(0.34, 0.40, 0.52, 1)
+        u.groundColor = SIMD4<Float>(0.10, 0.09, 0.10, 1)
+        u.lightColor = SIMD4<Float>(1.0, 0.96, 0.90, 2.2)            // rgb + intensity(w)
+        u.params0 = SIMD4<Float>(0, 0.0015, 0, 1)                   // time, shadowBias, _, exposure
+        u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), 0, 1)
+        withUnsafeBytes(of: u) { ubuf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
 }

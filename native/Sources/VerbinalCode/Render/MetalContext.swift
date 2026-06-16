@@ -10,6 +10,15 @@ enum MetalError: Error { case noQueue, noLibrary, noFunctions, noBuffer, noDepth
 /// pipeline's `rasterSampleCount` must match this value or pipeline creation fails.
 enum RenderConfig {
     static let sampleCount = 4
+    /// Offscreen scene render target — float HDR so PBR highlights, bloom, and ACES tonemapping have
+    /// headroom above 1.0 (an 8-bit target clips and reads "plastic"). The main + overlay pipelines
+    /// render into this; the composite pass tonemaps it down to `drawableFormat`.
+    static let hdrFormat: MTLPixelFormat = .rgba16Float
+    /// The MTKView drawable — sRGB so the hardware does the linear→sRGB encode on store (the composite
+    /// writes linear ACES output, no manual gamma).
+    static let drawableFormat: MTLPixelFormat = .bgra8Unorm_srgb
+    static let depthFormat: MTLPixelFormat = .depth32Float
+    static let shadowSize = 2048
 }
 
 struct MeshBuffers {
