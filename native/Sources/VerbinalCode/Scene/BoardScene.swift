@@ -11,6 +11,12 @@ import simd
 // Every element is pickable so it has a hover card. Constants come from `Glossary`.
 enum BoardScene {
 
+    /// Geometry caps so large repos don't explode link counts (a 853-file repo produced 2.7M
+    /// segments before these). `maxFlowPairs` bounds the deduped cross-file overview arcs drawn by
+    /// default; `maxSelectionArcEdges` bounds the per-function arcs built for pick-highlighting.
+    private static let maxFlowPairs = 4_000
+    private static let maxSelectionArcEdges = 40_000
+
     static func build(repo: RepoModel,
                       functionsByFile: [String: [FunctionSymbol]],
                       importsByFile: [String: [ImportSpec]],
@@ -154,13 +160,27 @@ enum BoardScene {
                 linksBySelectable[fb, default: []].append(contentsOf: segs)
             }
         } else {
+            // Function-level. A large repo can have >100k cross-file call edges; drawing a 12-seg
+            // arc for each one explodes geometry (one 853-file repo produced 2.7M segments and
+            // crawled). So: the DEFAULT overview is deduped to one arc per file-pair (like file
+            // mode) and hard-capped; per-function selection arcs (shown only on pick, not drawn by
+            // default) are built upfront but bounded by a budget.
+            var seenPairs = Set<String>()
+            var flowBudget = Self.maxFlowPairs
+            var selBudget = Self.maxSelectionArcEdges
             for e in callEdges {
                 guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
-                let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
-                linksBySelectable[e.fromID, default: []].append(contentsOf: sel)
-                linksBySelectable[e.toID, default: []].append(contentsOf: sel)
-                // Default surface shows cross-file only (a readable overview).
-                if e.fromID.prefix(while: { $0 != "#" }) != e.toID.prefix(while: { $0 != "#" }) {
+                if selBudget > 0 {
+                    selBudget -= 1
+                    let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
+                    linksBySelectable[e.fromID, default: []].append(contentsOf: sel)
+                    linksBySelectable[e.toID, default: []].append(contentsOf: sel)
+                }
+                // Default surface shows a deduped cross-file overview (one arc per file-pair).
+                let fa = e.fromID.prefix(while: { $0 != "#" })
+                let fb = e.toID.prefix(while: { $0 != "#" })
+                if fa != fb, flowBudget > 0, seenPairs.insert(fa + "→" + fb).inserted {
+                    flowBudget -= 1
                     segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
                 }
             }
