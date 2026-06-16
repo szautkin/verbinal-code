@@ -87,6 +87,23 @@ struct CodeEditorView: NSViewRepresentable {
         coord.language = language
         coord.appliedBufferVersion = document.bufferVersion
         coord.onBufferReplaced()
+
+        // After NSHostingView/SwiftUI gives the scroll view its real size, reconcile the ruler/clip
+        // geometry (tile) and, when no function is spotlit, pin the viewport to the top-left so line
+        // 1 is visible. The hand-built scroll view otherwise leaves the clip parked off the text on
+        // first display, reading as a blank panel. A spotlight, if set, is centered by
+        // applyForeground's own deferred + clip-size-guarded center().
+        let hasSpotlight = highlight != nil
+        DispatchQueue.main.async { [weak scroll, weak tv] in
+            guard let scroll, let tv, let tc = tv.textContainer else { return }
+            scroll.tile()
+            tv.layoutManager?.ensureLayout(for: tc)
+            if !hasSpotlight {
+                scroll.contentView.scroll(to: .zero)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+            tv.needsDisplay = true
+        }
         return scroll
     }
 
@@ -379,15 +396,31 @@ struct CodeEditorView: NSViewRepresentable {
             return NSRange(location: start, length: max(0, end - start))
         }
 
-        private static func center(range r: NSRange, tv: NSTextView, scroll: NSScrollView) {
+        static func center(range r: NSRange, tv: NSTextView, scroll: NSScrollView, attempt: Int = 0) {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else {
                 tv.scrollRangeToVisible(r); return
+            }
+            // On first display the hosting NSHostingView/SwiftUI may not have sized the scroll view
+            // yet. Centering against a ~0-height clip computes a bogus offset that PARKS the viewport
+            // far off the text — the "blank Code panel" (the diagnostic caught the clip ~70% down a
+            // 34381pt-tall document while every glyph sat above it). Retry over real time (one frame
+            // apart, so a layout pass can intervene) until the clip has a real height, then center.
+            // If it never sizes, fail SAFE to the top — never park. x stays 0 so the ruler strip
+            // never overlaps line starts.
+            let clip = scroll.contentView
+            if clip.bounds.height <= 1 {
+                guard attempt < 60 else {
+                    clip.scroll(to: .zero); scroll.reflectScrolledClipView(clip); return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) {
+                    center(range: r, tv: tv, scroll: scroll, attempt: attempt + 1)
+                }
+                return
             }
             lm.ensureLayout(for: tc)   // freshly-loaded buffer may be un-laid-out → boundingRect would be 0
             let glyphRange = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             var rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
             rect.origin.y += tv.textContainerInset.height
-            let clip = scroll.contentView
             let targetY = max(0, rect.midY - clip.bounds.height / 2)
             clip.scroll(to: NSPoint(x: 0, y: targetY))
             scroll.reflectScrolledClipView(clip)
