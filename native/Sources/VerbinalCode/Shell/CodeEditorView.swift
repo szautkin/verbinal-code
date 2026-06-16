@@ -177,6 +177,13 @@ struct CodeEditorView: NSViewRepresentable {
                           "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
                           "window=\(tv.window != nil) visible=\(NSStringFromRect(tv.visibleRect))\n"
                 FileHandle.standardError.write(Data(msg.utf8))
+                // Also append to a fixed file so the diagnostic can be read back without scraping stderr.
+                let logURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("verbinal-editor-diag.log")
+                if let h = try? FileHandle(forWritingTo: logURL) {
+                    h.seekToEndOfFile(); h.write(Data(msg.utf8)); try? h.close()
+                } else {
+                    try? Data(msg.utf8).write(to: logURL)
+                }
             }
         }
 
