@@ -50,6 +50,7 @@ struct BoardViewport: NSViewRepresentable {
             let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             let selectionEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
+            baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
             // Decals paint on box top faces, under the arcs; selection ribbons stay on top.
             renderer.setOverlays([baseplate, regions, decals, edges, selectionEdges])
             view.delegate = renderer

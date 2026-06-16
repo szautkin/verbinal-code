@@ -28,6 +28,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var selectedGlobal: Int?
     private let highlight = SIMD4<Float>(1.0, 0.92, 0.45, 1)
 
+    private let lightDir = SIMD3<Float>(-0.5, -1.0, -0.35)   // direction the key light travels
+    private var lightViewProj = matrix_identity_float4x4     // recomputed per scene (static per repo)
+
     private var overlays: [ScenePass] = []
 
     init(context: MetalContext, camera: Camera) throws {
@@ -71,6 +74,40 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         picks = board.picks
         aabbs = picks.map { ($0.mn, $0.mx) }
+        computeShadowMatrix()
+    }
+
+    /// Fit the directional-light ortho frustum to the SURFACE stratum (boxes above the ground) so the
+    /// shadow map's precision goes where the user looks. Static per scene — recomputed only on setScene.
+    private func computeShadowMatrix() {
+        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        var any = false
+        for (a, b) in aabbs where b.y > 0.05 {   // surface stratum only
+            mn = simd_min(mn, a); mx = simd_max(mx, b); any = true
+        }
+        if !any { mn = SIMD3<Float>(-12, 0, -12); mx = SIMD3<Float>(12, 8, 12) }
+        mn.y = min(mn.y, 0)   // include the ground plane (it receives shadows)
+
+        let center = (mn + mx) * 0.5
+        let radius = simd_length(mx - mn) * 0.5 + 0.5
+        let L = simd_normalize(lightDir)
+        let eye = center - L * (radius * 2.0)
+        let lightView = lookAtRH(eye: eye, center: center, up: SIMD3<Float>(0, 0, 1))  // L ~vertical → up=z
+
+        var lmn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var lmx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        for cx in [mn.x, mx.x] { for cy in [mn.y, mx.y] { for cz in [mn.z, mx.z] {
+            let p = lightView * SIMD4<Float>(cx, cy, cz, 1)
+            lmn = simd_min(lmn, SIMD3<Float>(p.x, p.y, p.z))
+            lmx = simd_max(lmx, SIMD3<Float>(p.x, p.y, p.z))
+        }}}
+        let pad = (lmx.x - lmn.x) * 0.04 + 0.3
+        // RH view space looks down -z; distance-along-forward = -z (nearest = largest z).
+        let ortho = orthographicRH(left: lmn.x - pad, right: lmx.x + pad,
+                                   bottom: lmn.y - pad, top: lmx.y + pad,
+                                   near: -lmx.z - pad, far: -lmn.z + pad)
+        lightViewProj = ortho * lightView
     }
 
     // MARK: picking
@@ -162,6 +199,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
               let depthMS = targets.depthMS else { return }
 
+        // P0 — shadow map: solids only, depth-only, from the light's POV.
+        if let shadowMap = targets.shadowMap {
+            let sp = MTLRenderPassDescriptor()
+            sp.depthAttachment.texture = shadowMap
+            sp.depthAttachment.loadAction = .clear
+            sp.depthAttachment.clearDepth = 1.0
+            sp.depthAttachment.storeAction = .store
+            if let enc = cmd.makeRenderCommandEncoder(descriptor: sp) {
+                encodeShadow(into: enc, uniformBuffer: ubuf)
+                enc.endEncoding()
+            }
+        }
+
         // P4 — main pass: solids (+ overlays) into the 4× HDR target, resolved to 1× hdrColor.
         let main = MTLRenderPassDescriptor()
         main.colorAttachments[0].texture = hdrColorMS
@@ -209,6 +259,21 @@ final class Renderer: NSObject, MTKViewDelegate {
         enc.setCullMode(.none)
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
         enc.setFragmentBuffer(ubuf, offset: 0, index: 2)
+        enc.setFragmentTexture(targets.shadowMap, index: 0)
+        drawInstancedMeshes(into: enc)
+    }
+
+    /// Depth-only solids into the shadow map. Slope-scaled bias handles grazing faces under a low light.
+    private func encodeShadow(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
+        enc.setRenderPipelineState(context.shadowPipeline)
+        enc.setDepthStencilState(context.depthState)
+        enc.setCullMode(.none)
+        enc.setDepthBias(0.0, slopeScale: 2.5, clamp: 0.01)
+        enc.setVertexBuffer(ubuf, offset: 0, index: 2)
+        drawInstancedMeshes(into: enc)
+    }
+
+    private func drawInstancedMeshes(into enc: MTLRenderCommandEncoder) {
         for cls in ShapeClass.allCases {
             guard let g = groups[cls], g.count > 0, let buf = g.buffer,
                   let mesh = context.meshes[cls] else { continue }
@@ -221,8 +286,9 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private func writeUniforms(into ubuf: MTLBuffer) {
         var u = GPUUniforms(viewProj: camera.viewProjection(aspect: aspect),
-                            lightDir: SIMD4<Float>(-0.5, -1.0, -0.35, 0),
+                            lightDir: SIMD4<Float>(lightDir.x, lightDir.y, lightDir.z, 0),
                             cameraPos: SIMD4<Float>(camera.eye, 1))
+        u.lightViewProj = lightViewProj
         // Lighting/ambient (consumed by PBR in A5; harmless to the current flat shader).
         u.skyColor = SIMD4<Float>(0.34, 0.40, 0.52, 1)
         u.groundColor = SIMD4<Float>(0.10, 0.09, 0.10, 1)

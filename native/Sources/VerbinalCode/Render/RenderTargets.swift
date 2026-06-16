@@ -16,7 +16,18 @@ final class RenderTargets {
     private(set) var hdrColor: MTLTexture?
     private(set) var depthMS: MTLTexture?
 
-    init(device: MTLDevice) { self.device = device }
+    // Directional-light shadow map — size-independent, allocated once.
+    private(set) var shadowMap: MTLTexture?
+
+    init(device: MTLDevice) {
+        self.device = device
+        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
+                                                          width: RenderConfig.shadowSize,
+                                                          height: RenderConfig.shadowSize, mipmapped: false)
+        sd.usage = [.renderTarget, .shaderRead]
+        sd.storageMode = .private
+        shadowMap = device.makeTexture(descriptor: sd)
+    }
 
     /// (Re)allocate for `size` (pixels). No-op when the size is unchanged. Safe to call every frame.
     func ensure(size newSize: CGSize) {

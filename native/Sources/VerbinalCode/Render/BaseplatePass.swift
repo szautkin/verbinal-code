@@ -15,6 +15,7 @@ final class BaseplatePass: ScenePass {
     private let depthState: MTLDepthStencilState
     private let quadBuffer: MTLBuffer
     private let vertexCount: Int
+    var shadowMap: MTLTexture?   // set by the viewport once; the ground receives box shadows
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
         let source = """
@@ -22,10 +23,21 @@ final class BaseplatePass: ScenePass {
         using namespace metal;
 
         struct VIn { float3 position; };
-        struct U { float4x4 viewProj; }; // reads only the first 64 bytes of the bound buffer
+        // Reads a prefix of the shared uniform buffer — through params0 (for the shadow bias).
+        struct U {
+            float4x4 viewProj;
+            float4 lightDir;
+            float4 cameraPos;
+            float4x4 lightViewProj;
+            float4 skyColor;
+            float4 groundColor;
+            float4 lightColor;
+            float4 params0;   // y = shadowBias
+        };
         struct VOut {
             float4 position [[position]];
             float2 world;
+            float3 worldPos;
         };
 
         vertex VOut plate_vertex(uint vid [[vertex_id]],
@@ -35,7 +47,24 @@ final class BaseplatePass: ScenePass {
             float3 p = verts[vid].position;
             out.position = u.viewProj * float4(p, 1.0);
             out.world = p.xz;
+            out.worldPos = p;
             return out;
+        }
+
+        // PCF shadow on the ground — the boxes casting onto the gridded plane is what sells "on a table".
+        static inline float plate_shadow(float3 worldPos, constant U& u, depth2d<float> shadowMap) {
+            float4 lp = u.lightViewProj * float4(worldPos + float3(0.0, 0.02, 0.0), 1.0);
+            float3 ndc = lp.xyz / lp.w;
+            float2 uv = float2(ndc.x * 0.5 + 0.5, ndc.y * -0.5 + 0.5);
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) return 1.0;
+            constexpr sampler ss(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+            float bias = u.params0.y;
+            float texel = 1.0 / 2048.0;
+            float sum = 0.0;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                    sum += shadowMap.sample_compare(ss, uv + float2(dx, dy) * texel, ndc.z - bias);
+            return sum / 9.0;
         }
 
         // Anti-aliased coverage for a set of grid lines with the given period.
@@ -51,10 +80,13 @@ final class BaseplatePass: ScenePass {
             return max(cov.x, cov.y);
         }
 
-        fragment float4 plate_fragment(VOut in [[stage_in]]) {
-            float3 base  = float3(0.10, 0.11, 0.13);
-            float3 minor = float3(0.18, 0.20, 0.24);
-            float3 major = float3(0.28, 0.31, 0.36);
+        fragment float4 plate_fragment(VOut in [[stage_in]],
+                                       constant U& u [[buffer(1)]],
+                                       depth2d<float> shadowMap [[texture(0)]]) {
+            // Authored sRGB-display greys → linear (the composite re-encodes sRGB after ACES).
+            float3 base  = pow(float3(0.10, 0.11, 0.13), 2.2);
+            float3 minor = pow(float3(0.18, 0.20, 0.24), 2.2);
+            float3 major = pow(float3(0.28, 0.31, 0.36), 2.2);
 
             float minorCov = grid_coverage(in.world, 1.0);
             float majorCov = grid_coverage(in.world, 5.0);
@@ -62,6 +94,9 @@ final class BaseplatePass: ScenePass {
             float3 color = base;
             color = mix(color, minor, minorCov);
             color = mix(color, major, majorCov);
+
+            float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
+            color *= mix(0.32, 1.0, sh);
 
             return float4(color, 1.0);
         }
@@ -115,6 +150,8 @@ final class BaseplatePass: ScenePass {
         encoder.setCullMode(.none)
         encoder.setVertexBuffer(quadBuffer, offset: 0, index: 0)
         encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
+        encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+        encoder.setFragmentTexture(shadowMap, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
     }
 }

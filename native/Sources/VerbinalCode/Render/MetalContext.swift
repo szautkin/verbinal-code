@@ -33,6 +33,7 @@ final class MetalContext {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
+    let shadowPipeline: MTLRenderPipelineState   // depth-only, from the light's POV
     let depthState: MTLDepthStencilState
     let meshes: [ShapeClass: MeshBuffers]
 
@@ -53,6 +54,16 @@ final class MetalContext {
         pd.depthAttachmentPixelFormat = depthPixelFormat
         pd.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
+
+        // Shadow pass: same instance vertex layout, transformed by the light matrix; depth only,
+        // single-sample, no color attachment.
+        guard let svfn = library.makeFunction(name: "shadow_vertex") else { throw MetalError.noFunctions }
+        let sd = MTLRenderPipelineDescriptor()
+        sd.vertexFunction = svfn
+        sd.fragmentFunction = nil
+        sd.depthAttachmentPixelFormat = depthPixelFormat
+        sd.rasterSampleCount = 1
+        self.shadowPipeline = try device.makeRenderPipelineState(descriptor: sd)
 
         let dsd = MTLDepthStencilDescriptor()
         dsd.depthCompareFunction = .less

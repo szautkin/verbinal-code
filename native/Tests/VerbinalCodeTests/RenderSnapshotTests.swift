@@ -21,6 +21,42 @@ final class RenderSnapshotTests: XCTestCase {
                                 callEdges: [], externalRefs: [], mode: .file)
     }
 
+    /// A few tall prisms spaced apart on the baseplate — makes cast shadows + ground contact obvious.
+    private func shadowTestBoard() -> BuiltBoard {
+        var insts: [GPUInstance] = []
+        var picks: [PickEntry] = []
+        let specs: [(Float, Float, Float)] = [(-6, -4, 6), (0, -2, 3.5), (5, 3, 7), (-3, 5, 4.5), (4, -6, 2.5)]
+        for (px, pz, h) in specs {
+            let model = translationMatrix(SIMD3<Float>(px, 0, pz)) * scaleMatrix(SIMD3<Float>(3, h, 3))
+            insts.append(GPUInstance(model: model, color: SIMD4<Float>(0.82, 0.80, 0.75, 1), roughness: 0.55))
+            let mn = SIMD3<Float>(px - 1.5, 0, pz - 1.5), mx = SIMD3<Float>(px + 1.5, h, pz + 1.5)
+            picks.append(PickEntry(shape: .prism, local: insts.count - 1, count: 1, mn: mn, mx: mx, target: .file("box")))
+        }
+        return BuiltBoard(instancesByClass: [.prism: insts], picks: picks, fileRegions: [], dirRegions: [])
+    }
+
+    @MainActor
+    func testShadowsOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(shadowTestBoard())
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 34; camera.elevation = 0.62; camera.azimuth = 0.7
+
+        let w = 900, h = 650
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        guard let tex = device.makeTexture(descriptor: desc) else { return XCTFail("no target") }
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-shadows.png")
+        print("[snapshot] wrote /tmp/verbinal-shadows.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0, "shadow scene rendered blank")
+    }
+
     @MainActor
     func testRenderBoardOffscreen() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
@@ -30,6 +66,7 @@ final class RenderSnapshotTests: XCTestCase {
         let renderer = try Renderer(context: ctx, camera: camera)
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         let regions = try RegionLinePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
         renderer.setOverlays([baseplate, regions])
 
         let board = syntheticBoard()
@@ -48,8 +85,8 @@ final class RenderSnapshotTests: XCTestCase {
 
         renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
 
-        let light = savePNG(tex, to: "/tmp/verbinal-board-A2.png")
-        print("[snapshot] wrote /tmp/verbinal-board-A2.png  lightPixels=\(light)")
+        let light = savePNG(tex, to: "/tmp/verbinal-board.png")
+        print("[snapshot] wrote /tmp/verbinal-board.png  lightPixels=\(light)")
         XCTAssertGreaterThan(light, 0, "board rendered blank")
     }
 
