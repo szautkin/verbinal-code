@@ -55,6 +55,12 @@ struct CodeEditorView: NSViewRepresentable {
         tv.backgroundColor = .textBackgroundColor
         tv.insertionPointColor = .textColor
         tv.textContainerInset = NSSize(width: 8, height: 8)
+        // Hosted in a SwiftUI TabView/NSHostingView, the whole tree is layer-backed. Give the text
+        // view its OWN layer with a redraw-on-invalidation policy so its glyph drawing actually
+        // composites to screen (without this it draws into drawRect but the screen layer stays empty
+        // — the "blank Code panel" the runtime diagnostic captured: glyphs present, screen blank).
+        tv.wantsLayer = true
+        tv.layerContentsRedrawPolicy = .onSetNeedsDisplay
 
         let scroll = NSScrollView()
         scroll.documentView = tv
@@ -234,6 +240,29 @@ struct CodeEditorView: NSViewRepresentable {
                     }
                     liveLightPx = light
                 }
+                // COMPOSITING probe: render the text view's LAYER (the path the screen composites),
+                // not drawRect. If layerLightPx==0 while liveLightPx>0, the glyphs draw but never
+                // reach the screen layer → a layer-backing compositing bug (the wantsLayer fix target).
+                var layerLightPx = -1
+                if let layer = tv.layer {
+                    let lw = min(Int(tv.bounds.width), 400), lh = min(Int(tv.bounds.height), 320)
+                    if lw > 1, lh > 1,
+                       let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: lw, pixelsHigh: lh,
+                                                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                  isPlanar: false, colorSpaceName: .deviceRGB,
+                                                  bytesPerRow: 0, bitsPerPixel: 0),
+                       let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                        layer.render(in: ctx.cgContext)
+                        var light = 0
+                        for x in stride(from: 0, to: lw, by: 3) {
+                            for y in stride(from: 0, to: lh, by: 3) {
+                                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                                if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
+                            }
+                        }
+                        layerLightPx = light
+                    }
+                }
                 // Superview visibility/alpha chain — catches a hidden or transparent ancestor.
                 var chain = ""
                 var v: NSView? = tv, depth = 0
@@ -244,7 +273,7 @@ struct CodeEditorView: NSViewRepresentable {
                 let msg = "[verbinal-editor] stack=TK1 app=\(tv.effectiveAppearance.name.rawValue) " +
                           "fg=\(fg) attrFg=\(attrFg) bg=\(bg) draws=\(tv.drawsBackground) " +
                           "hidden=\(tv.isHidden) alpha=\(tv.alphaValue) wantsLayer=\(tv.wantsLayer) layer=\(tv.layer != nil) " +
-                          "glyphs=\(glyphs) liveLightPx=\(liveLightPx) " +
+                          "glyphs=\(glyphs) liveLightPx=\(liveLightPx) layerLightPx=\(layerLightPx) " +
                           "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
                           "vis=\(NSStringFromRect(tv.visibleRect))\n          chain=\(chain)\n"
                 FileHandle.standardError.write(Data(msg.utf8))
