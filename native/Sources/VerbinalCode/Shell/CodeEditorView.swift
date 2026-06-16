@@ -70,6 +70,15 @@ struct CodeEditorView: NSViewRepresentable {
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
         scroll.backgroundColor = .textBackgroundColor
+        // The text view's own layer ends up holding the glyphs but they don't composite to screen
+        // in the SwiftUI/NSHostingView tree. Make the ENTIRE scroll subtree explicitly layer-backed
+        // with a redraw-on-invalidation policy so the clip view actually composites the document
+        // layer up to the window (ancestry layer-backing alone left the clip not compositing it).
+        scroll.wantsLayer = true
+        scroll.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        scroll.contentView.wantsLayer = true
+        scroll.contentView.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        scroll.contentView.copiesOnScroll = false
 
         let ruler = LineNumberRulerView(scrollView: scroll, textView: tv)
         scroll.verticalRulerView = ruler
@@ -229,26 +238,33 @@ struct CodeEditorView: NSViewRepresentable {
                 // COMPOSITING probe: render the text view's LAYER (the path the screen composites),
                 // not drawRect. If layerLightPx==0 while liveLightPx>0, the glyphs draw but never
                 // reach the screen layer → a layer-backing compositing bug (the wantsLayer fix target).
-                var layerLightPx = -1
-                if let layer = tv.layer {
-                    let lw = min(Int(tv.bounds.width), 400), lh = min(Int(tv.bounds.height), 320)
-                    if lw > 1, lh > 1,
-                       let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: lw, pixelsHigh: lh,
-                                                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                                  isPlanar: false, colorSpaceName: .deviceRGB,
-                                                  bytesPerRow: 0, bitsPerPixel: 0),
-                       let ctx = NSGraphicsContext(bitmapImageRep: rep) {
-                        layer.render(in: ctx.cgContext)
-                        var light = 0
-                        for x in stride(from: 0, to: lw, by: 3) {
-                            for y in stride(from: 0, to: lh, by: 3) {
-                                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                                if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
-                            }
+                // Render a CALayer in isolation and count light (glyph) pixels. By probing each level
+                // — text view, clip view, scroll view — we find WHERE in the layer tree the glyphs
+                // disappear: if tv>0 but clip==0, the clip view isn't compositing the document layer.
+                func layerLight(_ layer: CALayer?, _ w: Int, _ h: Int) -> Int {
+                    guard let layer, w > 1, h > 1,
+                          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+                                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                     isPlanar: false, colorSpaceName: .deviceRGB,
+                                                     bytesPerRow: 0, bitsPerPixel: 0),
+                          let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return -1 }
+                    layer.render(in: ctx.cgContext)
+                    var light = 0
+                    for x in stride(from: 0, to: w, by: 3) {
+                        for y in stride(from: 0, to: h, by: 3) {
+                            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                            if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
                         }
-                        layerLightPx = light
                     }
+                    return light
                 }
+                let lw = min(Int(tv.bounds.width), 400), lh = min(Int(tv.bounds.height), 320)
+                let layerLightPx = layerLight(tv.layer, lw, lh)
+                let clip = tv.enclosingScrollView?.contentView
+                let clipLightPx = layerLight(clip?.layer, min(Int(clip?.bounds.width ?? 0), 400), min(Int(clip?.bounds.height ?? 0), 320))
+                let scrollV = tv.enclosingScrollView
+                let scrollLightPx = layerLight(scrollV?.layer, min(Int(scrollV?.bounds.width ?? 0), 400), min(Int(scrollV?.bounds.height ?? 0), 320))
+                let tvLayerInfo = tv.layer.map { "f\(NSStringFromRect($0.frame))mask\($0.masksToBounds ? 1 : 0)op\(String(format: "%.1f", $0.opacity))sub\($0.sublayers?.count ?? 0)cont\($0.contents != nil ? 1 : 0)" } ?? "nil"
                 // Superview visibility/alpha chain — catches a hidden or transparent ancestor.
                 var chain = ""
                 var v: NSView? = tv, depth = 0
@@ -259,9 +275,9 @@ struct CodeEditorView: NSViewRepresentable {
                 let msg = "[verbinal-editor] stack=TK1 app=\(tv.effectiveAppearance.name.rawValue) " +
                           "fg=\(fg) attrFg=\(attrFg) bg=\(bg) draws=\(tv.drawsBackground) " +
                           "hidden=\(tv.isHidden) alpha=\(tv.alphaValue) wantsLayer=\(tv.wantsLayer) layer=\(tv.layer != nil) " +
-                          "glyphs=\(glyphs) liveLightPx=\(liveLightPx) layerLightPx=\(layerLightPx) " +
+                          "glyphs=\(glyphs) liveLightPx=\(liveLightPx) tvLayerPx=\(layerLightPx) clipLayerPx=\(clipLightPx) scrollLayerPx=\(scrollLightPx) " +
                           "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
-                          "vis=\(NSStringFromRect(tv.visibleRect))\n          chain=\(chain)\n"
+                          "tvLayer=[\(tvLayerInfo)] vis=\(NSStringFromRect(tv.visibleRect))\n          chain=\(chain)\n"
                 FileHandle.standardError.write(Data(msg.utf8))
                 // Also append to a fixed file so the diagnostic can be read back without scraping stderr.
                 let logURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("verbinal-editor-diag.log")
