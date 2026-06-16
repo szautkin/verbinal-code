@@ -193,7 +193,7 @@ struct CodeEditorView: NSViewRepresentable {
                     fg = rgb(SyntaxTheme.plain)
                     bg = rgb(NSColor.textBackgroundColor)
                 }
-                let msg = "[verbinal-editor] appearance=\(tv.effectiveAppearance.name.rawValue) " +
+                let msg = "[verbinal-editor] stack=TK1 appearance=\(tv.effectiveAppearance.name.rawValue) " +
                           "fgRGB=\(fg) bgRGB=\(bg) draws=\(tv.drawsBackground) " +
                           "tsLen=\(tv.textStorage?.length ?? -1) frame=\(NSStringFromRect(tv.frame)) " +
                           "window=\(tv.window != nil) visible=\(NSStringFromRect(tv.visibleRect))\n"
@@ -272,6 +272,7 @@ struct CodeEditorView: NSViewRepresentable {
                 ts.addAttribute(.backgroundColor, value: SyntaxTheme.spotlightScrim, range: spot)
             }
             ts.endEditing()
+            tv.needsDisplay = true   // force a repaint after re-coloring (insurance against a missed invalidation)
 
             if let spot, spot != lastCenteredRange {
                 lastCenteredRange = spot
