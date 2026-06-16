@@ -15,12 +15,29 @@ struct CodeEditorView: NSViewRepresentable {
 
     /// Build the editor's scroll view + non-wrapping monospaced text view + line-number ruler with
     /// the exact configuration the panel uses. Extracted from `makeNSView` so tests can exercise the
-    /// real setup (and render it offscreen). Returns nil only if AppKit fails to vend the doc view.
+    /// real setup (and render it offscreen).
+    ///
+    /// Uses an EXPLICIT TextKit 1 stack (storage → layoutManager → container → text view) rather
+    /// than `NSTextView.scrollableTextView()`. On modern macOS the factory vends a TextKit 2 view,
+    /// and mutating its bridged `textStorage` to apply syntax foreground colors does NOT reliably
+    /// repaint the glyphs in a live window — the "blank Code panel" bug (runtime diagnostic showed
+    /// white text, correct frame, in-window, yet nothing painted; the gutter, which forces a TK1
+    /// downgrade, drew fine). A hand-built TK1 stack paints reliably.
     static func makeEditorScrollView() -> (scroll: NSScrollView, textView: NSTextView, ruler: LineNumberRulerView)? {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.hasHorizontalScroller = true
-        scroll.hasVerticalScroller = true
-        guard let tv = scroll.documentView as? NSTextView else { return nil }
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                                     height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false       // non-wrapping → horizontal scroll
+        layoutManager.addTextContainer(container)
+
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), textContainer: container)
+        tv.minSize = .zero
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = true
+        tv.autoresizingMask = []                    // size to content (non-wrapping), scroll view scrolls
 
         tv.isEditable = true
         tv.isSelectable = true
@@ -33,16 +50,20 @@ struct CodeEditorView: NSViewRepresentable {
         tv.usesFindBar = true                       // ⌘F find bar (NSTextFinder)
         tv.isIncrementalSearchingEnabled = true
         tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        tv.textColor = SyntaxTheme.plain            // explicit default so glyphs never inherit an invisible color
+        tv.textColor = SyntaxTheme.plain
         tv.drawsBackground = true
         tv.backgroundColor = .textBackgroundColor
         tv.insertionPointColor = .textColor
         tv.textContainerInset = NSSize(width: 8, height: 8)
-        tv.isHorizontallyResizable = true
-        tv.textContainer?.widthTracksTextView = false
-        tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
-                                                 height: CGFloat.greatestFiniteMagnitude)
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+
+        let scroll = NSScrollView()
+        scroll.documentView = tv
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = false
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        scroll.backgroundColor = .textBackgroundColor
 
         let ruler = LineNumberRulerView(scrollView: scroll, textView: tv)
         scroll.verticalRulerView = ruler
