@@ -5,7 +5,6 @@ import ParserKit
 /// light/dark automatically (matching the app's reliance on system colors elsewhere).
 enum SyntaxTheme {
     static let plain = NSColor.textColor
-    static let dimmedPlain = NSColor.tertiaryLabelColor             // out-of-spotlight default text
     static let spotlightScrim = NSColor.controlAccentColor.withAlphaComponent(0.18)
     static let errorSquiggle = NSColor.systemRed
     static let warningSquiggle = NSColor.systemOrange
@@ -32,7 +31,4 @@ enum SyntaxTheme {
     static func diagnosticColor(_ severity: Diagnostic.Severity) -> NSColor {
         severity == .warning ? warningSquiggle : errorSquiggle
     }
-
-    /// Fade a token color for text outside the function spotlight.
-    static func dimmed(_ c: NSColor) -> NSColor { c.withAlphaComponent(0.42) }
 }

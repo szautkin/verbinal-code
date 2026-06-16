@@ -181,8 +181,9 @@ struct CodeEditorView: NSViewRepresentable {
             applySquiggles()
         }
 
-        /// Layered foreground: per-token colors, with everything outside the function spotlight
-        /// dimmed; the spotlight range also gets the accent scrim and is scrolled to center.
+        /// Full syntax colors across the WHOLE file — the editor is for reading, so nothing is
+        /// dimmed away. When a function is selected, its lines get a gentle background tint and are
+        /// scrolled into view: focus without hiding the surrounding code.
         private func applyForeground() {
             guard let tv = textView, let ts = tv.textStorage else { return }
             let len = ts.length
@@ -190,17 +191,10 @@ struct CodeEditorView: NSViewRepresentable {
             let spot = spotlight.flatMap { charRange(forLines: $0, in: tv.string) }.flatMap { clamp($0, len) }
 
             ts.beginEditing()
-            if let spot {
-                ts.addAttribute(.foregroundColor, value: SyntaxTheme.dimmedPlain, range: full)
-                ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: spot)
-            } else {
-                ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: full)
-            }
+            ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: full)
             for token in tokens {
                 guard let r = clamp(token.range, len), r.length > 0 else { continue }
-                let base = SyntaxTheme.color(token.kind)
-                let inSpot = (spot == nil) || NSIntersectionRange(r, spot!).length > 0
-                ts.addAttribute(.foregroundColor, value: inSpot ? base : SyntaxTheme.dimmed(base), range: r)
+                ts.addAttribute(.foregroundColor, value: SyntaxTheme.color(token.kind), range: r)
             }
             ts.removeAttribute(.backgroundColor, range: full)
             if let spot {
@@ -284,6 +278,7 @@ struct CodeEditorView: NSViewRepresentable {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else {
                 tv.scrollRangeToVisible(r); return
             }
+            lm.ensureLayout(for: tc)   // freshly-loaded buffer may be un-laid-out → boundingRect would be 0
             let glyphRange = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             var rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
             rect.origin.y += tv.textContainerInset.height
