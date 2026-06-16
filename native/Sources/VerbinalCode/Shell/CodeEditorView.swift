@@ -17,27 +17,27 @@ struct CodeEditorView: NSViewRepresentable {
     /// the exact configuration the panel uses. Extracted from `makeNSView` so tests can exercise the
     /// real setup (and render it offscreen).
     ///
-    /// Uses an EXPLICIT TextKit 1 stack (storage → layoutManager → container → text view) rather
-    /// than `NSTextView.scrollableTextView()`. On modern macOS the factory vends a TextKit 2 view,
-    /// and mutating its bridged `textStorage` to apply syntax foreground colors does NOT reliably
-    /// repaint the glyphs in a live window — the "blank Code panel" bug (runtime diagnostic showed
-    /// white text, correct frame, in-window, yet nothing painted; the gutter, which forces a TK1
-    /// downgrade, drew fine). A hand-built TK1 stack paints reliably.
+    /// Uses `NSTextView.scrollableTextView()` — the AppKit-vended scroll view — exactly like the
+    /// original (working) read-only source view did. A hand-built NSScrollView with forced
+    /// wantsLayer broke clip→scroll layer compositing in the SwiftUI/NSHostingView tree: the glyphs
+    /// reached the clip view's layer but never the scroll view's layer (the per-level diagnostic
+    /// showed clipLayerPx>0, scrollLayerPx=0 → blank panel). The vended scroll view composites
+    /// correctly. TextKit version is irrelevant here (the old read-only view used this same factory).
     static func makeEditorScrollView() -> (scroll: NSScrollView, textView: NSTextView, ruler: LineNumberRulerView)? {
-        let storage = NSTextStorage()
-        let layoutManager = NSLayoutManager()
-        storage.addLayoutManager(layoutManager)
-        let container = NSTextContainer(size: NSSize(width: CGFloat.greatestFiniteMagnitude,
-                                                     height: CGFloat.greatestFiniteMagnitude))
-        container.widthTracksTextView = false       // non-wrapping → horizontal scroll
-        layoutManager.addTextContainer(container)
+        let scroll = NSTextView.scrollableTextView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = false
+        scroll.borderType = .noBorder
+        guard let tv = scroll.documentView as? NSTextView else { return nil }
 
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), textContainer: container)
         tv.minSize = .zero
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = true
-        tv.autoresizingMask = []                    // size to content (non-wrapping), scroll view scrolls
+        tv.textContainer?.widthTracksTextView = false        // non-wrapping → horizontal scroll
+        tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                                 height: CGFloat.greatestFiniteMagnitude)
 
         tv.isEditable = true
         tv.isSelectable = true
@@ -55,30 +55,6 @@ struct CodeEditorView: NSViewRepresentable {
         tv.backgroundColor = .textBackgroundColor
         tv.insertionPointColor = .textColor
         tv.textContainerInset = NSSize(width: 8, height: 8)
-        // Hosted in a SwiftUI TabView/NSHostingView, the whole tree is layer-backed. Give the text
-        // view its OWN layer with a redraw-on-invalidation policy so its glyph drawing actually
-        // composites to screen (without this it draws into drawRect but the screen layer stays empty
-        // — the "blank Code panel" the runtime diagnostic captured: glyphs present, screen blank).
-        tv.wantsLayer = true
-        tv.layerContentsRedrawPolicy = .onSetNeedsDisplay
-
-        let scroll = NSScrollView()
-        scroll.documentView = tv
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = false
-        scroll.borderType = .noBorder
-        scroll.drawsBackground = true
-        scroll.backgroundColor = .textBackgroundColor
-        // The text view's own layer ends up holding the glyphs but they don't composite to screen
-        // in the SwiftUI/NSHostingView tree. Make the ENTIRE scroll subtree explicitly layer-backed
-        // with a redraw-on-invalidation policy so the clip view actually composites the document
-        // layer up to the window (ancestry layer-backing alone left the clip not compositing it).
-        scroll.wantsLayer = true
-        scroll.layerContentsRedrawPolicy = .onSetNeedsDisplay
-        scroll.contentView.wantsLayer = true
-        scroll.contentView.layerContentsRedrawPolicy = .onSetNeedsDisplay
-        scroll.contentView.copiesOnScroll = false
 
         let ruler = LineNumberRulerView(scrollView: scroll, textView: tv)
         scroll.verticalRulerView = ruler

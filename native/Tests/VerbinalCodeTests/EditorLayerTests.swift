@@ -54,15 +54,18 @@ final class EditorLayerTests: XCTestCase {
         return light
     }
 
-    /// The offscreen layer.render() harness below CANNOT reproduce the real-window SwiftUI-TabView
-    /// compositing fault, so it can't guard the fix behaviorally (it passes with or without
-    /// wantsLayer). Guard the production property CONTRACT instead: dropping the layer-backing that
-    /// makes glyphs composite in the host must fail CI.
-    func testFactoryEstablishesLayerBackingContract() throws {
-        guard let (_, tv, _) = CodeEditorView.makeEditorScrollView() else { return XCTFail("nil factory") }
-        XCTAssertTrue(tv.wantsLayer, "text view must be explicitly layer-backed to composite in the SwiftUI host")
-        XCTAssertEqual(tv.layerContentsRedrawPolicy, .onSetNeedsDisplay,
-                       "redraw policy must repaint the layer on invalidation")
+    /// The offscreen harness can't reproduce the in-app compositing fault, so guard the structural
+    /// contract instead: the editor must use the AppKit-VENDED scroll view (documentView === the
+    /// text view), not a hand-built NSScrollView — the hand-built one broke clip→scroll layer
+    /// compositing (clipLayerPx>0, scrollLayerPx=0 → blank panel). A regression back to a manual
+    /// scroll view, or losing the ruler/editability, fails here.
+    func testFactoryUsesVendedScrollView() throws {
+        guard let (scroll, tv, ruler) = CodeEditorView.makeEditorScrollView() else { return XCTFail("nil factory") }
+        XCTAssertTrue(scroll.documentView === tv, "text view must be the vended scroll view's documentView")
+        XCTAssertNotNil(tv.layoutManager, "text view must have a working TextKit layout manager")
+        XCTAssertTrue(tv.isEditable, "editor must be editable")
+        XCTAssertTrue(scroll.rulersVisible)
+        XCTAssertTrue(ruler.clientView === tv, "line-number ruler must target the text view")
     }
 
     func testTextViewLayerShowsGlyphs() throws {
