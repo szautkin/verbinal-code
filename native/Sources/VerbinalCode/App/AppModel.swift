@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
     private(set) var mcpService: MCPServerService?
     var mcpRunning: Bool { mcpService?.isRunning ?? false }
     var mcpSocketPath: String? { mcpService?.socketPath }
+    var mcpError: String? { mcpService?.lastError }
 
     func startMCPIfEnabled() {
         // Persisted opt-in, or VERBINAL_MCP=1 for headless/automation (no Settings UI needed).

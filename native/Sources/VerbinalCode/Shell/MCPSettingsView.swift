@@ -59,6 +59,11 @@ struct MCPSettingsView: View {
                         Text("· \((p as NSString).lastPathComponent)").font(.caption2.monospaced()).foregroundStyle(.tertiary)
                     }
                 }
+                if model.mcpEnabled, !model.mcpRunning, let e = model.mcpError {
+                    Label(e, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }.padding(6)
         }
     }

@@ -44,51 +44,54 @@ enum MCPSidecar {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
     }
 
-    /// Directories the sidecar might live in, in read-probe order (first hit wins): App Group container
-    /// (preferred — same path for app + sandboxed bridge), then the legacy sandboxed-container and
-    /// unsandboxed Application Support paths as fallbacks for transition / dev builds.
+    /// Writable directories to HOST the socket + sidecar, most-preferred first. The app TRIES these in
+    /// order until `bind()` succeeds: an unentitled build (e.g. an adhoc-signed dev `.app` launched via
+    /// `containermanagerd`) can get a non-nil but UNWRITABLE App Group path, so the fallbacks are
+    /// essential. App Group leads (the only path a sandboxed app + its sandboxed bridge share); then
+    /// `~/Library/Application Support/VerbinalCode`, which a non-sandboxed app + bridge both resolve to
+    /// the same real path; then temp as a last resort.
+    static func hostCandidates() -> [URL] {
+        var dirs: [URL] = []
+        if let group = groupContainerDirectory() { dirs.append(group) }
+        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            dirs.append(base.appendingPathComponent("VerbinalCode", isDirectory: true))
+        }
+        dirs.append(FileManager.default.temporaryDirectory.appendingPathComponent("VerbinalCode", isDirectory: true))
+        return dirs
+    }
+
+    /// Directories the bridge probes for the sidecar (first hit wins): the host candidates above + the
+    /// legacy sandboxed-container path. Symmetric with `hostCandidates()` so the bridge finds the sidecar
+    /// in whichever host dir the app's bind succeeded.
     static func candidateDirectories() -> [URL] {
-        var paths: [URL] = []
-        if let group = groupContainerDirectory() { paths.append(group) }
+        var paths = hostCandidates()
         let home = FileManager.default.homeDirectoryForCurrentUser
         paths.append(home.appendingPathComponent(
             "Library/Containers/\(appBundleID)/Data/Library/Application Support/VerbinalCode", isDirectory: true))
-        paths.append(home.appendingPathComponent("Library/Application Support/VerbinalCode", isDirectory: true))
         return paths
     }
 
-    /// Directory the running app writes the sidecar into + binds the socket in. App Group container when
-    /// entitled; otherwise `~/Library/Application Support/VerbinalCode` for dev builds. Created on demand
-    /// (the directory must exist before `bind()`).
-    static func writeDirectory() -> URL {
-        let dir: URL
-        if let group = groupContainerDirectory() {
-            dir = group
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            dir = base.appendingPathComponent("VerbinalCode", isDirectory: true)
-        }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+    /// A PID-stamped socket path inside `dir`, or nil if it would exceed Darwin's 104-byte `sun_path`.
+    static func socketPath(in dir: URL) -> String? {
+        let p = dir.appendingPathComponent("mcp-\(getpid()).sock").path
+        return p.utf8.count <= 100 ? p : nil
     }
 
-    /// Build a fresh socket path. Prefer the App Group container so the sandboxed bridge can `connect()`;
-    /// Darwin caps `sockaddr_un.sun_path` at 104 bytes, so guard the length and fall back to temp / `/tmp`.
-    /// Includes the PID so concurrent dev runs don't collide.
+    /// Best-effort suggested path (first host candidate that fits). Kept for diagnostics/tests; the
+    /// server actually iterates `hostCandidates()` and binds the first that works.
     static func suggestedSocketPath() -> String {
-        let pid = getpid()
-        let candidate = writeDirectory().appendingPathComponent("mcp-\(pid).sock").path
-        if candidate.utf8.count <= 100 { return candidate }
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-\(pid).sock").path
-        if tmp.utf8.count <= 100 { return tmp }
-        return "/tmp/verbinal-mcp-\(pid).sock"
+        for dir in hostCandidates() { if let p = socketPath(in: dir) { return p } }
+        return "/tmp/verbinal-mcp-\(getpid()).sock"
     }
 
-    /// Atomically write the socket path (single line + newline) for the bridge to read.
+    /// Atomically write the socket path (single line + newline) into `dir` for the bridge to read.
+    static func write(socketPath: String, inDir dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? Data((socketPath + "\n").utf8).write(to: dir.appendingPathComponent(fileName), options: .atomic)
+    }
+    /// Convenience: write into the first host candidate (same-process flows / tests).
     static func write(socketPath: String) {
-        let target = writeDirectory().appendingPathComponent(fileName)
-        try? Data((socketPath + "\n").utf8).write(to: target, options: .atomic)
+        if let dir = hostCandidates().first { write(socketPath: socketPath, inDir: dir) }
     }
 
     /// Read the socket path the running app last wrote, probing `directories` in order (tests pass an
@@ -104,8 +107,11 @@ enum MCPSidecar {
         return nil
     }
 
+    /// Remove the sidecar from every candidate dir (best-effort).
     static func clear() {
-        try? FileManager.default.removeItem(at: writeDirectory().appendingPathComponent(fileName))
+        for dir in candidateDirectories() {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(fileName))
+        }
     }
 }
 
@@ -183,34 +189,49 @@ final class MCPServerService {
     private var server: SocketServer?
     private var loopTask: Task<Void, Never>?
     private let mcpServer: MCPServer
+    private var hostDir: URL?                       // the dir we bound the socket + sidecar in
     private(set) var isRunning = false
     private(set) var socketPath: String?
     private(set) var lastError: String?
 
     init(tools: [VerbinalTool]) { mcpServer = MCPServer(tools: tools) }
 
+    /// Bind the socket in the first writable host dir (App Group container → Application Support → temp).
+    /// An unentitled build can get a non-nil but unwritable App Group path, so we must try the next dir
+    /// rather than give up — and we surface the collected errors instead of failing silently.
     func start() {
         guard !isRunning else { return }
-        let path = MCPSidecar.suggestedSocketPath()
-        let server = SocketServer(socketPath: path)
-        do { try server.start() } catch {
-            lastError = error.localizedDescription
-            FileHandle.standardError.write(Data("[mcp] server start failed: \(error)\n".utf8)); return
-        }
-        MCPSidecar.write(socketPath: path)
-        self.server = server; self.socketPath = path; self.isRunning = true; self.lastError = nil
-        let s = mcpServer
-        loopTask = Task {
-            for await transport in server.connections {
-                Task { await s.serve(on: transport) }   // concurrent: clients hold idle connections
+        var errors: [String] = []
+        for dir in MCPSidecar.hostCandidates() {
+            do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+            catch { errors.append("\(dir.lastPathComponent): mkdir — \(error.localizedDescription)"); continue }
+            guard let path = MCPSidecar.socketPath(in: dir) else { errors.append("\(dir.lastPathComponent): path too long"); continue }
+            let server = SocketServer(socketPath: path)
+            do { try server.start() }
+            catch { errors.append("\(dir.lastPathComponent): \(error.localizedDescription)"); continue }
+
+            MCPSidecar.write(socketPath: path, inDir: dir)   // advertise in the dir that worked
+            self.server = server; self.socketPath = path; self.hostDir = dir
+            self.isRunning = true; self.lastError = nil
+            let s = mcpServer
+            loopTask = Task {
+                for await transport in server.connections {
+                    Task { await s.serve(on: transport) }   // concurrent: clients hold idle connections
+                }
             }
+            FileHandle.standardError.write(Data("[mcp] listening at \(path)\n".utf8))
+            return
         }
+        isRunning = false; socketPath = nil
+        lastError = "couldn't bind a socket — tried: \(errors.joined(separator: "; "))"
+        FileHandle.standardError.write(Data("[mcp] server start failed — \(lastError ?? "")\n".utf8))
     }
     func stop() {
         loopTask?.cancel(); loopTask = nil
         server?.stop(); server = nil
-        MCPSidecar.clear()
-        isRunning = false; socketPath = nil
+        if let dir = hostDir { try? FileManager.default.removeItem(at: dir.appendingPathComponent(MCPSidecar.fileName)) }
+        else { MCPSidecar.clear() }
+        hostDir = nil; isRunning = false; socketPath = nil
     }
 
     /// Loopback self-test: dial our own socket and round-trip `initialize`.
