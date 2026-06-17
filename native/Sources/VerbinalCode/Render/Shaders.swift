@@ -6,6 +6,7 @@ let shaderSource = """
 using namespace metal;
 
 constant float SHADOW_SIZE = 2048.0;
+constant float PI = 3.14159265358979;
 
 struct VertexIn { float3 position; float3 normal; };
 struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
@@ -28,6 +29,8 @@ struct VOut {
     float3 worldPos;
     float3 normalWS;
     float4 color;
+    float roughness [[flat]];
+    float metalness [[flat]];
     uint flags [[flat]];
 };
 
@@ -64,6 +67,8 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.worldPos = worldPos.xyz;
     o.normalWS = nWS;
     o.color = inst.color;
+    o.roughness = inst.roughness;
+    o.metalness = inst.metalness;
     o.flags = inst.flags;
     return o;
 }
@@ -97,18 +102,50 @@ fragment float4 fmain(VOut in [[stage_in]],
 {
     // Authored colors are sRGB-display values; work in linear light, the composite re-encodes sRGB.
     float3 albedo = pow(max(in.color.rgb, 0.0), 2.2);
-    float3 L = normalize(-u.lightDir.xyz);
+    float roughness = clamp(in.roughness, 0.045, 1.0);
+    float metalness = clamp(in.metalness, 0.0, 1.0);
+
     float3 N = normalize(in.normalWS);
+    float3 V = normalize(u.cameraPos.xyz - in.worldPos);
+    float3 L = normalize(-u.lightDir.xyz);
+    float3 H = normalize(L + V);
     float ndl = max(dot(N, L), 0.0);
+    float ndv = max(dot(N, V), 1e-4);
+    float ndh = max(dot(N, H), 0.0);
+    float vdh = max(dot(V, H), 0.0);
+
+    float3 F0 = mix(float3(0.04), albedo, metalness);
+
+    // Cook-Torrance GGX specular.
+    float a = roughness * roughness, a2 = a * a;
+    float dn = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI * dn * dn);
+    float kg = (roughness + 1.0); kg = kg * kg / 8.0;
+    float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
+    float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
+    float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+    float3 kd = (1.0 - F) * (1.0 - metalness);
+    float3 diffuse = kd * albedo / PI;
+
     float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
-    // Screen-space AO modulates ONLY the ambient term (per-pixel; UV from the HDR target size).
+    float3 lightRad = pow(u.lightColor.rgb, 2.2) * u.lightColor.w;
+    float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
+
+    // Ambient: hemispheric sky/ground + a cheap fresnel sky-reflection ("satin IBL"). AO darkens it.
     constexpr sampler aoSamp(filter::linear, address::clamp_to_edge);
     float ao = aoTex.sample(aoSamp, in.position.xy / max(u.params1.xy, float2(1.0))).r;
-    float ambient = 0.28;
-    float shade = ambient * ao + (1.0 - ambient) * ndl * shadow;
-    float3 rgb = albedo * shade;
+    float3 sky = pow(u.skyColor.rgb, 2.2);
+    float3 ground = pow(u.groundColor.rgb, 2.2);
+    float3 ambColor = mix(ground, sky, N.y * 0.5 + 0.5);
+    float3 ambDiffuse = albedo * ambColor * (1.0 - metalness) * ao;
+    float3 R = reflect(-V, N);
+    float3 skyRefl = mix(ground, sky, R.y * 0.5 + 0.5) * (1.3 - 0.8 * roughness);
+    float3 Fr = F0 + (max(float3(1.0 - roughness), F0) - F0) * pow(1.0 - ndv, 5.0);
+    float3 ambient = ambDiffuse + skyRefl * Fr * ao;
+
+    float3 rgb = ambient + direct;
     if ((in.flags & 1u) != 0u) {
-        rgb += albedo * 0.5 + 0.12;   // double-click glow: brighten, keep the hue
+        rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }
     return float4(rgb, in.color.a);
 }
