@@ -22,7 +22,8 @@ struct BoardViewport: NSViewRepresentable {
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
-    let onPick: (HoverTarget?, Bool) -> Void   // target, additive (shift/cmd held)
+    let onPick: (HoverTarget?, Bool, Int) -> Void   // target, additive (shift/cmd), clickCount (1=select, 2=code)
+    let onMarquee: (CGRect?, Bool) -> Void          // live rect to draw (nil clears), committed-on-release
     let onHover: (HoverTarget?, CGPoint) -> Void
     let onCameraMove: () -> Void   // orbit/pan/zoom → dismiss any hover card
 
@@ -72,9 +73,16 @@ struct BoardViewport: NSViewRepresentable {
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
             let pick = onPick
-            view.onPickRay = { [weak renderer] origin, dir, additive in
+            view.onPickRay = { [weak renderer] origin, dir, additive, clicks in
                 // Pick only; the glow is driven by the selection set (updateNSView → setSelection).
-                pick(renderer?.pick(origin: origin, dir: dir), additive)
+                pick(renderer?.pick(origin: origin, dir: dir), additive, clicks)
+            }
+            let marqueeDraw = onMarquee
+            view.onMarquee = { [weak renderer, weak view] rect, committed in
+                marqueeDraw(committed ? nil : rect, committed)              // draw while dragging; clear on release
+                if committed, let renderer, let size = view?.bounds.size {
+                    AppModel.shared.selection = renderer.idsInScreenRect(rect, viewSize: size)   // area-select
+                }
             }
             let hover = onHover
             view.onHoverRay = { [weak renderer] origin, dir, size in

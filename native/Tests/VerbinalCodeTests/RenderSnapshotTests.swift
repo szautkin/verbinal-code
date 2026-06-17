@@ -278,6 +278,23 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Marquee area-select projection: a full-screen rect captures the visible picks; an off-screen rect
+    /// captures none; all returned ids are canonical.
+    @MainActor
+    func testMarqueeProjection() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 50; camera.elevation = 0.6; camera.azimuth = 0.7
+        let renderer = try Renderer(context: ctx, camera: camera)
+        renderer.setScene(syntheticBoard())   // file-mode picks
+        let size = CGSize(width: 900, height: 650)
+        let all = renderer.idsInScreenRect(CGRect(x: 0, y: 0, width: 900, height: 650), viewSize: size)
+        XCTAssertGreaterThan(all.count, 5, "a full-screen marquee should catch the visible files")
+        XCTAssertTrue(all.allSatisfy { $0.hasPrefix("file:") })
+        XCTAssertTrue(renderer.idsInScreenRect(CGRect(x: -500, y: -500, width: 2, height: 2), viewSize: size).isEmpty)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

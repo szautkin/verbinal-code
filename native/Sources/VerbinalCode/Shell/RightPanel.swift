@@ -38,8 +38,7 @@ struct RightPanel: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 260, idealWidth: 340, maxWidth: 560)
-        .onChange(of: model.selectedFunction?.id) { _, id in
-            if id != nil { model.rightTab = .code }   // selecting a function jumps to the Code tab
-        }
+        // (Single-click on the board selects without switching tabs; a double-click opens Code via
+        // openInCode, and MCP select_function switches explicitly — so no auto-switch here.)
     }
 }

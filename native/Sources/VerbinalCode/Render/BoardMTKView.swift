@@ -6,16 +6,18 @@ import simd
 // doesn't drag is a click → pick. Mouse movement (via a tracking area) drives hover cards.
 final class BoardMTKView: MTKView {
     let camera: Camera
-    var onPickRay: ((SIMD3<Float>, SIMD3<Float>, Bool) -> Void)?   // origin, dir, additive (shift/cmd held)
+    var onPickRay: ((SIMD3<Float>, SIMD3<Float>, Bool, Int) -> Void)?   // origin, dir, additive, clickCount
     var onHoverRay: ((SIMD3<Float>, SIMD3<Float>, CGSize) -> Void)?
     var onHoverExit: (() -> Void)?
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
     var moveMode = false              // drag relocates the active group instead of orbiting the camera
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
+    var onMarquee: ((CGRect, Bool) -> Void)?          // rect (top-left origin), committed-on-release
 
     private var didDrag = false
     private var moveStartGround: SIMD3<Float>?
+    private var marqueeStart: NSPoint?
 
     init(frame: CGRect, device: MTLDevice, camera: Camera) {
         self.camera = camera
@@ -61,38 +63,48 @@ final class BoardMTKView: MTKView {
 
     override func mouseDown(with event: NSEvent) {
         didDrag = false
-        moveStartGround = (moveMode && hasActiveGroup) ? groundPoint(at: convert(event.locationInWindow, from: nil)) : nil
+        let p = convert(event.locationInWindow, from: nil)
+        let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+        if moveMode && hasActiveGroup { moveStartGround = groundPoint(at: p); marqueeStart = nil }
+        else if shift { marqueeStart = p; moveStartGround = nil }      // shift/⌘-drag → marquee area-select
+        else { moveStartGround = nil; marqueeStart = nil }
     }
 
     override func mouseDragged(with event: NSEvent) {
         didDrag = true
-        // Move mode + an active group: drag relocates it (live preview) instead of orbiting.
-        if moveMode, hasActiveGroup, let start = moveStartGround,
-           let now = groundPoint(at: convert(event.locationInWindow, from: nil)) {
-            onMoveDrag?(now.x - start.x, now.z - start.z, false)
-            return
+        let p = convert(event.locationInWindow, from: nil)
+        // Move mode + active group: relocate it (live preview) instead of orbiting.
+        if moveMode, hasActiveGroup, let start = moveStartGround, let now = groundPoint(at: p) {
+            onMoveDrag?(now.x - start.x, now.z - start.z, false); return
         }
+        if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false); return }   // live marquee
         let dx = Float(event.deltaX), dy = Float(event.deltaY)
-        if event.modifierFlags.contains(.option) {
-            camera.pan(dx: dx, dy: dy)
-        } else {
-            camera.orbit(dx: dx, dy: dy)
-        }
+        if event.modifierFlags.contains(.option) { camera.pan(dx: dx, dy: dy) } else { camera.orbit(dx: dx, dy: dy) }
         onCameraMove?()
     }
 
     override func mouseUp(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        // Commit a Move-drag (the group snaps to where the preview cages landed).
         if moveMode, hasActiveGroup, didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
-            onMoveDrag?(now.x - start.x, now.z - start.z, true)
-            moveStartGround = nil
-            return
+            onMoveDrag?(now.x - start.x, now.z - start.z, true)        // commit the move
+            moveStartGround = nil; marqueeStart = nil; return
+        }
+        if let start = marqueeStart {
+            marqueeStart = nil
+            if didDrag { onMarquee?(marqueeRect(start, p), true); return }   // commit the area-select
+            // shift-click without drag → additive pick (fall through)
         }
         moveStartGround = nil
         guard !didDrag, let handler = onPickRay else { return }
         let additive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
-        if let (o, d) = worldRay(at: p) { handler(o, d, additive) }
+        if let (o, d) = worldRay(at: p) { handler(o, d, additive, event.clickCount) }   // 1 = select, 2 = open code
+    }
+
+    // Two view points (origin bottom-left, y up) → a normalized rect in top-left / y-down coords (the
+    // SwiftUI overlay + screen-projection space), for the marquee rectangle and the area-select hit test.
+    private func marqueeRect(_ a: NSPoint, _ b: NSPoint) -> CGRect {
+        let h = bounds.height, ay = h - a.y, by = h - b.y
+        return CGRect(x: min(a.x, b.x), y: min(ay, by), width: abs(a.x - b.x), height: abs(ay - by))
     }
 
     override func mouseMoved(with event: NSEvent) {

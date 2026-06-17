@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var closedID: String?               // user-closed card: suppress reshow while still on it
     @State private var editTarget: EditTarget?         // shape-edit mode: the instance being edited
     @State private var showHelp = false                // controls help popover (decluttered off the board)
+    @State private var marqueeRect: CGRect?            // live area-select rectangle
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -47,13 +48,15 @@ struct ContentView: View {
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,
-                              onPick: { target, additive in
+                              onPick: { target, additive, clicks in
                                   if model.shapeEditMode {           // edit mode: click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
                                       return
                                   }
-                                  model.selectPicked(target, additive: additive)   // single / shift-add / clear
+                                  if clicks >= 2 { model.openInCode(target) }            // double-click → show code
+                                  else { model.selectPicked(target, additive: additive) } // single → select (⇧/⌘ add)
                               },
+                              onMarquee: { rect, _ in marqueeRect = rect },
                               onHover: { target, point in
                                   if target?.hoverID != closedID { closedID = nil }   // moved off the closed shape
                                   if let target {
@@ -71,6 +74,13 @@ struct ContentView: View {
                               onCameraMove: { dismissCard() })
                     .ignoresSafeArea()
                 hoverCard
+                if let r = marqueeRect {
+                    Rectangle().fill(Color.cyan.opacity(0.12))
+                        .overlay(Rectangle().stroke(Color.cyan.opacity(0.9), lineWidth: 1))
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                        .allowsHitTesting(false)
+                }
                 helpButton
                 if !model.selection.isEmpty { selectionBadge }
                 if model.repo != nil { viewToggle }
@@ -214,11 +224,14 @@ struct ContentView: View {
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 helpRow("Select a shape", "click")
+                helpRow("Open its code", "double-click")
                 helpRow("Add / remove from selection", "⇧-click  /  ⌘-click")
+                helpRow("Area-select (marquee)", "⇧-drag  /  ⌘-drag")
                 helpRow("Clear selection", "click empty space")
                 helpRow("Group the selection", "“Group (N)” button, top-right")
+                helpRow("Move a group", "“Move” toggle, then drag it")
             }
-            Text("Selected shapes get a cyan box marker. Group → a tinted region; arrange groups (incl. onion layout) via the AI agent tools.")
+            Text("Selected shapes get a cyan box marker; the Selection tab lists them. Group → a tinted region; arrange groups (incl. onion layout) by hand or via the AI agent tools.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16).frame(width: 340)

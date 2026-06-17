@@ -170,6 +170,23 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         selectedGlobals = indices
     }
 
+    /// Canonical NodeIDs whose pick centre projects inside a screen rectangle (top-left origin, y down) —
+    /// the marquee / area-select hit test. Uses the camera's current view-projection.
+    func idsInScreenRect(_ rect: CGRect, viewSize: CGSize) -> Set<String> {
+        guard viewSize.width > 0, viewSize.height > 0 else { return [] }
+        let vp = camera.viewProjection(aspect: Float(viewSize.width / viewSize.height))
+        var ids = Set<String>()
+        for p in picks {
+            let c = (p.mn + p.mx) * 0.5
+            let clip = vp * SIMD4<Float>(c, 1)
+            guard clip.w > 0 else { continue }
+            let sx = (CGFloat(clip.x / clip.w) * 0.5 + 0.5) * viewSize.width
+            let sy = (1 - (CGFloat(clip.y / clip.w) * 0.5 + 0.5)) * viewSize.height
+            if rect.contains(CGPoint(x: sx, y: sy)) { ids.insert(NodeID.of(p.target)) }
+        }
+        return ids
+    }
+
     /// World AABB of a single pick (canonical NodeID) — for an RTS-style per-shape selection marker.
     func pickAABB(forID id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
         guard let i = pickIndexByID[id] else { return nil }
