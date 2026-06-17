@@ -58,6 +58,16 @@ final class AppModel: ObservableObject {
         if visible { hiddenLinkKinds.remove(kind) } else { hiddenLinkKinds.insert(kind) }
     }
 
+    // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
+    // the group a drag relocates — set when a group is created or selected.
+    @Published var moveMode = false
+    @Published var activeGroupID: String?
+    /// Add a finished drag's total delta to the active group's offset (one rebuild + persist on release).
+    func nudgeActiveGroup(dx: Float, dz: Float) {
+        guard let id = activeGroupID else { return }
+        mutateGroup(id) { $0.dx += dx; $0.dz += dz }
+    }
+
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
     enum RightTab: String { case files, code, legend }
@@ -207,6 +217,7 @@ final class AppModel: ObservableObject {
     func createGroup(name: String, members: Set<String> = [], rule: GroupRule? = nil, colorHex: String? = nil) -> String {
         let id = "group:\(UUID().uuidString)"
         overlay.groups.append(BoardGroup(id: id, name: name, members: members, rule: rule, colorHex: colorHex))
+        activeGroupID = id        // newly-created group is the one Move-drag relocates
         overlayChanged()
         return id
     }

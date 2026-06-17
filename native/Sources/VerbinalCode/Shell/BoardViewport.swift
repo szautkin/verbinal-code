@@ -17,6 +17,8 @@ struct BoardViewport: NSViewRepresentable {
     let offsets: [String: SIMD2<Float>]    // file path → XZ rearrange offset (group moves)
     let showLinks: Bool                    // global link on/off (declutter)
     let hiddenLinkKinds: Set<LinkKind>     // per-kind declutter (imports / calls / external)
+    let moveMode: Bool                     // drag relocates the active group instead of orbiting
+    let activeGroupID: String?             // the group a Move-drag relocates
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
@@ -86,6 +88,22 @@ struct BoardViewport: NSViewRepresentable {
             let cameraMove = onCameraMove
             view.onCameraMove = { cameraMove() }
 
+            // Move-drag: preview by shifting the active group's member cages; commit relocates the group.
+            view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in
+                if committed { AppModel.shared.nudgeActiveGroup(dx: dx, dz: dz); return }
+                guard let renderer, let coord, let active = AppModel.shared.activeGroupID else { return }
+                let shift = SIMD3<Float>(dx, 0, dz)
+                var segs: [LineSeg] = []
+                for id in AppModel.shared.groupMembers(active) where renderer.pickAABB(forID: id) != nil {
+                    let b = renderer.pickAABB(forID: id)!
+                    segs += BoardViewport.boxOutline((min: b.min + shift, max: b.max + shift), inflate: 0.06,
+                                                     color: SIMD3<Float>(0.25, 1.0, 0.85))
+                }
+                if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
+            }
+            view.moveMode = moveMode
+            view.hasActiveGroup = activeGroupID != nil
+
             context.coordinator.device = device
             context.coordinator.camera = camera
             context.coordinator.renderer = renderer
@@ -105,6 +123,10 @@ struct BoardViewport: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: MTKView, context: Context) {
+        if let bv = nsView as? BoardMTKView {
+            bv.moveMode = moveMode
+            bv.hasActiveGroup = activeGroupID != nil
+        }
         applyScene(to: context.coordinator)
         let coord = context.coordinator
         // Focus: the selected file/function's links go bold+bright; everything else dims.

@@ -42,6 +42,8 @@ struct ContentView: View {
                               offsets: model.memberFileOffsets(),
                               showLinks: model.showLinks,
                               hiddenLinkKinds: model.hiddenLinkKinds,
+                              moveMode: model.moveMode,
+                              activeGroupID: model.activeGroupID,
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,
@@ -287,7 +289,7 @@ struct ContentView: View {
                 if !model.selection.isEmpty {
                     Button {
                         _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)")
-                        model.mcpInfo = "Grouped \(model.selection.count) element(s)."
+                        model.mcpInfo = "Grouped \(model.selection.count) element(s). Toggle “Move” to drag it."
                     } label: {
                         Label("Group (\(model.selection.count))", systemImage: "square.on.square")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -295,6 +297,17 @@ struct ContentView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help("Create a logical group from the current selection (doesn't move files)")
+                }
+                if model.activeGroupID != nil {
+                    Button {
+                        model.moveMode.toggle()
+                    } label: {
+                        Label("Move", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .tint(model.moveMode ? .accentColor : nil)
+                    .help("Move mode: drag the active group to relocate it (files stay on disk)")
                 }
                 Button {
                     model.exportBoardImage()

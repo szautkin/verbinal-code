@@ -10,8 +10,12 @@ final class BoardMTKView: MTKView {
     var onHoverRay: ((SIMD3<Float>, SIMD3<Float>, CGSize) -> Void)?
     var onHoverExit: (() -> Void)?
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
+    var moveMode = false              // drag relocates the active group instead of orbiting the camera
+    var hasActiveGroup = false
+    var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
 
     private var didDrag = false
+    private var moveStartGround: SIMD3<Float>?
 
     init(frame: CGRect, device: MTLDevice, camera: Camera) {
         self.camera = camera
@@ -47,12 +51,27 @@ final class BoardMTKView: MTKView {
         return (near, simd_normalize(far - near))
     }
 
+    // World point under a view point on the ground plane (y=0) — drives dragging a group across the board.
+    private func groundPoint(at p: NSPoint) -> SIMD3<Float>? {
+        guard let (o, d) = worldRay(at: p), abs(d.y) > 1e-4 else { return nil }
+        let t = -o.y / d.y
+        guard t > 0 else { return nil }
+        return o + d * t
+    }
+
     override func mouseDown(with event: NSEvent) {
         didDrag = false
+        moveStartGround = (moveMode && hasActiveGroup) ? groundPoint(at: convert(event.locationInWindow, from: nil)) : nil
     }
 
     override func mouseDragged(with event: NSEvent) {
         didDrag = true
+        // Move mode + an active group: drag relocates it (live preview) instead of orbiting.
+        if moveMode, hasActiveGroup, let start = moveStartGround,
+           let now = groundPoint(at: convert(event.locationInWindow, from: nil)) {
+            onMoveDrag?(now.x - start.x, now.z - start.z, false)
+            return
+        }
         let dx = Float(event.deltaX), dy = Float(event.deltaY)
         if event.modifierFlags.contains(.option) {
             camera.pan(dx: dx, dy: dy)
@@ -63,8 +82,15 @@ final class BoardMTKView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard !didDrag, let handler = onPickRay else { return }
         let p = convert(event.locationInWindow, from: nil)
+        // Commit a Move-drag (the group snaps to where the preview cages landed).
+        if moveMode, hasActiveGroup, didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
+            onMoveDrag?(now.x - start.x, now.z - start.z, true)
+            moveStartGround = nil
+            return
+        }
+        moveStartGround = nil
+        guard !didDrag, let handler = onPickRay else { return }
         let additive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         if let (o, d) = worldRay(at: p) { handler(o, d, additive) }
     }
