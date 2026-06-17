@@ -65,6 +65,8 @@ enum VerbinalTools {
             tool("show_info", "Show a translucent info banner over the board (e.g. to annotate what you're showing).", obj(["text": str("banner text (up to ~3 lines)")])) { a in AppActions.showInfo(a["text"] as? String ?? "") },
             tool("hide_info", "Hide the info banner.", obj()) { _ in AppActions.hideInfo() },
             tool("set_link_visibility", "Declutter the board by showing/hiding links. kind: imports | calls | external | all (all = global on/off).", obj(["kind": str("imports | calls | external | all"), "visible": boolp("true = show, false = hide")])) { a in AppActions.setLinkVisibility(a["kind"] as? String ?? "all", (a["visible"] as? Bool) ?? true) },
+            tool("set_tier_visibility", "Show/hide a spatial tier — sky (channels/beams), surface (files/functions/calls), or underground (packages/imports). A hidden tier isn't drawn or selectable.", obj(["tier": str("sky | surface | underground"), "visible": boolp("true = show, false = hide")])) { a in AppActions.setTierVisibility(a["tier"] as? String ?? "", (a["visible"] as? Bool) ?? true) },
+            tool("set_view_3d", "Toggle the 3D angled view (on) vs a top-down flat 2D view (off).", obj(["on": boolp("true = 3D, false = top-down")])) { a in AppActions.set3D((a["on"] as? Bool) ?? true) },
             tool("load_repo", "Load a git repository by absolute path (replaces the current board). The path must be readable; in the sandboxed App Store build, open it once via File ▸ Open Folder to grant access.", obj(["path": str("absolute path to a repo (or any folder inside it)")])) { a in AppActions.loadRepo(a["path"] as? String ?? "") },
         ]
     }

@@ -19,6 +19,7 @@ struct BoardViewport: NSViewRepresentable {
     let hiddenLinkKinds: Set<LinkKind>     // per-kind declutter (imports / calls / external)
     let moveMode: Bool                     // drag relocates the active group instead of orbiting
     let activeGroupID: String?             // the group a Move-drag relocates
+    let visibleTiers: Set<Tier>            // sky / surface / underground on-off
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
@@ -242,6 +243,7 @@ struct BoardViewport: NSViewRepresentable {
                              externalRefs: externalRefs,
                              legend: legend,
                              offsets: offsets,
+                             visibleTiers: visibleTiers,
                              mode: viewMode)
         } ?? .empty
         coord.renderer?.setScene(board)

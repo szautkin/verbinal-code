@@ -143,6 +143,26 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(imp + ext + cal, board.segments.count, "kind tagging must partition the segments")
     }
 
+    // Tier visibility: a hidden tier emits no picks (unselectable) and no links of that tier.
+    func testTierVisibilityHidesTier() {
+        let f = fixture()
+        func has(_ board: BuiltBoard, _ pred: (HoverTarget) -> Bool) -> Bool { board.picks.contains { pred($0.target) } }
+
+        let noSky = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf, callEdges: f.edges,
+                                     externalRefs: f.refs, visibleTiers: [.surface, .underground], mode: .function)
+        XCTAssertFalse(has(noSky) { if case .channel = $0 { return true }; return false })
+        XCTAssertTrue((noSky.segmentsByKind[.external] ?? []).isEmpty, "no sky → no beams")
+
+        let noUnder = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf, callEdges: f.edges,
+                                       externalRefs: f.refs, visibleTiers: [.surface, .sky], mode: .function)
+        XCTAssertFalse(has(noUnder) { if case .package = $0 { return true }; return false })
+        XCTAssertTrue((noUnder.segmentsByKind[.imports] ?? []).isEmpty, "no underground → no risers")
+
+        let noSurface = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf, callEdges: f.edges,
+                                         externalRefs: f.refs, visibleTiers: [.sky, .underground], mode: .function)
+        XCTAssertFalse(has(noSurface) { if case .function = $0 { return true }; return false })
+    }
+
     func testTreemapCentersWithinBoard() {
         let repo = RepoModel(root: "/tmp/x", files: [
             FileEntry(path: "app/a.swift", loc: 40, bytes: 400),

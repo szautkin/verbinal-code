@@ -24,12 +24,18 @@ enum BoardScene {
                       externalRefs: [ExternalRef],
                       legend: BoardLegend = .default,
                       offsets: [String: SIMD2<Float>] = [:],   // file path → XZ rearrange offset (groups)
+                      visibleTiers: Set<Tier> = Set(Tier.allCases),
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
         let depth = Glossary.undergroundDepth
         let boardRect = Rect(x: -board / 2, z: -board / 2, w: board, d: board)
         let (fileCells, dirRegions) = TreemapLayout.compute(files: repo.files, rect: boardRect)
+        // Hidden tiers aren't emitted. Cross-tier links auto-skip: their endpoint positions only exist
+        // when both endpoints' tiers are emitted (a riser needs its file; a beam needs its function).
+        let showSky = visibleTiers.contains(.sky)
+        let showSurface = visibleTiers.contains(.surface)
+        let showUnder = visibleTiers.contains(.underground)
 
         var byClass: [ShapeClass: [GPUInstance]] = [:]
         var picks: [PickEntry] = []
@@ -57,7 +63,7 @@ enum BoardScene {
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
         // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
         // derive from `fileRect`, so they relocate together. Files on disk are untouched.
-        for (file, rawRect) in fileCells {
+        for (file, rawRect) in fileCells where showSurface {
             let fileRect = offsets[file.path].map {
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
@@ -115,7 +121,7 @@ enum BoardScene {
         }
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
-        for (dirPath, dirRect, dirDepth) in dirRegions where dirDepth <= 2 && legend.promotedDirs.contains(dirPath) {
+        for (dirPath, dirRect, dirDepth) in dirRegions where showSurface && dirDepth <= 2 && legend.promotedDirs.contains(dirPath) {
             let base = Glossary.districtColor(String(dirPath.prefix(while: { $0 != "/" }))) * 0.55
             let r = legend.resolve(.module, id: dirPath, builtinShape: .prism, builtinColor: base)
             let h = 0.1 * r.heightScale
@@ -128,13 +134,15 @@ enum BoardScene {
 
         // ── Underground: one resistor per package, links from every importing file ──────────
         var packageLabels: [PackageLabel] = []
-        emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
-                     addInstance: addInstance, addPick: addPick, segments: &segments,
-                     linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+        if showUnder {
+            emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
+                         addInstance: addInstance, addPick: addPick, segments: &segments,
+                         linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+        }
         let afterImports = segments.count   // [0..<afterImports] = import risers (link-kind tagging)
 
         // ── Sky: channel anchors + beams from functions to the outside world ───────────────
-        let usedChannels = Set(externalRefs.map { $0.channel })
+        let usedChannels = showSky ? Set(externalRefs.map { $0.channel }) : []
         var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
         for ch in usedChannels {
             let p = Glossary.skyAnchorPosition(ch)

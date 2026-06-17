@@ -45,6 +45,7 @@ struct ContentView: View {
                               hiddenLinkKinds: model.hiddenLinkKinds,
                               moveMode: model.moveMode,
                               activeGroupID: model.activeGroupID,
+                              visibleTiers: model.visibleTiers,
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,
@@ -239,6 +240,9 @@ struct ContentView: View {
     private func linkBinding(_ kind: LinkKind) -> Binding<Bool> {
         Binding(get: { !model.hiddenLinkKinds.contains(kind) }, set: { model.setLinkKind(kind, visible: $0) })
     }
+    private func tierBinding(_ tier: Tier) -> Binding<Bool> {
+        Binding(get: { model.visibleTiers.contains(tier) }, set: { model.setTierVisible(tier, $0) })
+    }
     private func helpRow(_ label: String, _ keys: String) -> some View {
         HStack { Text(label).font(.system(size: 12)); Spacer()
             Text(keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) }
@@ -332,17 +336,25 @@ struct ContentView: View {
                 .controlSize(.small)
                 .help("Export the board as a PNG image (⇧⌘E)")
                 Menu {
-                    Toggle("All links", isOn: Binding(get: { model.showLinks }, set: { model.showLinks = $0 }))
+                    Section("Tiers") {
+                        Toggle("Sky (heaven)", isOn: tierBinding(.sky))
+                        Toggle("Surface (ground)", isOn: tierBinding(.surface))
+                        Toggle("Underground", isOn: tierBinding(.underground))
+                    }
+                    Section("Links") {
+                        Toggle("All links", isOn: Binding(get: { model.showLinks }, set: { model.showLinks = $0 }))
+                        Toggle("Imports", isOn: linkBinding(.imports))
+                        Toggle("Calls", isOn: linkBinding(.calls))
+                        Toggle("External I/O", isOn: linkBinding(.external))
+                    }
                     Divider()
-                    Toggle("Imports", isOn: linkBinding(.imports))
-                    Toggle("Calls", isOn: linkBinding(.calls))
-                    Toggle("External I/O", isOn: linkBinding(.external))
+                    Toggle("3D view (off = top-down)", isOn: Binding(get: { model.is3D }, set: { model.setThreeD($0) }))
                 } label: {
-                    Label("Links", systemImage: "link")
+                    Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                 }
                 .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
-                .help("Show / hide links to declutter")
+                .help("Show / hide tiers (sky / surface / underground), links, and 3D")
                 Button {
                     model.shapeEditMode.toggle()
                     if !model.shapeEditMode { editTarget = nil }

@@ -58,6 +58,23 @@ final class AppModel: ObservableObject {
         if visible { hiddenLinkKinds.remove(kind) } else { hiddenLinkKinds.insert(kind) }
     }
 
+    // Tier visibility (sky / surface / underground). Hiding a tier rebuilds the board without it, so its
+    // shapes vanish AND become unpickable.
+    @Published var visibleTiers: Set<Tier> = Set(Tier.allCases)
+    func setTierVisible(_ tier: Tier, _ visible: Bool) {
+        if visible { visibleTiers.insert(tier) } else { visibleTiers.remove(tier) }
+        sceneVersion += 1
+    }
+
+    // 3D ⇄ top-down (flat) view — snaps the camera straight down when off, back to the angled view when on.
+    @Published var is3D = true
+    func setThreeD(_ on: Bool) {
+        is3D = on
+        guard let cam = boardCamera else { return }
+        cam.elevation = on ? 0.5 : (.pi / 2 - 0.05)
+        if !on { cam.isOrthographic = true }
+    }
+
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
     // the group a drag relocates — set when a group is created or selected.
     @Published var moveMode = false

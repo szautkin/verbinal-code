@@ -44,6 +44,13 @@ enum LinkKind: String, Codable, CaseIterable, Sendable {
     case calls      // call-flow arcs (surface)
 }
 
+// The three spatial strata, toggleable on/off (hidden tiers aren't emitted, so they're also unpickable).
+enum Tier: String, CaseIterable, Sendable {
+    case sky          // channel anchors + beams
+    case surface      // files / functions + call arcs + module containers
+    case underground  // package resistors + import risers
+}
+
 // The top face of a file box (file view) or the top of a function-cluster region (function
 // view) — where a graffiti spray decal is painted. `center` is world-space; halfX/halfZ are
 // the face half-extents on X/Z, so the DecalPass can size and place the painted quad.

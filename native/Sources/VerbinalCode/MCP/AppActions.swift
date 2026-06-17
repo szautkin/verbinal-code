@@ -215,6 +215,14 @@ enum AppActions {
         m.setLinkKind(k, visible: visible)
         return "\(kind) links \(visible ? "shown" : "hidden")"
     }
+    /// Show/hide a spatial tier (sky | surface | underground). Hidden tiers aren't drawn or selectable.
+    static func setTierVisibility(_ tier: String, _ visible: Bool) -> String {
+        guard let t = Tier(rawValue: tier) else { return "unknown tier \(tier) (sky|surface|underground)" }
+        m.setTierVisible(t, visible)
+        return "\(tier) \(visible ? "shown" : "hidden")"
+    }
+    /// Toggle 3D angled view (on) vs top-down flat view (off).
+    static func set3D(_ on: Bool) -> String { m.setThreeD(on); return on ? "3D view" : "top-down view" }
     static func loadRepo(_ path: String) -> String {
         let p = (path as NSString).expandingTildeInPath
         guard !p.isEmpty else { return "no path" }
