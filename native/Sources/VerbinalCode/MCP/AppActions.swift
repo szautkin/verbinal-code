@@ -22,6 +22,7 @@ enum AppActions {
 
         Tool categories:
         • Query — describe_app, get_current_view, get_repo_summary, list_files, list_functions, read_file.
+        • Structure — get_structure, get_node, find_nodes, get_dependencies, select_node. The canonical code graph (folders, files, functions, imported modules, channels) with stable NodeIDs: dir:/file:/fn:/pkg:/ch:.
         • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
         • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo.
         • Capture — capture_scene (returns a PNG image of the board).
@@ -75,6 +76,95 @@ enum AppActions {
         let lo = max(1, start ?? 1), hi = min(lines.count, end ?? lines.count)
         guard lo <= hi else { return "" }
         return lines[(lo - 1)..<hi].joined(separator: "\n")
+    }
+
+    // MARK: structure graph (read-only — the canonical CodeGraph the agent navigates)
+    private static func nodeDict(_ n: GraphNode) -> [String: Any] {
+        var d: [String: Any] = ["id": n.id, "kind": n.kind.rawValue, "name": n.name, "loc": n.loc]
+        if let p = n.parent { d["parent"] = p }
+        if let path = n.path { d["path"] = path }
+        if let detail = n.detail { d["detail"] = detail }
+        return d
+    }
+
+    /// A bounded, nested structure tree from `scope` (a NodeID) or the repo roots, to `depth` levels.
+    /// Collapsed nodes report `childCount`; the whole result is capped so a huge repo can't flood the wire.
+    static func getStructure(_ scope: String?, _ depth: Int) -> String {
+        let g = m.codeGraph
+        let maxNodes = 800
+        var emitted = 0, truncated = false
+        func build(_ id: String, _ d: Int) -> [String: Any]? {
+            guard emitted < maxNodes else { truncated = true; return nil }
+            guard let n = g.node(id) else { return nil }
+            emitted += 1
+            var dict = nodeDict(n)
+            let kids = g.children(of: id)
+            if !kids.isEmpty { dict["childCount"] = kids.count }
+            if d > 0 && !kids.isEmpty {
+                var arr: [[String: Any]] = []
+                for k in kids { if let c = build(k.id, d - 1) { arr.append(c) } }
+                dict["children"] = arr
+            }
+            return dict
+        }
+        var roots: [GraphNode]
+        if let scope {
+            guard let n = g.node(scope) else { return json(["error": "no node \(scope)"]) }
+            roots = [n]
+        } else { roots = g.roots }
+        let out = roots.compactMap { build($0.id, max(0, min(depth, 8))) }
+        return json(["nodes": out, "truncated": truncated])
+    }
+
+    /// One node + its children (ids) and its in/out dependency edges (capped).
+    static func getNode(_ id: String) -> String {
+        let g = m.codeGraph
+        guard let n = g.node(id) else { return json(["error": "no node \(id)"]) }
+        var d = nodeDict(n)
+        let kids = g.children(of: id)
+        d["childCount"] = kids.count
+        d["children"] = kids.prefix(60).map { $0.id }
+        let outE = g.dependencies(of: id, direction: .out)
+        let inE = g.dependencies(of: id, direction: .in)
+        d["outCount"] = outE.count; d["inCount"] = inE.count
+        d["dependsOn"] = outE.prefix(60).map { ["to": $0.to, "kind": $0.kind.rawValue, "weight": $0.weight] }
+        d["dependedOnBy"] = inE.prefix(60).map { ["from": $0.from, "kind": $0.kind.rawValue, "weight": $0.weight] }
+        return json(d)
+    }
+
+    /// Filtered node search. kind = folder|file|function|module|channel; query = substring on name/path;
+    /// under = path prefix; imports = module name (files importing it). Returns up to `limit` + total.
+    static func findNodes(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ limit: Int) -> String {
+        let g = m.codeGraph
+        let k = kind.flatMap { NodeKind(rawValue: $0) }
+        let (matches, total) = g.find(kind: k, query: query, under: under, importsModule: imports, limit: max(1, min(limit, 500)))
+        return json(["total": total, "returned": matches.count, "nodes": matches.map { nodeDict($0) }])
+    }
+
+    /// Dependency edges (imports/calls/external — not structural `contains`) touching a node.
+    static func getDependencies(_ id: String, _ direction: String) -> String {
+        let g = m.codeGraph
+        guard g.node(id) != nil else { return json(["error": "no node \(id)"]) }
+        let dir = EdgeDirection(rawValue: direction) ?? .both
+        let edges = g.dependencies(of: id, direction: dir)
+        let rows: [[String: Any]] = edges.prefix(500).map { e in
+            let neighbor = e.from == id ? e.to : e.from
+            var row: [String: Any] = ["node": neighbor, "kind": e.kind.rawValue, "weight": e.weight,
+                                      "direction": e.from == id ? "out" : "in"]
+            if let nn = g.node(neighbor) { row["name"] = nn.name; if let p = nn.path { row["path"] = p } }
+            return row
+        }
+        return json(["count": edges.count, "edges": rows])
+    }
+
+    /// Select any element by canonical NodeID — bridges the graph to the existing selection (so an agent
+    /// can `find_nodes` → `select_node` in one vocabulary).
+    static func selectNode(_ id: String) -> String {
+        if id.hasPrefix("fn:")  { return selectFunction(String(id.dropFirst(3))) }
+        if id.hasPrefix("file:") { return selectFile(String(id.dropFirst(5))) }
+        if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; return "focused \(id)" }
+        if id.hasPrefix("dir:") { return "folders aren't directly selectable yet (\(id))" }
+        return "unknown node id \(id)"
     }
 
     // MARK: camera (board free-runs → next frame applies the change)

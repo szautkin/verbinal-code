@@ -53,6 +53,18 @@ final class AppModel: ObservableObject {
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
     @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
 
+    /// Read-only structure graph (canonical NodeIDs) the MCP read tools query — the single source of
+    /// truth aggregating files / functions / imported modules / call + external edges. Cached and
+    /// rebuilt when `sceneVersion` changes (repo loaded / analysis finished).
+    private var graphCache: (version: Int, graph: CodeGraph)?
+    var codeGraph: CodeGraph {
+        if let c = graphCache, c.version == sceneVersion { return c.graph }
+        let g = CodeGraph.build(repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile,
+                                callEdges: callEdges, externalRefs: externalRefs)
+        graphCache = (sceneVersion, g)
+        return g
+    }
+
     // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
     // Settings UI + AppDelegate can start/stop it.
     @Published var mcpEnabled = UserDefaults.standard.bool(forKey: "VerbinalMCPEnabled")

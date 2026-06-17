@@ -16,6 +16,8 @@ final class MCPToolsTests: XCTestCase {
         let expected: Set<String> = [
             // query
             "describe_app", "get_current_view", "get_repo_summary", "list_files", "list_functions", "read_file",
+            // structure (read-only CodeGraph)
+            "get_structure", "get_node", "find_nodes", "get_dependencies", "select_node",
             // camera
             "camera_orbit", "camera_pan", "camera_zoom", "camera_reset", "camera_set_projection", "camera_frame",
             // navigation

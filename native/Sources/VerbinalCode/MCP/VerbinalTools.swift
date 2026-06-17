@@ -10,6 +10,7 @@ enum VerbinalTools {
     static func all() -> [VerbinalTool] {
         var t: [VerbinalTool] = []
         t += query()
+        t += structure()
         t += camera()
         t += navigation()
         t += capture()
@@ -27,6 +28,16 @@ enum VerbinalTools {
             tool("list_files", "Repo-relative paths of the files on the board.", obj(["limit": num("max paths to return (default 200)")])) { a in AppActions.listFiles(int(a["limit"]) ?? 200) },
             tool("list_functions", "With `file`: that file's functions (id, name, start/end line). Without: a map of file → function count.", obj(["file": str("repo-relative file path (optional)")])) { a in AppActions.listFunctions(a["file"] as? String) },
             tool("read_file", "Return a file's source text (optionally a line range). Reads the loaded repo from disk; bounded to ~400 KB.", obj(["path": str("repo-relative file path"), "start": num("first line, 1-based (optional)"), "end": num("last line, inclusive (optional)")])) { a in AppActions.readFile(a["path"] as? String ?? "", int(a["start"]), int(a["end"])) },
+        ]
+    }
+
+    private static func structure() -> [VerbinalTool] {
+        [
+            tool("get_structure", "Bounded nested structure tree (folders → files → functions) from a node id or the repo roots, to `depth` levels. Collapsed nodes report childCount; capped for big repos. Canonical NodeIDs: dir:<path> / file:<path> / fn:<id> / pkg:<module> / ch:<channel>.", obj(["scope": str("root NodeID to start from (optional; default = repo roots)"), "depth": num("levels to expand (default 2, max 8)")])) { a in AppActions.getStructure(a["scope"] as? String, int(a["depth"]) ?? 2) },
+            tool("get_node", "One node by canonical id: kind / name / loc / path, child ids, and its dependency edges (imports/calls/external), in and out.", obj(["id": str("canonical NodeID (dir:/file:/fn:/pkg:/ch:)")])) { a in AppActions.getNode(a["id"] as? String ?? "") },
+            tool("find_nodes", "Search the structure graph; combine any filters. Returns up to `limit` matches + the total found.", obj(["kind": str("folder|file|function|module|channel (optional)"), "query": str("case-insensitive substring on name/path (optional)"), "under": str("repo-relative path prefix (optional)"), "imports": str("module name → the files that import it (optional)"), "limit": num("max matches (default 50, max 500)")])) { a in AppActions.findNodes(a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, int(a["limit"]) ?? 50) },
+            tool("get_dependencies", "Dependency edges (imports / calls / external — not structural containment) touching a node, with neighbor name/path + weight.", obj(["id": str("canonical NodeID"), "direction": str("out | in | both (default both)")])) { a in AppActions.getDependencies(a["id"] as? String ?? "", a["direction"] as? String ?? "both") },
+            tool("select_node", "Select/spotlight any element by canonical NodeID (bridges find_nodes → selection). file:/fn: select + focus; pkg:/ch: focus their links.", obj(["id": str("canonical NodeID (file:/fn:/pkg:/ch:)")])) { a in AppActions.selectNode(a["id"] as? String ?? "") },
         ]
     }
 
