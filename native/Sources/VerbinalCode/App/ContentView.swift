@@ -62,8 +62,10 @@ struct ContentView: View {
                 hud
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
+                buildProgressBar
             }
             .frame(minWidth: 480, minHeight: 400)
+            .animation(.easeInOut(duration: 0.25), value: model.buildProgress)
 
             RightPanel(model: model)
         }
@@ -158,6 +160,41 @@ struct ContentView: View {
         .padding(10)
         .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
         .padding(12)
+    }
+
+    // Slim build-progress bar (load → analyze → compose); fades out as the board assembles in.
+    @ViewBuilder private var buildProgressBar: some View {
+        if let bp = model.buildProgress {
+            VStack {
+                Spacer()
+                HStack(spacing: 10) {
+                    if bp.phase == .reading {
+                        ProgressView().controlSize(.small).scaleEffect(0.7)
+                    } else {
+                        ProgressView(value: bp.fraction).progressViewStyle(.linear).frame(width: 190)
+                    }
+                    Text(progressLabel(bp))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.black.opacity(0.5), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+            }
+            .padding(.bottom, 18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .transition(.opacity)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func progressLabel(_ bp: AppModel.BuildProgress) -> String {
+        switch bp.phase {
+        case .reading:   return "Reading repository…"
+        case .analyzing: return bp.total > 0 ? "Analyzing \(bp.done)/\(bp.total)" : "Analyzing…"
+        case .composing: return "Composing board…"
+        }
     }
 
     // Tools button in the scene: toggle function-level ↔ file-level granularity.

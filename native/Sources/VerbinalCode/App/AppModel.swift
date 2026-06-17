@@ -25,6 +25,20 @@ final class AppModel: ObservableObject {
     // Graffiti "spray" tags the user paints on file boxes (path → tag), persisted per repo.
     @Published var sprays: [String: SprayTag] = [:]
 
+    /// Build progress shown while a repo loads + analyzes; nil when idle. The board assembles in
+    /// (the renderer's reveal) once the scene composes, so this clears as that animation starts.
+    struct BuildProgress: Equatable {
+        enum Phase: String { case reading = "Reading repository", analyzing = "Analyzing", composing = "Composing board" }
+        var phase: Phase
+        var done: Int = 0
+        var total: Int = 0
+        var fraction: Double {
+            if total > 0 { return min(1, Double(done) / Double(total)) }
+            return phase == .composing ? 0.96 : 0.04
+        }
+    }
+    @Published var buildProgress: BuildProgress?
+
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
 
@@ -33,9 +47,21 @@ final class AppModel: ObservableObject {
     private var analysisTask: Task<Void, Never>?  // in-flight analysis, cancelled on a new load
 
     private init() {
-        if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot(),
-           let r = RepoLoader.load(root: root) {
-            setRepo(r)
+        if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot() {
+            load(root: root)
+        }
+    }
+
+    /// Load a repo off-main (so the progress bar paints), then analyze. Drives `buildProgress`
+    /// through reading → analyzing → composing.
+    func load(root: String) {
+        buildProgress = BuildProgress(phase: .reading)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let r = RepoLoader.load(root: root)
+            await MainActor.run {
+                guard let self else { return }
+                if let r { self.setRepo(r) } else { self.buildProgress = nil }
+            }
         }
     }
 
@@ -70,9 +96,7 @@ final class AppModel: ObservableObject {
     /// Show the folder chooser and load the picked repository.
     func promptAndLoad() {
         NSApp.activate(ignoringOtherApps: true)
-        if let root = promptForRepoRoot(), let r = RepoLoader.load(root: root) {
-            setRepo(r)
-        }
+        if let root = promptForRepoRoot() { load(root: root) }
     }
 
     private func lastSavedRoot() -> String? {
@@ -81,6 +105,7 @@ final class AppModel: ObservableObject {
     }
 
     private func setRepo(_ r: RepoModel) {
+        buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         repo = r
         tree = FileTree.build(from: r.files)
         selectedPath = nil
@@ -103,9 +128,13 @@ final class AppModel: ObservableObject {
             var functionsByFile: [String: [FunctionSymbol]] = [:]
             var importsByFile: [String: [ImportSpec]] = [:]
             var contentsByFile: [String: [String]] = [:]
-            for f in r.files {
+            let total = r.files.count
+            for (i, f) in r.files.enumerated() {
                 if Task.isCancelled { return }   // a newer load superseded this analysis
                 let full = r.root + "/" + f.path
+                if i % 16 == 0 {
+                    await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .analyzing, done: i, total: total) } }
+                }
                 guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
                       let content = String(data: data, encoding: .utf8) else { continue }
                 let syms = FunctionExtractor.extract(path: f.path, content: content)
@@ -115,6 +144,7 @@ final class AppModel: ObservableObject {
                 contentsByFile[f.path] = content.components(separatedBy: "\n")
             }
 
+            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .composing) } }
             let callEdges = CallGraph.extract(functionsByFile: functionsByFile, contentsByFile: contentsByFile)
             var externalRefs: [ExternalRef] = []
             for (path, syms) in functionsByFile {
@@ -134,6 +164,7 @@ final class AppModel: ObservableObject {
                 self.callEdges = ce
                 self.externalRefs = er
                 self.sceneVersion += 1
+                self.buildProgress = nil   // scene composes → the board assembles in (renderer reveal)
             }
         }
     }
