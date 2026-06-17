@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     @Published var selectedPath: String?
     @Published var selectedFunction: FunctionSymbol?
     @Published var selectedFocusID: String?   // file / function / "pkg:X" / "ch:Y" — drives link focus
+    @Published var selection: Set<String> = []   // canonical NodeIDs of all selected elements (multi-glow / grouping)
 
     // Analysis (filled asynchronously after a repo loads). `sceneVersion` bumps whenever the
     // board needs rebuilding (new repo, or analysis finished).
@@ -171,7 +172,33 @@ final class AppModel: ObservableObject {
     func toggleViewMode() {
         viewMode = viewMode.toggled
         selectedFocusID = nil   // focus keys differ between modes
+        selection = []          // pick ids change between modes
         sceneVersion += 1       // rebuild the board at the new granularity
+    }
+
+    // MARK: selection (board click / marquee / MCP all funnel here)
+
+    /// Apply a board pick to the selection set + the primary focus (which drives the editor + link
+    /// highlight). `additive` (shift/cmd-click) toggles membership; otherwise it replaces. Clicking empty
+    /// space clears — unless additive.
+    func selectPicked(_ target: HoverTarget?, additive: Bool) {
+        guard let target else {
+            if !additive { selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil }
+            return
+        }
+        let id = NodeID.of(target)
+        if additive {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        } else {
+            selection = [id]
+        }
+        // Primary focus (last-clicked) — the editor + link highlight use the existing raw keys.
+        switch target {
+        case .function(let f):       selectedPath = f.filePath; selectedFunction = f; selectedFocusID = f.id
+        case .file(let p):           selectedPath = p; selectedFunction = nil; selectedFocusID = p
+        case .package(let m, _, _):  selectedFocusID = "pkg:\(m)"
+        case .channel(let c):        selectedFocusID = "ch:\(c.rawValue)"
+        }
     }
 
     /// Show the folder chooser and load the picked repository.

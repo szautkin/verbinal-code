@@ -57,6 +57,7 @@ enum VerbinalTools {
             tool("select_function", "Select + spotlight a function by id (glows its box, focuses its links, switches the right panel to Code and scrolls to it).", obj(["id": str("function id (from list_functions)")])) { a in AppActions.selectFunction(a["id"] as? String ?? "") },
             tool("select_file", "Select a file by repo-relative path (glows its box and focuses its links).", obj(["path": str("repo-relative file path")])) { a in AppActions.selectFile(a["path"] as? String ?? "") },
             tool("clear_selection", "Clear the current selection / focus.", obj()) { _ in AppActions.clearSelection() },
+            tool("select_nodes", "Select many elements at once by canonical NodeID (multi-glow) — replaces the current selection. Pairs with find_nodes.", obj(["ids": ["type": "array", "items": ["type": "string"], "description": "canonical NodeIDs (file:/fn:/pkg:/ch:)"]])) { a in AppActions.selectNodes((a["ids"] as? [String]) ?? []) },
             tool("open_file", "Open a file in the right-panel Code tab.", obj(["path": str("repo-relative file path")])) { a in AppActions.openFile(a["path"] as? String ?? "") },
             tool("set_view_mode", "Set the board granularity: 'function' (each function is a glyph) or 'file' (each file is one box).", obj(["mode": str("function | file")])) { a in AppActions.setViewMode(a["mode"] as? String ?? "function") },
             tool("set_panel_tab", "Switch the right panel tab.", obj(["tab": str("files | code | legend")])) { a in AppActions.setTab(a["tab"] as? String ?? "files") },

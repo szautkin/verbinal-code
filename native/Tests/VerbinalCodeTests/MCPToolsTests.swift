@@ -21,7 +21,7 @@ final class MCPToolsTests: XCTestCase {
             // camera
             "camera_orbit", "camera_pan", "camera_zoom", "camera_reset", "camera_set_projection", "camera_frame",
             // navigation
-            "select_function", "select_file", "clear_selection", "open_file", "set_view_mode", "set_panel_tab",
+            "select_function", "select_file", "select_nodes", "clear_selection", "open_file", "set_view_mode", "set_panel_tab",
             "show_info", "hide_info", "load_repo",
             // capture
             "capture_scene",

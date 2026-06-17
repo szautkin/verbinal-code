@@ -36,32 +36,16 @@ struct ContentView: View {
                               externalRefs: model.externalRefs,
                               version: model.sceneVersion,
                               selectedID: model.selectedFocusID,
+                              selection: model.selection,
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,
-                              onPick: { target in
+                              onPick: { target, additive in
                                   if model.shapeEditMode {           // edit mode: click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
                                       return
                                   }
-                                  switch target {
-                                  case .function(let f):
-                                      model.selectedPath = f.filePath
-                                      model.selectedFunction = f
-                                      model.selectedFocusID = f.id
-                                  case .file(let p):
-                                      model.selectedPath = p
-                                      model.selectedFunction = nil
-                                      model.selectedFocusID = p
-                                  case .package(let m, _, _):
-                                      model.selectedFocusID = "pkg:\(m)"          // glow this package's import links
-                                  case .channel(let c):
-                                      model.selectedFocusID = "ch:\(c.rawValue)"  // glow this channel's beams
-                                  case nil:
-                                      model.selectedPath = nil
-                                      model.selectedFunction = nil
-                                      model.selectedFocusID = nil
-                                  }
+                                  model.selectPicked(target, additive: additive)   // single / shift-add / clear
                               },
                               onHover: { target, point in
                                   if target?.hoverID != closedID { closedID = nil }   // moved off the closed shape

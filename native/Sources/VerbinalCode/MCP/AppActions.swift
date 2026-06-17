@@ -162,7 +162,7 @@ enum AppActions {
     static func selectNode(_ id: String) -> String {
         if id.hasPrefix("fn:")  { return selectFunction(String(id.dropFirst(3))) }
         if id.hasPrefix("file:") { return selectFile(String(id.dropFirst(5))) }
-        if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; return "focused \(id)" }
+        if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; m.selection = [id]; return "focused \(id)" }
         if id.hasPrefix("dir:") { return "folders aren't directly selectable yet (\(id))" }
         return "unknown node id \(id)"
     }
@@ -186,13 +186,16 @@ enum AppActions {
         for fns in m.functionsByFile.values where !fns.isEmpty {
             if let f = fns.first(where: { $0.id == id }) {
                 m.selectedFunction = f; m.selectedPath = f.filePath; m.selectedFocusID = f.id; m.rightTab = .code
+                m.selection = ["fn:\(f.id)"]
                 return "selected \(f.name)"
             }
         }
         return "no function with id \(id)"
     }
-    static func selectFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.selectedFocusID = path; return "selected \(path)" }
-    static func clearSelection() -> String { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = nil; return "cleared" }
+    static func selectFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.selectedFocusID = path; m.selection = ["file:\(path)"]; return "selected \(path)" }
+    static func clearSelection() -> String { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = nil; m.selection = []; return "cleared" }
+    /// Select many elements at once by canonical NodeID (multi-glow) — the agent's marquee.
+    static func selectNodes(_ ids: [String]) -> String { m.selection = Set(ids); return "selected \(ids.count) node(s)" }
     static func openFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.rightTab = .code; return "opened \(path)" }
     static func setViewMode(_ mode: String) -> String {
         if (mode == "function") != (m.viewMode == .function) { m.toggleViewMode() }

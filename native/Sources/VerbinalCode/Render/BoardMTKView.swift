@@ -6,7 +6,7 @@ import simd
 // doesn't drag is a click → pick. Mouse movement (via a tracking area) drives hover cards.
 final class BoardMTKView: MTKView {
     let camera: Camera
-    var onPickRay: ((SIMD3<Float>, SIMD3<Float>, Int) -> Void)?   // origin, dir, clickCount
+    var onPickRay: ((SIMD3<Float>, SIMD3<Float>, Bool) -> Void)?   // origin, dir, additive (shift/cmd held)
     var onHoverRay: ((SIMD3<Float>, SIMD3<Float>, CGSize) -> Void)?
     var onHoverExit: (() -> Void)?
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
@@ -65,7 +65,8 @@ final class BoardMTKView: MTKView {
     override func mouseUp(with event: NSEvent) {
         guard !didDrag, let handler = onPickRay else { return }
         let p = convert(event.locationInWindow, from: nil)
-        if let (o, d) = worldRay(at: p) { handler(o, d, event.clickCount) }
+        let additive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+        if let (o, d) = worldRay(at: p) { handler(o, d, additive) }
     }
 
     override func mouseMoved(with event: NSEvent) {

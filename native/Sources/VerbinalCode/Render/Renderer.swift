@@ -36,7 +36,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var aabbs: [(SIMD3<Float>, SIMD3<Float>)] = []
-    private var selectedGlobal: Int?
+    private var selectedGlobals: Set<Int> = []      // pick indices currently glowed (multi-selection)
+    private var pickIndexByID: [String: Int] = [:]  // canonical NodeID → pick index (drives setSelection)
     private let highlight = SIMD4<Float>(1.0, 0.92, 0.45, 1)
 
     private let lightDir = SIMD3<Float>(-0.5, -1.0, -0.35)   // direction the key light travels
@@ -78,7 +79,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // MARK: scene
 
     func setScene(_ board: BuiltBoard) {
-        selectedGlobal = nil
+        selectedGlobals = []
         groups = [:]
         baseColorsByClass = [:]
         sceneSetTime = CACurrentMediaTime()   // (re)start the assemble-in reveal
@@ -99,6 +100,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         picks = board.picks
         aabbs = picks.map { ($0.mn, $0.mx) }
+        pickIndexByID = [:]
+        for (i, p) in picks.enumerated() { pickIndexByID[NodeID.of(p.target)] = i }
         computeShadowMatrix()
     }
 
@@ -149,19 +152,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         return best
     }
 
-    /// Click: pick a function/file and (when `glow`) glow the whole hit instance — a render flag
-    /// the shader brightens, leaving the instance's colour unchanged. Clicking empty space clears
-    /// the previous glow. Returns the hit. (`glow` is currently always true; reserved for a future
-    /// pick-without-highlight mode.)
-    func click(origin: SIMD3<Float>, dir: SIMD3<Float>, glow: Bool) -> HoverTarget? {
-        let gi = pickIndex(origin: origin, dir: dir)
-        if glow && gi != selectedGlobal {
-            if let old = selectedGlobal { writeFlag(0, at: old) }
-            if let gi { writeFlag(1, at: gi) }
-            selectedGlobal = gi
-        }
-        if let gi { return picks[gi].target }
-        return nil
+    /// Pick the function/file/package/channel under a ray (no side effects). The glow is driven
+    /// separately by `setSelection`, off the selection set — so click, marquee, and MCP all share it.
+    func pick(origin: SIMD3<Float>, dir: SIMD3<Float>) -> HoverTarget? {
+        guard let gi = pickIndex(origin: origin, dir: dir) else { return nil }
+        return picks[gi].target
+    }
+
+    /// Glow exactly the instances named by `ids` (canonical NodeIDs), clearing any others — the single
+    /// source of selection highlight. Each flag write is one atomic 4-byte store (see `writeFlag`);
+    /// diffing against the current set keeps it to only what changed.
+    func setSelection(_ ids: Set<String>) {
+        var indices = Set<Int>()
+        for id in ids { if let i = pickIndexByID[id] { indices.insert(i) } }
+        for i in selectedGlobals.subtracting(indices) { writeFlag(0, at: i) }
+        for i in indices.subtracting(selectedGlobals) { writeFlag(1, at: i) }
+        selectedGlobals = indices
     }
 
     /// Hover: pick + project the target's top-center to a view-space point for a card.

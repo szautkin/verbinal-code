@@ -11,11 +11,12 @@ struct BoardViewport: NSViewRepresentable {
     let callEdges: [CallEdge]
     let externalRefs: [ExternalRef]
     let version: Int
-    let selectedID: String?        // function id (function view) or file path (file view)
+    let selectedID: String?        // function id (function view) or file path (file view) — primary focus
+    let selection: Set<String>     // canonical NodeIDs of the full selection set (drives multi-glow)
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
-    let onPick: (HoverTarget?) -> Void
+    let onPick: (HoverTarget?, Bool) -> Void   // target, additive (shift/cmd held)
     let onHover: (HoverTarget?, CGPoint) -> Void
     let onCameraMove: () -> Void   // orbit/pan/zoom → dismiss any hover card
 
@@ -60,9 +61,9 @@ struct BoardViewport: NSViewRepresentable {
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
             let pick = onPick
-            view.onPickRay = { [weak renderer] origin, dir, _ in
-                // selecting a box = glow the whole box + focus its links (clicking empty clears it).
-                pick(renderer?.click(origin: origin, dir: dir, glow: true))
+            view.onPickRay = { [weak renderer] origin, dir, additive in
+                // Pick only; the glow is driven by the selection set (updateNSView → setSelection).
+                pick(renderer?.pick(origin: origin, dir: dir), additive)
             }
             let hover = onHover
             view.onHoverRay = { [weak renderer] origin, dir, size in
@@ -102,6 +103,11 @@ struct BoardViewport: NSViewRepresentable {
             // Ambient wiring stays subtle by default; on selection the rest fades further so the
             // focused links stand out. (Hundreds of import/beam links at full strength were a mess.)
             coord.edgePass?.brightness = segs.isEmpty ? Self.ambientLinkBrightness : 0.12
+        }
+        // Multi-glow: push the selection set to the renderer (board click / marquee / MCP all land here).
+        if coord.appliedSelection != selection {
+            coord.appliedSelection = selection
+            coord.renderer?.setSelection(selection)
         }
         rebuildDecals(coord)
     }
@@ -160,7 +166,8 @@ struct BoardViewport: NSViewRepresentable {
         coord.edgePass?.brightness = Self.ambientLinkBrightness
         coord.selectionEdges?.halfWidth = 0.06    // bolder focus ribbons
         coord.selectionEdges?.brightness = 1.5
-        coord.appliedSelectionID = nil   // re-apply selection against the rebuilt board
+        coord.appliedSelectionID = nil   // re-apply link focus against the rebuilt board
+        coord.appliedSelection = []      // re-push the multi-glow (setScene cleared it)
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
@@ -187,6 +194,7 @@ struct BoardViewport: NSViewRepresentable {
         var appliedRepoRoot: String?   // frame the camera once per repo, not per version bump
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
+        var appliedSelection: Set<String> = []
         var appliedSpraysSig: String?
         var appliedVersion = -1
     }
