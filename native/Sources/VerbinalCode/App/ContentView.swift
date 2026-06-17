@@ -37,6 +37,7 @@ struct ContentView: View {
                               version: model.sceneVersion,
                               selectedID: model.selectedFocusID,
                               selection: model.selection,
+                              groups: model.resolvedGroups(),
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,
@@ -238,6 +239,18 @@ struct ContentView: View {
         VStack {
             HStack(spacing: 6) {
                 Spacer()
+                if !model.selection.isEmpty {
+                    Button {
+                        _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)")
+                        model.mcpInfo = "Grouped \(model.selection.count) element(s)."
+                    } label: {
+                        Label("Group (\(model.selection.count))", systemImage: "square.on.square")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Create a logical group from the current selection (doesn't move files)")
+                }
                 Button {
                     model.exportBoardImage()
                 } label: {

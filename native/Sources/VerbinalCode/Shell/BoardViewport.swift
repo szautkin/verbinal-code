@@ -13,6 +13,7 @@ struct BoardViewport: NSViewRepresentable {
     let version: Int
     let selectedID: String?        // function id (function view) or file path (file view) — primary focus
     let selection: Set<String>     // canonical NodeIDs of the full selection set (drives multi-glow)
+    let groups: [AppModel.ResolvedGroup]   // logical groups → tinted footprint outlines
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
@@ -53,10 +54,13 @@ struct BoardViewport: NSViewRepresentable {
             let regions = try RegionLinePass(device: device, colorFormat: hdr, depthFormat: depth)
             let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             let selectionEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let groupEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            groupEdges.halfWidth = 0.04; groupEdges.brightness = 1.3   // tinted group footprint outlines
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
-            // Decals paint on box top faces, under the arcs; selection ribbons stay on top.
-            renderer.setOverlays([baseplate, regions, decals, edges, selectionEdges])
+            // Decals paint on box top faces, under the arcs; selection ribbons stay on top. Group outlines
+            // sit just above the baseplate as region boundaries.
+            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -83,6 +87,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.regionPass = regions
             context.coordinator.edgePass = edges
             context.coordinator.selectionEdges = selectionEdges
+            context.coordinator.groupEdges = groupEdges
             context.coordinator.decalPass = decals
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
@@ -109,7 +114,32 @@ struct BoardViewport: NSViewRepresentable {
             coord.appliedSelection = selection
             coord.renderer?.setSelection(selection)
         }
+        rebuildGroupOutlines(coord)
         rebuildDecals(coord)
+    }
+
+    /// A tinted footprint outline per group, around the bounding box of its members' pick AABBs (which the
+    /// renderer already holds). Rebuilt when the groups or the scene (`version`) change.
+    private func rebuildGroupOutlines(_ coord: Coordinator) {
+        let sig = groups.map { "\($0.id):\($0.color):\($0.memberIDs.sorted().joined(separator: ","))" }
+            .joined(separator: ";") + "#\(version)"
+        if coord.appliedGroupsSig == sig { return }
+        coord.appliedGroupsSig = sig
+        var segs: [LineSeg] = []
+        for g in groups {
+            guard let box = coord.renderer?.boundingBox(ofIDs: g.memberIDs) else { continue }
+            segs += Self.rectOutline(box, y: 0.08, color: g.color)
+        }
+        if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
+    }
+
+    /// Four ground-plane segments forming a rectangle border at height `y` over the box's x/z extent.
+    private static func rectOutline(_ box: (min: SIMD3<Float>, max: SIMD3<Float>), y: Float, color: SIMD3<Float>) -> [LineSeg] {
+        let mn = box.min, mx = box.max
+        let c0 = SIMD3<Float>(mn.x, y, mn.z), c1 = SIMD3<Float>(mx.x, y, mn.z)
+        let c2 = SIMD3<Float>(mx.x, y, mx.z), c3 = SIMD3<Float>(mn.x, y, mx.z)
+        return [LineSeg(a: c0, b: c1, color: color), LineSeg(a: c1, b: c2, color: color),
+                LineSeg(a: c2, b: c3, color: color), LineSeg(a: c3, b: c0, color: color)]
     }
 
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
@@ -168,6 +198,7 @@ struct BoardViewport: NSViewRepresentable {
         coord.selectionEdges?.brightness = 1.5
         coord.appliedSelectionID = nil   // re-apply link focus against the rebuilt board
         coord.appliedSelection = []      // re-push the multi-glow (setScene cleared it)
+        coord.appliedGroupsSig = nil     // re-derive group outlines against the rebuilt pick AABBs
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
@@ -187,6 +218,7 @@ struct BoardViewport: NSViewRepresentable {
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?
+        var groupEdges: EdgePass?
         var decalPass: DecalPass?
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
@@ -195,6 +227,7 @@ struct BoardViewport: NSViewRepresentable {
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
         var appliedSelection: Set<String> = []
+        var appliedGroupsSig: String?
         var appliedSpraysSig: String?
         var appliedVersion = -1
     }

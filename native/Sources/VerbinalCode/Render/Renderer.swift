@@ -170,6 +170,19 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         selectedGlobals = indices
     }
 
+    /// Union world AABB of the picks named by `ids` (canonical NodeIDs) — used to draw a group's bounding
+    /// region outline. nil if none of the ids resolve to a current pick (e.g. functions in file view).
+    func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        var any = false
+        for id in ids where pickIndexByID[id] != nil {
+            let p = picks[pickIndexByID[id]!]
+            mn = simd_min(mn, p.mn); mx = simd_max(mx, p.mx); any = true
+        }
+        return any ? (mn, mx) : nil
+    }
+
     /// Hover: pick + project the target's top-center to a view-space point for a card.
     func hoverInfo(origin: SIMD3<Float>, dir: SIMD3<Float>, viewSize: CGSize) -> (target: HoverTarget, point: CGPoint)? {
         guard let i = pickIndex(origin: origin, dir: dir) else { return nil }

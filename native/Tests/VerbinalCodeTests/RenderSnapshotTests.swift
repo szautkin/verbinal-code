@@ -115,6 +115,64 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "not a PNG signature")
     }
 
+    /// Phase 2b: a group's bounding box is the union of its members' pick AABBs (distinct target ids).
+    @MainActor
+    func testGroupBoundingBoxFromPicks() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        let insts = [GPUInstance(model: matrix_identity_float4x4, color: SIMD4<Float>(1, 1, 1, 1)),
+                     GPUInstance(model: matrix_identity_float4x4, color: SIMD4<Float>(1, 1, 1, 1))]
+        let picks = [PickEntry(shape: .prism, local: 0, count: 1, mn: SIMD3<Float>(-5, 0, -5), mx: SIMD3<Float>(-3, 2, -3), target: .file("a.swift")),
+                     PickEntry(shape: .prism, local: 1, count: 1, mn: SIMD3<Float>(3, 0, 3), mx: SIMD3<Float>(6, 4, 6), target: .file("b.swift"))]
+        renderer.setScene(BuiltBoard(instancesByClass: [.prism: insts], picks: picks, fileRegions: [], dirRegions: []))
+        let box = try XCTUnwrap(renderer.boundingBox(ofIDs: ["file:a.swift", "file:b.swift"]))
+        XCTAssertEqual(box.min, SIMD3<Float>(-5, 0, -5))
+        XCTAssertEqual(box.max, SIMD3<Float>(6, 4, 6))
+        XCTAssertNil(renderer.boundingBox(ofIDs: ["file:nope"]))
+    }
+
+    /// Phase 2b: a tinted group outline actually renders over the board (writes /tmp/verbinal-group.png).
+    @MainActor
+    func testGroupOutlineRendersOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        let regions = try RegionLinePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        let groupEdges = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        groupEdges.halfWidth = 0.07; groupEdges.brightness = 1.6
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate, regions, groupEdges])
+        let board = syntheticBoard()
+        renderer.setScene(board)
+        regions.setRegions(board.dirRegions + board.fileRegions, device: device)
+
+        // Group every file under "app/" → outline the union of their footprints (the common contiguous case).
+        let members = Set(board.picks.compactMap { p -> String? in
+            if case .file(let path) = p.target, path.hasPrefix("app/") { return "file:" + path }; return nil
+        })
+        let box = try XCTUnwrap(renderer.boundingBox(ofIDs: members), "no app/ members in synthetic board")
+        let y: Float = 0.1, color = SIMD3<Float>(1.0, 0.5, 0.12), mn = box.min, mx = box.max
+        groupEdges.setSegments([
+            LineSeg(a: SIMD3(mn.x, y, mn.z), b: SIMD3(mx.x, y, mn.z), color: color),
+            LineSeg(a: SIMD3(mx.x, y, mn.z), b: SIMD3(mx.x, y, mx.z), color: color),
+            LineSeg(a: SIMD3(mx.x, y, mx.z), b: SIMD3(mn.x, y, mx.z), color: color),
+            LineSeg(a: SIMD3(mn.x, y, mx.z), b: SIMD3(mn.x, y, mn.z), color: color),
+        ], device: device)
+
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 46; camera.elevation = 0.6; camera.azimuth = 0.7
+        let w = 900, h = 650
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-group.png")
+        print("[snapshot] wrote /tmp/verbinal-group.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0, "group-outline scene rendered blank")
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

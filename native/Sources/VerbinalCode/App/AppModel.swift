@@ -218,6 +218,29 @@ final class AppModel: ObservableObject {
         overlayChanged()
     }
 
+    /// A group resolved for rendering: its concrete member NodeIDs + a color (from its hex, or a stable
+    /// default derived from the id). Cached per sceneVersion (which bumps on any overlay change).
+    struct ResolvedGroup: Equatable { let id: String; let memberIDs: Set<String>; let color: SIMD3<Float> }
+    private var resolvedGroupsCache: (version: Int, groups: [ResolvedGroup])?
+    func resolvedGroups() -> [ResolvedGroup] {
+        if let c = resolvedGroupsCache, c.version == sceneVersion { return c.groups }
+        let result = overlay.groups.map { g in
+            ResolvedGroup(id: g.id, memberIDs: groupMembers(g.id), color: Self.groupColor(g.colorHex, g.id))
+        }
+        resolvedGroupsCache = (sceneVersion, result)
+        return result
+    }
+    nonisolated static func groupColor(_ hex: String?, _ id: String) -> SIMD3<Float> {
+        if let hex {
+            var s = hex.trimmingCharacters(in: .whitespaces); if s.hasPrefix("#") { s.removeFirst() }
+            if s.count == 6, let v = UInt32(s, radix: 16) {
+                return SIMD3(Float((v >> 16) & 0xFF) / 255, Float((v >> 8) & 0xFF) / 255, Float(v & 0xFF) / 255)
+            }
+        }
+        let h = id.utf8.reduce(5381) { ($0 &* 33 &+ Int($1)) & 0x7fffffff }   // stable (no per-process hash seed)
+        return sprayRGBclamped(h % sprayRGB.count)
+    }
+
     /// Switch between function-level and file-level board granularity.
     func toggleViewMode() {
         viewMode = viewMode.toggled
