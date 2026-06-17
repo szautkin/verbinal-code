@@ -95,11 +95,15 @@ final class AppModel: ObservableObject {
         buildProgress = BuildProgress(phase: .reading)
         Task.detached(priority: .userInitiated) { [weak self] in
             let r = RepoLoader.load(root: root)
-            await MainActor.run {
-                guard let self else { return }
-                if let r { self.setRepo(r) } else { self.buildProgress = nil }
-            }
+            await self?.finishLoading(r)
         }
+    }
+
+    /// Apply an off-main load result on the main actor (or clear progress if it failed). A separate
+    /// method so the detached task hops via `self?.…` instead of capturing `self` inside a nested
+    /// closure — the latter is a Swift 6 strict-concurrency error.
+    private func finishLoading(_ r: RepoModel?) {
+        if let r { setRepo(r) } else { buildProgress = nil }
     }
 
     /// Paint (or clear, when `tag` is nil) a graffiti spray on a file box. Persisted per repo.

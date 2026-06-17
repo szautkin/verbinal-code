@@ -203,9 +203,13 @@ public final class StdioTransport: MCPTransport, @unchecked Sendable {
 
     public func send(_ payload: Data) async throws {
         try checkOpen()
-        writeLock.lock(); defer { writeLock.unlock() }
-        do { try stdout.write(contentsOf: FrameCodec.encode(payload, mode: .ndjson)) }
-        catch { let e = error as NSError; throw MCPTransportError.io(Int32(e.code), e.localizedDescription) }
+        let framed = FrameCodec.encode(payload, mode: .ndjson)
+        // Scoped `withLock` (not bare lock()/unlock(), which are @available(*, noasync)) — the body is
+        // synchronous, so no lock is held across a suspension point.
+        try writeLock.withLock {
+            do { try stdout.write(contentsOf: framed) }
+            catch { let e = error as NSError; throw MCPTransportError.io(Int32(e.code), e.localizedDescription) }
+        }
     }
     public func close() async { tearDown() }
 

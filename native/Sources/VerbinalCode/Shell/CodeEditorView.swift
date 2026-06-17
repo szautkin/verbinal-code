@@ -110,7 +110,7 @@ struct CodeEditorView: NSViewRepresentable {
 
     // MARK: - Coordinator
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         let document: EditorDocument
         weak var textView: NSTextView?
         weak var scrollView: NSScrollView?
