@@ -88,17 +88,22 @@ final class MCPServerService {
     private var server: SocketServer?
     private var loopTask: Task<Void, Never>?
     private let mcpServer: MCPServer
+    private(set) var isRunning = false
+    private(set) var socketPath: String?
+    private(set) var lastError: String?
 
     init(tools: [VerbinalTool]) { mcpServer = MCPServer(tools: tools) }
 
     func start() {
+        guard !isRunning else { return }
         let path = MCPSidecar.suggestedSocketPath()
         let server = SocketServer(socketPath: path)
         do { try server.start() } catch {
+            lastError = error.localizedDescription
             FileHandle.standardError.write(Data("[mcp] server start failed: \(error)\n".utf8)); return
         }
         MCPSidecar.write(socketPath: path)
-        self.server = server
+        self.server = server; self.socketPath = path; self.isRunning = true; self.lastError = nil
         let s = mcpServer
         loopTask = Task {
             for await transport in server.connections {
@@ -106,7 +111,33 @@ final class MCPServerService {
             }
         }
     }
-    func stop() { loopTask?.cancel(); server?.stop(); MCPSidecar.clear() }
+    func stop() {
+        loopTask?.cancel(); loopTask = nil
+        server?.stop(); server = nil
+        MCPSidecar.clear()
+        isRunning = false; socketPath = nil
+    }
+
+    /// Loopback self-test: dial our own socket and round-trip `initialize`.
+    func selfTest() async -> String {
+        guard let path = socketPath else { return "Server is not running." }
+        let client = SocketTransport.client(socketPath: path)
+        do {
+            try await client.start()
+            let req = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                                                  "params": ["protocolVersion": "2024-11-05"]])
+            try await client.send(req)
+            for try await frame in client.incoming {
+                await client.close()
+                if let o = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
+                   let r = o["result"] as? [String: Any], let info = r["serverInfo"] as? [String: Any] {
+                    return "OK — reached \(info["name"] ?? "?")"
+                }
+                return "Unexpected reply."
+            }
+            return "No reply."
+        } catch { return "Failed: \(error.localizedDescription)" }
+    }
 }
 
 /// The `VerbinalCode mcp` entry: splice the client's stdio (ndjson) to the running app's socket

@@ -3,13 +3,12 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
-    private var mcpService: MCPServerService?
+    private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
-        // Expose the app's actions over MCP (a unix socket; the `VerbinalCode mcp` bridge connects).
-        mcpService = MCPServerService(tools: VerbinalTools.all())
-        mcpService?.start()
+        // Expose the app's actions over MCP — opt-in, persisted (starts only if the user enabled it).
+        AppModel.shared.startMCPIfEnabled()
 
         let content = NSHostingView(rootView: ContentView())
         window = NSWindow(
@@ -29,7 +28,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func applicationWillTerminate(_ notification: Notification) { mcpService?.stop() }
+    func applicationWillTerminate(_ notification: Notification) { AppModel.shared.mcpService?.stop() }
+
+    @MainActor @objc private func showSettings() {
+        if settingsWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 580),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.title = "Settings — AI Integration"
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.contentView = NSHostingView(rootView: MCPSettingsView(model: .shared))
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     @MainActor @objc private func openFolder() {
         AppModel.shared.promptAndLoad()
@@ -69,6 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Verbinal Code",
                         action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 

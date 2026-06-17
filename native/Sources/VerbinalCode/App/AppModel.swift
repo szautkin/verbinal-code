@@ -51,6 +51,28 @@ final class AppModel: ObservableObject {
     weak var boardCamera: Camera?          // set by BoardViewport; MCP camera tools drive it
     @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
 
+    // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
+    // Settings UI + AppDelegate can start/stop it.
+    @Published var mcpEnabled = UserDefaults.standard.bool(forKey: "VerbinalMCPEnabled")
+    private(set) var mcpService: MCPServerService?
+    var mcpRunning: Bool { mcpService?.isRunning ?? false }
+    var mcpSocketPath: String? { mcpService?.socketPath }
+
+    func startMCPIfEnabled() {
+        // Persisted opt-in, or VERBINAL_MCP=1 for headless/automation (no Settings UI needed).
+        if mcpEnabled || ProcessInfo.processInfo.environment["VERBINAL_MCP"] != nil { ensureMCP() }
+    }
+    func setMCPEnabled(_ on: Bool) {
+        mcpEnabled = on
+        UserDefaults.standard.set(on, forKey: "VerbinalMCPEnabled")
+        if on { ensureMCP() } else { mcpService?.stop() }
+        objectWillChange.send()
+    }
+    private func ensureMCP() {
+        if mcpService == nil { mcpService = MCPServerService(tools: VerbinalTools.all()) }
+        mcpService?.start()
+    }
+
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
 
