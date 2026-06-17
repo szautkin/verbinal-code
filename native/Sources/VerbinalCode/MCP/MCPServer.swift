@@ -8,30 +8,102 @@ struct VerbinalTool {
     let invoke: @MainActor ([String: Any]) -> String
 }
 
-/// Advertises the running app's MCP socket path to the `VerbinalCode mcp` bridge via a sidecar file.
-/// verbinal-code is a non-sandboxed `swift run` executable, so a fixed path under Application Support
-/// works (no App Group / entitlement needed).
+/// Discovery contract between the running GUI app and the `VerbinalCode mcp` bridge subprocess: on
+/// listener-open the app writes its current unix-socket path into a well-known sidecar file; the bridge
+/// (this same binary, launched by the MCP client with `mcp`) reads it and `connect()`s there. The path
+/// indirection hands out a fresh socket per launch (a stale socket from a crashed run can't confuse a
+/// new one) and lets the helper probe without baking in `Bundle.main` paths.
+///
+/// **Sandbox (App Store):** a sandboxed build gets a private CONTAINER, and the bridge — launched by
+/// Claude Desktop — runs in its OWN container at a different path, so neither could see the other under
+/// Application Support. The shared **App Group** container is the one location both reach, so the sidecar
+/// + socket live there. macOS App Group IDs are team-ID-prefixed and must be declared in the
+/// `com.apple.security.application-groups` entitlement of the signed `.app` (see VerbinalCode.entitlements).
+///
+/// **Non-sandboxed dev build (`swift run`)** has no App Group entitlement, so `groupContainerDirectory()`
+/// returns nil and we fall back to `~/Library/Application Support/VerbinalCode` — both processes are
+/// unsandboxed there, so the real path is shared. The same code is correct in both worlds.
 enum MCPSidecar {
-    static var directory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("VerbinalCode", isDirectory: true)
+    /// App Store bundle id of the signed `.app`. Placeholder mirroring canfar-mac's `com.codebg.Verbinal`
+    /// convention; set it to the real value (matching the provisioning profile) before MAS submission.
+    static let appBundleID = "com.codebg.VerbinalCode"
+
+    /// App Group shared between the GUI app and the `mcp` bridge subprocess — both are the SAME signed
+    /// binary, so one entitlements file covers both. Team-ID-prefixed (a macOS requirement, unlike iOS's
+    /// `group.` prefix). Keep in sync with VerbinalCode.entitlements.
+    static let appGroupID = "A4ABW5VD88.com.codebg.VerbinalCode"
+
+    static let fileName = "mcp.sock-path"
+
+    /// Shared App Group container, or nil when the process isn't entitled for it (unsandboxed dev builds,
+    /// unit tests) — callers fall back to the legacy per-bundle paths.
+    static func groupContainerDirectory() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
     }
-    static var sidecarPath: URL { directory.appendingPathComponent("mcp.sock-path") }
+
+    /// Directories the sidecar might live in, in read-probe order (first hit wins): App Group container
+    /// (preferred — same path for app + sandboxed bridge), then the legacy sandboxed-container and
+    /// unsandboxed Application Support paths as fallbacks for transition / dev builds.
+    static func candidateDirectories() -> [URL] {
+        var paths: [URL] = []
+        if let group = groupContainerDirectory() { paths.append(group) }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        paths.append(home.appendingPathComponent(
+            "Library/Containers/\(appBundleID)/Data/Library/Application Support/VerbinalCode", isDirectory: true))
+        paths.append(home.appendingPathComponent("Library/Application Support/VerbinalCode", isDirectory: true))
+        return paths
+    }
+
+    /// Directory the running app writes the sidecar into + binds the socket in. App Group container when
+    /// entitled; otherwise `~/Library/Application Support/VerbinalCode` for dev builds. Created on demand
+    /// (the directory must exist before `bind()`).
+    static func writeDirectory() -> URL {
+        let dir: URL
+        if let group = groupContainerDirectory() {
+            dir = group
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            dir = base.appendingPathComponent("VerbinalCode", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Build a fresh socket path. Prefer the App Group container so the sandboxed bridge can `connect()`;
+    /// Darwin caps `sockaddr_un.sun_path` at 104 bytes, so guard the length and fall back to temp / `/tmp`.
+    /// Includes the PID so concurrent dev runs don't collide.
     static func suggestedSocketPath() -> String {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)  // must exist before bind()
-        return directory.appendingPathComponent("mcp-\(getpid()).sock").path
+        let pid = getpid()
+        let candidate = writeDirectory().appendingPathComponent("mcp-\(pid).sock").path
+        if candidate.utf8.count <= 100 { return candidate }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-\(pid).sock").path
+        if tmp.utf8.count <= 100 { return tmp }
+        return "/tmp/verbinal-mcp-\(pid).sock"
     }
+
+    /// Atomically write the socket path (single line + newline) for the bridge to read.
     static func write(socketPath: String) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? Data(socketPath.utf8).write(to: sidecarPath, options: .atomic)
+        let target = writeDirectory().appendingPathComponent(fileName)
+        try? Data((socketPath + "\n").utf8).write(to: target, options: .atomic)
     }
-    static func read() -> String? {
-        guard let data = try? Data(contentsOf: sidecarPath), let s = String(data: data, encoding: .utf8) else { return nil }
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
+
+    /// Read the socket path the running app last wrote, probing `directories` in order (tests pass an
+    /// explicit list so a real app's sidecar can't shadow them).
+    static func read(directories: [URL] = candidateDirectories()) -> String? {
+        for dir in directories {
+            let url = dir.appendingPathComponent(fileName)
+            if let data = try? Data(contentsOf: url), let s = String(data: data, encoding: .utf8) {
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { return t }
+            }
+        }
+        return nil
     }
-    static func clear() { try? FileManager.default.removeItem(at: sidecarPath) }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: writeDirectory().appendingPathComponent(fileName))
+    }
 }
 
 /// Minimal MCP JSON-RPC dispatcher: initialize / tools/list / tools/call → the verbinal tools. Runs on

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  App Sandbox entitlements for the signed Verbinal Code .app (Mac App Store distribution).
+
+  NOT consumed by `swift build` / `swift run`, which produce a bare, unsandboxed binary for local
+  development. These take effect only once the executable is bundled into a .app and code-signed
+  (an Xcode app target, or a packaging + `codesign --entitlements` step). Until then the MCP layer
+  detects the missing App Group entitlement and falls back to unsandboxed paths (see MCPSidecar).
+
+  This one file covers BOTH roles of the single binary: the GUI app AND the `VerbinalCode mcp`
+  bridge subprocess (the same signed executable, launched by the MCP client) — which is why the
+  helper needs the App Group too.
+
+  Keep the App Group in sync with MCPSidecar.appGroupID. The team prefix (A4ABW5VD88) and bundle id
+  mirror the canfar-mac "Verbinal" app as placeholders; set them to Verbinal Code's real App Store
+  identifiers + provisioning profile before submission.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+
+    <!-- Plain AF_UNIX sockets need no network.server entitlement; keep network.client for parity. -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+
+    <!-- NSOpenPanel grants: the "Open Folder…" repo picker and the Claude-config-folder grant. -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+
+    <!-- Persist the Claude-config folder bookmark (and, later, the last-opened repo) across launches. -->
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+
+    <!-- Shared container so the `mcp` bridge subprocess (its own sandbox) reaches the socket + sidecar. -->
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>A4ABW5VD88.com.codebg.VerbinalCode</string>
+    </array>
+</dict>
+</plist>
