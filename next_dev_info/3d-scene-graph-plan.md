@@ -267,4 +267,16 @@ A coding agent turning a repo into an annotated 3D architecture diagram on deman
 
 ---
 
-*No code has been written for this plan. Implementation begins only after the Part 14 decisions are made.*
+## Decisions taken (autonomous run, 2026-06-17)
+
+The §14 questions were resolved with the documented defaults to unblock implementation: **UserDefaults**
+overlay storage · a **"Move" mode toggle** for drag-vs-orbit · **both** explicit + rule-based group
+membership · **all-in-rect** marquee · manual onion layers (**auto-infer deferred**) · **no** incremental
+rebuild. See `scene-graph-progress.md` for the full table + rationale.
+
+## Implementation status
+
+Implementation is underway on branch `feat/scene-graph`. **Phase 0** (read-only `CodeGraph` + MCP structure
+tools) and **Phase 1a** (multi-selection + multi-glow + shift-click + `select_nodes`) are shipped and tested
+(89 tests, Swift-6 clean). Live progress + the remaining phases (1b marquee → 6) are tracked in
+**`scene-graph-progress.md`**.
