@@ -54,11 +54,17 @@ final class RepoWatcher: @unchecked Sendable {
     func stop() {
         if let stream {
             FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
+            FSEventStreamInvalidate(stream)   // no further callbacks will be scheduled after this
             FSEventStreamRelease(stream)
             self.stream = nil
+            // Drain any callback already in flight on `queue` before we return — the caller frees this
+            // watcher right after stop(), and the callback holds an unretained `self`. Without this
+            // barrier, reopening a repo (which stops the old watcher) could use-after-free → crash.
+            // Safe from the main actor: the callback only does `queue.async` onward, never blocks on us.
+            queue.sync { }
         }
-        onChange = nil
+        // `onChange` is deliberately NOT cleared here — it's set once before the stream starts and read
+        // on `queue`; mutating it now would race that read. The watcher is discarded after stop() anyway.
         releaseScope()
     }
 

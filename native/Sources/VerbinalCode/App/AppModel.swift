@@ -177,9 +177,9 @@ final class AppModel: ObservableObject {
     /// `watchQueue`; each flushed batch hops to the main actor and applies incrementally.
     func startWatching() {
         guard watchEnabled, let root = repo?.root else { return }
-        // Never run a live FSEvents stream under XCTest — the build churn in .build/ would trigger
+        // Never run a live FSEvents stream under tests — the build churn in .build/ would trigger
         // constant spurious activity. Tests drive `applyRepoChanges` directly instead.
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        if Self.isRunningTests { return }
         stopWatching()
         let q = watchQueue
         let batcher = ChangeBatcher(
@@ -204,7 +204,14 @@ final class AppModel: ObservableObject {
     private var loadGen = 0                       // bumps per load; discriminates analysis results
     var analysisTask: Task<Void, Never>?          // in-flight analysis/apply; awaited in tests, cancelled on a new load
 
+    /// True when the XCTest framework is linked — reliable under both Xcode and SwiftPM `swift test`
+    /// (unlike the `XCTestConfigurationFilePath` env var, which SwiftPM doesn't set).
+    static let isRunningTests = NSClassFromString("XCTestCase") != nil
+
     private init() {
+        // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
+        // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
+        if Self.isRunningTests { return }
         if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot() {
             load(root: root)
         }
