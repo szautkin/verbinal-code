@@ -96,6 +96,25 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0, "board rendered blank")
     }
 
+    /// The production capture path (MCP `capture_scene` + File ▸ Export): `Renderer.snapshotPNG` must
+    /// return real PNG bytes for the current scene/camera.
+    @MainActor
+    func testSnapshotPNGProducesImage() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(syntheticBoard())
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 46; camera.elevation = 0.5; camera.azimuth = 0.7
+
+        let png = try XCTUnwrap(renderer.snapshotPNG(width: 640, height: 480), "snapshotPNG returned nil")
+        XCTAssertGreaterThan(png.count, 1000, "snapshot PNG suspiciously small")
+        XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "not a PNG signature")
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

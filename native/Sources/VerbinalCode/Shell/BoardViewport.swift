@@ -47,6 +47,7 @@ struct BoardViewport: NSViewRepresentable {
         do {
             let ctx = try MetalContext(device: device, colorPixelFormat: hdr, depthPixelFormat: depth)
             let renderer = try Renderer(context: ctx, camera: camera)
+            AppModel.shared.boardRenderProxy = renderer   // MCP capture_scene/camera_frame + File ▸ Export
             let baseplate = try BaseplatePass(device: device, colorFormat: hdr, depthFormat: depth)
             let regions = try RegionLinePass(device: device, colorFormat: hdr, depthFormat: depth)
             let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)

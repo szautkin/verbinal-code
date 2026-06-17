@@ -48,6 +48,14 @@ final class Camera {
         elevation = min(max(elevation, -lim), lim)
     }
 
+    /// Orbit by explicit radians — the programmatic (MCP `camera_orbit`) path, decoupled from the
+    /// pixel-drag scaling in `orbit(dx:dy:)`. Positive `daz` turns the view one way; `del` tilts up.
+    func orbitRadians(daz: Float, del: Float) {
+        azimuth += daz
+        let lim: Float = .pi / 2 - 0.05
+        elevation = min(max(elevation + del, -lim), lim)
+    }
+
     func zoom(_ delta: Float) {
         distance *= (1 - delta * 0.01)
         distance = min(max(distance, 1.5), 200)

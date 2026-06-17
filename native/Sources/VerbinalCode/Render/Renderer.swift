@@ -4,10 +4,18 @@ import MetalKit
 import QuartzCore
 import simd
 
+/// The render-side queries the MCP/UI control surface needs — board capture (`capture_scene` tool +
+/// File ▸ Export Board Image…) and framing a picked element (`camera_frame`) — behind a protocol so
+/// AppModel can hold the renderer weakly and tests can stub it. `Renderer` is the only real conformer.
+@MainActor protocol BoardRenderProxy: AnyObject {
+    func snapshotPNG(width: Int, height: Int) -> Data?
+    func focusPoint(forID id: String) -> SIMD3<Float>?
+}
+
 // The MTKView delegate: one instanced draw call per shape class plus layered ScenePasses
 // (baseplate, region outlines), triple-buffered uniforms via a semaphore. Owns the dynamic
 // scene — per-class instance buffers, a global pick table, and click highlight.
-final class Renderer: NSObject, MTKViewDelegate {
+final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let context: MetalContext
     let camera: Camera
 
@@ -292,6 +300,41 @@ final class Renderer: NSObject, MTKViewDelegate {
                     commandBuffer: cmd, uniformBuffer: ubuf)
         cmd.commit()
         cmd.waitUntilCompleted()
+    }
+
+    /// Capture the CURRENT scene + camera + overlays to PNG at `width`×`height`. Renders into a fresh
+    /// CPU-readable (`.shared`) offscreen texture — the live drawable is `framebufferOnly` and can't be
+    /// read back — then encodes via `ImageExport`. Time is past the reveal, so the board is settled.
+    /// Main-actor: serialized with the live `draw` (both on the main thread), so they don't race the
+    /// shared targets. Returns nil if Metal can't allocate the target.
+    @MainActor
+    func snapshotPNG(width: Int, height: Int) -> Data? {
+        let w = max(16, min(width, 4096)), h = max(16, min(height, 4096))
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat,
+                                                            width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        guard let tex = context.device.makeTexture(descriptor: desc) else { return nil }
+        renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        // (The next on-screen draw re-ensures the view-sized targets, so capturing at a different size
+        // costs one reallocation on the following frame — imperceptible for an explicit capture.)
+        return ImageExport.pngData(from: tex)
+    }
+
+    /// World-space center of the pick whose target matches `id` (function id / file path / "pkg:…" /
+    /// "ch:…"), so the camera can frame it. nil when no current pick matches.
+    func focusPoint(forID id: String) -> SIMD3<Float>? {
+        for e in picks {
+            let match: Bool
+            switch e.target {
+            case .function(let f):      match = f.id == id
+            case .file(let p):          match = p == id
+            case .package(let m, _, _): match = "pkg:\(m)" == id
+            case .channel(let c):       match = "ch:\(c.rawValue)" == id
+            }
+            if match { return SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, (e.mn.y + e.mx.y) * 0.5, (e.mn.z + e.mx.z) * 0.5) }
+        }
+        return nil
     }
 
     private func encodeSolids(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {

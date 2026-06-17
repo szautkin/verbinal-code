@@ -1,0 +1,114 @@
+import XCTest
+import Foundation
+@testable import VerbinalCode
+
+/// Guards the MCP tool surface: coverage of the app's features, a description on every tool AND every
+/// parameter (the "good descriptions" requirement, enforced), the general `initialize` description, and
+/// the rich (image) result plumbing that `capture_scene` rides on.
+final class MCPToolsTests: XCTestCase {
+    private let emptyObject: [String: Any] = ["type": "object", "properties": [String: Any]()]
+
+    // MARK: coverage
+
+    /// Every feature we decided to expose has a tool. A regression that drops one fails here.
+    func testToolCoverageIncludesEveryExposedFeature() {
+        let names = Set(VerbinalTools.all().map { $0.name })
+        let expected: Set<String> = [
+            // query
+            "describe_app", "get_current_view", "get_repo_summary", "list_files", "list_functions", "read_file",
+            // camera
+            "camera_orbit", "camera_pan", "camera_zoom", "camera_reset", "camera_set_projection", "camera_frame",
+            // navigation
+            "select_function", "select_file", "clear_selection", "open_file", "set_view_mode", "set_panel_tab",
+            "show_info", "hide_info", "load_repo",
+            // capture
+            "capture_scene",
+            // legend / shape
+            "promote_directory", "set_category_style", "set_instance_override", "clear_override", "reset_legend",
+            // spray
+            "set_spray", "clear_spray",
+        ]
+        XCTAssertTrue(expected.isSubset(of: names), "missing tools: \(expected.subtracting(names).sorted())")
+    }
+
+    /// Code-editing tools appear only when the guard env var is set.
+    func testEditToolsAreGuarded() {
+        let names = Set(VerbinalTools.all().map { $0.name })
+        // The test process doesn't set VERBINAL_MCP_ALLOW_EDIT.
+        XCTAssertFalse(names.contains("apply_edit"))
+        XCTAssertFalse(names.contains("save_file"))
+    }
+
+    // MARK: description quality
+
+    /// Every tool has a non-trivial description, and EVERY parameter has a non-empty description — the
+    /// user's "every tool has a good description" bar, enforced so it can't silently regress.
+    func testEveryToolAndParameterIsDescribed() {
+        for t in VerbinalTools.all() {
+            XCTAssertGreaterThan(t.description.count, 12, "tool \(t.name) needs a fuller description")
+            let props = (t.inputSchema["properties"] as? [String: Any]) ?? [:]
+            for (param, schema) in props {
+                let desc = (schema as? [String: Any])?["description"] as? String ?? ""
+                XCTAssertFalse(desc.trimmingCharacters(in: .whitespaces).isEmpty,
+                               "tool \(t.name) parameter '\(param)' has no description")
+            }
+            XCTAssertEqual(t.inputSchema["type"] as? String, "object", "tool \(t.name) schema must be an object")
+        }
+    }
+
+    // MARK: general description + JSON-RPC plumbing
+
+    @MainActor
+    func testInitializeCarriesGeneralInstructions() throws {
+        let server = MCPServer(tools: [])
+        let params: [String: Any] = ["protocolVersion": "2024-11-05"]
+        let frame = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params])
+        let result = try resultOf(server.handle(frame))
+        let instructions = try XCTUnwrap(result["instructions"] as? String)
+        XCTAssertGreaterThan(instructions.count, 80, "initialize should carry a real general description")
+        XCTAssertTrue(instructions.contains("Verbinal Code"))
+    }
+
+    @MainActor
+    func testTextToolWrapsAsTextContent() throws {
+        let tool = VerbinalTool(name: "echo", description: "echoes", inputSchema: emptyObject, invoke: { _ in "hello" })
+        let server = MCPServer(tools: [tool])
+        let content = try callContent(server, tool: "echo")
+        XCTAssertEqual(content.first?["type"] as? String, "text")
+        XCTAssertEqual(content.first?["text"] as? String, "hello")
+    }
+
+    /// The rich path `capture_scene` uses: an image content block round-trips through tools/call.
+    @MainActor
+    func testRichToolReturnsImageContent() throws {
+        let image: [String: Any] = ["type": "image", "data": "AAAA", "mimeType": "image/png"]
+        let tool = VerbinalTool(name: "shot", description: "captures", inputSchema: emptyObject,
+                                invoke: { _ in "" }, rich: { _ in ([image], false) })
+        let server = MCPServer(tools: [tool])
+        let content = try callContent(server, tool: "shot")
+        XCTAssertEqual(content.first?["type"] as? String, "image")
+        XCTAssertEqual(content.first?["mimeType"] as? String, "image/png")
+    }
+
+    /// capture_scene with no live board (headless tests) is a clean, flagged error — not a crash.
+    @MainActor
+    func testCaptureSceneWithoutBoardIsError() {
+        AppModel.shared.boardRenderProxy = nil
+        let r = AppActions.captureScene(64, 64, nil)
+        XCTAssertTrue(r.isError)
+        XCTAssertEqual(r.content.first?["type"] as? String, "text")
+    }
+
+    // MARK: helpers
+    @MainActor private func callContent(_ server: MCPServer, tool name: String) throws -> [[String: Any]] {
+        let args: [String: Any] = [:]
+        let params: [String: Any] = ["name": name, "arguments": args]
+        let frame = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params])
+        let result = try resultOf(server.handle(frame))
+        return try XCTUnwrap(result["content"] as? [[String: Any]])
+    }
+    private func resultOf(_ data: Data?) throws -> [String: Any] {
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(data)) as? [String: Any])
+        return try XCTUnwrap(obj["result"] as? [String: Any])
+    }
+}

@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// Thin main-actor facade the MCP tools call — the single seam between the wire protocol and the app's
-/// state (AppModel / Camera / EditorDocument). Also the unit-test surface for the tools.
+/// state (AppModel / Camera / Renderer / EditorDocument). Also the unit-test surface for the tools.
 @MainActor
 enum AppActions {
     static var m: AppModel { .shared }
@@ -16,9 +16,21 @@ enum AppActions {
 
     // MARK: query
     static func describeApp() -> String {
-        "Verbinal Code — a native macOS 3D repo viewer. The board renders files/functions/packages as " +
-        "shaped, colored glyphs; a right panel has Files, Code, and Legend tabs. These MCP tools drive " +
-        "the camera, selection, code view, the editable shape legend, and (if enabled) code edits."
+        """
+        Verbinal Code — a native macOS 3D repo viewer. The board renders files, functions, and packages \
+        as shaped, colored 3D glyphs; a right panel has Files, Code, and Legend tabs.
+
+        Tool categories:
+        • Query — describe_app, get_current_view, get_repo_summary, list_files, list_functions, read_file.
+        • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
+        • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo.
+        • Capture — capture_scene (returns a PNG image of the board).
+        • Legend/shape — promote_directory, set_category_style, set_instance_override, clear_override, reset_legend.
+        • Spray — set_spray, clear_spray (graffiti tags on file boxes).
+        • Code edit (present only with VERBINAL_MCP_ALLOW_EDIT) — apply_edit, save_file.
+
+        Camera and legend changes apply on the next rendered frame.
+        """
     }
     static func currentView() -> String {
         var d: [String: Any] = [
@@ -30,8 +42,10 @@ enum AppActions {
             "shapeEditMode": m.shapeEditMode
         ]
         if let c = m.boardCamera {
-            d["camera"] = ["azimuth": Double(c.azimuth), "elevation": Double(c.elevation),
-                           "distance": Double(c.distance), "orthographic": c.isOrthographic]
+            let azDeg = Double(c.azimuth) * 180 / .pi
+            let elDeg = Double(c.elevation) * 180 / .pi
+            let dist = Double(c.distance)
+            d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic]
         }
         return json(d)
     }
@@ -47,13 +61,35 @@ enum AppActions {
               "functions": m.functionsByFile.values.reduce(0) { $0 + $1.count },
               "packages": Set(m.importsByFile.values.flatMap { $0.map { $0.module } }).count])
     }
+    /// Read a loaded-repo file's source (optionally a 1-based inclusive line range). Bounded so a huge
+    /// file can't flood the wire.
+    static func readFile(_ path: String, _ start: Int?, _ end: Int?) -> String {
+        guard let root = m.repo?.root else { return "no repo loaded" }
+        let url = URL(fileURLWithPath: root + "/" + path)
+        guard let data = try? Data(contentsOf: url), data.count < 400_000,
+              let content = String(data: data, encoding: .utf8) else {
+            return "could not read \(path) (missing, larger than ~400 KB, or not UTF-8)"
+        }
+        if start == nil && end == nil { return content }
+        let lines = content.components(separatedBy: "\n")
+        let lo = max(1, start ?? 1), hi = min(lines.count, end ?? lines.count)
+        guard lo <= hi else { return "" }
+        return lines[(lo - 1)..<hi].joined(separator: "\n")
+    }
 
     // MARK: camera (board free-runs → next frame applies the change)
-    static func orbit(_ daz: Double, _ del: Double) -> String { m.boardCamera?.orbit(dx: Float(daz), dy: Float(del)); return "ok" }
+    static func orbitDegrees(_ az: Double, _ el: Double) -> String {
+        m.boardCamera?.orbitRadians(daz: Float(az * .pi / 180), del: Float(el * .pi / 180)); return "ok"
+    }
     static func pan(_ dx: Double, _ dy: Double) -> String { m.boardCamera?.pan(dx: Float(dx), dy: Float(dy)); return "ok" }
     static func zoom(_ d: Double) -> String { m.boardCamera?.zoom(Float(d)); return "ok" }
     static func resetCamera() -> String { m.boardCamera?.goHome(); return "ok" }
     static func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
+    static func cameraFrame(_ id: String) -> String {
+        guard let p = m.boardRenderProxy?.focusPoint(forID: id) else { return "no board element with id \(id)" }
+        m.boardCamera?.target = p
+        return "framed \(id)"
+    }
 
     // MARK: selection / navigation
     static func selectFunction(_ id: String) -> String {
@@ -78,18 +114,67 @@ enum AppActions {
     }
     static func showInfo(_ text: String) -> String { m.mcpInfo = text; return "shown" }
     static func hideInfo() -> String { m.mcpInfo = nil; return "hidden" }
+    static func loadRepo(_ path: String) -> String {
+        let p = (path as NSString).expandingTildeInPath
+        guard !p.isEmpty else { return "no path" }
+        let root = RepoLoader.gitToplevel(of: p) ?? p
+        m.load(root: root)
+        return "loading \(root)"
+    }
 
-    // MARK: legend
+    // MARK: capture (rich result: a PNG image block + a text note)
+    static func captureScene(_ width: Int, _ height: Int, _ path: String?) -> (content: [[String: Any]], isError: Bool) {
+        guard let png = m.boardRenderProxy?.snapshotPNG(width: width, height: height) else {
+            return ([["type": "text", "text": "No board to capture — open a repository first."]], true)
+        }
+        let w = max(16, min(width, 4096)), h = max(16, min(height, 4096))
+        var note = "Captured the board at \(w)×\(h) px (\(png.count) bytes)."
+        if let path, !path.isEmpty {
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            do { try png.write(to: url, options: .atomic); note += " Saved to \(url.path)." }
+            catch { note += " Could not save to \(url.path): \(error.localizedDescription)." }
+        }
+        let image: [String: Any] = ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]
+        return ([image, ["type": "text", "text": note]], false)
+    }
+
+    // MARK: legend / shape
     static func promoteDir(_ dir: String, _ on: Bool) -> String { m.setDirectoryPromoted(dir, on); return "ok" }
-    static func setCategoryMaterial(_ cat: String, _ rough: Double?, _ metal: Double?, _ colorHex: String?) -> String {
+    static func setCategoryStyle(_ cat: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
         guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat)" }
         var s = m.legend.categories[category] ?? PrimitiveStyle()
-        if let rough { s.roughness = Float(rough) }
-        if let metal { s.metalness = Float(metal) }
-        if let colorHex, let c = colorFromHex(colorHex) { s.color = c }
+        applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
         m.setCategoryStyle(category, s)
         return "ok"
     }
+    static func setInstanceOverride(_ id: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
+        guard !id.isEmpty else { return "no id" }
+        var s = m.legend.instanceOverrides[id] ?? PrimitiveStyle()
+        applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+        m.setInstanceOverride(id, s)
+        return "ok"
+    }
+    static func clearOverride(_ id: String) -> String { m.clearInstanceOverride(id); return "ok" }
+    static func resetLegend() -> String { m.resetLegend(); return "ok" }
+
+    /// Patch the provided fields onto a (category or instance) style; omitted/unparseable fields inherit.
+    private static func applyStyle(_ s: inout PrimitiveStyle, shape: String?, colorHex: String?, rough: Double?, metal: Double?, height: Double?) {
+        if let shape, let sc = shapeFromName(shape) { s.shape = sc }
+        if let colorHex, let c = colorFromHex(colorHex) { s.color = c }
+        if let rough { s.roughness = Float(rough) }
+        if let metal { s.metalness = Float(metal) }
+        if let height { s.heightScale = Float(height) }
+    }
+
+    // MARK: spray (graffiti tags on file boxes)
+    static func setSpray(_ path: String, _ text: String, _ color: Int?) -> String {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { m.setSpray(path, nil); return "cleared spray on \(path)" }
+        let ci = max(0, min(color ?? (sprayRGB.count - 1), sprayRGB.count - 1))
+        m.setSpray(path, SprayTag(text: String(t.prefix(3)), colorIndex: ci))
+        return "sprayed \(path)"
+    }
+    static func clearSpray(_ path: String) -> String { m.setSpray(path, nil); return "cleared spray on \(path)" }
 
     // MARK: code edit (guarded; registered only when VERBINAL_MCP_ALLOW_EDIT is set)
     static func applyEdit(_ path: String, _ content: String) -> String {
@@ -101,6 +186,18 @@ enum AppActions {
     }
     static func saveFile() -> String { "\(m.document.save())" }
 
+    // MARK: parsing helpers
+    private static func shapeFromName(_ name: String) -> ShapeClass? {
+        switch name.lowercased() {
+        case "box", "prism":          return .prism
+        case "panel":                 return .panel
+        case "capped", "cappedprism": return .cappedPrism
+        case "cylinder":              return .cylinder
+        case "frustum":               return .frustum
+        case "capsule":               return .capsule
+        default:                      return nil
+        }
+    }
     private static func colorFromHex(_ hex: String) -> SIMD3<Float>? {
         var s = hex.trimmingCharacters(in: .whitespaces); if s.hasPrefix("#") { s.removeFirst() }
         guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }

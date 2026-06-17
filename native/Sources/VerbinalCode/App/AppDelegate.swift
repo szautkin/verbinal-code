@@ -68,10 +68,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Enable Save only when there are unsaved edits (the standard Edit items validate themselves
-    // through the responder chain on the text view).
+    @MainActor @objc private func exportBoardImage() { AppModel.shared.exportBoardImage() }
+
+    // Enable Save only when there are unsaved edits; Export only when a repo is loaded (the standard
+    // Edit items validate themselves through the responder chain on the text view).
     @MainActor @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(saveFile) { return AppModel.shared.document.isDirty }
+        if item.action == #selector(exportBoardImage) { return AppModel.shared.repo != nil }
         return true
     }
 
@@ -101,6 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let save = NSMenuItem(title: "Save", action: #selector(saveFile), keyEquivalent: "s")
         save.target = self
         fileMenu.addItem(save)
+        fileMenu.addItem(.separator())
+        let export = NSMenuItem(title: "Export Board Image…", action: #selector(exportBoardImage), keyEquivalent: "e")
+        export.keyEquivalentModifierMask = [.command, .shift]
+        export.target = self
+        fileMenu.addItem(export)
 
         // Edit menu — standard responder-chain editing actions reach the focused text view; ⌘Z/⌘⇧Z
         // drive NSTextView's native undo (the editor sets allowsUndo = true).

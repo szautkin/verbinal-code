@@ -1,11 +1,14 @@
 import Foundation
 
-/// One MCP tool: a name + description + JSON-Schema, and a main-actor invoke returning a text result.
+/// One MCP tool: a name + description + JSON-Schema, and a main-actor invoke. Most tools return a text
+/// result via `invoke`; tools that produce non-text output (e.g. `capture_scene` → a PNG) set `rich`,
+/// which returns raw MCP content blocks + an error flag and takes precedence over `invoke`.
 struct VerbinalTool {
     let name: String
     let description: String
     let inputSchema: [String: Any]
     let invoke: @MainActor ([String: Any]) -> String
+    var rich: (@MainActor ([String: Any]) -> (content: [[String: Any]], isError: Bool))? = nil
 }
 
 /// Discovery contract between the running GUI app and the `VerbinalCode mcp` bridge subprocess: on
@@ -114,6 +117,20 @@ final class MCPServer {
     private let byName: [String: VerbinalTool]
     init(tools: [VerbinalTool]) { self.tools = tools; self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a }) }
 
+    /// General description handed to the MCP client at `initialize` (clients surface it to the model as
+    /// server instructions) — the protocol-level overview of what Verbinal Code is and how to drive it.
+    static let instructions = """
+    Verbinal Code is a native macOS 3D repository viewer: it renders a git repo as a CAD-style board \
+    where files, functions, and packages are shaped, colored 3D glyphs, alongside a right panel with \
+    Files / Code / Legend tabs. These tools drive that live app — query the repo and current view; \
+    orbit / pan / zoom / frame the camera; select and open files and functions; switch the panel tab and \
+    the board's function-vs-file granularity; customize the shape legend (per-category and per-instance \
+    shape, color, and material), promote directories to 3D module platforms, and paint graffiti tags; \
+    show an info banner; and capture the board to a PNG image. Call describe_app for a categorized tour. \
+    Camera/scene changes apply on the next rendered frame. Code-editing tools are present only when the \
+    app was launched with VERBINAL_MCP_ALLOW_EDIT.
+    """
+
     func serve(on transport: MCPTransport) async {
         do { for try await frame in transport.incoming { if let resp = handle(frame) { try? await transport.send(resp) } } }
         catch { /* connection ended */ }
@@ -130,6 +147,7 @@ final class MCPServer {
         case "initialize":
             return reply(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2024-11-05",
                               "serverInfo": ["name": "verbinal-code", "version": "0.1"],
+                              "instructions": Self.instructions,
                               "capabilities": ["tools": ["listChanged": false]]])
         case "notifications/initialized", "initialized": return nil
         case "ping": return reply(id, [:])
@@ -138,7 +156,12 @@ final class MCPServer {
         case "tools/call":
             let name = params["name"] as? String ?? ""
             guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
-            let text = tool.invoke(params["arguments"] as? [String: Any] ?? [:])
+            let args = params["arguments"] as? [String: Any] ?? [:]
+            if let rich = tool.rich {                       // image/binary tools (e.g. capture_scene)
+                let r = rich(args)
+                return reply(id, ["content": r.content, "isError": r.isError])
+            }
+            let text = tool.invoke(args)
             return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
         default: return errorReply(id, -32601, "Method not found: \(method)")
         }

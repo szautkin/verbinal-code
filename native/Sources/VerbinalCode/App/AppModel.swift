@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 // Shared app state both the board and the tree read. A singleton so the menu (⌘O) and
 // the empty-state button can reach the same instance the views observe.
@@ -49,6 +50,7 @@ final class AppModel: ObservableObject {
     enum RightTab: String { case files, code, legend }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera?          // set by BoardViewport; MCP camera tools drive it
+    weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
     @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
 
     // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
@@ -159,6 +161,29 @@ final class AppModel: ObservableObject {
     func promptAndLoad() {
         NSApp.activate(ignoringOtherApps: true)
         if let root = promptForRepoRoot() { load(root: root) }
+    }
+
+    /// Capture the 3D board to a high-res PNG and save it where the user picks (File ▸ Export Board
+    /// Image…, ⇧⌘E) — the same render the MCP `capture_scene` tool produces. Friendly no-op when the
+    /// board hasn't rendered yet.
+    func exportBoardImage() {
+        guard let png = boardRenderProxy?.snapshotPNG(width: 2560, height: 1600) else {
+            let a = NSAlert()
+            a.messageText = "Nothing to export"
+            a.informativeText = repo == nil ? "Open a repository first." : "The board isn't ready yet — try again in a moment."
+            a.runModal(); return
+        }
+        let name = (repo?.root as NSString?)?.lastPathComponent ?? "verbinal"
+        let panel = NSSavePanel()
+        panel.title = "Export Board Image"
+        panel.nameFieldStringValue = "\(name)-board.png"
+        panel.allowedContentTypes = [.png]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try png.write(to: url, options: .atomic) }
+        catch {
+            let a = NSAlert(); a.messageText = "Couldn't save image"; a.informativeText = error.localizedDescription; a.runModal()
+        }
     }
 
     private func lastSavedRoot() -> String? {

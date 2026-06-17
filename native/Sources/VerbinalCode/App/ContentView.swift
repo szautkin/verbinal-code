@@ -255,6 +255,15 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Spacer()
                 Button {
+                    model.exportBoardImage()
+                } label: {
+                    Image(systemName: "camera")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Export the board as a PNG image (⇧⌘E)")
+                Button {
                     model.shapeEditMode.toggle()
                     if !model.shapeEditMode { editTarget = nil }
                 } label: {
