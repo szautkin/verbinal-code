@@ -18,6 +18,7 @@ struct RightPanel: View {
                 Label("Files", systemImage: "list.bullet.indent").tag(AppModel.RightTab.files)
                 Label("Code", systemImage: "doc.plaintext").tag(AppModel.RightTab.code)
                 Label("Legend", systemImage: "paintpalette").tag(AppModel.RightTab.legend)
+                Label("Selection", systemImage: "cube.transparent").tag(AppModel.RightTab.selection)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -28,9 +29,10 @@ struct RightPanel: View {
 
             Group {
                 switch model.rightTab {
-                case .files:  RepoTreePanel(model: model)
-                case .code:   SourceView(model: model)
-                case .legend: LegendPanel(model: model)
+                case .files:     RepoTreePanel(model: model)
+                case .code:      SourceView(model: model)
+                case .legend:    LegendPanel(model: model)
+                case .selection: SelectionPanel(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

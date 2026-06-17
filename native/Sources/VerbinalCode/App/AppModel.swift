@@ -70,7 +70,7 @@ final class AppModel: ObservableObject {
 
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
-    enum RightTab: String { case files, code, legend }
+    enum RightTab: String { case files, code, legend, selection }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera?          // set by BoardViewport; MCP camera tools drive it
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
@@ -343,6 +343,28 @@ final class AppModel: ObservableObject {
         case .package(let m, _, _):  selectedFocusID = "pkg:\(m)"
         case .channel(let c):        selectedFocusID = "ch:\(c.rawValue)"
         }
+    }
+
+    /// Focus a node in the Code panel (from the Selection tab / a double-click) — sets the editor target
+    /// + switches to the Code tab, WITHOUT changing the selection set.
+    func openNodeInCode(_ id: String) {
+        if id.hasPrefix("fn:") {
+            let raw = String(id.dropFirst(3))
+            for fns in functionsByFile.values where !fns.isEmpty {
+                if let f = fns.first(where: { $0.id == raw }) {
+                    selectedFunction = f; selectedPath = f.filePath; selectedFocusID = f.id; rightTab = .code; return
+                }
+            }
+        } else if id.hasPrefix("file:") {
+            let p = String(id.dropFirst(5))
+            selectedPath = p; selectedFunction = nil; selectedFocusID = p; rightTab = .code
+        }
+    }
+    /// Open a board pick in Code (double-click) — keeps it the sole selection but jumps to its source.
+    func openInCode(_ target: HoverTarget?) {
+        guard let target else { return }
+        selectPicked(target, additive: false)
+        switch target { case .function, .file: rightTab = .code; default: break }
     }
 
     /// Show the folder chooser and load the picked repository.
