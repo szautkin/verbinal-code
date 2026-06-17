@@ -3,7 +3,8 @@
 - **Branch:** `feat/scene-graph` (off `feat/native-macos-viewer`)
 - **Date:** 2026-06-17
 - **Plan:** `next_dev_info/3d-scene-graph-plan.md`
-- **Status:** Phases 0, 1a, 2, 2b shipped & tested. Checkpoint — Phases 1b / 3 → 6 remain.
+- **Status:** Phases 0, 1a, 2, 2b, 3a, 3b shipped & tested. The full read→select→group→show→rearrange
+  (incl. onion) arc is complete. Checkpoint — refinements remain (1b marquee, 4 LOD, 5 declutter, 6 MCP).
 
 ---
 
@@ -67,6 +68,23 @@
 - **Still missing (small)**: a **groups panel** (list / select / recolor / delete) — agents manage groups
   via MCP today; the user has create (button) + see (outline) + select-by-glow. Fold into Phase 3's UI.
 
+### Phase 3a — rearrange without moving files — commit `2b7e872`
+- `BoardGroup.dx/dz` (persisted XZ offset); `AppModel.memberFileOffsets()` (file path → offset, functions
+  mapped to their file) + `fileOfNode`. **`BoardScene.build` gains `offsets:`** and shifts each member
+  file's `fileRect` — box, functions, links, face relocate together; **disk untouched**. Threaded through
+  BoardViewport + ContentView. **MCP `move_group(id, dx, dz)`**.
+- Tests: `testGroupOffsetRelocatesFileNotOthers` (exact shift, non-members fixed, pick count unchanged),
+  `testFileOfNode`, visual `testGroupMoveRendersOffscreen` (confirmed).
+
+### Phase 3b — onion auto-layout — commit `5d1597e`
+- **`AppModel.applyOnionLayout(spacing:)`**: each group (order = inner→outer) → its members' centroid at
+  the deterministic un-offset treemap, offset so the centroid lands on its ring (radius = index·spacing,
+  golden-angle spread). Idempotent. `resetLayout()` clears offsets. `treemapCenters(repo:)` helper.
+- **MCP `apply_onion_layout(spacing?)`, `reset_layout`**.
+- Tests: `testTreemapCentersWithinBoard` + visual `testOnionLayoutRendersOffscreen` (three dir groups
+  separated into layers, confirmed). **Refinements**: perfect-concentric rings + a `BoardGroup.layer` field
+  for explicit assignment (needs `decodeIfPresent` Codable hardening before adding more `BoardGroup` fields).
+
 ---
 
 ## Decisions taken (the plan §14 defaults — autonomous run, 2026-06-17)
@@ -84,8 +102,9 @@
 
 ## Build / test status
 - `swift build` clean; module **Swift-6 clean** (`-swift-version 6`, no errors in our sources).
-- **95 tests pass** (was 81 at run start: +6 StructureGraph, +2 Selection, +4 SceneOverlay, +2 group
-  render; MCP coverage + description guards extended for all new tools — the surface is now 43 tools).
+- **100 tests pass** (was 81 at run start: +6 StructureGraph, +2 Selection, +4 SceneOverlay, +2 group
+  render, +3 offset/fileOfNode, +2 onion; MCP coverage + description guards extended — surface is now
+  **46 tools**).
 - Offscreen render harness unchanged (`/tmp/verbinal-board.png`, lightPixels=9637).
 - **Not yet live-validated** (would need to launch the GUI): multi-glow visual + `select_nodes` → `capture_scene`.
   The logic is unit-tested + the transport was validated earlier this branch's parent.
@@ -121,14 +140,15 @@
 ---
 
 ## Recommended next step
-**Select + group + show-in-3D are done** (read graph · find · single/multi-select · create/manage/select
-groups, persisted, with visible footprint outlines). What remains is the **"rearrange"** half:
+**The core arc is complete**: read graph · find · single/multi-select · create/manage/select groups
+(persisted, visible) · **rearrange — move a group or arrange all groups as an onion layout — without
+touching files.** What remains is refinement, in rough priority:
 
-- **Phase 3** (the payoff) — pluggable layout providers + an **onion/layered template** + **Move-mode
-  drag-rearrange** (manual position overrides in the overlay). This is "represent the repo as onion
-  architecture without moving files." Biggest scene-builder change — do it fresh.
-- **Phase 1b** (marquee) — small; finishes "mouse area selection". Shares input plumbing with Phase 3's
-  Move-mode drag → fold together.
-- **Phase 2c** (groups panel + pruning + container polish) — small UI leftovers; fold into Phase 3's UI.
-
-Suggested order: **Phase 3 (with 1b + 2c folded in) → 4 (LOD) → 5 (link declutter) → 6 (MCP layout/onion tools)**.
+- **Move-mode drag UI + marquee (1b)** — let the *user* (not just MCP) drag groups + area-select. A "Move"
+  toggle (mirror "Edit"); drag maps screen Δ → world XZ → `setGroupOffset`. Shares input plumbing.
+- **Groups panel + Codable hardening (2c)** — a Groups tab (select/rename/recolor/delete); add
+  `decodeIfPresent` to `BoardGroup` before adding more fields (e.g. a `layer`), then a `layer` field for
+  explicit onion assignment + perfect-concentric rings.
+- **Phase 4 (LOD)** — collapse/expand + link aggregation/bundling + picking spatial index (big repos).
+- **Phase 5 (link declutter)** — per-kind / per-group link visibility toggles.
+- **Phase 6 (MCP)** — round out layout/onion/visibility tools + the "explain the architecture" workflow.

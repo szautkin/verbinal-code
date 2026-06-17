@@ -276,9 +276,11 @@ rebuild. See `scene-graph-progress.md` for the full table + rationale.
 
 ## Implementation status
 
-Implementation is underway on branch `feat/scene-graph`. Shipped & tested (95 tests, Swift-6 clean; 43 MCP
-tools): **Phase 0** (read-only `CodeGraph` + MCP structure tools), **Phase 1a** (multi-selection + multi-
-glow + shift-click + `select_nodes`), **Phase 2** (`SceneOverlay` + logical groups, explicit + rule-based,
-+ 8 MCP group tools), and **Phase 2b** (groups render as tinted footprint outlines + a Group button).
-Select + group + show-in-3D are done; the remaining **"rearrange"** half (Phase 3 onion/layered layout +
-drag, then 4–6, plus small leftovers 1b marquee / 2c panel) is tracked in **`scene-graph-progress.md`**.
+Implementation is underway on branch `feat/scene-graph`. Shipped & tested (**100 tests**, Swift-6 clean;
+**46 MCP tools**): **0** (read-only `CodeGraph` + structure tools), **1a** (multi-selection + multi-glow +
+shift-click), **2** (`SceneOverlay` + logical groups, explicit + rule-based), **2b** (groups render as
+tinted footprint outlines + Group button), **3a** (rearrange groups via per-group offset + `move_group` —
+no file moves), **3b** (onion auto-layout — `apply_onion_layout` arranges groups as concentric layers).
+**The read→find→select→group→show-in-3D→rearrange(onion) arc is complete.** Remaining = refinement
+(Move-mode drag UI + marquee, groups panel + Codable hardening, LOD, link declutter, MCP round-out) —
+tracked in **`scene-graph-progress.md`**.
