@@ -204,6 +204,49 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Phase 3b: onion layout arranges directory groups as concentric rings (writes /tmp/verbinal-onion.png
+    /// — domain centre, application + infrastructure pushed outward). Mirrors AppModel.applyOnionLayout.
+    @MainActor
+    func testOnionLayoutRendersOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let dirs = ["domain", "application", "infrastructure"]
+        var files: [FileEntry] = []
+        for d in dirs { for j in 1...3 { files.append(FileEntry(path: "\(d)/f\(j).swift", loc: 60, bytes: 1800)) } }
+        let repo = RepoModel(root: "/tmp/onion", files: files)
+        let centers = AppModel.treemapCenters(repo: repo)
+        var offsets: [String: SIMD2<Float>] = [:]
+        let golden = 2.39996323
+        for (i, d) in dirs.enumerated() {
+            let members = files.map { $0.path }.filter { $0.hasPrefix(d + "/") }
+            let pts = members.compactMap { centers[$0] }
+            let cx = pts.reduce(Float(0)) { $0 + $1.x } / Float(pts.count)
+            let cz = pts.reduce(Float(0)) { $0 + $1.y } / Float(pts.count)
+            let radius = Double(i) * 7.0, angle = Double(i) * golden
+            let off = SIMD2<Float>(Float(radius * cos(angle)) - cx, Float(radius * sin(angle)) - cz)
+            for p in members { offsets[p] = off }
+        }
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:],
+                                     callEdges: [], externalRefs: [], offsets: offsets, mode: .file)
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(board)
+        camera.target = SIMD3<Float>(0, 1.0, 0); camera.distance = 60; camera.elevation = 0.7; camera.azimuth = 0.7
+
+        let w = 900, h = 650
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-onion.png")
+        print("[snapshot] wrote /tmp/verbinal-onion.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

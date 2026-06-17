@@ -284,6 +284,12 @@ enum AppActions {
         m.setGroupOffset(id, dx: Float(dx), dz: Float(dz))
         return "moved \(id) → offset (\(dx), \(dz))"
     }
+    /// Arrange all groups as concentric onion rings (group order = inner→outer).
+    static func applyOnionLayout(_ spacing: Double?) -> String {
+        m.applyOnionLayout(spacing: Float(spacing ?? 6))
+        return "arranged \(m.overlay.groups.count) group(s) as concentric onion rings"
+    }
+    static func resetLayout() -> String { m.resetLayout(); return "layout reset to treemap" }
     private static func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)
         return r.isEmpty ? nil : r

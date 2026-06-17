@@ -129,4 +129,16 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertNil(AppModel.fileOfNode("pkg:Foundation"))
         XCTAssertNil(AppModel.fileOfNode("dir:a/b"))
     }
+
+    func testTreemapCentersWithinBoard() {
+        let repo = RepoModel(root: "/tmp/x", files: [
+            FileEntry(path: "app/a.swift", loc: 40, bytes: 400),
+            FileEntry(path: "core/b.swift", loc: 60, bytes: 600),
+        ])
+        let centers = AppModel.treemapCenters(repo: repo)
+        XCTAssertEqual(Set(centers.keys), ["app/a.swift", "core/b.swift"])
+        for (_, c) in centers {   // every cell centre is on the ±12 board
+            XCTAssertLessThanOrEqual(abs(c.x), 12.01); XCTAssertLessThanOrEqual(abs(c.y), 12.01)
+        }
+    }
 }

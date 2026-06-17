@@ -213,6 +213,30 @@ final class AppModel: ObservableObject {
     func setGroupRule(_ id: String, _ rule: GroupRule?) { mutateGroup(id) { $0.rule = rule } }
     func setGroupColor(_ id: String, _ colorHex: String?) { mutateGroup(id) { $0.colorHex = colorHex } }
     func setGroupOffset(_ id: String, dx: Float, dz: Float) { mutateGroup(id) { $0.dx = dx; $0.dz = dz } }
+
+    /// Arrange the groups as concentric "onion" rings by their order (group 0 innermost → outermost),
+    /// offsetting each group's files so its centroid lands on its ring. Files on disk are untouched.
+    /// Idempotent — offsets are computed from the un-offset treemap, not the current arrangement.
+    func applyOnionLayout(spacing: Float = 6) {
+        guard let repo else { return }
+        let centers = Self.treemapCenters(repo: repo)
+        let golden = 2.39996323   // ~137.5° — spreads same-radius rings so clusters don't stack
+        for (i, g) in overlay.groups.enumerated() {
+            let pts = groupMembers(g.id).compactMap { Self.fileOfNode($0).flatMap { centers[$0] } }
+            guard !pts.isEmpty else { continue }
+            let cx = pts.reduce(Float(0)) { $0 + $1.x } / Float(pts.count)
+            let cz = pts.reduce(Float(0)) { $0 + $1.y } / Float(pts.count)
+            let radius = Double(i) * Double(spacing), angle = Double(i) * golden
+            overlay.groups[i].dx = Float(radius * cos(angle)) - cx
+            overlay.groups[i].dz = Float(radius * sin(angle)) - cz
+        }
+        overlayChanged()
+    }
+    /// Clear all group rearrange offsets (back to the treemap layout).
+    func resetLayout() {
+        for i in overlay.groups.indices { overlay.groups[i].dx = 0; overlay.groups[i].dz = 0 }
+        overlayChanged()
+    }
     private func mutateGroup(_ id: String, _ body: (inout BoardGroup) -> Void) {
         guard let i = overlay.groups.firstIndex(where: { $0.id == id }) else { return }
         body(&overlay.groups[i])
@@ -240,6 +264,15 @@ final class AppModel: ObservableObject {
             for id in groupMembers(g.id) { if let path = Self.fileOfNode(id) { offs[path] = off } }
         }
         return offs
+    }
+    /// File path → its (un-offset) treemap centre on the board — the deterministic base layout the onion
+    /// arranger computes ring offsets against.
+    nonisolated static func treemapCenters(repo: RepoModel) -> [String: SIMD2<Float>] {
+        let b = Glossary.boardSize
+        let (cells, _) = TreemapLayout.compute(files: repo.files, rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
+        var out: [String: SIMD2<Float>] = [:]
+        for (file, r) in cells { out[file.path] = SIMD2<Float>(r.centerX, r.centerZ) }
+        return out
     }
     nonisolated static func fileOfNode(_ id: String) -> String? {
         if id.hasPrefix("file:") { return String(id.dropFirst(5)) }
