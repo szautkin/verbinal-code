@@ -83,7 +83,6 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                 }
                 helpButton
-                if !model.selection.isEmpty { selectionBadge }
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
                 buildProgressBar
@@ -246,21 +245,6 @@ struct ContentView: View {
     private func helpRow(_ label: String, _ keys: String) -> some View {
         HStack { Text(label).font(.system(size: 12)); Spacer()
             Text(keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) }
-    }
-    // A small selection count (top-center), in the selection-marker color — replaces the old HUD text.
-    private var selectionBadge: some View {
-        VStack {
-            HStack(spacing: 6) {
-                Circle().fill(Color(red: 0.25, green: 1.0, blue: 0.85)).frame(width: 8, height: 8)
-                Text("\(model.selection.count) selected").font(.system(size: 11, weight: .semibold, design: .monospaced))
-            }
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(.black.opacity(0.55), in: Capsule())
-            .padding(.top, 12)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
     }
 
     // Slim build-progress bar (load → analyze → compose); fades out as the board assembles in.
