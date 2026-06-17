@@ -190,12 +190,32 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in self?.applyRepoChanges(batch.paths, structural: batch.structural) }
             })
         let watcher = RepoWatcher()
-        let ok = watcher.start(root: root, bookmark: RepoAccess.bookmark(for: root)) { paths in
+        // bookmark: nil — AppModel already holds the repo's security scope process-wide (see holdRepoScope),
+        // so FSEvents can reach the folder without the watcher taking a second, separate scope hold.
+        let ok = watcher.start(root: root, bookmark: nil) { paths in
             q.async { batcher.ingest(paths) }
         }
         if ok { repoWatcher = watcher }
     }
     func stopWatching() { repoWatcher?.stop(); repoWatcher = nil }
+
+    // Hold the security-scoped resource for the current repo for the WHOLE time it's open — started in
+    // `load` (before git reads the folder) and kept until the next load. In the sandboxed .app this is
+    // what lets the `git` subprocess + FSEvents reach a user-picked folder; in the dev binary it's a
+    // harmless no-op. Mirrors MCPIntegrationService's resolve-or-plain bookmark fallback.
+    private var repoScopeURL: URL?
+    private func holdRepoScope(_ root: String) {
+        releaseRepoScope()
+        guard let data = RepoAccess.bookmark(for: root) else { return }   // only after a user pick / prior grant
+        var stale = false
+        let url = (try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale))
+            ?? (try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale))
+        if let url, url.startAccessingSecurityScopedResource() { repoScopeURL = url }
+    }
+    private func releaseRepoScope() {
+        repoScopeURL?.stopAccessingSecurityScopedResource()
+        repoScopeURL = nil
+    }
 
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
@@ -220,18 +240,29 @@ final class AppModel: ObservableObject {
     /// Load a repo off-main (so the progress bar paints), then analyze. Drives `buildProgress`
     /// through reading → analyzing → composing.
     func load(root: String) {
+        stopWatching()            // a new load supersedes the old repo entirely — stop watching it first
+        analysisTask?.cancel()
+        holdRepoScope(root)       // hold the security scope BEFORE git reads it (sandboxed .app build)
         buildProgress = BuildProgress(phase: .reading)
         Task.detached(priority: .userInitiated) { [weak self] in
             let r = RepoLoader.load(root: root)
-            await self?.finishLoading(r)
+            await self?.finishLoading(r, root: root)
         }
     }
 
-    /// Apply an off-main load result on the main actor (or clear progress if it failed). A separate
-    /// method so the detached task hops via `self?.…` instead of capturing `self` inside a nested
-    /// closure — the latter is a Swift 6 strict-concurrency error.
-    private func finishLoading(_ r: RepoModel?) {
-        if let r { setRepo(r) } else { buildProgress = nil }
+    /// Apply an off-main load result on the main actor. On failure, surface WHY (instead of silently
+    /// leaving the previous repo on screen). A separate method so the detached task hops via `self?.…`
+    /// instead of capturing `self` inside a nested closure — the latter is a Swift 6 concurrency error.
+    private func finishLoading(_ r: RepoModel?, root: String) {
+        buildProgress = nil
+        if let r { setRepo(r); return }
+        #if DEBUG
+        FileHandle.standardError.write(Data("[verbinal] load FAILED root=\(root) (git returned no files)\n".utf8))
+        #endif
+        let a = NSAlert()
+        a.messageText = "Couldn’t open that folder"
+        a.informativeText = "“\((root as NSString).lastPathComponent)” doesn’t look like a readable git repository — git reported no files. Open the repository’s root folder (the one containing .git)."
+        a.runModal()
     }
 
     /// Paint (or clear, when `tag` is nil) a graffiti spray on a file box. Persisted per repo.
