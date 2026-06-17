@@ -191,9 +191,18 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Verbinal Code — native macOS · repo viewer")
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp · click: focus + spray")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            Text("click a shape: select (it glows) · ⇧-click or ⌘-click: add/remove · click empty: clear")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            if model.selection.isEmpty {
+                Text("…then the “Group (N)” button (top-right) turns the selection into a group")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            } else {
+                Text("● \(model.selection.count) selected — use “Group (\(model.selection.count))” top-right to group them")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.45))   // matches the glow
+            }
         }
         .padding(10)
         .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))

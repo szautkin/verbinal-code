@@ -47,6 +47,18 @@ final class SceneOverlayTests: XCTestCase {
         XCTAssertEqual(SceneOverlay().effectiveMembers(of: importers, in: g), ["file:core/Engine.swift"])
     }
 
+    func testDecodesOlderSchemaWithDefaults() throws {
+        // A group persisted before dx/dz/collapsed existed (only id/name/members) must still load —
+        // missing keys default rather than failing the whole overlay (which would drop the user's groups).
+        let json = #"{"version":1,"groups":[{"id":"group:1","name":"Old","members":["file:a.swift"]}]}"#
+        let o = try JSONDecoder().decode(SceneOverlay.self, from: Data(json.utf8))
+        let g = try XCTUnwrap(o.groups.first)
+        XCTAssertEqual(g.name, "Old")
+        XCTAssertEqual(g.members, ["file:a.swift"])
+        XCTAssertEqual(g.dx, 0); XCTAssertEqual(g.dz, 0)
+        XCTAssertFalse(g.collapsed); XCTAssertNil(g.rule); XCTAssertNil(g.colorHex)
+    }
+
     func testEmptyRuleContributesNothing() {
         let g = sampleGraph()
         let group = BoardGroup(id: "g", name: "g", members: ["file:app/Main.swift"], rule: GroupRule())

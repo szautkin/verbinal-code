@@ -13,6 +13,21 @@ struct SceneOverlay: Codable, Equatable {
 
     static let `default` = SceneOverlay()
 
+    init() {}
+    // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
+    // (which would silently reset the user's groups). The synthesized encoder is kept.
+    enum CodingKeys: String, CodingKey { case groups, version }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(groups, forKey: .groups)
+        try c.encode(version, forKey: .version)
+    }
+
     /// The concrete NodeIDs a group covers right now: its explicit members ∪ its rule's matches against the
     /// current graph. Rule-based membership is what lets a group survive file renames/additions and lets an
     /// agent define a group declaratively ("everything under src/domain", "all event functions").
@@ -38,6 +53,26 @@ struct BoardGroup: Codable, Equatable, Identifiable {
     var collapsed: Bool = false     // LOD — stored now, honored fully in Phase 4
     var dx: Float = 0               // rearrange offset in world XZ units — relocates the group's files
     var dz: Float = 0               // WITHOUT touching disk (Phase 3 "represent, don't move")
+
+    init(id: String, name: String, members: Set<String> = [], rule: GroupRule? = nil,
+         colorHex: String? = nil, collapsed: Bool = false, dx: Float = 0, dz: Float = 0) {
+        self.id = id; self.name = name; self.members = members; self.rule = rule
+        self.colorHex = colorHex; self.collapsed = collapsed; self.dx = dx; self.dz = dz
+    }
+    // Tolerant decode so adding future fields (e.g. a `layer`) never invalidates persisted groups —
+    // only `id`/`name` are required; everything else defaults if absent.
+    enum CodingKeys: String, CodingKey { case id, name, members, rule, colorHex, collapsed, dx, dz }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        members = try c.decodeIfPresent(Set<String>.self, forKey: .members) ?? []
+        rule = try c.decodeIfPresent(GroupRule.self, forKey: .rule)
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+        collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
+        dx = try c.decodeIfPresent(Float.self, forKey: .dx) ?? 0
+        dz = try c.decodeIfPresent(Float.self, forKey: .dz) ?? 0
+    }
 }
 
 /// A declarative membership predicate — mirrors the `find_nodes` filters so "find" and "group" share one
