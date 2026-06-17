@@ -30,6 +30,7 @@ struct BoardViewport: NSViewRepresentable {
             fatalError("Metal is not supported on this device")
         }
         let camera = Camera()
+        AppModel.shared.boardCamera = camera   // MCP camera tools drive this
         let view = BoardMTKView(frame: .zero, device: device, camera: camera)
         // The MTKView drawable is now only the COMPOSITE target: single-sample sRGB, no depth. All MSAA
         // + depth + HDR live on the renderer's offscreen targets (the scene renders there, then a

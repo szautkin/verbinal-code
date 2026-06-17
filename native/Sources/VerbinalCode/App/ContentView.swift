@@ -84,6 +84,24 @@ struct ContentView: View {
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
                 buildProgressBar
+                if let info = model.mcpInfo {
+                    VStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle.fill").foregroundStyle(.blue)
+                            Text(info).font(.system(size: 11, design: .monospaced)).lineLimit(3)
+                            Button { model.mcpInfo = nil } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }.buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
+                        .padding(.top, 56)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity)
+                }
                 if let et = editTarget {
                     VStack {
                         HStack {

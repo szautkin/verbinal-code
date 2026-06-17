@@ -11,16 +11,13 @@ import SwiftUI
 // segmented control + a direct conditional host renders the active panel live and composites it.
 struct RightPanel: View {
     @ObservedObject var model: AppModel
-    @State private var tab: Tab = .files
-
-    enum Tab { case files, code, legend }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                Label("Files", systemImage: "list.bullet.indent").tag(Tab.files)
-                Label("Code", systemImage: "doc.plaintext").tag(Tab.code)
-                Label("Legend", systemImage: "paintpalette").tag(Tab.legend)
+            Picker("", selection: $model.rightTab) {   // model-driven so MCP set_panel_tab can switch it
+                Label("Files", systemImage: "list.bullet.indent").tag(AppModel.RightTab.files)
+                Label("Code", systemImage: "doc.plaintext").tag(AppModel.RightTab.code)
+                Label("Legend", systemImage: "paintpalette").tag(AppModel.RightTab.legend)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -30,7 +27,7 @@ struct RightPanel: View {
             Divider()
 
             Group {
-                switch tab {
+                switch model.rightTab {
                 case .files:  RepoTreePanel(model: model)
                 case .code:   SourceView(model: model)
                 case .legend: LegendPanel(model: model)
@@ -40,7 +37,7 @@ struct RightPanel: View {
         }
         .frame(minWidth: 260, idealWidth: 340, maxWidth: 560)
         .onChange(of: model.selectedFunction?.id) { _, id in
-            if id != nil { tab = .code }   // selecting a function jumps to the Code tab
+            if id != nil { model.rightTab = .code }   // selecting a function jumps to the Code tab
         }
     }
 }

@@ -44,6 +44,13 @@ final class AppModel: ObservableObject {
     @Published var legend: BoardLegend = .default
     @Published var shapeEditMode = false   // board click → edit the picked shape instead of focusing it
 
+    // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
+    // camera is picked up next frame; no explicit redraw needed).
+    enum RightTab: String { case files, code, legend }
+    @Published var rightTab: RightTab = .files
+    weak var boardCamera: Camera?          // set by BoardViewport; MCP camera tools drive it
+    @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
+
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
 

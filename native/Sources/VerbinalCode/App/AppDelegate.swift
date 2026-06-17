@@ -3,9 +3,13 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
+    private var mcpService: MCPServerService?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
+        // Expose the app's actions over MCP (a unix socket; the `VerbinalCode mcp` bridge connects).
+        mcpService = MCPServerService(tools: VerbinalTools.all())
+        mcpService?.start()
 
         let content = NSHostingView(rootView: ContentView())
         window = NSWindow(
@@ -24,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) { mcpService?.stop() }
 
     @MainActor @objc private func openFolder() {
         AppModel.shared.promptAndLoad()
