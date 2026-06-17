@@ -278,6 +278,12 @@ enum AppActions {
         m.selection = members
         return "selected \(members.count) member(s) of \(id)"
     }
+    /// Rearrange a group on the board (absolute XZ offset, world units) — relocates its files WITHOUT
+    /// moving them on disk. (0,0) = home.
+    static func moveGroup(_ id: String, _ dx: Double, _ dz: Double) -> String {
+        m.setGroupOffset(id, dx: Float(dx), dz: Float(dz))
+        return "moved \(id) → offset (\(dx), \(dz))"
+    }
     private static func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)
         return r.isEmpty ? nil : r

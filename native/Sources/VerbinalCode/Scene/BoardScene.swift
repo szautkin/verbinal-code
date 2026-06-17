@@ -23,6 +23,7 @@ enum BoardScene {
                       callEdges: [CallEdge],
                       externalRefs: [ExternalRef],
                       legend: BoardLegend = .default,
+                      offsets: [String: SIMD2<Float>] = [:],   // file path → XZ rearrange offset (groups)
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
@@ -54,7 +55,12 @@ enum BoardScene {
         }
 
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
-        for (file, fileRect) in fileCells {
+        // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
+        // derive from `fileRect`, so they relocate together. Files on disk are untouched.
+        for (file, rawRect) in fileCells {
+            let fileRect = offsets[file.path].map {
+                Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
+            } ?? rawRect
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
 
             if mode == .file {

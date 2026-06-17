@@ -38,6 +38,7 @@ struct ContentView: View {
                               selectedID: model.selectedFocusID,
                               selection: model.selection,
                               groups: model.resolvedGroups(),
+                              offsets: model.memberFileOffsets(),
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,

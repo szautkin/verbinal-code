@@ -212,6 +212,7 @@ final class AppModel: ObservableObject {
     func removeFromGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.subtract(ids) } }
     func setGroupRule(_ id: String, _ rule: GroupRule?) { mutateGroup(id) { $0.rule = rule } }
     func setGroupColor(_ id: String, _ colorHex: String?) { mutateGroup(id) { $0.colorHex = colorHex } }
+    func setGroupOffset(_ id: String, dx: Float, dz: Float) { mutateGroup(id) { $0.dx = dx; $0.dz = dz } }
     private func mutateGroup(_ id: String, _ body: (inout BoardGroup) -> Void) {
         guard let i = overlay.groups.firstIndex(where: { $0.id == id }) else { return }
         body(&overlay.groups[i])
@@ -229,6 +230,24 @@ final class AppModel: ObservableObject {
         }
         resolvedGroupsCache = (sceneVersion, result)
         return result
+    }
+    /// File-path → XZ rearrange offset, from each group's (dx,dz) applied to its member files (functions
+    /// map to their file; dir members are redundant). A file in several offset groups takes the last.
+    func memberFileOffsets() -> [String: SIMD2<Float>] {
+        var offs: [String: SIMD2<Float>] = [:]
+        for g in overlay.groups where g.dx != 0 || g.dz != 0 {
+            let off = SIMD2<Float>(g.dx, g.dz)
+            for id in groupMembers(g.id) { if let path = Self.fileOfNode(id) { offs[path] = off } }
+        }
+        return offs
+    }
+    nonisolated static func fileOfNode(_ id: String) -> String? {
+        if id.hasPrefix("file:") { return String(id.dropFirst(5)) }
+        if id.hasPrefix("fn:") {
+            let body = id.dropFirst(3)
+            if let hash = body.firstIndex(of: "#") { return String(body[..<hash]) }
+        }
+        return nil
     }
     nonisolated static func groupColor(_ hex: String?, _ id: String) -> SIMD3<Float> {
         if let hex {

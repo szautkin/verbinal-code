@@ -173,6 +173,37 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0, "group-outline scene rendered blank")
     }
 
+    /// Phase 3: moving a group relocates its files on the board (writes /tmp/verbinal-group-move.png —
+    /// the app/ files are pushed +9 in X, leaving a gap where they were).
+    @MainActor
+    func testGroupMoveRendersOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        var files: [FileEntry] = []
+        for (i, dir) in ["app", "core"].enumerated() { for j in 1...4 { files.append(FileEntry(path: "\(dir)/f\(i)_\(j).swift", loc: 40 + j * 30, bytes: 1500)) } }
+        let repo = RepoModel(root: "/tmp/synthetic", files: files)
+        let offsets = Dictionary(uniqueKeysWithValues: files.filter { $0.path.hasPrefix("app/") }.map { ($0.path, SIMD2<Float>(9, 0)) })
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:],
+                                     callEdges: [], externalRefs: [], offsets: offsets, mode: .file)
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(board)
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 52; camera.elevation = 0.62; camera.azimuth = 0.7
+
+        let w = 900, h = 650
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-group-move.png")
+        print("[snapshot] wrote /tmp/verbinal-group-move.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

@@ -14,6 +14,7 @@ struct BoardViewport: NSViewRepresentable {
     let selectedID: String?        // function id (function view) or file path (file view) — primary focus
     let selection: Set<String>     // canonical NodeIDs of the full selection set (drives multi-glow)
     let groups: [AppModel.ResolvedGroup]   // logical groups → tinted footprint outlines
+    let offsets: [String: SIMD2<Float>]    // file path → XZ rearrange offset (group moves)
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
@@ -172,6 +173,7 @@ struct BoardViewport: NSViewRepresentable {
                              callEdges: callEdges,
                              externalRefs: externalRefs,
                              legend: legend,
+                             offsets: offsets,
                              mode: viewMode)
         } ?? .empty
         coord.renderer?.setScene(board)

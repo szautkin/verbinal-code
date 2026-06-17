@@ -100,4 +100,33 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(aPick?.count, 2, "the a.swift pick owns both stripes")
         XCTAssertEqual(bPick?.count, 1, "the empty b.swift pick owns its one box")
     }
+
+    // Phase 3: a group's (dx,dz) offset shifts every member file's footprint — its functions move with it,
+    // non-member files don't, and the file count is unchanged (nothing is added/removed, only relocated).
+    func testGroupOffsetRelocatesFileNotOthers() {
+        let f = fixture()
+        func center(_ board: BuiltBoard, _ fnID: String) -> (x: Float, z: Float)? {
+            guard let p = board.picks.first(where: { if case .function(let s) = $0.target { return s.id == fnID }; return false }) else { return nil }
+            return ((p.mn.x + p.mx.x) / 2, (p.mn.z + p.mx.z) / 2)
+        }
+        let base = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                    callEdges: f.edges, externalRefs: f.refs, mode: .function)
+        let moved = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                     callEdges: f.edges, externalRefs: f.refs,
+                                     offsets: ["a.swift": SIMD2<Float>(8, -3)], mode: .function)
+        let a0 = center(base, f.alpha.id)!, a1 = center(moved, f.alpha.id)!
+        XCTAssertEqual(a1.x - a0.x, 8, accuracy: 0.01, "a.swift's function shifts +8 in X")
+        XCTAssertEqual(a1.z - a0.z, -3, accuracy: 0.01, "…and -3 in Z")
+        let b0 = center(base, f.beta.id)!, b1 = center(moved, f.beta.id)!
+        XCTAssertEqual(b1.x, b0.x, accuracy: 0.01, "b.swift (not in the group) does not move")
+        XCTAssertEqual(b1.z, b0.z, accuracy: 0.01)
+        XCTAssertEqual(base.picks.count, moved.picks.count, "offset relocates, never adds/removes")
+    }
+
+    func testFileOfNode() {
+        XCTAssertEqual(AppModel.fileOfNode("file:a/b.swift"), "a/b.swift")
+        XCTAssertEqual(AppModel.fileOfNode("fn:a/b.swift#foo#3"), "a/b.swift")
+        XCTAssertNil(AppModel.fileOfNode("pkg:Foundation"))
+        XCTAssertNil(AppModel.fileOfNode("dir:a/b"))
+    }
 }

@@ -36,6 +36,8 @@ struct BoardGroup: Codable, Equatable, Identifiable {
     var rule: GroupRule? = nil      // rule-based members (resolved live)
     var colorHex: String? = nil     // container / label tint
     var collapsed: Bool = false     // LOD — stored now, honored fully in Phase 4
+    var dx: Float = 0               // rearrange offset in world XZ units — relocates the group's files
+    var dz: Float = 0               // WITHOUT touching disk (Phase 3 "represent, don't move")
 }
 
 /// A declarative membership predicate — mirrors the `find_nodes` filters so "find" and "group" share one
