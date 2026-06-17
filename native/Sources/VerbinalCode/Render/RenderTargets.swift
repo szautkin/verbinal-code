@@ -21,6 +21,10 @@ final class RenderTargets {
     private(set) var aoRaw: MTLTexture?
     private(set) var aoBlur: MTLTexture?
 
+    // Bloom ping-pong (half-res HDR).
+    private(set) var bloomA: MTLTexture?
+    private(set) var bloomB: MTLTexture?
+
     // Directional-light shadow map — size-independent, allocated once.
     private(set) var shadowMap: MTLTexture?
 
@@ -81,5 +85,19 @@ final class RenderTargets {
         }
         aoRaw = ao()
         aoBlur = ao()
+
+        // Bloom ping-pong at half resolution.
+        let bw = max(1, w / 2), bh = max(1, h / 2)
+        func bloom() -> MTLTexture? {
+            let b = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat, width: bw, height: bh, mipmapped: false)
+            b.usage = [.renderTarget, .shaderRead]
+            b.storageMode = .private
+            return device.makeTexture(descriptor: b)
+        }
+        bloomA = bloom()
+        bloomB = bloom()
     }
+
+    /// Half-resolution bloom size (pixels).
+    var bloomSize: CGSize { CGSize(width: max(1, Int(size.width) / 2), height: max(1, Int(size.height) / 2)) }
 }

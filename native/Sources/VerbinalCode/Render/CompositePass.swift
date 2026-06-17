@@ -8,6 +8,7 @@ final class CompositePass {
 
     private let pipeline: MTLRenderPipelineState
     var exposure: Float = 1.0
+    var bloomIntensity: Float = 0.55
 
     init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
         let library = try device.makeLibrary(source: postFXShaderSource, options: nil)
@@ -21,10 +22,11 @@ final class CompositePass {
         self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
     }
 
-    func encode(into enc: MTLRenderCommandEncoder, hdr: MTLTexture) {
+    func encode(into enc: MTLRenderCommandEncoder, hdr: MTLTexture, bloom: MTLTexture) {
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentTexture(hdr, index: 0)
-        var params = SIMD4<Float>(exposure, 0, 0, 0)
+        enc.setFragmentTexture(bloom, index: 1)
+        var params = SIMD4<Float>(exposure, bloomIntensity, 0, 0)
         enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }

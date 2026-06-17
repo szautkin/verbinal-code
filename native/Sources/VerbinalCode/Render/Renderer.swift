@@ -20,6 +20,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     let targets: RenderTargets
     private let composite: CompositePass
     private let ssao: SSAOPass
+    private let bloom: BloomPass
 
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
@@ -41,6 +42,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         self.targets = RenderTargets(device: context.device)
         self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
         self.ssao = try SSAOPass(device: context.device)
+        self.bloom = try BloomPass(device: context.device)
         super.init()
         for _ in 0..<maxInFlight {
             guard let b = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
@@ -246,13 +248,19 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.endEncoding()
         }
 
-        // P6 — composite/tonemap into the sRGB destination.
+        // P5 — bloom (half-res) from the resolved HDR.
+        var bloomTex = hdrColor
+        if let ba = targets.bloomA, let bb = targets.bloomB {
+            bloomTex = bloom.encode(commandBuffer: cmd, hdr: hdrColor, bloomA: ba, bloomB: bb, size: targets.bloomSize)
+        }
+
+        // P6 — composite/tonemap (+ bloom) into the sRGB destination.
         let comp = MTLRenderPassDescriptor()
         comp.colorAttachments[0].texture = dest.colorTexture
         comp.colorAttachments[0].loadAction = .dontCare   // fullscreen pass overwrites every pixel
         comp.colorAttachments[0].storeAction = .store
         if let enc = cmd.makeRenderCommandEncoder(descriptor: comp) {
-            composite.encode(into: enc, hdr: hdrColor)
+            composite.encode(into: enc, hdr: hdrColor, bloom: bloomTex)
             enc.endEncoding()
         }
     }
