@@ -79,9 +79,21 @@ vertex float4 shadow_vertex(uint vid [[vertex_id]],
     return u.lightViewProj * worldPos;
 }
 
+// Depth prepass from the camera (single-sample) — feeds SSAO. No fragment, no color.
+vertex float4 prepass_vertex(uint vid [[vertex_id]],
+                             uint iid [[instance_id]],
+                             device const VertexIn* verts [[buffer(0)]],
+                             device const Instance* insts [[buffer(1)]],
+                             constant Uniforms& u         [[buffer(2)]])
+{
+    float4 worldPos = insts[iid].model * float4(verts[vid].position, 1.0);
+    return u.viewProj * worldPos;
+}
+
 fragment float4 fmain(VOut in [[stage_in]],
                       constant Uniforms& u [[buffer(2)]],
-                      depth2d<float> shadowMap [[texture(0)]])
+                      depth2d<float> shadowMap [[texture(0)]],
+                      texture2d<float> aoTex [[texture(1)]])
 {
     // Authored colors are sRGB-display values; work in linear light, the composite re-encodes sRGB.
     float3 albedo = pow(max(in.color.rgb, 0.0), 2.2);
@@ -89,8 +101,11 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 N = normalize(in.normalWS);
     float ndl = max(dot(N, L), 0.0);
     float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
+    // Screen-space AO modulates ONLY the ambient term (per-pixel; UV from the HDR target size).
+    constexpr sampler aoSamp(filter::linear, address::clamp_to_edge);
+    float ao = aoTex.sample(aoSamp, in.position.xy / max(u.params1.xy, float2(1.0))).r;
     float ambient = 0.28;
-    float shade = ambient + (1.0 - ambient) * ndl * shadow;
+    float shade = ambient * ao + (1.0 - ambient) * ndl * shadow;
     float3 rgb = albedo * shade;
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.5 + 0.12;   // double-click glow: brighten, keep the hue

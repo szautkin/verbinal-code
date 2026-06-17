@@ -31,4 +31,74 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     float3 c = hdr.sample(s, in.uv).rgb * params.x;   // exposure
     return float4(aces(c), 1.0);
 }
+
+// ---- SSAO (depth-only; view P/N reconstructed from the prepass depth) ----
+
+struct SSAOUniforms {
+    float4x4 proj;
+    float4x4 invProj;
+    float4 params;    // x=radius, y=bias, z=intensity, w=power
+    float4 params2;   // x=screenW, y=screenH
+};
+
+inline float3 ssao_viewPos(float2 uv, float depth, float4x4 invProj) {
+    float4 clip = float4(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0, depth, 1.0);
+    float4 v = invProj * clip;
+    return v.xyz / v.w;
+}
+inline float ssao_hash(float2 p) {
+    return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
+}
+
+fragment float ssao_frag(FSOut in [[stage_in]],
+                         depth2d<float> depthTex [[texture(0)]],
+                         constant SSAOUniforms& u [[buffer(0)]]) {
+    constexpr sampler s(filter::nearest, address::clamp_to_edge);
+    float d = depthTex.sample(s, in.uv);
+    if (d >= 1.0) return 1.0;                        // background → unoccluded
+    float3 P = ssao_viewPos(in.uv, d, u.invProj);
+    float2 texel = 1.0 / u.params2.xy;
+    // Min-neighbor position reconstruction → faceted-but-halo-free normal at silhouettes.
+    float3 Pr = ssao_viewPos(in.uv + float2(texel.x, 0), depthTex.sample(s, in.uv + float2(texel.x, 0)), u.invProj);
+    float3 Pl = ssao_viewPos(in.uv - float2(texel.x, 0), depthTex.sample(s, in.uv - float2(texel.x, 0)), u.invProj);
+    float3 Pu = ssao_viewPos(in.uv + float2(0, texel.y), depthTex.sample(s, in.uv + float2(0, texel.y)), u.invProj);
+    float3 Pd = ssao_viewPos(in.uv - float2(0, texel.y), depthTex.sample(s, in.uv - float2(0, texel.y)), u.invProj);
+    float3 ddx = (abs(Pr.z - P.z) < abs(P.z - Pl.z)) ? (Pr - P) : (P - Pl);
+    float3 ddy = (abs(Pu.z - P.z) < abs(P.z - Pd.z)) ? (Pu - P) : (P - Pd);
+    float3 N = normalize(cross(ddx, ddy));
+    float radius = u.params.x, bias = u.params.y;
+    float rnd = ssao_hash(in.position.xy) * 6.2831853;
+    float3 up = abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 T = normalize(cross(up, N));
+    float3 B = cross(N, T);
+    const int K = 16;
+    float occ = 0.0;
+    for (int i = 0; i < K; i++) {
+        float t = (float(i) + 0.5) / float(K);
+        float ang = float(i) * 2.3999632 + rnd;       // golden-angle spiral
+        float rr = sqrt(t);
+        float3 hs = float3(rr * cos(ang), rr * sin(ang), sqrt(max(0.0, 1.0 - t)));  // cosine hemisphere
+        float3 dir = T * hs.x + B * hs.y + N * hs.z;
+        float3 sp = P + dir * radius * mix(0.1, 1.0, t * t);
+        float4 clip = u.proj * float4(sp, 1.0);
+        float2 suv = float2(clip.x / clip.w * 0.5 + 0.5, clip.y / clip.w * -0.5 + 0.5);
+        if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
+        float3 surf = ssao_viewPos(suv, depthTex.sample(s, suv), u.invProj);
+        float range = smoothstep(0.0, 1.0, radius / max(1e-4, abs(P.z - surf.z)));
+        occ += (surf.z >= sp.z + bias ? 1.0 : 0.0) * range;
+    }
+    float ao = 1.0 - (occ / float(K)) * u.params.z;
+    return pow(clamp(ao, 0.0, 1.0), u.params.w);
+}
+
+fragment float ssao_blur_frag(FSOut in [[stage_in]],
+                              texture2d<float> aoTex [[texture(0)]],
+                              constant float2& texel [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float sum = 0.0;
+    for (int dy = -2; dy <= 2; dy++)
+        for (int dx = -2; dx <= 2; dx++)
+            sum += aoTex.sample(s, in.uv + float2(dx, dy) * texel).r;
+    return sum / 25.0;
+}
 """

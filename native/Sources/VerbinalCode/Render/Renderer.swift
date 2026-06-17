@@ -16,9 +16,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var frameIndex = 0
     private var aspect: Float = 1
 
-    // HDR pipeline: offscreen targets + the tonemap/composite pass (A2).
+    // HDR pipeline: offscreen targets + the tonemap/composite pass (A2) + SSAO (A4).
     let targets: RenderTargets
     private let composite: CompositePass
+    private let ssao: SSAOPass
 
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
@@ -39,6 +40,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         self.semaphore = DispatchSemaphore(value: maxInFlight)
         self.targets = RenderTargets(device: context.device)
         self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
+        self.ssao = try SSAOPass(device: context.device)
         super.init()
         for _ in 0..<maxInFlight {
             guard let b = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
@@ -212,6 +214,21 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
 
+        // P1 — depth prepass (single-sample) → P2/P3 SSAO → aoBlur (modulates ambient in the main pass).
+        if let sceneDepth = targets.sceneDepth, let aoRaw = targets.aoRaw, let aoBlur = targets.aoBlur {
+            let pp = MTLRenderPassDescriptor()
+            pp.depthAttachment.texture = sceneDepth
+            pp.depthAttachment.loadAction = .clear
+            pp.depthAttachment.clearDepth = 1.0
+            pp.depthAttachment.storeAction = .store
+            if let enc = cmd.makeRenderCommandEncoder(descriptor: pp) {
+                encodePrepass(into: enc, uniformBuffer: ubuf)
+                enc.endEncoding()
+            }
+            ssao.encode(commandBuffer: cmd, depth: sceneDepth, aoRaw: aoRaw, aoBlur: aoBlur,
+                        proj: camera.projection(aspect: aspect), size: targets.size)
+        }
+
         // P4 — main pass: solids (+ overlays) into the 4× HDR target, resolved to 1× hdrColor.
         let main = MTLRenderPassDescriptor()
         main.colorAttachments[0].texture = hdrColorMS
@@ -260,6 +277,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
         enc.setFragmentBuffer(ubuf, offset: 0, index: 2)
         enc.setFragmentTexture(targets.shadowMap, index: 0)
+        enc.setFragmentTexture(targets.aoBlur, index: 1)
         drawInstancedMeshes(into: enc)
     }
 
@@ -269,6 +287,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         enc.setDepthStencilState(context.depthState)
         enc.setCullMode(.none)
         enc.setDepthBias(0.0, slopeScale: 2.5, clamp: 0.01)
+        enc.setVertexBuffer(ubuf, offset: 0, index: 2)
+        drawInstancedMeshes(into: enc)
+    }
+
+    /// Depth-only solids from the camera into sceneDepth (feeds SSAO).
+    private func encodePrepass(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
+        enc.setRenderPipelineState(context.prepassPipeline)
+        enc.setDepthStencilState(context.depthState)
+        enc.setCullMode(.none)
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
         drawInstancedMeshes(into: enc)
     }

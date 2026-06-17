@@ -16,6 +16,11 @@ final class RenderTargets {
     private(set) var hdrColor: MTLTexture?
     private(set) var depthMS: MTLTexture?
 
+    // SSAO: single-sample scene depth (prepass) + the AO texture and its blur ping-pong.
+    private(set) var sceneDepth: MTLTexture?
+    private(set) var aoRaw: MTLTexture?
+    private(set) var aoBlur: MTLTexture?
+
     // Directional-light shadow map — size-independent, allocated once.
     private(set) var shadowMap: MTLTexture?
 
@@ -59,5 +64,22 @@ final class RenderTargets {
         d.usage = [.renderTarget]
         d.storageMode = .memoryless
         depthMS = device.makeTexture(descriptor: d)
+
+        // Single-sample scene depth (the SSAO prepass writes this; the SSAO pass samples it).
+        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
+                                                          width: w, height: h, mipmapped: false)
+        sd.usage = [.renderTarget, .shaderRead]
+        sd.storageMode = .private
+        sceneDepth = device.makeTexture(descriptor: sd)
+
+        // AO + its blur (R8). Sampled by the main pass to modulate ambient.
+        func ao() -> MTLTexture? {
+            let a = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: w, height: h, mipmapped: false)
+            a.usage = [.renderTarget, .shaderRead]
+            a.storageMode = .private
+            return device.makeTexture(descriptor: a)
+        }
+        aoRaw = ao()
+        aoBlur = ao()
     }
 }

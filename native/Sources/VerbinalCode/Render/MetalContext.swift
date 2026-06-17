@@ -34,6 +34,7 @@ final class MetalContext {
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
     let shadowPipeline: MTLRenderPipelineState   // depth-only, from the light's POV
+    let prepassPipeline: MTLRenderPipelineState  // depth-only, from the camera (feeds SSAO)
     let depthState: MTLDepthStencilState
     let meshes: [ShapeClass: MeshBuffers]
 
@@ -64,6 +65,15 @@ final class MetalContext {
         sd.depthAttachmentPixelFormat = depthPixelFormat
         sd.rasterSampleCount = 1
         self.shadowPipeline = try device.makeRenderPipelineState(descriptor: sd)
+
+        // Camera depth prepass (single-sample) — same as shadow but transformed by viewProj.
+        guard let pvfn = library.makeFunction(name: "prepass_vertex") else { throw MetalError.noFunctions }
+        let ppd = MTLRenderPipelineDescriptor()
+        ppd.vertexFunction = pvfn
+        ppd.fragmentFunction = nil
+        ppd.depthAttachmentPixelFormat = depthPixelFormat
+        ppd.rasterSampleCount = 1
+        self.prepassPipeline = try device.makeRenderPipelineState(descriptor: ppd)
 
         let dsd = MTLDepthStencilDescriptor()
         dsd.depthCompareFunction = .less
