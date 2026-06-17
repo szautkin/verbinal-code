@@ -22,6 +22,7 @@ struct ContentView: View {
                               selectedID: model.selectedFocusID,
                               viewMode: model.viewMode,
                               sprays: model.sprays,
+                              legend: model.legend,
                               onPick: { target in
                                   switch target {
                                   case .function(let f):

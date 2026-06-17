@@ -39,6 +39,10 @@ final class AppModel: ObservableObject {
     }
     @Published var buildProgress: BuildProgress?
 
+    // User-editable primitive→shape/color/material legend (+ per-instance overrides + promoted dirs),
+    // persisted per repo like sprays. Mutating it bumps `sceneVersion` so the board rebuilds.
+    @Published var legend: BoardLegend = .default
+
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
 
@@ -86,6 +90,31 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: legend (shape/material editing)
+
+    private func loadLegend(root: String) {
+        if let data = UserDefaults.standard.data(forKey: "VerbinalLegend:" + root),
+           let l = try? JSONDecoder().decode(BoardLegend.self, from: data) {
+            legend = l
+        } else {
+            legend = .default
+        }
+    }
+    private func legendChanged() {
+        if let root = repo?.root, let data = try? JSONEncoder().encode(legend) {
+            UserDefaults.standard.set(data, forKey: "VerbinalLegend:" + root)
+        }
+        sceneVersion += 1   // rebuild the board with the new mapping
+    }
+    func setCategoryStyle(_ category: PrimitiveCategory, _ style: ShapeStyle) { legend.categories[category] = style; legendChanged() }
+    func setInstanceOverride(_ id: String, _ style: ShapeStyle) { legend.instanceOverrides[id] = style; legendChanged() }
+    func clearInstanceOverride(_ id: String) { legend.instanceOverrides[id] = nil; legendChanged() }
+    func setDirectoryPromoted(_ dir: String, _ promoted: Bool) {
+        if promoted { legend.promotedDirs.insert(dir) } else { legend.promotedDirs.remove(dir) }
+        legendChanged()
+    }
+    func resetLegend() { legend = .default; legendChanged() }
+
     /// Switch between function-level and file-level board granularity.
     func toggleViewMode() {
         viewMode = viewMode.toggled
@@ -116,6 +145,7 @@ final class AppModel: ObservableObject {
         callEdges = []
         externalRefs = []
         loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
+        loadLegend(root: r.root)
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)

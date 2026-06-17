@@ -22,6 +22,7 @@ enum BoardScene {
                       importsByFile: [String: [ImportSpec]],
                       callEdges: [CallEdge],
                       externalRefs: [ExternalRef],
+                      legend: BoardLegend = .default,
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
@@ -60,9 +61,12 @@ enum BoardScene {
                 // File-level: one box per file (height ∝ LOC), striped VERTICALLY by its FUNCTIONS
                 // (kind-colored, width ∝ LOC) — functions collapsed into the file cube. No
                 // functions ⇒ a solid district-tinted box.
-                let h = fileHeight(file.loc)
+                let fr = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
+                let fileColorOverride = legend.instanceOverrides[file.path]?.color ?? legend.categories[.file]?.color
+                let h = fileHeight(file.loc) * fr.heightScale
                 emitFileStripes(file: file, fileRect: fileRect, height: h,
                                 functions: functionsByFile[file.path] ?? [],
+                                colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
                                 addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
                 let fi = innerRect(fileRect)
@@ -75,7 +79,8 @@ enum BoardScene {
                 .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.startLine < $1.startLine }
 
             if funcs.isEmpty {
-                let (inst, mn, mx) = slab(in: fileRect)
+                let r = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
+                let (inst, mn, mx) = slab(in: fileRect, color: r.color, rough: r.roughness, metal: r.metalness)
                 emit(.prism, inst, mn, mx, .file(file.path))
                 let fi = innerRect(fileRect)
                 fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, Glossary.slabHeight, fileRect.centerZ),
@@ -87,11 +92,13 @@ enum BoardScene {
                 if inner.w > 0.001 && inner.d > 0.001 {
                     let rects = TreemapLayout.squarifyRects(funcs.map { Double($0.loc) }, in: inner)
                     for (k, fn) in funcs.enumerated() {
-                        let style = glyphStyle(for: fn.kind)
-                        let h = funcHeight(fn.loc)
+                        let bi = glyphStyle(for: fn.kind)
+                        let r = legend.resolve(.function, id: fn.id, builtinShape: bi.shape, builtinColor: bi.color)
+                        let h = funcHeight(fn.loc) * r.heightScale
                         maxH = max(maxH, h)
-                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: style.shape, color: style.color)
-                        emit(style.shape, inst, mn, mx, .function(fn))
+                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: r.color,
+                                                           rough: r.roughness, metal: r.metalness)
+                        emit(r.shape, inst, mn, mx, .function(fn))
                         positions[fn.id] = SIMD3<Float>(rects[k].centerX, h + 0.15, rects[k].centerZ)
                     }
                 }
@@ -101,9 +108,21 @@ enum BoardScene {
             }
         }
 
+        // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
+        for (dirPath, dirRect, dirDepth) in dirRegions where dirDepth <= 2 && legend.promotedDirs.contains(dirPath) {
+            let base = Glossary.districtColor(String(dirPath.prefix(while: { $0 != "/" }))) * 0.55
+            let r = legend.resolve(.module, id: dirPath, builtinShape: .prism, builtinColor: base)
+            let h = 0.1 * r.heightScale
+            let model = translationMatrix(SIMD3<Float>(dirRect.centerX, 0, dirRect.centerZ))
+                      * scaleMatrix(SIMD3<Float>(dirRect.w * 0.98, h, dirRect.d * 0.98))
+            _ = addInstance(.prism, GPUInstance(model: model,
+                                                color: SIMD4<Float>(r.color.x, r.color.y, r.color.z, 1),
+                                                roughness: r.roughness, metalness: r.metalness))
+        }
+
         // ── Underground: one resistor per package, links from every importing file ──────────
         var packageLabels: [PackageLabel] = []
-        emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board,
+        emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
                      addInstance: addInstance, addPick: addPick, segments: &segments,
                      linksByFile: &linksBySelectable, packageLabels: &packageLabels)
 
@@ -206,7 +225,7 @@ enum BoardScene {
     }
 
     private static func shapeInstance(in rect: Rect, height: Float, shape: ShapeClass,
-                                      color: SIMD3<Float>) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+                                      color: SIMD3<Float>, rough: Float, metal: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let gap = Glossary.funcGap
         let baseW = rect.w * (1 - gap), baseD = rect.d * (1 - gap)
         var sx = baseW, sz = baseD
@@ -217,16 +236,16 @@ enum BoardScene {
         }
         let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(max(sx, 0.02), height, max(sz, 0.02)))
-        return (GPUInstance(model: model, color: SIMD4<Float>(color.x, color.y, color.z, 1)),
+        return (GPUInstance(model: model, color: SIMD4<Float>(color.x, color.y, color.z, 1), roughness: rough, metalness: metal),
                 SIMD3<Float>(rect.x, 0, rect.z),
                 SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
     }
 
-    private static func slab(in rect: Rect) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+    private static func slab(in rect: Rect, color: SIMD3<Float>, rough: Float, metal: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let gap = Glossary.slabGap, h = Glossary.slabHeight
         let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), h, rect.d * (1 - gap)))
-        return (GPUInstance(model: model, color: SIMD4<Float>(fileSlabColor.x, fileSlabColor.y, fileSlabColor.z, 1)),
+        return (GPUInstance(model: model, color: SIMD4<Float>(color.x, color.y, color.z, 1), roughness: rough, metalness: metal),
                 SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, h, rect.z + rect.d))
     }
 
@@ -239,12 +258,11 @@ enum BoardScene {
         r.inset(by: min(Glossary.fileInsetMax, r.w * Glossary.fileInsetFrac))
     }
 
-    private static func fileBox(in rect: Rect, height: Float, path: String) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+    private static func fileBox(in rect: Rect, height: Float, color c: SIMD3<Float>, rough: Float, metal: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let gap = Glossary.fileBoxGap
-        let c = Glossary.districtColor(String(path.prefix(while: { $0 != "/" })))
         let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
-        return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1)),
+        return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1), roughness: rough, metalness: metal),
                 SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
     }
 
@@ -253,6 +271,7 @@ enum BoardScene {
     // horizontal bands. No functions ⇒ a solid district box. One pick = the file.
     private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float,
                                         functions: [FunctionSymbol],
+                                        colorOverride: SIMD3<Float>?, rough: Float, metal: Float,
                                         addInstance: (ShapeClass, GPUInstance) -> Int,
                                         addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
         let mn = SIMD3<Float>(fileRect.x, 0, fileRect.z)
@@ -261,23 +280,24 @@ enum BoardScene {
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
 
         if funcs.isEmpty || inner.w <= 0.01 {
-            let (inst, _, _) = fileBox(in: fileRect, height: height, path: file.path)
+            let c = colorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
+            let (inst, _, _) = fileBox(in: fileRect, height: height, color: c, rough: rough, metal: metal)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path), 1)
             return
         }
 
-        // Equal-width stripe per function, kind-colored, with a zebra brightness alternation so
-        // adjacent stripes read even when several functions share a kind (e.g. all impure = blue).
+        // Equal-width stripe per function, kind-colored (or the file's override color), with a zebra
+        // brightness alternation so adjacent stripes read even when functions share a kind.
         let n = funcs.count
         let stripeW = inner.w / Float(n)
         var firstLocal = 0
         for (i, fn) in funcs.enumerated() {
-            let base = glyphStyle(for: fn.kind).color
+            let base = colorOverride ?? glyphStyle(for: fn.kind).color
             let c = (i % 2 == 1) ? base * 0.7 : base
             let x = inner.x + (Float(i) + 0.5) * stripeW
             let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, 0, inner.centerZ))
                                        * scaleMatrix(SIMD3<Float>(max(stripeW, 0.02), height, max(inner.d, 0.02))),
-                                   color: SIMD4<Float>(c.x, c.y, c.z, 1))
+                                   color: SIMD4<Float>(c.x, c.y, c.z, 1), roughness: rough, metalness: metal)
             let local = addInstance(.prism, inst)
             if i == 0 { firstLocal = local }
         }
@@ -288,7 +308,7 @@ enum BoardScene {
 
     private static func emitPackages(importsByFile: [String: [ImportSpec]],
                                      fileCenter: [String: SIMD3<Float>],
-                                     depth: Float, board: Float,
+                                     depth: Float, board: Float, legend: BoardLegend,
                                      addInstance: (ShapeClass, GPUInstance) -> Int,
                                      addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                      segments: inout [LineSeg],
@@ -318,13 +338,15 @@ enum BoardScene {
             let isExt = external[pkg] ?? true
             let rad = max(min(c.w, c.d) * 0.32, 0.06)
             let colors = Glossary.resistorBands(pkg)
+            let pr = legend.resolve(.package, id: "pkg:\(pkg)", builtinShape: .cylinder, builtinColor: colors.first ?? SIMD3(0.5, 0.5, 0.5))
+            let colorOverride = legend.instanceOverrides["pkg:\(pkg)"]?.color ?? legend.categories[.package]?.color
             var firstLocal = 0
             for b in 0..<bands {
                 let y = -depth + Float(b) * bandH
-                let col = colors[b % colors.count]
+                let col = colorOverride ?? colors[b % colors.count]
                 let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, y, c.centerZ))
                                            * scaleMatrix(SIMD3<Float>(rad * 2, bandH, rad * 2)),
-                                       color: SIMD4<Float>(col.x, col.y, col.z, 1))
+                                       color: SIMD4<Float>(col.x, col.y, col.z, 1), roughness: pr.roughness, metalness: pr.metalness)
                 let local = addInstance(.cylinder, inst)
                 if b == 0 { firstLocal = local }
             }

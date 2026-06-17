@@ -9,8 +9,15 @@ import simd
 /// the same hue as plain `Double`s should call `kindColorRGB(_:)`.
 
 /// The family of extruded CAD primitives used to render a function shape.
-enum ShapeClass: Int, CaseIterable, Hashable {
+enum ShapeClass: Int, CaseIterable, Hashable, Codable {
     case prism, panel, cappedPrism, cylinder, frustum, capsule
+
+    var label: String {
+        switch self {
+        case .prism: return "Box"; case .panel: return "Panel"; case .cappedPrism: return "Capped"
+        case .cylinder: return "Cylinder"; case .frustum: return "Frustum"; case .capsule: return "Capsule"
+        }
+    }
 }
 
 /// A shape + color pairing for a single function kind.

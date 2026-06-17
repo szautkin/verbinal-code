@@ -14,6 +14,7 @@ struct BoardViewport: NSViewRepresentable {
     let selectedID: String?        // function id (function view) or file path (file view)
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
+    let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
     let onPick: (HoverTarget?) -> Void
     let onHover: (HoverTarget?, CGPoint) -> Void
     let onCameraMove: () -> Void   // orbit/pan/zoom → dismiss any hover card
@@ -132,6 +133,7 @@ struct BoardViewport: NSViewRepresentable {
                              importsByFile: importsByFile,
                              callEdges: callEdges,
                              externalRefs: externalRefs,
+                             legend: legend,
                              mode: viewMode)
         } ?? .empty
         coord.renderer?.setScene(board)
