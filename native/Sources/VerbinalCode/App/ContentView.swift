@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var clearWork: DispatchWorkItem?    // pending away dismiss
     @State private var closedID: String?               // user-closed card: suppress reshow while still on it
     @State private var editTarget: EditTarget?         // shape-edit mode: the instance being edited
+    @State private var showHelp = false                // controls help popover (decluttered off the board)
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -66,7 +67,8 @@ struct ContentView: View {
                               onCameraMove: { dismissCard() })
                     .ignoresSafeArea()
                 hoverCard
-                hud
+                helpButton
+                if !model.selection.isEmpty { selectionBadge }
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
                 buildProgressBar
@@ -187,26 +189,54 @@ struct ContentView: View {
         }
     }
 
-    private var hud: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Verbinal Code — native macOS · repo viewer")
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            Text("drag: orbit · right-drag: pan · scroll: zoom · F: reset · P: ortho⇄persp")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-            Text("click a shape: select (it glows) · ⇧-click or ⌘-click: add/remove · click empty: clear")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-            if model.selection.isEmpty {
-                Text("…then the “Group (N)” button (top-right) turns the selection into a group")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-            } else {
-                Text("● \(model.selection.count) selected — use “Group (\(model.selection.count))” top-right to group them")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.45))   // matches the glow
-            }
+    // Compact "?" button (top-left) — the controls live in its popover so they don't clutter the board.
+    private var helpButton: some View {
+        Button { showHelp = true } label: {
+            Image(systemName: "questionmark.circle.fill").font(.system(size: 18))
+                .symbolRenderingMode(.hierarchical)
         }
-        .padding(10)
-        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .buttonStyle(.plain).foregroundStyle(.white.opacity(0.65))
         .padding(12)
+        .help("Controls")
+        .popover(isPresented: $showHelp, arrowEdge: .bottom) { helpContent }
+    }
+    private var helpContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Verbinal Code — controls").font(.headline)
+            VStack(alignment: .leading, spacing: 6) {
+                helpRow("Orbit", "drag");  helpRow("Pan", "right-drag");  helpRow("Zoom", "scroll")
+                helpRow("Reset view / projection", "F  /  P")
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                helpRow("Select a shape", "click")
+                helpRow("Add / remove from selection", "⇧-click  /  ⌘-click")
+                helpRow("Clear selection", "click empty space")
+                helpRow("Group the selection", "“Group (N)” button, top-right")
+            }
+            Text("Selected shapes get a cyan box marker. Group → a tinted region; arrange groups (incl. onion layout) via the AI agent tools.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16).frame(width: 340)
+    }
+    private func helpRow(_ label: String, _ keys: String) -> some View {
+        HStack { Text(label).font(.system(size: 12)); Spacer()
+            Text(keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) }
+    }
+    // A small selection count (top-center), in the selection-marker color — replaces the old HUD text.
+    private var selectionBadge: some View {
+        VStack {
+            HStack(spacing: 6) {
+                Circle().fill(Color(red: 0.25, green: 1.0, blue: 0.85)).frame(width: 8, height: 8)
+                Text("\(model.selection.count) selected").font(.system(size: 11, weight: .semibold, design: .monospaced))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.black.opacity(0.55), in: Capsule())
+            .padding(.top, 12)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
     }
 
     // Slim build-progress bar (load → analyze → compose); fades out as the board assembles in.

@@ -247,6 +247,37 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// RTS-style selection marker: a bright cyan box around a selected shape (writes /tmp/verbinal-selection.png).
+    @MainActor
+    func testSelectionMarkerRendersOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        let marker = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        marker.halfWidth = 0.09; marker.brightness = 2.6
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate, marker])
+        let board = syntheticBoard()
+        renderer.setScene(board)
+
+        var id = ""
+        if case .file(let p)? = board.picks.first(where: { if case .file = $0.target { return true }; return false })?.target { id = "file:" + p }
+        let box = try XCTUnwrap(renderer.pickAABB(forID: id), "no file pick to mark")
+        marker.setSegments(BoardViewport.boxOutline(box, inflate: 0.06, color: SIMD3<Float>(0.25, 1.0, 0.85)), device: device)
+
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 46; camera.elevation = 0.55; camera.azimuth = 0.7
+        let w = 900, h = 650
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-selection.png")
+        print("[snapshot] wrote /tmp/verbinal-selection.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

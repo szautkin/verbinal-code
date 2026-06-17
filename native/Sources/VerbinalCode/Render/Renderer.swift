@@ -170,6 +170,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         selectedGlobals = indices
     }
 
+    /// World AABB of a single pick (canonical NodeID) — for an RTS-style per-shape selection marker.
+    func pickAABB(forID id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        guard let i = pickIndexByID[id] else { return nil }
+        return (picks[i].mn, picks[i].mx)
+    }
+
     /// Union world AABB of the picks named by `ids` (canonical NodeIDs) — used to draw a group's bounding
     /// region outline. nil if none of the ids resolve to a current pick (e.g. functions in file view).
     func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {

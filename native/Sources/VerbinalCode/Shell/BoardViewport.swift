@@ -57,11 +57,13 @@ struct BoardViewport: NSViewRepresentable {
             let selectionEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             let groupEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             groupEdges.halfWidth = 0.04; groupEdges.brightness = 1.3   // tinted group footprint outlines
+            let selectionOutline = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            selectionOutline.halfWidth = 0.07; selectionOutline.brightness = 2.6   // RTS-style selection marker
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
-            // Decals paint on box top faces, under the arcs; selection ribbons stay on top. Group outlines
-            // sit just above the baseplate as region boundaries.
-            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges])
+            // Layer order: baseplate → region/group outlines → decals → links → focus ribbons → selection
+            // markers (topmost, so the RTS-style selection box is always visible over the scene).
+            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -89,6 +91,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.edgePass = edges
             context.coordinator.selectionEdges = selectionEdges
             context.coordinator.groupEdges = groupEdges
+            context.coordinator.selectionOutline = selectionOutline
             context.coordinator.decalPass = decals
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
@@ -110,10 +113,17 @@ struct BoardViewport: NSViewRepresentable {
             // focused links stand out. (Hundreds of import/beam links at full strength were a mess.)
             coord.edgePass?.brightness = segs.isEmpty ? Self.ambientLinkBrightness : 0.12
         }
-        // Multi-glow: push the selection set to the renderer (board click / marquee / MCP all land here).
+        // Multi-glow + RTS-style markers: push the selection to the renderer (board click / MCP land here).
         if coord.appliedSelection != selection {
             coord.appliedSelection = selection
             coord.renderer?.setSelection(selection)
+            var segs: [LineSeg] = []
+            for id in selection {
+                if let box = coord.renderer?.pickAABB(forID: id) {
+                    segs += Self.boxOutline(box, inflate: 0.06, color: SIMD3<Float>(0.25, 1.0, 0.85))   // bright cyan cage
+                }
+            }
+            if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
         }
         rebuildGroupOutlines(coord)
         rebuildDecals(coord)
@@ -132,6 +142,17 @@ struct BoardViewport: NSViewRepresentable {
             segs += Self.rectOutline(box, y: 0.08, color: g.color)
         }
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
+    }
+
+    /// All 12 edges of an AABB (slightly inflated) — a glowing wireframe "cage" around a selected shape,
+    /// the clearest RTS-style selection marker (always visible, never occluded by the shape itself).
+    static func boxOutline(_ box: (min: SIMD3<Float>, max: SIMD3<Float>), inflate m: Float, color: SIMD3<Float>) -> [LineSeg] {
+        let lo = SIMD3<Float>(box.min.x - m, box.min.y - m, box.min.z - m)
+        let hi = SIMD3<Float>(box.max.x + m, box.max.y + m, box.max.z + m)
+        let c = [SIMD3<Float>(lo.x, lo.y, lo.z), SIMD3<Float>(hi.x, lo.y, lo.z), SIMD3<Float>(hi.x, lo.y, hi.z), SIMD3<Float>(lo.x, lo.y, hi.z),
+                 SIMD3<Float>(lo.x, hi.y, lo.z), SIMD3<Float>(hi.x, hi.y, lo.z), SIMD3<Float>(hi.x, hi.y, hi.z), SIMD3<Float>(lo.x, hi.y, hi.z)]
+        func s(_ i: Int, _ j: Int) -> LineSeg { LineSeg(a: c[i], b: c[j], color: color) }
+        return [s(0, 1), s(1, 2), s(2, 3), s(3, 0),  s(4, 5), s(5, 6), s(6, 7), s(7, 4),  s(0, 4), s(1, 5), s(2, 6), s(3, 7)]
     }
 
     /// Four ground-plane segments forming a rectangle border at height `y` over the box's x/z extent.
@@ -221,6 +242,7 @@ struct BoardViewport: NSViewRepresentable {
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?
         var groupEdges: EdgePass?
+        var selectionOutline: EdgePass?
         var decalPass: DecalPass?
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
