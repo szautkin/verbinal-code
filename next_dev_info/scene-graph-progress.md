@@ -3,7 +3,7 @@
 - **Branch:** `feat/scene-graph` (off `feat/native-macos-viewer`)
 - **Date:** 2026-06-17
 - **Plan:** `next_dev_info/3d-scene-graph-plan.md`
-- **Status:** Phases 0, 1a, 2 shipped & tested. Checkpoint — Phases 1b / 2b / 3 → 6 remain.
+- **Status:** Phases 0, 1a, 2, 2b shipped & tested. Checkpoint — Phases 1b / 3 → 6 remain.
 
 ---
 
@@ -48,9 +48,24 @@
   `list_groups`, `select_group` (glows effective members via the Phase 1a multi-glow),
   `add_to_group`/`remove_from_group`, `rename_group`, `delete_group`.
 - **Tests**: `SceneOverlayTests` (Codable round-trip, explicit ∪ rule, rule-only matches, empty-rule).
-- **Scope note**: fully agent-facing + zero render risk. Group *visualization* currently rides the
-  multi-glow (select a group → its members glow). Dedicated **group-container rendering** + a **groups
-  panel** are **Phase 2b** (below).
+- **Scope note**: fully agent-facing + zero render risk. Group precise membership shows via the multi-glow
+  (select a group → its members glow); the persistent footprint outline lands in Phase 2b.
+
+### Phase 2b — group rendering + create button — commit `04c92f1`
+- **`Renderer.boundingBox(ofIDs:)`**: union world AABB of a set of canonical NodeIDs (from the pick AABBs
+  the renderer already holds — **no scene-builder surgery**).
+- **`AppModel.resolvedGroups()`** (cached per `sceneVersion`): each group → effective member ids + a color
+  (hex or a stable id-derived default).
+- **`BoardViewport`**: a `groups` input + a dedicated **`groupEdges` `EdgePass`** drawing a **tinted
+  rectangle outline** around each group's bounding box (signature-gated; re-derived after a scene rebuild).
+  Reuses proven infra — no new pipeline / shader.
+- **`ContentView`**: a **"Group (N)" overlay button** creates a group from the current selection.
+- **Tests**: `testGroupBoundingBoxFromPicks` + a **visual** `testGroupOutlineRendersOffscreen`
+  (`/tmp/verbinal-group.png`, confirmed rendering).
+- **v1 limitation** (Phase 3 fixes via clustering): a *scattered* group → a large bounding box; directory-
+  based rule groups (the common case) are contiguous and tight.
+- **Still missing (small)**: a **groups panel** (list / select / recolor / delete) — agents manage groups
+  via MCP today; the user has create (button) + see (outline) + select-by-glow. Fold into Phase 3's UI.
 
 ---
 
@@ -69,8 +84,8 @@
 
 ## Build / test status
 - `swift build` clean; module **Swift-6 clean** (`-swift-version 6`, no errors in our sources).
-- **93 tests pass** (was 81 at the start of this run: +6 StructureGraph, +2 Selection, +4 SceneOverlay;
-  MCP coverage + description guards extended for all new tools — the surface is now 43 tools).
+- **95 tests pass** (was 81 at run start: +6 StructureGraph, +2 Selection, +4 SceneOverlay, +2 group
+  render; MCP coverage + description guards extended for all new tools — the surface is now 43 tools).
 - Offscreen render harness unchanged (`/tmp/verbinal-board.png`, lightPixels=9637).
 - **Not yet live-validated** (would need to launch the GUI): multi-glow visual + `select_nodes` → `capture_scene`.
   The logic is unit-tested + the transport was validated earlier this branch's parent.
@@ -88,16 +103,14 @@
   rect (all-in-rect). On commit → `model.selection = result` (or union if additive).
 - Disambiguation default: **shift/cmd + drag = marquee; plain drag = orbit** (matches the additive-click key).
 
-### Phase 2b — group rendering + user panel — *makes groups visible beyond the glow*
-- **Group containers in `BoardScene`**: generalize the `promotedDirs` module-container slab (lines ~111–121)
-  to any group's member footprint — for v1, a tinted **region outline** (reuse `RegionLinePass`) around the
-  members' bounding rect + a label (a solid slab only reads well once members are clustered, which is
-  Phase 3). Needs the resolved member footprints, which `BoardScene` computes during build — thread the
-  overlay (`AppModel.overlay`) + the resolver into `BoardScene.build` like `legend`.
-- **Groups panel**: a Legend-tab-style list (create / rename / recolor / select / delete) + a "Group N"
-  button in the board overlay when the selection is non-empty (calls `createGroupFromSelection`).
-- Persistence pruning: drop explicit member ids no longer in the graph on load (mirror sprays) so
+### Phase 2c (small leftovers from 2b)
+- **Groups panel**: a Legend-tab-style list (select / rename / recolor / delete) so the user can manage
+  groups without MCP. Add a "Groups" segment to `RightPanel` + a `GroupsPanel` view over the `AppModel`
+  mutators. Fold into Phase 3's UI work.
+- **Persistence pruning**: drop explicit member ids no longer in the graph on load (mirror sprays) so
   `UserDefaults` doesn't accumulate dead ids.
+- **Container polish**: a per-group label + (once Phase 3 clusters members) a solid slab/platform instead
+  of just the outline.
 
 ### Phase 3–6 (see plan §13)
 3. Pluggable layout providers + onion template + Move-mode drag-rearrange.
@@ -108,13 +121,14 @@
 ---
 
 ## Recommended next step
-The full **agent-facing data + control layer is now done** (read the graph · find · select single/multi ·
-create/manage/select groups, all persisted). The remaining work is render/UI-heavy, so it's best done fresh:
+**Select + group + show-in-3D are done** (read graph · find · single/multi-select · create/manage/select
+groups, persisted, with visible footprint outlines). What remains is the **"rearrange"** half:
 
-- **Phase 2b** (group rendering + panel) — makes the groups the agent creates *visible* beyond the glow.
-  Most directly completes the loop the user described ("group and rearrange ... show in 3d scene").
-- **Phase 1b** (marquee) — small; finishes the "mouse area selection" ask. Shares input plumbing with
-  Phase 3's Move-mode drag, so fold them together.
-- **Phase 3** (onion/layered layout + drag-rearrange) — the "represent as onion architecture" payoff.
+- **Phase 3** (the payoff) — pluggable layout providers + an **onion/layered template** + **Move-mode
+  drag-rearrange** (manual position overrides in the overlay). This is "represent the repo as onion
+  architecture without moving files." Biggest scene-builder change — do it fresh.
+- **Phase 1b** (marquee) — small; finishes "mouse area selection". Shares input plumbing with Phase 3's
+  Move-mode drag → fold together.
+- **Phase 2c** (groups panel + pruning + container polish) — small UI leftovers; fold into Phase 3's UI.
 
-Suggested order: **2b → (1b + 3 together) → 4 → 5 → 6**.
+Suggested order: **Phase 3 (with 1b + 2c folded in) → 4 (LOD) → 5 (link declutter) → 6 (MCP layout/onion tools)**.

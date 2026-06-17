@@ -276,9 +276,9 @@ rebuild. See `scene-graph-progress.md` for the full table + rationale.
 
 ## Implementation status
 
-Implementation is underway on branch `feat/scene-graph`. **Phase 0** (read-only `CodeGraph` + MCP structure
-tools), **Phase 1a** (multi-selection + multi-glow + shift-click + `select_nodes`), and **Phase 2**
-(`SceneOverlay` + logical groups, explicit + rule-based, + 8 MCP group tools) are shipped and tested (93
-tests, Swift-6 clean; 43 MCP tools). The full agent-facing data + control layer is done; the remaining
-render/UI-heavy phases (2b group rendering + panel, 1b marquee, 3 layout → 6) are tracked in
-**`scene-graph-progress.md`**.
+Implementation is underway on branch `feat/scene-graph`. Shipped & tested (95 tests, Swift-6 clean; 43 MCP
+tools): **Phase 0** (read-only `CodeGraph` + MCP structure tools), **Phase 1a** (multi-selection + multi-
+glow + shift-click + `select_nodes`), **Phase 2** (`SceneOverlay` + logical groups, explicit + rule-based,
++ 8 MCP group tools), and **Phase 2b** (groups render as tinted footprint outlines + a Group button).
+Select + group + show-in-3D are done; the remaining **"rearrange"** half (Phase 3 onion/layered layout +
+drag, then 4–6, plus small leftovers 1b marquee / 2c panel) is tracked in **`scene-graph-progress.md`**.
