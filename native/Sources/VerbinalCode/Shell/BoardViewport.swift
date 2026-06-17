@@ -246,7 +246,8 @@ struct BoardViewport: NSViewRepresentable {
                              visibleTiers: visibleTiers,
                              mode: viewMode)
         } ?? .empty
-        coord.renderer?.setScene(board)
+        // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.
+        coord.renderer?.setScene(board, animate: AppModel.shared.animateNextReveal)
         coord.linksBySelectable = board.linksBySelectable
         coord.fileFaces = board.fileFaces
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.

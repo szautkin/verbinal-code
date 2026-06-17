@@ -41,7 +41,8 @@ enum AppActions {
             "tab": m.rightTab.rawValue,
             "selectedFile": m.selectedPath ?? "",
             "selectedFunction": m.selectedFunction?.name ?? "",
-            "shapeEditMode": m.shapeEditMode
+            "shapeEditMode": m.shapeEditMode,
+            "watching": m.watchRunning
         ]
         if let c = m.boardCamera {
             let azDeg = Double(c.azimuth) * 180 / .pi
@@ -223,6 +224,10 @@ enum AppActions {
     }
     /// Toggle 3D angled view (on) vs top-down flat view (off).
     static func set3D(_ on: Bool) -> String { m.setThreeD(on); return on ? "3D view" : "top-down view" }
+    static func setWatch(_ on: Bool) -> String {
+        m.setWatchEnabled(on)
+        return on ? "watching the repo for changes (running: \(m.watchRunning))" : "stopped watching the repo"
+    }
     static func loadRepo(_ path: String) -> String {
         let p = (path as NSString).expandingTildeInPath
         guard !p.isEmpty else { return "no path" }

@@ -78,11 +78,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     // MARK: scene
 
-    func setScene(_ board: BuiltBoard) {
+    func setScene(_ board: BuiltBoard, animate: Bool = true) {
         selectedGlobals = []
         groups = [:]
         baseColorsByClass = [:]
-        sceneSetTime = CACurrentMediaTime()   // (re)start the assemble-in reveal
+        // (re)start the assemble-in reveal — unless this is a live watcher rebuild, where pushing the
+        // start far into the past makes every shape's rise factor t=1 immediately (no replay on saves).
+        sceneSetTime = animate ? CACurrentMediaTime() : CACurrentMediaTime() - 1000
         for (cls, insts) in board.instancesByClass {
             baseColorsByClass[cls] = insts.map { $0.color }
             if insts.isEmpty {

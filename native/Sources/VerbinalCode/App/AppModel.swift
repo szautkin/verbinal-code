@@ -21,6 +21,9 @@ final class AppModel: ObservableObject {
     @Published var importsByFile: [String: [ImportSpec]] = [:]
     @Published var callEdges: [CallEdge] = []
     @Published var externalRefs: [ExternalRef] = []
+    /// Per-file source lines, retained after analysis so the live watcher can re-parse only the files
+    /// that changed and rebuild the call graph from memory — never re-reading unchanged files from disk.
+    var contentsByFile: [String: [String]] = [:]
     @Published var sceneVersion = 0
     @Published var viewMode: ViewMode = .function
 
@@ -152,12 +155,54 @@ final class AppModel: ObservableObject {
         mcpService?.start()
     }
 
+    // Live repo watcher (FSEvents) — rebuilds the board when files change on disk from ANY app (the
+    // user's editor, git, a formatter), not just our own writes. On by default, toggleable + persisted.
+    // The incremental apply patches only the changed files, so cost scales with the change, not the repo.
+    @Published var watchEnabled = (UserDefaults.standard.object(forKey: "VerbinalWatchEnabled") as? Bool) ?? true
+    private var repoWatcher: RepoWatcher?
+    private let watchQueue = DispatchQueue(label: "com.codebg.verbinal.watch")
+    /// Gated off for watch-triggered rebuilds so the board doesn't replay its "assemble-in" rise on every
+    /// save; a real load / manual reopen sets it true. Read by BoardViewport when the scene rebuilds.
+    var animateNextReveal = true
+    var watchRunning: Bool { repoWatcher?.isRunning ?? false }
+
+    func setWatchEnabled(_ on: Bool) {
+        watchEnabled = on
+        UserDefaults.standard.set(on, forKey: "VerbinalWatchEnabled")
+        if on { startWatching() } else { stopWatching() }
+        objectWillChange.send()
+    }
+
+    /// (Re)start the FSEvents watcher for the current repo. A `ChangeBatcher` debounces raw events on
+    /// `watchQueue`; each flushed batch hops to the main actor and applies incrementally.
+    func startWatching() {
+        guard watchEnabled, let root = repo?.root else { return }
+        // Never run a live FSEvents stream under XCTest — the build churn in .build/ would trigger
+        // constant spurious activity. Tests drive `applyRepoChanges` directly instead.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        stopWatching()
+        let q = watchQueue
+        let batcher = ChangeBatcher(
+            root: root,
+            now: { ProcessInfo.processInfo.systemUptime },
+            schedule: { delay, work in q.asyncAfter(deadline: .now() + delay, execute: work) },
+            onBatch: { [weak self] batch in
+                Task { @MainActor in self?.applyRepoChanges(batch.paths, structural: batch.structural) }
+            })
+        let watcher = RepoWatcher()
+        let ok = watcher.start(root: root, bookmark: RepoAccess.bookmark(for: root)) { paths in
+            q.async { batcher.ingest(paths) }
+        }
+        if ok { repoWatcher = watcher }
+    }
+    func stopWatching() { repoWatcher?.stop(); repoWatcher = nil }
+
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
 
     private let lastRepoKey = "VerbinalLastRepo"
     private var loadGen = 0                       // bumps per load; discriminates analysis results
-    private var analysisTask: Task<Void, Never>?  // in-flight analysis, cancelled on a new load
+    var analysisTask: Task<Void, Never>?          // in-flight analysis/apply; awaited in tests, cancelled on a new load
 
     private init() {
         if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot() {
@@ -472,6 +517,7 @@ final class AppModel: ObservableObject {
 
     private func setRepo(_ r: RepoModel) {
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
+        animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         repo = r
         tree = FileTree.build(from: r.files)
         selectedPath = nil
@@ -481,6 +527,7 @@ final class AppModel: ObservableObject {
         importsByFile = [:]
         callEdges = []
         externalRefs = []
+        contentsByFile = [:]
         loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
         loadLegend(root: r.root)
         loadOverlay(root: r.root)
@@ -489,6 +536,7 @@ final class AppModel: ObservableObject {
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
         loadGen += 1
         analyze(r, gen: loadGen)
+        startWatching()          // live-update from on-disk changes (no-op if watch is disabled)
     }
 
     private func analyze(_ r: RepoModel, gen: Int) {
@@ -546,16 +594,90 @@ final class AppModel: ObservableObject {
             }
             await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .composing) } }
 
-            let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs
+            let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs, cbf = contentsByFile
             await MainActor.run {
                 guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
                 self.functionsByFile = fbf
                 self.importsByFile = ibf
                 self.callEdges = ce
                 self.externalRefs = er
+                self.contentsByFile = cbf   // retained for the live watcher's incremental re-parse
                 self.sceneVersion += 1
                 self.buildProgress = nil   // scene composes → the board assembles in (renderer reveal)
             }
+        }
+    }
+
+    // MARK: - Live incremental update (file watcher)
+
+    /// Apply a debounced batch of on-disk changes to the scene. Re-parses ONLY the changed files and
+    /// patches the maps + call graph from the in-memory cache (no disk re-read of unchanged files); a
+    /// large burst or a structural change (branch switch / ignore edit) falls back to a full reload.
+    /// Runs off-main and supersedes any in-flight load/apply via `loadGen`. No reveal-replay.
+    func applyRepoChanges(_ changed: Set<String>, structural: Bool) {
+        guard let r = repo else { return }
+        let root = r.root
+        let oldFiles = r.files
+        let base = IncrementalAnalysis.Result(functionsByFile: functionsByFile, importsByFile: importsByFile,
+                                              contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs)
+        analysisTask?.cancel()
+        loadGen += 1
+        let gen = loadGen
+        analysisTask = Task.detached(priority: .utility) {
+            let current = RepoLoader.trackedFiles(root: root)
+            if Task.isCancelled || current.isEmpty { return }
+            let currentPaths = Set(current.map { $0.path })
+            let oldPaths = Set(oldFiles.map { $0.path })
+            let removed = oldPaths.subtracting(currentPaths)
+            let added = currentPaths.subtracting(oldPaths)
+            let modified = changed.intersection(currentPaths).subtracting(added)
+
+            // Fallback: branch switch / ignore change, or a burst too large to patch cheaply → full reload.
+            if structural || added.count + removed.count + modified.count > 200 {
+                await MainActor.run {
+                    guard gen == self.loadGen else { return }
+                    let fresh = RepoModel(root: root, files: current)
+                    self.repo = fresh
+                    self.tree = FileTree.build(from: fresh.files)
+                    self.pruneSelection(toFiles: currentPaths)
+                    self.animateNextReveal = false
+                    self.sceneVersion += 1
+                    self.loadGen += 1
+                    self.analyze(fresh, gen: self.loadGen)   // re-analyze fully (keeps groups/overlay/legend)
+                }
+                return
+            }
+
+            let touched = added.union(modified)
+            let result = IncrementalAnalysis.apply(touched: touched, removed: removed, base: base) { rel in
+                let full = root + "/" + rel
+                guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
+                      let s = String(data: data, encoding: .utf8) else { return nil }
+                return s.components(separatedBy: "\n")
+            }
+            if Task.isCancelled { return }
+            await MainActor.run {
+                guard gen == self.loadGen else { return }
+                self.repo = RepoModel(root: root, files: current)
+                self.tree = FileTree.build(from: current)
+                self.functionsByFile = result.functionsByFile
+                self.importsByFile = result.importsByFile
+                self.contentsByFile = result.contentsByFile
+                self.callEdges = result.callEdges
+                self.externalRefs = result.externalRefs
+                self.pruneSelection(toFiles: currentPaths)
+                self.animateNextReveal = false
+                self.sceneVersion += 1
+            }
+        }
+    }
+
+    /// Drop selection / focus that pointed at files no longer present (e.g. deleted on disk). File-less
+    /// nodes (packages, channels, directories) are kept.
+    private func pruneSelection(toFiles files: Set<String>) {
+        selection = selection.filter { Self.fileOfNode($0).map(files.contains) ?? true }
+        if let p = selectedPath, !files.contains(p) {
+            selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         }
     }
 }

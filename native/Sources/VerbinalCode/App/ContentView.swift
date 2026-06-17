@@ -350,6 +350,7 @@ struct ContentView: View {
                     }
                     Divider()
                     Toggle("3D view (off = top-down)", isOn: Binding(get: { model.is3D }, set: { model.setThreeD($0) }))
+                    Toggle("Watch repo for changes", isOn: Binding(get: { model.watchEnabled }, set: { model.setWatchEnabled($0) }))
                 } label: {
                     Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))

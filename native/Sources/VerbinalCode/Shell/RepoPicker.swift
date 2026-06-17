@@ -11,5 +11,9 @@ func promptForRepoRoot() -> String? {
     panel.prompt = "Open Repo"
     panel.message = "Choose a git repository to visualize"
     guard panel.runModal() == .OK, let url = panel.url else { return nil }
-    return RepoLoader.gitToplevel(of: url.path) ?? url.path
+    let root = RepoLoader.gitToplevel(of: url.path) ?? url.path
+    // Persist a security-scoped bookmark so the live watcher can hold access in the sandboxed build.
+    // (Best for sandbox correctness when the picked folder IS the repo root, the common case.)
+    RepoAccess.rememberBookmark(for: url, root: root)
+    return root
 }

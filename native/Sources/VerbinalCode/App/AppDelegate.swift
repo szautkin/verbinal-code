@@ -28,7 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func applicationWillTerminate(_ notification: Notification) { AppModel.shared.mcpService?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        AppModel.shared.mcpService?.stop()
+        AppModel.shared.stopWatching()
+    }
 
     @MainActor @objc private func showSettings() {
         if settingsWindow == nil {

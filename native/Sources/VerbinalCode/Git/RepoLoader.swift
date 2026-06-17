@@ -26,13 +26,16 @@ enum RepoLoader {
         return t.isEmpty ? nil : t
     }
 
-    static func load(root: String, maxFiles: Int = 6000) -> RepoModel? {
+    /// The repo's working-tree files (tracked + untracked-non-ignored) with size + LOC — the git-aware
+    /// membership oracle. Reused by both the initial `load` and the incremental watcher diff, so the
+    /// board's file set always matches exactly what git would report. Empty if `git` fails / the tree is
+    /// empty (callers treat empty as "no repo").
+    static func trackedFiles(root: String, maxFiles: Int = 6000) -> [FileEntry] {
         guard let listing = runGit(["-C", root, "ls-files", "--cached", "--others", "--exclude-standard"]) else {
-            return nil
+            return []
         }
         var seen = Set<String>()
         let rels = listing.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
-        if rels.isEmpty { return nil }
 
         let fm = FileManager.default
         var files: [FileEntry] = []
@@ -47,6 +50,11 @@ enum RepoLoader {
             }
             files.append(FileEntry(path: rel, loc: loc, bytes: size))
         }
+        return files
+    }
+
+    static func load(root: String, maxFiles: Int = 6000) -> RepoModel? {
+        let files = trackedFiles(root: root, maxFiles: maxFiles)
         if files.isEmpty { return nil }
         #if DEBUG
         FileHandle.standardError.write(Data("[verbinal] repo=\(root) files=\(files.count)\n".utf8))
