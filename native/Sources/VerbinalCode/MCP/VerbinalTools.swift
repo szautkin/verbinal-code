@@ -15,6 +15,7 @@ enum VerbinalTools {
         t += navigation()
         t += capture()
         t += legend()
+        t += group()
         t += spray()
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit() }
         return t
@@ -80,6 +81,19 @@ enum VerbinalTools {
             tool("set_instance_override", "Restyle a single board element by id, overriding its category. Same fields as set_category_style; omitted fields inherit.", obj(["id": str("function id / file path / pkg:<module>"), "shape": str("box | panel | capped | cylinder | frustum | capsule (optional)"), "colorHex": str("#RRGGBB (optional)"), "roughness": num("0..1 (optional)"), "metalness": num("0..1 (optional)"), "height": num("height multiplier (optional)")])) { a in AppActions.setInstanceOverride(a["id"] as? String ?? "", a["shape"] as? String, a["colorHex"] as? String, dbl(a["roughness"]), dbl(a["metalness"]), dbl(a["height"])) },
             tool("clear_override", "Remove a single element's per-instance override so it returns to its category / built-in style.", obj(["id": str("function id / file path / pkg:<module>")])) { a in AppActions.clearOverride(a["id"] as? String ?? "") },
             tool("reset_legend", "Reset the whole shape legend (all category styles, instance overrides, and promoted directories) to defaults.", obj()) { _ in AppActions.resetLegend() },
+        ]
+    }
+
+    private static func group() -> [VerbinalTool] {
+        [
+            tool("create_group", "Create a logical group — a saved overlay that NEVER moves files on disk. Members are explicit NodeIDs and/or a rule (kind/query/under/imports, mirroring find_nodes); a group may use either or both. Returns the group id.", obj(["name": str("group name"), "members": ["type": "array", "items": ["type": "string"], "description": "explicit canonical NodeIDs (optional)"], "kind": str("rule: folder|file|function|module|channel (optional)"), "query": str("rule: substring on name/path (optional)"), "under": str("rule: repo-relative path prefix (optional)"), "imports": str("rule: module name (optional)"), "color": str("#RRGGBB container tint (optional)")])) { a in AppActions.createGroup(a["name"] as? String ?? "", (a["members"] as? [String]) ?? [], a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, a["color"] as? String) },
+            tool("create_group_from_selection", "Create a group from the currently-selected elements.", obj(["name": str("group name"), "color": str("#RRGGBB tint (optional)")])) { a in AppActions.createGroupFromSelection(a["name"] as? String ?? "", a["color"] as? String) },
+            tool("list_groups", "List the overlay's groups: id, name, explicit + effective member counts, rule, color, collapsed.", obj()) { _ in AppActions.listGroups() },
+            tool("select_group", "Select + glow all members of a group (resolves explicit + rule members against the current graph).", obj(["id": str("group id (group:…)")])) { a in AppActions.selectGroup(a["id"] as? String ?? "") },
+            tool("add_to_group", "Add elements to a group by canonical NodeID.", obj(["id": str("group id"), "ids": ["type": "array", "items": ["type": "string"], "description": "canonical NodeIDs to add"]])) { a in AppActions.addToGroup(a["id"] as? String ?? "", (a["ids"] as? [String]) ?? []) },
+            tool("remove_from_group", "Remove elements from a group by canonical NodeID.", obj(["id": str("group id"), "ids": ["type": "array", "items": ["type": "string"], "description": "canonical NodeIDs to remove"]])) { a in AppActions.removeFromGroup(a["id"] as? String ?? "", (a["ids"] as? [String]) ?? []) },
+            tool("rename_group", "Rename a group.", obj(["id": str("group id"), "name": str("new name")])) { a in AppActions.renameGroup(a["id"] as? String ?? "", a["name"] as? String ?? "") },
+            tool("delete_group", "Delete a group (does not touch files or board geometry).", obj(["id": str("group id")])) { a in AppActions.deleteGroup(a["id"] as? String ?? "") },
         ]
     }
 

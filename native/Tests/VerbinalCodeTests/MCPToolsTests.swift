@@ -27,6 +27,9 @@ final class MCPToolsTests: XCTestCase {
             "capture_scene",
             // legend / shape
             "promote_directory", "set_category_style", "set_instance_override", "clear_override", "reset_legend",
+            // groups (scene overlay)
+            "create_group", "create_group_from_selection", "list_groups", "select_group",
+            "add_to_group", "remove_from_group", "rename_group", "delete_group",
             // spray
             "set_spray", "clear_spray",
         ]

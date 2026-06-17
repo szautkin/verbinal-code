@@ -46,6 +46,10 @@ final class AppModel: ObservableObject {
     @Published var legend: BoardLegend = .default
     @Published var shapeEditMode = false   // board click → edit the picked shape instead of focusing it
 
+    // Editable logical overlay (groups now; layers / layout / link-visibility in later phases), persisted
+    // per repo like the legend. Mutating it bumps sceneVersion.
+    @Published var overlay: SceneOverlay = .default
+
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
     enum RightTab: String { case files, code, legend }
@@ -168,6 +172,52 @@ final class AppModel: ObservableObject {
     }
     func resetLegend() { legend = .default; legendChanged() }
 
+    // MARK: groups (scene overlay) — persisted per repo like the legend; mutating bumps sceneVersion
+
+    private func loadOverlay(root: String) {
+        if let data = UserDefaults.standard.data(forKey: "VerbinalOverlay:" + root),
+           let o = try? JSONDecoder().decode(SceneOverlay.self, from: data) {
+            overlay = o
+        } else {
+            overlay = .default
+        }
+    }
+    private func overlayChanged() {
+        if let root = repo?.root, let data = try? JSONEncoder().encode(overlay) {
+            UserDefaults.standard.set(data, forKey: "VerbinalOverlay:" + root)
+        }
+        sceneVersion += 1   // groups can affect the scene (containers — later phases)
+    }
+
+    /// The concrete NodeIDs a group covers right now (explicit ∪ rule matches against the current graph).
+    func groupMembers(_ id: String) -> Set<String> {
+        guard let g = overlay.groups.first(where: { $0.id == id }) else { return [] }
+        return overlay.effectiveMembers(of: g, in: codeGraph)
+    }
+
+    @discardableResult
+    func createGroup(name: String, members: Set<String> = [], rule: GroupRule? = nil, colorHex: String? = nil) -> String {
+        let id = "group:\(UUID().uuidString)"
+        overlay.groups.append(BoardGroup(id: id, name: name, members: members, rule: rule, colorHex: colorHex))
+        overlayChanged()
+        return id
+    }
+    @discardableResult
+    func createGroupFromSelection(name: String, colorHex: String? = nil) -> String {
+        createGroup(name: name, members: selection, colorHex: colorHex)
+    }
+    func deleteGroup(_ id: String) { overlay.groups.removeAll { $0.id == id }; overlayChanged() }
+    func renameGroup(_ id: String, _ name: String) { mutateGroup(id) { $0.name = name } }
+    func addToGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.formUnion(ids) } }
+    func removeFromGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.subtract(ids) } }
+    func setGroupRule(_ id: String, _ rule: GroupRule?) { mutateGroup(id) { $0.rule = rule } }
+    func setGroupColor(_ id: String, _ colorHex: String?) { mutateGroup(id) { $0.colorHex = colorHex } }
+    private func mutateGroup(_ id: String, _ body: (inout BoardGroup) -> Void) {
+        guard let i = overlay.groups.firstIndex(where: { $0.id == id }) else { return }
+        body(&overlay.groups[i])
+        overlayChanged()
+    }
+
     /// Switch between function-level and file-level board granularity.
     func toggleViewMode() {
         viewMode = viewMode.toggled
@@ -248,6 +298,7 @@ final class AppModel: ObservableObject {
         externalRefs = []
         loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
         loadLegend(root: r.root)
+        loadOverlay(root: r.root)
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)

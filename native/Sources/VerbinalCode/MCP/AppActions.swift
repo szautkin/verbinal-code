@@ -27,6 +27,7 @@ enum AppActions {
         • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo.
         • Capture — capture_scene (returns a PNG image of the board).
         • Legend/shape — promote_directory, set_category_style, set_instance_override, clear_override, reset_legend.
+        • Groups — create_group / create_group_from_selection, list_groups, select_group, add_to_group / remove_from_group, rename_group, delete_group. Saved logical groupings (explicit + rule-based) that never move files on disk.
         • Spray — set_spray, clear_spray (graffiti tags on file boxes).
         • Code edit (present only with VERBINAL_MCP_ALLOW_EDIT) — apply_edit, save_file.
 
@@ -249,6 +250,46 @@ enum AppActions {
     }
     static func clearOverride(_ id: String) -> String { m.clearInstanceOverride(id); return "ok" }
     static func resetLegend() -> String { m.resetLegend(); return "ok" }
+
+    // MARK: groups (the editable overlay — explicit + rule-based; never touches the filesystem)
+    static func createGroup(_ name: String, _ members: [String], _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?) -> String {
+        "created \(m.createGroup(name: name.isEmpty ? "Group" : name, members: Set(members), rule: ruleFrom(kind, query, under, imports), colorHex: color))"
+    }
+    static func createGroupFromSelection(_ name: String, _ color: String?) -> String {
+        guard !m.selection.isEmpty else { return "selection is empty — nothing to group" }
+        return "created \(m.createGroupFromSelection(name: name.isEmpty ? "Group" : name, colorHex: color))"
+    }
+    static func deleteGroup(_ id: String) -> String { m.deleteGroup(id); return "deleted \(id)" }
+    static func renameGroup(_ id: String, _ name: String) -> String { m.renameGroup(id, name); return "ok" }
+    static func addToGroup(_ id: String, _ ids: [String]) -> String { m.addToGroup(id, Set(ids)); return "ok" }
+    static func removeFromGroup(_ id: String, _ ids: [String]) -> String { m.removeFromGroup(id, Set(ids)); return "ok" }
+    static func listGroups() -> String {
+        json(m.overlay.groups.map { g -> [String: Any] in
+            var d: [String: Any] = ["id": g.id, "name": g.name, "explicitMembers": g.members.count,
+                                    "effectiveMembers": m.groupMembers(g.id).count, "collapsed": g.collapsed]
+            if let c = g.colorHex { d["color"] = c }
+            if let r = g.rule, !r.isEmpty { d["rule"] = ruleDict(r) }
+            return d
+        })
+    }
+    static func selectGroup(_ id: String) -> String {
+        let members = m.groupMembers(id)
+        guard !members.isEmpty else { return "group \(id) has no resolvable members" }
+        m.selection = members
+        return "selected \(members.count) member(s) of \(id)"
+    }
+    private static func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
+        let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)
+        return r.isEmpty ? nil : r
+    }
+    private static func ruleDict(_ r: GroupRule) -> [String: Any] {
+        var d: [String: Any] = [:]
+        if let k = r.kind { d["kind"] = k.rawValue }
+        if let q = r.query { d["query"] = q }
+        if let u = r.under { d["under"] = u }
+        if let i = r.importsModule { d["imports"] = i }
+        return d
+    }
 
     /// Patch the provided fields onto a (category or instance) style; omitted/unparseable fields inherit.
     private static func applyStyle(_ s: inout PrimitiveStyle, shape: String?, colorHex: String?, rough: Double?, metal: Double?, height: Double?) {
