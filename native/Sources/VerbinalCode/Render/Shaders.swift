@@ -31,6 +31,7 @@ struct VOut {
     float4 color;
     float roughness [[flat]];
     float metalness [[flat]];
+    float reveal [[flat]];
     uint flags [[flat]];
 };
 
@@ -62,6 +63,12 @@ vertex VOut vmain(uint vid [[vertex_id]],
     float4 worldPos = inst.model * float4(v.position, 1.0);
     float3 nWS = normalize((inst.model * float4(v.normal, 0.0)).xyz);
 
+    // Assemble-in reveal: rise from below the table + fade in (params0.x=time, params1.z=riseHeight,
+    // params1.w=duration), cascading by per-instance appearDelay.
+    float rt = clamp((u.params0.x - inst.appearDelay) / max(0.001, u.params1.w), 0.0, 1.0);
+    float reveal = rt * rt * (3.0 - 2.0 * rt);
+    worldPos.y -= (1.0 - reveal) * u.params1.z;
+
     VOut o;
     o.position = u.viewProj * worldPos;
     o.worldPos = worldPos.xyz;
@@ -69,6 +76,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.color = inst.color;
     o.roughness = inst.roughness;
     o.metalness = inst.metalness;
+    o.reveal = reveal;
     o.flags = inst.flags;
     return o;
 }
@@ -147,6 +155,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }
+    rgb = mix(float3(0.012, 0.015, 0.025), rgb, in.reveal);   // fade in (toward the HDR clear color)
     return float4(rgb, in.color.a);
 }
 """

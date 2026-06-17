@@ -1,35 +1,64 @@
 import simd
 
-// Unit prism: x,z in [-0.5, 0.5], y in [0, 1] — sits on the ground plane and grows
-// upward, so per-instance Y-scale = height (height = LOC at N2). Per-face normals.
+// Unit prism: x,z in [-0.5, 0.5], y in [0, 1] — sits on the ground plane and grows upward.
+// CHAMFERED: each edge/corner is cut inward by `chamfer` and given its own flat-shaded bevel facet,
+// so edges catch a specular streak (the anti-"plastic" cue). Face centers still reach the full unit
+// extent, so the footprint/height convention is unchanged. All passes cull .none, so triangle
+// winding is irrelevant here — only outward-pointing normals matter.
 enum BoxMesh {
+    /// Edge chamfer as a fraction of the unit box (proportional to each instance's scale).
+    static let chamfer: Float = 0.06
+
     static func make() -> (vertices: [GPUVertex], indices: [UInt16]) {
-        func face(_ n: SIMD3<Float>,
-                  _ a: SIMD3<Float>, _ b: SIMD3<Float>,
-                  _ c: SIMD3<Float>, _ d: SIMD3<Float>) -> [GPUVertex] {
-            [GPUVertex(position: a, normal: n),
-             GPUVertex(position: b, normal: n),
-             GPUVertex(position: c, normal: n),
-             GPUVertex(position: d, normal: n)]
-        }
-        let h: Float = 0.5
-        let p000 = SIMD3<Float>(-h, 0, -h), p100 = SIMD3<Float>( h, 0, -h)
-        let p101 = SIMD3<Float>( h, 0,  h), p001 = SIMD3<Float>(-h, 0,  h)
-        let p010 = SIMD3<Float>(-h, 1, -h), p110 = SIMD3<Float>( h, 1, -h)
-        let p111 = SIMD3<Float>( h, 1,  h), p011 = SIMD3<Float>(-h, 1,  h)
+        let c = chamfer
+        let xi = 0.5 - c          // inset face half-extent on x/z
+        let yt = 1 - c            // top-face bevel y
+        let yb = c                // bottom-face bevel y
 
         var verts: [GPUVertex] = []
-        verts += face(SIMD3(0, 1, 0),  p011, p111, p110, p010)  // top
-        verts += face(SIMD3(0, -1, 0), p000, p100, p101, p001)  // bottom
-        verts += face(SIMD3(0, 0, 1),  p001, p101, p111, p011)  // +Z
-        verts += face(SIMD3(0, 0, -1), p100, p000, p010, p110)  // -Z
-        verts += face(SIMD3(1, 0, 0),  p101, p100, p110, p111)  // +X
-        verts += face(SIMD3(-1, 0, 0), p000, p001, p011, p010)  // -X
-
         var indices: [UInt16] = []
-        for f in 0..<6 {
-            let o = UInt16(f * 4)
-            indices += [o, o + 1, o + 2, o, o + 2, o + 3]
+        func add(_ n: SIMD3<Float>, _ ps: [SIMD3<Float>]) {
+            let base = UInt16(verts.count)
+            let nn = simd_normalize(n)
+            for p in ps { verts.append(GPUVertex(position: p, normal: nn)) }
+            if ps.count == 4 { indices += [base, base + 1, base + 2, base, base + 2, base + 3] }
+            else { indices += [base, base + 1, base + 2] }
+        }
+
+        // 6 inset face quads.
+        add(SIMD3(0, 1, 0),  [SIMD3(-xi, 1, -xi), SIMD3(xi, 1, -xi), SIMD3(xi, 1, xi), SIMD3(-xi, 1, xi)])      // top
+        add(SIMD3(0, -1, 0), [SIMD3(-xi, 0, -xi), SIMD3(xi, 0, -xi), SIMD3(xi, 0, xi), SIMD3(-xi, 0, xi)])      // bottom
+        add(SIMD3(0, 0, 1),  [SIMD3(-xi, yb, 0.5), SIMD3(xi, yb, 0.5), SIMD3(xi, yt, 0.5), SIMD3(-xi, yt, 0.5)]) // +z
+        add(SIMD3(0, 0, -1), [SIMD3(-xi, yb, -0.5), SIMD3(xi, yb, -0.5), SIMD3(xi, yt, -0.5), SIMD3(-xi, yt, -0.5)]) // -z
+        add(SIMD3(1, 0, 0),  [SIMD3(0.5, yb, -xi), SIMD3(0.5, yb, xi), SIMD3(0.5, yt, xi), SIMD3(0.5, yt, -xi)])  // +x
+        add(SIMD3(-1, 0, 0), [SIMD3(-0.5, yb, -xi), SIMD3(-0.5, yb, xi), SIMD3(-0.5, yt, xi), SIMD3(-0.5, yt, -xi)]) // -x
+
+        // 12 edge bevels (normal = sum of the two adjacent face normals).
+        add(SIMD3(0, 1, 1),  [SIMD3(-xi, 1, xi), SIMD3(xi, 1, xi), SIMD3(xi, yt, 0.5), SIMD3(-xi, yt, 0.5)])     // top +z
+        add(SIMD3(0, 1, -1), [SIMD3(-xi, 1, -xi), SIMD3(xi, 1, -xi), SIMD3(xi, yt, -0.5), SIMD3(-xi, yt, -0.5)]) // top -z
+        add(SIMD3(1, 1, 0),  [SIMD3(xi, 1, -xi), SIMD3(xi, 1, xi), SIMD3(0.5, yt, xi), SIMD3(0.5, yt, -xi)])     // top +x
+        add(SIMD3(-1, 1, 0), [SIMD3(-xi, 1, -xi), SIMD3(-xi, 1, xi), SIMD3(-0.5, yt, xi), SIMD3(-0.5, yt, -xi)]) // top -x
+        add(SIMD3(0, -1, 1), [SIMD3(-xi, 0, xi), SIMD3(xi, 0, xi), SIMD3(xi, yb, 0.5), SIMD3(-xi, yb, 0.5)])     // bot +z
+        add(SIMD3(0, -1, -1),[SIMD3(-xi, 0, -xi), SIMD3(xi, 0, -xi), SIMD3(xi, yb, -0.5), SIMD3(-xi, yb, -0.5)]) // bot -z
+        add(SIMD3(1, -1, 0), [SIMD3(xi, 0, -xi), SIMD3(xi, 0, xi), SIMD3(0.5, yb, xi), SIMD3(0.5, yb, -xi)])     // bot +x
+        add(SIMD3(-1, -1, 0),[SIMD3(-xi, 0, -xi), SIMD3(-xi, 0, xi), SIMD3(-0.5, yb, xi), SIMD3(-0.5, yb, -xi)]) // bot -x
+        add(SIMD3(1, 0, 1),  [SIMD3(0.5, yb, xi), SIMD3(0.5, yt, xi), SIMD3(xi, yt, 0.5), SIMD3(xi, yb, 0.5)])   // +x +z
+        add(SIMD3(1, 0, -1), [SIMD3(0.5, yb, -xi), SIMD3(0.5, yt, -xi), SIMD3(xi, yt, -0.5), SIMD3(xi, yb, -0.5)]) // +x -z
+        add(SIMD3(-1, 0, 1), [SIMD3(-0.5, yb, xi), SIMD3(-0.5, yt, xi), SIMD3(-xi, yt, 0.5), SIMD3(-xi, yb, 0.5)]) // -x +z
+        add(SIMD3(-1, 0, -1),[SIMD3(-0.5, yb, -xi), SIMD3(-0.5, yt, -xi), SIMD3(-xi, yt, -0.5), SIMD3(-xi, yb, -0.5)]) // -x -z
+
+        // 8 corner facets (normal = sum of the three meeting faces).
+        for sx in [Float(-1), 1] {
+            for sz in [Float(-1), 1] {
+                for top in [false, true] {
+                    let yFace: Float = top ? 1 : 0
+                    let yIn: Float = top ? yt : yb
+                    let tp = SIMD3<Float>(sx * xi, yFace, sz * xi)
+                    let zp = SIMD3<Float>(sx * xi, yIn, sz * 0.5)
+                    let xp = SIMD3<Float>(sx * 0.5, yIn, sz * xi)
+                    add(SIMD3(sx, top ? 1 : -1, sz), [tp, zp, xp])
+                }
+            }
         }
         return (verts, indices)
     }

@@ -78,7 +78,8 @@ final class GeometryTests: XCTestCase {
     func testBox() {
         let mesh = BoxMesh.make()
         assertMeshValid("box", vertices: mesh.vertices, indices: mesh.indices)
-        XCTAssertEqual(mesh.vertices.count, 24, "6 faces × 4 verts (per-face normals)")
-        XCTAssertEqual(mesh.indices.count, 36, "6 faces × 2 triangles")
+        // Chamfered: 6 inset face quads + 12 edge bevels + 8 corner facets, flat-shaded.
+        XCTAssertEqual(mesh.vertices.count, 6 * 4 + 12 * 4 + 8 * 3, "chamfered box verts (96)")
+        XCTAssertEqual(mesh.indices.count, 6 * 6 + 12 * 6 + 8 * 3, "chamfered box indices (132)")
     }
 }

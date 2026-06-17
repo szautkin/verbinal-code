@@ -1,6 +1,7 @@
 import Foundation
 import Metal
 import MetalKit
+import QuartzCore
 import simd
 
 // The MTKView delegate: one instanced draw call per shape class plus layered ScenePasses
@@ -32,6 +33,12 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     private let lightDir = SIMD3<Float>(-0.5, -1.0, -0.35)   // direction the key light travels
     private var lightViewProj = matrix_identity_float4x4     // recomputed per scene (static per repo)
+
+    // Assemble-in reveal: time since the scene was set; shapes rise + fade in, cascading by radius.
+    private var sceneSetTime = CACurrentMediaTime()
+    private var frameTime: Float = 0
+    private let riseHeight: Float = 5.0
+    private let riseDuration: Float = 1.1
 
     private var overlays: [ScenePass] = []
 
@@ -66,14 +73,20 @@ final class Renderer: NSObject, MTKViewDelegate {
         selectedGlobal = nil
         groups = [:]
         baseColorsByClass = [:]
+        sceneSetTime = CACurrentMediaTime()   // (re)start the assemble-in reveal
         for (cls, insts) in board.instancesByClass {
             baseColorsByClass[cls] = insts.map { $0.color }
             if insts.isEmpty {
                 groups[cls] = (nil, 0)
             } else {
-                let len = MemoryLayout<GPUInstance>.stride * insts.count
-                let buf = context.device.makeBuffer(bytes: insts, length: len, options: .storageModeShared)
-                groups[cls] = (buf, insts.count)
+                var arr = insts
+                for i in arr.indices {   // radial cascade: inner shapes rise first
+                    let p = arr[i].model.columns.3
+                    arr[i].appearDelay = (p.x * p.x + p.z * p.z).squareRoot() * 0.02
+                }
+                let len = MemoryLayout<GPUInstance>.stride * arr.count
+                let buf = context.device.makeBuffer(bytes: arr, length: len, options: .storageModeShared)
+                groups[cls] = (buf, arr.count)
             }
         }
         picks = board.picks
@@ -190,6 +203,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
         let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
         targets.ensure(size: size)
+        frameTime = Float(CACurrentMediaTime() - sceneSetTime)
         writeUniforms(into: ubuf)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture, size: size),
                     commandBuffer: cmd, uniformBuffer: ubuf)
@@ -266,7 +280,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     /// Headless render to `colorTexture` (the snapshot harness). Synchronous: commits + waits.
-    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize) {
+    /// `time` defaults past the reveal duration so snapshots capture the settled board.
+    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize, time: Float = 10) {
+        frameTime = time
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
         targets.ensure(size: size)
         let ubuf = uniformBuffers[0]
@@ -328,8 +344,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         u.skyColor = SIMD4<Float>(0.34, 0.40, 0.52, 1)
         u.groundColor = SIMD4<Float>(0.10, 0.09, 0.10, 1)
         u.lightColor = SIMD4<Float>(1.0, 0.96, 0.90, 2.2)            // rgb + intensity(w)
-        u.params0 = SIMD4<Float>(0, 0.0015, 0, 1)                   // time, shadowBias, _, exposure
-        u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), 0, 1)
+        u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, 1)           // time, shadowBias, _, exposure
+        u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
         withUnsafeBytes(of: u) { ubuf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
 }

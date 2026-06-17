@@ -55,6 +55,12 @@ final class RenderSnapshotTests: XCTestCase {
         let light = savePNG(tex, to: "/tmp/verbinal-shadows.png")
         print("[snapshot] wrote /tmp/verbinal-shadows.png  lightPixels=\(light)")
         XCTAssertGreaterThan(light, 0, "shadow scene rendered blank")
+
+        // Mid-reveal frame (boxes partway risen + faded in) — assemble-in animation.
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), time: 0.45)
+        let midLight = savePNG(tex, to: "/tmp/verbinal-reveal.png")
+        print("[snapshot] wrote /tmp/verbinal-reveal.png (t=0.45)  lightPixels=\(midLight)")
+        XCTAssertLessThan(midLight, light, "mid-reveal should show fewer lit pixels than the settled board")
     }
 
     @MainActor
