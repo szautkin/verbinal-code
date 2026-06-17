@@ -130,6 +130,19 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertNil(AppModel.fileOfNode("dir:a/b"))
     }
 
+    // Phase 5 declutter: links are tagged by kind, and the tagging is exact (every segment lands in
+    // exactly one bucket — union == the flat list). The fixture has all three kinds.
+    func testSegmentsTaggedByKind() {
+        let f = fixture()   // alpha imports Foundation (riser), → network (beam), → beta (call arc)
+        let board = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                     callEdges: f.edges, externalRefs: f.refs, mode: .function)
+        let imp = board.segmentsByKind[.imports]?.count ?? 0
+        let ext = board.segmentsByKind[.external]?.count ?? 0
+        let cal = board.segmentsByKind[.calls]?.count ?? 0
+        XCTAssertGreaterThan(imp, 0); XCTAssertGreaterThan(ext, 0); XCTAssertGreaterThan(cal, 0)
+        XCTAssertEqual(imp + ext + cal, board.segments.count, "kind tagging must partition the segments")
+    }
+
     func testTreemapCentersWithinBoard() {
         let repo = RepoModel(root: "/tmp/x", files: [
             FileEntry(path: "app/a.swift", loc: 40, bytes: 400),

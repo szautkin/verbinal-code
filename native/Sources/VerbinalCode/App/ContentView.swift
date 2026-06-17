@@ -40,6 +40,8 @@ struct ContentView: View {
                               selection: model.selection,
                               groups: model.resolvedGroups(),
                               offsets: model.memberFileOffsets(),
+                              showLinks: model.showLinks,
+                              hiddenLinkKinds: model.hiddenLinkKinds,
                               viewMode: model.viewMode,
                               sprays: model.sprays,
                               legend: model.legend,
@@ -219,6 +221,9 @@ struct ContentView: View {
         }
         .padding(16).frame(width: 340)
     }
+    private func linkBinding(_ kind: LinkKind) -> Binding<Bool> {
+        Binding(get: { !model.hiddenLinkKinds.contains(kind) }, set: { model.setLinkKind(kind, visible: $0) })
+    }
     private func helpRow(_ label: String, _ keys: String) -> some View {
         HStack { Text(label).font(.system(size: 12)); Spacer()
             Text(keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) }
@@ -300,6 +305,18 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .help("Export the board as a PNG image (⇧⌘E)")
+                Menu {
+                    Toggle("All links", isOn: Binding(get: { model.showLinks }, set: { model.showLinks = $0 }))
+                    Divider()
+                    Toggle("Imports", isOn: linkBinding(.imports))
+                    Toggle("Calls", isOn: linkBinding(.calls))
+                    Toggle("External I/O", isOn: linkBinding(.external))
+                } label: {
+                    Label("Links", systemImage: "link")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
+                .help("Show / hide links to declutter")
                 Button {
                     model.shapeEditMode.toggle()
                     if !model.shapeEditMode { editTarget = nil }

@@ -208,6 +208,13 @@ enum AppActions {
     }
     static func showInfo(_ text: String) -> String { m.mcpInfo = text; return "shown" }
     static func hideInfo() -> String { m.mcpInfo = nil; return "hidden" }
+    /// Declutter: show/hide a link kind (imports|calls|external) or all of them (kind: "all").
+    static func setLinkVisibility(_ kind: String, _ visible: Bool) -> String {
+        if kind == "all" { m.showLinks = visible; return "links \(visible ? "on" : "off")" }
+        guard let k = LinkKind(rawValue: kind) else { return "unknown link kind \(kind) (imports|calls|external|all)" }
+        m.setLinkKind(k, visible: visible)
+        return "\(kind) links \(visible ? "shown" : "hidden")"
+    }
     static func loadRepo(_ path: String) -> String {
         let p = (path as NSString).expandingTildeInPath
         guard !p.isEmpty else { return "no path" }

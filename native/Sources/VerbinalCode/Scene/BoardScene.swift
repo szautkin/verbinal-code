@@ -131,6 +131,7 @@ enum BoardScene {
         emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
                      addInstance: addInstance, addPick: addPick, segments: &segments,
                      linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+        let afterImports = segments.count   // [0..<afterImports] = import risers (link-kind tagging)
 
         // ── Sky: channel anchors + beams from functions to the outside world ───────────────
         let usedChannels = Set(externalRefs.map { $0.channel })
@@ -168,6 +169,8 @@ enum BoardScene {
                 linksBySelectable[ref.functionID, default: []].append(beam)
             }
         }
+
+        let afterExternal = segments.count   // [afterImports..<afterExternal] = sky beams; rest = call arcs
 
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
         if mode == .file {
@@ -211,6 +214,12 @@ enum BoardScene {
             }
         }
 
+        // Tag segments by kind (range-based — avoids threading a kind through every emit site).
+        let segmentsByKind: [LinkKind: [LineSeg]] = [
+            .imports:  Array(segments[0..<afterImports]),
+            .external: Array(segments[afterImports..<afterExternal]),
+            .calls:    Array(segments[afterExternal...]),
+        ]
         #if DEBUG
         FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(usedChannels.count)\n".utf8))
         #endif
@@ -219,6 +228,7 @@ enum BoardScene {
                           fileRegions: fileRegions,
                           dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
                           segments: segments,
+                          segmentsByKind: segmentsByKind,
                           linksBySelectable: linksBySelectable,
                           fileFaces: fileFaces,
                           packageLabels: packageLabels)

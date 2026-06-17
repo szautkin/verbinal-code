@@ -37,6 +37,13 @@ struct LineSeg {
     let color: SIMD3<Float>
 }
 
+// The three kinds of links, so they can be toggled independently for declutter.
+enum LinkKind: String, Codable, CaseIterable, Sendable {
+    case imports    // file → package risers (underground)
+    case external   // function/file → channel beams (sky)
+    case calls      // call-flow arcs (surface)
+}
+
 // The top face of a file box (file view) or the top of a function-cluster region (function
 // view) — where a graffiti spray decal is painted. `center` is world-space; halfX/halfZ are
 // the face half-extents on X/Z, so the DecalPass can size and place the painted quad.
@@ -62,6 +69,7 @@ struct BuiltBoard {
     var fileRegions: [Rect]
     var dirRegions: [Rect]
     var segments: [LineSeg] = []
+    var segmentsByKind: [LinkKind: [LineSeg]] = [:]    // for per-kind link declutter toggles
     var linksBySelectable: [String: [LineSeg]] = [:]   // function id / file path → its links (focus)
     var fileFaces: [String: FileFace] = [:]            // file path → top-face placement (spray decal)
     var packageLabels: [PackageLabel] = []             // default name decals under package resistors

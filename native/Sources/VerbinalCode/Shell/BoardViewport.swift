@@ -15,6 +15,8 @@ struct BoardViewport: NSViewRepresentable {
     let selection: Set<String>     // canonical NodeIDs of the full selection set (drives multi-glow)
     let groups: [AppModel.ResolvedGroup]   // logical groups → tinted footprint outlines
     let offsets: [String: SIMD2<Float>]    // file path → XZ rearrange offset (group moves)
+    let showLinks: Bool                    // global link on/off (declutter)
+    let hiddenLinkKinds: Set<LinkKind>     // per-kind declutter (imports / calls / external)
     let viewMode: ViewMode
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
@@ -95,6 +97,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.decalPass = decals
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
+            rebuildVisibleLinks(context.coordinator)
         } catch {
             fatalError("Renderer init failed: \(error)")
         }
@@ -126,7 +129,21 @@ struct BoardViewport: NSViewRepresentable {
             if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
         }
         rebuildGroupOutlines(coord)
+        rebuildVisibleLinks(coord)
         rebuildDecals(coord)
+    }
+
+    /// Feed the ambient EdgePass only the links whose kind is visible (per-kind declutter), or none when
+    /// links are globally off. Visibility-only — no scene rebuild. Signature-gated.
+    private func rebuildVisibleLinks(_ coord: Coordinator) {
+        let sig = "\(showLinks)|" + hiddenLinkKinds.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
+        if coord.appliedLinkSig == sig { return }
+        coord.appliedLinkSig = sig
+        var segs: [LineSeg] = []
+        if showLinks {
+            for k in LinkKind.allCases where !hiddenLinkKinds.contains(k) { segs += coord.segmentsByKind[k] ?? [] }
+        }
+        if let dev = coord.device { coord.edgePass?.setSegments(segs, device: dev) }
     }
 
     /// A tinted footprint outline per group, around the bounding box of its members' pick AABBs (which the
@@ -210,9 +227,9 @@ struct BoardViewport: NSViewRepresentable {
                                    texture: tex)
         }
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
+        coord.segmentsByKind = board.segmentsByKind   // edgePass is fed by rebuildVisibleLinks (declutter)
         if let dev = coord.device {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
-            coord.edgePass?.setSegments(board.segments, device: dev)
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
@@ -222,6 +239,7 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedSelectionID = nil   // re-apply link focus against the rebuilt board
         coord.appliedSelection = []      // re-push the multi-glow (setScene cleared it)
         coord.appliedGroupsSig = nil     // re-derive group outlines against the rebuilt pick AABBs
+        coord.appliedLinkSig = nil       // re-feed the visible links against the rebuilt scene
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
@@ -252,6 +270,8 @@ struct BoardViewport: NSViewRepresentable {
         var appliedSelectionID: String?
         var appliedSelection: Set<String> = []
         var appliedGroupsSig: String?
+        var segmentsByKind: [LinkKind: [LineSeg]] = [:]
+        var appliedLinkSig: String?
         var appliedSpraysSig: String?
         var appliedVersion = -1
     }

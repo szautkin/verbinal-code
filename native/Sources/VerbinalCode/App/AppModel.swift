@@ -50,6 +50,14 @@ final class AppModel: ObservableObject {
     // per repo like the legend. Mutating it bumps sceneVersion.
     @Published var overlay: SceneOverlay = .default
 
+    // Link declutter — a global on/off + which kinds are hidden (visibility-only; no scene rebuild needed,
+    // the @Published change re-feeds the EdgePass). Transient view prefs.
+    @Published var showLinks = true
+    @Published var hiddenLinkKinds: Set<LinkKind> = []
+    func setLinkKind(_ kind: LinkKind, visible: Bool) {
+        if visible { hiddenLinkKinds.remove(kind) } else { hiddenLinkKinds.insert(kind) }
+    }
+
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
     enum RightTab: String { case files, code, legend }
