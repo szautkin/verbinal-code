@@ -309,6 +309,23 @@ struct ContentView: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.moveMode ? .accentColor : nil)
                     .help("Move mode: drag the active group to relocate it (files stay on disk)")
+
+                    // Split-button: click to spread the active group a bit more (repeatable); the menu
+                    // gathers back, onion-arranges, or resets. Files never move on disk.
+                    Menu {
+                        Button("Spread more") { model.scatterActiveGroup(by: 0.35) }
+                        Button("Gather") { model.scatterActiveGroup(by: -0.35) }
+                        Divider()
+                        Button("Onion layout (all groups)") { model.applyOnionLayout() }
+                        Button("Reset layout") { model.resetLayout() }
+                    } label: {
+                        Label("Scatter", systemImage: "circle.hexagongrid")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    } primaryAction: {
+                        model.scatterActiveGroup(by: 0.35)
+                    }
+                    .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
+                    .help("Spread the active group's members apart (click); gather / onion / reset in the menu")
                 }
                 Button {
                     model.exportBoardImage()

@@ -305,6 +305,12 @@ enum AppActions {
         return "arranged \(m.overlay.groups.count) group(s) as concentric onion rings"
     }
     static func resetLayout() -> String { m.resetLayout(); return "layout reset to treemap" }
+    /// Spread a group's members apart about its centre (absolute factor: 0 = packed, ~1 = double the
+    /// spread). Declutters a dense cluster without moving files on disk.
+    static func scatterGroup(_ id: String, _ amount: Double) -> String {
+        m.setGroupScatter(id, Float(amount))
+        return "scattered \(id) → spread factor \(m.groupScatter(id))"
+    }
     private static func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)
         return r.isEmpty ? nil : r

@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import VerbinalCode
 
 /// Phase 2 overlay: groups round-trip through Codable, and effective membership = explicit ∪ rule-matches
@@ -55,7 +56,7 @@ final class SceneOverlayTests: XCTestCase {
         let g = try XCTUnwrap(o.groups.first)
         XCTAssertEqual(g.name, "Old")
         XCTAssertEqual(g.members, ["file:a.swift"])
-        XCTAssertEqual(g.dx, 0); XCTAssertEqual(g.dz, 0)
+        XCTAssertEqual(g.dx, 0); XCTAssertEqual(g.dz, 0); XCTAssertEqual(g.scatter, 0)
         XCTAssertFalse(g.collapsed); XCTAssertNil(g.rule); XCTAssertNil(g.colorHex)
     }
 
@@ -63,5 +64,46 @@ final class SceneOverlayTests: XCTestCase {
         let g = sampleGraph()
         let group = BoardGroup(id: "g", name: "g", members: ["file:app/Main.swift"], rule: GroupRule())
         XCTAssertEqual(SceneOverlay().effectiveMembers(of: group, in: g), ["file:app/Main.swift"])
+    }
+
+    // Scatter fans a group's members out *about their centroid*: the mean displacement is ~zero (the
+    // cluster spreads in place, it doesn't drift), every member moves, and more scatter ⇒ wider spread.
+    @MainActor
+    func testScatterSpreadsMembersAboutCentroid() {
+        let m = AppModel.shared
+        let savedRepo = m.repo, savedOverlay = m.overlay
+        defer { m.repo = savedRepo; m.overlay = savedOverlay }
+
+        m.repo = RepoModel(root: "/tmp/scatter", files: (0..<6).map {
+            FileEntry(path: "f\($0).swift", loc: 10, bytes: 100)
+        })
+        m.overlay = SceneOverlay()
+        m.overlay.groups = [BoardGroup(id: "group:s", name: "S",
+            members: Set((0..<6).map { "file:f\($0).swift" }), scatter: 1.0)]
+
+        let offs = m.memberFileOffsets()
+        XCTAssertEqual(offs.count, 6, "every member gets a scatter offset")
+        let mean = offs.values.reduce(SIMD2<Float>(0, 0), +) / Float(offs.count)
+        XCTAssertEqual(mean.x, 0, accuracy: 0.02, "centroid preserved — no net drift")
+        XCTAssertEqual(mean.y, 0, accuracy: 0.02)
+        XCTAssertTrue(offs.values.contains { simd_length($0) > 0.1 }, "members actually spread")
+
+        m.overlay.groups[0].scatter = 2.0
+        let wider = m.memberFileOffsets()
+        let mag1 = offs.values.map { simd_length($0) }.max() ?? 0
+        let mag2 = wider.values.map { simd_length($0) }.max() ?? 0
+        XCTAssertGreaterThan(mag2, mag1 * 1.5, "doubling scatter widens the spread")
+    }
+
+    @MainActor
+    func testSetGroupScatterClampsToNonNegativeRange() {
+        let m = AppModel.shared
+        let savedRepo = m.repo, savedOverlay = m.overlay, savedActive = m.activeGroupID
+        defer { m.repo = savedRepo; m.overlay = savedOverlay; m.activeGroupID = savedActive }
+        m.repo = RepoModel(root: "/tmp/scatter-clamp", files: [FileEntry(path: "a.swift", loc: 1, bytes: 1)])
+        m.overlay = SceneOverlay()
+        let id = m.createGroup(name: "g", members: ["file:a.swift"])
+        m.setGroupScatter(id, -5);  XCTAssertEqual(m.groupScatter(id), 0)   // no negative spread
+        m.setGroupScatter(id, 99);  XCTAssertEqual(m.groupScatter(id), 3)   // clamped so it can't fly off
     }
 }

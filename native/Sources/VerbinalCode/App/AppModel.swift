@@ -292,10 +292,21 @@ final class AppModel: ObservableObject {
         }
         overlayChanged()
     }
-    /// Clear all group rearrange offsets (back to the treemap layout).
+    /// Clear all group rearrange offsets AND scatter (back to the packed treemap layout).
     func resetLayout() {
-        for i in overlay.groups.indices { overlay.groups[i].dx = 0; overlay.groups[i].dz = 0 }
+        for i in overlay.groups.indices { overlay.groups[i].dx = 0; overlay.groups[i].dz = 0; overlay.groups[i].scatter = 0 }
         overlayChanged()
+    }
+
+    /// Spread a group's members apart, fanning them out about the group's centre without touching disk
+    /// (and without moving non-members). `setGroupScatter` is absolute; `scatterActiveGroup` is the
+    /// incremental UI gesture — press repeatedly to spread more, negative to gather back. Reset Layout
+    /// (or scatter back to 0) un-spreads. Clamped so members don't fly off the board.
+    func setGroupScatter(_ id: String, _ amount: Float) { mutateGroup(id) { $0.scatter = max(0, min(3, amount)) } }
+    func groupScatter(_ id: String) -> Float { overlay.groups.first { $0.id == id }?.scatter ?? 0 }
+    func scatterActiveGroup(by delta: Float = 0.35) {
+        guard let id = activeGroupID else { return }
+        setGroupScatter(id, groupScatter(id) + delta)
     }
     private func mutateGroup(_ id: String, _ body: (inout BoardGroup) -> Void) {
         guard let i = overlay.groups.firstIndex(where: { $0.id == id }) else { return }
@@ -315,13 +326,30 @@ final class AppModel: ObservableObject {
         resolvedGroupsCache = (sceneVersion, result)
         return result
     }
-    /// File-path → XZ rearrange offset, from each group's (dx,dz) applied to its member files (functions
-    /// map to their file; dir members are redundant). A file in several offset groups takes the last.
+    /// File-path → XZ rearrange offset, combining each group's whole-group translation `(dx,dz)` with its
+    /// per-member `scatter` (a spread-about-centroid push, so a dense cluster fans out). Functions map to
+    /// their file; a file in several offset groups takes the last.
     func memberFileOffsets() -> [String: SIMD2<Float>] {
         var offs: [String: SIMD2<Float>] = [:]
-        for g in overlay.groups where g.dx != 0 || g.dz != 0 {
-            let off = SIMD2<Float>(g.dx, g.dz)
-            for id in groupMembers(g.id) { if let path = Self.fileOfNode(id) { offs[path] = off } }
+        // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
+        let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && repo != nil)
+            ? Self.treemapCenters(repo: repo!) : [:]
+        for g in overlay.groups where g.dx != 0 || g.dz != 0 || g.scatter != 0 {
+            let translate = SIMD2<Float>(g.dx, g.dz)
+            let files = Set(groupMembers(g.id).compactMap { Self.fileOfNode($0) })
+            guard g.scatter != 0 else {                       // rigid move only
+                for f in files { offs[f] = translate }
+                continue
+            }
+            let pts = files.compactMap { centers[$0] }        // base centres of members we can place
+            guard !pts.isEmpty else { for f in files { offs[f] = translate }; continue }
+            var cx: Float = 0, cz: Float = 0
+            for p in pts { cx += p.x; cz += p.y }
+            let centroid = SIMD2<Float>(cx / Float(pts.count), cz / Float(pts.count))
+            for f in files {
+                // push each member radially out from the centroid by scatter× its distance (centroid fixed).
+                offs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
+            }
         }
         return offs
     }

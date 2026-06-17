@@ -53,15 +53,17 @@ struct BoardGroup: Codable, Equatable, Identifiable {
     var collapsed: Bool = false     // LOD — stored now, honored fully in Phase 4
     var dx: Float = 0               // rearrange offset in world XZ units — relocates the group's files
     var dz: Float = 0               // WITHOUT touching disk (Phase 3 "represent, don't move")
+    var scatter: Float = 0          // spread-about-centroid factor: each member is pushed radially out
+                                    // from the group's centre by scatter×(its base offset). 0 = packed.
 
     init(id: String, name: String, members: Set<String> = [], rule: GroupRule? = nil,
-         colorHex: String? = nil, collapsed: Bool = false, dx: Float = 0, dz: Float = 0) {
+         colorHex: String? = nil, collapsed: Bool = false, dx: Float = 0, dz: Float = 0, scatter: Float = 0) {
         self.id = id; self.name = name; self.members = members; self.rule = rule
-        self.colorHex = colorHex; self.collapsed = collapsed; self.dx = dx; self.dz = dz
+        self.colorHex = colorHex; self.collapsed = collapsed; self.dx = dx; self.dz = dz; self.scatter = scatter
     }
     // Tolerant decode so adding future fields (e.g. a `layer`) never invalidates persisted groups —
     // only `id`/`name` are required; everything else defaults if absent.
-    enum CodingKeys: String, CodingKey { case id, name, members, rule, colorHex, collapsed, dx, dz }
+    enum CodingKeys: String, CodingKey { case id, name, members, rule, colorHex, collapsed, dx, dz, scatter }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -72,6 +74,7 @@ struct BoardGroup: Codable, Equatable, Identifiable {
         collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
         dx = try c.decodeIfPresent(Float.self, forKey: .dx) ?? 0
         dz = try c.decodeIfPresent(Float.self, forKey: .dz) ?? 0
+        scatter = try c.decodeIfPresent(Float.self, forKey: .scatter) ?? 0
     }
 }
 
