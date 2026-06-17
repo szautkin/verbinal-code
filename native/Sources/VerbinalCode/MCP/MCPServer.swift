@@ -246,14 +246,12 @@ enum MCPStdioBridge {
     }
 
     private static func run() async {
-        guard let socketPath = MCPSidecar.read() else {
-            FileHandle.standardError.write(Data("[mcp] no sidecar — is Verbinal Code running?\n".utf8))
-            return
-        }
         let stdio = StdioTransport()
-        let socket = SocketTransport.client(socketPath: socketPath)
-        do { try await socket.start() } catch {
-            FileHandle.standardError.write(Data("[mcp] connect failed: \(error)\n".utf8)); return
+        // The app may be mid-launch, or a stale sidecar may be getting rewritten — poll briefly rather
+        // than failing on the first miss.
+        guard let socket = await connectToApp(timeout: 3) else {
+            FileHandle.standardError.write(Data(noServerHint().utf8))
+            return
         }
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -265,5 +263,36 @@ enum MCPStdioBridge {
                 await stdio.close()
             }
         }
+    }
+
+    /// Resolve the sidecar and connect to the running app's socket, retrying briefly. Returns a started
+    /// transport, or nil after `timeout` (app not running / MCP disabled / stale socket).
+    private static func connectToApp(timeout: TimeInterval) async -> SocketTransport? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let path = MCPSidecar.read() {
+                let socket = SocketTransport.client(socketPath: path)
+                if (try? await socket.start()) != nil { return socket }
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Actionable stderr hint (surfaces in the MCP client's logs) for the common failure: this bridge
+    /// only relays to the *running* Verbinal Code app with MCP enabled — it isn't a standalone server.
+    private static func noServerHint() -> String {
+        let probed = MCPSidecar.candidateDirectories()
+            .map { "  - " + $0.appendingPathComponent(MCPSidecar.fileName).path }
+            .joined(separator: "\n")
+        return """
+        [mcp] No running Verbinal Code MCP server found. This bridge relays to the Verbinal Code app — it \
+        must be running with MCP turned on:
+          1. Launch Verbinal Code.
+          2. Settings (⌘,) → enable “Allow external AI agents”  (or launch it with VERBINAL_MCP=1).
+        Then reconnect this server in your MCP client. Looked for the socket sidecar in:
+        \(probed)
+
+        """
     }
 }
