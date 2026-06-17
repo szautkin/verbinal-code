@@ -9,10 +9,16 @@ import Foundation
 /// Extracts approximate call edges by scanning each function body for textual
 /// references to known function names followed by an opening parenthesis.
 enum CallGraph {
-    static func extract(
-        functionsByFile: [String: [FunctionSymbol]],
-        contentsByFile: [String: [String]]
-    ) -> [CallEdge] {
+    /// The name index + precompiled matchers, built once from all files. Extracting edges then
+    /// becomes a cheap per-file operation against this — which lets the caller drive a progress bar
+    /// over files instead of freezing on one opaque whole-repo call (the expensive part is the
+    /// functions×matchers regex scan in `edges(forFile:)`).
+    struct Index {
+        let symbolsByName: [String: [FunctionSymbol]]
+        let matchers: [(name: String, regex: NSRegularExpression)]
+    }
+
+    static func buildIndex(functionsByFile: [String: [FunctionSymbol]]) -> Index {
         // Index every known function by name for quick lookup.
         var symbolsByName: [String: [FunctionSymbol]] = [:]
         for (_, symbols) in functionsByFile {
@@ -20,7 +26,6 @@ enum CallGraph {
                 symbolsByName[symbol.name, default: []].append(symbol)
             }
         }
-
         // Precompile a matcher per qualifying name (length >= 3 to cut noise).
         var matchers: [(name: String, regex: NSRegularExpression)] = []
         for name in symbolsByName.keys where name.count >= 3 {
@@ -29,30 +34,45 @@ enum CallGraph {
                 matchers.append((name, regex))
             }
         }
+        return Index(symbolsByName: symbolsByName, matchers: matchers)
+    }
 
+    /// Call edges originating from one file's functions. `fromID` is always file-local, so unioning
+    /// these across every file reproduces the whole-repo graph with no cross-file duplicates.
+    static func edges(forFile file: String, symbols: [FunctionSymbol],
+                      contentsByFile: [String: [String]], index: Index) -> [CallEdge] {
+        guard let lines = contentsByFile[file] else { return [] }
         var edges = Set<CallEdge>()
+        for fn in symbols {
+            guard let body = bodyString(lines: lines, start: fn.startLine, end: fn.endLine) else { continue }
+            let range = NSRange(body.startIndex..<body.endIndex, in: body)
 
-        for (_, symbols) in functionsByFile {
-            for fn in symbols {
-                guard let lines = contentsByFile[fn.filePath] else { continue }
-                guard let body = bodyString(lines: lines, start: fn.startLine, end: fn.endLine) else { continue }
-                let range = NSRange(body.startIndex..<body.endIndex, in: body)
+            for matcher in index.matchers {
+                guard matcher.regex.firstMatch(in: body, range: range) != nil else { continue }
+                guard let targets = index.symbolsByName[matcher.name] else { continue }
 
-                for matcher in matchers {
-                    guard matcher.regex.firstMatch(in: body, range: range) != nil else { continue }
-                    guard let targets = symbolsByName[matcher.name] else { continue }
-
-                    // Prefer same-file targets; otherwise link to all targets of that name.
-                    let sameFile = targets.filter { $0.filePath == fn.filePath }
-                    let resolved = sameFile.isEmpty ? targets : sameFile
-                    for target in resolved where target.id != fn.id {
-                        edges.insert(CallEdge(fromID: fn.id, toID: target.id))
-                    }
+                // Prefer same-file targets; otherwise link to all targets of that name.
+                let sameFile = targets.filter { $0.filePath == fn.filePath }
+                let resolved = sameFile.isEmpty ? targets : sameFile
+                for target in resolved where target.id != fn.id {
+                    edges.insert(CallEdge(fromID: fn.id, toID: target.id))
                 }
             }
         }
-
         return Array(edges)
+    }
+
+    static func extract(
+        functionsByFile: [String: [FunctionSymbol]],
+        contentsByFile: [String: [String]]
+    ) -> [CallEdge] {
+        let index = buildIndex(functionsByFile: functionsByFile)
+        var all: [CallEdge] = []
+        for (file, symbols) in functionsByFile {
+            all.append(contentsOf: edges(forFile: file, symbols: symbols,
+                                         contentsByFile: contentsByFile, index: index))
+        }
+        return all
     }
 
     /// Joins a function's body lines into a string, clamping to valid bounds.

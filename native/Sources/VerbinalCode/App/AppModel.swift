@@ -30,14 +30,38 @@ final class AppModel: ObservableObject {
     /// Build progress shown while a repo loads + analyzes; nil when idle. The board assembles in
     /// (the renderer's reveal) once the scene composes, so this clears as that animation starts.
     struct BuildProgress: Equatable {
-        enum Phase: String { case reading = "Reading repository", analyzing = "Analyzing", composing = "Composing board" }
+        enum Phase: String {
+            case reading   = "Reading repository"
+            case analyzing = "Analyzing files"
+            case linking   = "Resolving call graph"
+            case effects   = "Classifying I/O"
+            case composing = "Composing board"
+        }
         var phase: Phase
         var done: Int = 0
         var total: Int = 0
-        var fraction: Double {
-            if total > 0 { return min(1, Double(done) / Double(total)) }
-            return phase == .composing ? 0.96 : 0.04
+
+        // Each phase owns a fixed band of the overall bar, so the bar is *monotonic* (it never fills
+        // then drops back) and the heavy call-graph / I/O work occupies real, *moving* bands instead
+        // of freezing at ~96%. Within a phase, done/total interpolates inside that phase's band.
+        private static func band(_ p: Phase) -> (lo: Double, hi: Double) {
+            switch p {
+            case .reading:   return (0.00, 0.06)
+            case .analyzing: return (0.06, 0.50)
+            case .linking:   return (0.50, 0.85)
+            case .effects:   return (0.85, 0.97)
+            case .composing: return (0.97, 1.00)
+            }
         }
+        var fraction: Double {
+            if phase == .composing { return 1.0 }            // momentary final beat — show a full bar
+            let b = Self.band(phase)
+            let within = total > 0 ? min(1, Double(done) / Double(total)) : 0
+            return b.lo + (b.hi - b.lo) * within
+        }
+        // Only the repo file-walk is genuinely uncountable (no total without pre-walking) → spinner.
+        // Every other phase is determinate and drives the linear bar.
+        var isIndeterminate: Bool { phase == .reading }
     }
     @Published var buildProgress: BuildProgress?
 
@@ -460,17 +484,39 @@ final class AppModel: ObservableObject {
                 contentsByFile[f.path] = content.components(separatedBy: "\n")
             }
 
-            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .composing) } }
-            let callEdges = CallGraph.extract(functionsByFile: functionsByFile, contentsByFile: contentsByFile)
+            // Call graph — the heaviest step (functions×matchers regex scan). Drive it per file so the
+            // bar keeps *moving* through its band instead of freezing, as it used to under one flat 0.96.
+            let fileCount = functionsByFile.count
+            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .linking, done: 0, total: fileCount) } }
+            let index = CallGraph.buildIndex(functionsByFile: functionsByFile)
+            var callEdges: [CallEdge] = []
+            for (li, entry) in functionsByFile.enumerated() {
+                if Task.isCancelled { return }
+                callEdges.append(contentsOf: CallGraph.edges(forFile: entry.key, symbols: entry.value,
+                                                             contentsByFile: contentsByFile, index: index))
+                if li % 16 == 0 {
+                    let done = li
+                    await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .linking, done: done, total: fileCount) } }
+                }
+            }
+
+            // I/O classification — also per file, its own (smaller) band.
+            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .effects, done: 0, total: fileCount) } }
             var externalRefs: [ExternalRef] = []
-            for (path, syms) in functionsByFile {
-                let lines = contentsByFile[path] ?? []
-                for s in syms {
+            for (ei, entry) in functionsByFile.enumerated() {
+                if Task.isCancelled { return }
+                let lines = contentsByFile[entry.key] ?? []
+                for s in entry.value {
                     let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
                     guard lo < hi else { continue }
                     externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
                 }
+                if ei % 16 == 0 {
+                    let done = ei
+                    await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .effects, done: done, total: fileCount) } }
+                }
             }
+            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .composing) } }
 
             let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs
             await MainActor.run {

@@ -253,10 +253,11 @@ struct ContentView: View {
             VStack {
                 Spacer()
                 HStack(spacing: 10) {
-                    if bp.phase == .reading {
+                    if bp.isIndeterminate {
                         ProgressView().controlSize(.small).scaleEffect(0.7)
                     } else {
                         ProgressView(value: bp.fraction).progressViewStyle(.linear).frame(width: 190)
+                            .animation(.easeOut(duration: 0.2), value: bp.fraction)
                     }
                     Text(progressLabel(bp))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -275,11 +276,10 @@ struct ContentView: View {
     }
 
     private func progressLabel(_ bp: AppModel.BuildProgress) -> String {
-        switch bp.phase {
-        case .reading:   return "Reading repository…"
-        case .analyzing: return bp.total > 0 ? "Analyzing \(bp.done)/\(bp.total)" : "Analyzing…"
-        case .composing: return "Composing board…"
-        }
+        if bp.isIndeterminate { return "\(bp.phase.rawValue)…" }
+        // One monotonic percent across every phase — legible and always climbing, so no phase ever
+        // looks "stuck" (the count denominators differ per phase, but the global fraction doesn't).
+        return "\(bp.phase.rawValue) · \(Int((bp.fraction * 100).rounded()))%"
     }
 
     // Tools button in the scene: toggle function-level ↔ file-level granularity.
