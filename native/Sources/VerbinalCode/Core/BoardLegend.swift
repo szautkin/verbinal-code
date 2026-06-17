@@ -19,7 +19,7 @@ enum PrimitiveCategory: String, Codable, CaseIterable, Hashable {
 
 /// A partial appearance patch — every field nil means "inherit". Used both for a category's style and
 /// for a single instance's override.
-struct ShapeStyle: Codable, Equatable {
+struct PrimitiveStyle: Codable, Equatable {
     var shape: ShapeClass? = nil       // nil → built-in (functions keep their per-kind shape)
     var color: SIMD3<Float>? = nil     // nil → built-in (per-kind / district / band color)
     var roughness: Float? = nil
@@ -37,9 +37,9 @@ struct ResolvedStyle {
 }
 
 struct BoardLegend: Codable, Equatable {
-    var categories: [PrimitiveCategory: ShapeStyle] = [:]
+    var categories: [PrimitiveCategory: PrimitiveStyle] = [:]
     var promotedDirs: Set<String> = []              // directories shown as a 3D module container
-    var instanceOverrides: [String: ShapeStyle] = [:]   // keyed by function id / file path / "pkg:…" / dir path
+    var instanceOverrides: [String: PrimitiveStyle] = [:]   // keyed by function id / file path / "pkg:…" / dir path
 
     static let `default` = BoardLegend()
 

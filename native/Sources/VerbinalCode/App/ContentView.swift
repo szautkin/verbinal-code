@@ -9,6 +9,22 @@ struct ContentView: View {
     @State private var showWork: DispatchWorkItem?     // pending dwell-to-show
     @State private var clearWork: DispatchWorkItem?    // pending away dismiss
     @State private var closedID: String?               // user-closed card: suppress reshow while still on it
+    @State private var editTarget: EditTarget?         // shape-edit mode: the instance being edited
+
+    struct EditTarget: Identifiable, Equatable {
+        let id: String
+        let category: PrimitiveCategory
+        let name: String
+    }
+
+    private func editTargetFor(_ target: HoverTarget?) -> EditTarget? {
+        switch target {
+        case .function(let f):      return EditTarget(id: f.id, category: .function, name: f.name)
+        case .file(let p):          return EditTarget(id: p, category: .file, name: p.pathFileName)
+        case .package(let m, _, _): return EditTarget(id: "pkg:\(m)", category: .package, name: m)
+        default:                    return nil
+        }
+    }
 
     var body: some View {
         HSplitView {
@@ -24,6 +40,10 @@ struct ContentView: View {
                               sprays: model.sprays,
                               legend: model.legend,
                               onPick: { target in
+                                  if model.shapeEditMode {           // edit mode: click a shape to restyle it
+                                      if let et = editTargetFor(target) { editTarget = et }
+                                      return
+                                  }
                                   switch target {
                                   case .function(let f):
                                       model.selectedPath = f.filePath
@@ -64,8 +84,21 @@ struct ContentView: View {
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
                 buildProgressBar
+                if let et = editTarget {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            ShapeEditPopover(model: model, id: et.id, category: et.category, name: et.name,
+                                             onClose: { editTarget = nil })
+                                .padding(.top, 52).padding(.trailing, 14)
+                        }
+                        Spacer()
+                    }
+                    .transition(.opacity)
+                }
             }
             .frame(minWidth: 480, minHeight: 400)
+            .animation(.easeInOut(duration: 0.2), value: editTarget)
             .animation(.easeInOut(duration: 0.25), value: model.buildProgress)
 
             RightPanel(model: model)
@@ -201,8 +234,19 @@ struct ContentView: View {
     // Tools button in the scene: toggle function-level ↔ file-level granularity.
     private var viewToggle: some View {
         VStack {
-            HStack {
+            HStack(spacing: 6) {
                 Spacer()
+                Button {
+                    model.shapeEditMode.toggle()
+                    if !model.shapeEditMode { editTarget = nil }
+                } label: {
+                    Label("Edit", systemImage: model.shapeEditMode ? "cube.fill" : "cube")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(model.shapeEditMode ? .accentColor : nil)
+                .help("Edit shapes: click a shape to change its appearance")
                 Button {
                     model.toggleViewMode()
                 } label: {

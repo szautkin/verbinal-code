@@ -13,13 +13,14 @@ struct RightPanel: View {
     @ObservedObject var model: AppModel
     @State private var tab: Tab = .files
 
-    enum Tab { case files, code }
+    enum Tab { case files, code, legend }
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
                 Label("Files", systemImage: "list.bullet.indent").tag(Tab.files)
                 Label("Code", systemImage: "doc.plaintext").tag(Tab.code)
+                Label("Legend", systemImage: "paintpalette").tag(Tab.legend)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -30,8 +31,9 @@ struct RightPanel: View {
 
             Group {
                 switch tab {
-                case .files: RepoTreePanel(model: model)
-                case .code:  SourceView(model: model)
+                case .files:  RepoTreePanel(model: model)
+                case .code:   SourceView(model: model)
+                case .legend: LegendPanel(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         window.title = "Verbinal Code"
+        window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = content
         window.center()
         window.makeKeyAndOrderFront(nil)

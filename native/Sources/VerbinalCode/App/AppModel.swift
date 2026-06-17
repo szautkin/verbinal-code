@@ -42,6 +42,7 @@ final class AppModel: ObservableObject {
     // User-editable primitive→shape/color/material legend (+ per-instance overrides + promoted dirs),
     // persisted per repo like sprays. Mutating it bumps `sceneVersion` so the board rebuilds.
     @Published var legend: BoardLegend = .default
+    @Published var shapeEditMode = false   // board click → edit the picked shape instead of focusing it
 
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
@@ -106,8 +107,11 @@ final class AppModel: ObservableObject {
         }
         sceneVersion += 1   // rebuild the board with the new mapping
     }
-    func setCategoryStyle(_ category: PrimitiveCategory, _ style: ShapeStyle) { legend.categories[category] = style; legendChanged() }
-    func setInstanceOverride(_ id: String, _ style: ShapeStyle) { legend.instanceOverrides[id] = style; legendChanged() }
+    func setCategoryStyle(_ category: PrimitiveCategory, _ style: PrimitiveStyle) { legend.categories[category] = style; legendChanged() }
+    func clearCategoryStyle(_ category: PrimitiveCategory) { legend.categories[category] = nil; legendChanged() }
+    /// Persist + rebuild after a live edit (e.g. a slider drag) mutated `legend` directly.
+    func commitLegend() { legendChanged() }
+    func setInstanceOverride(_ id: String, _ style: PrimitiveStyle) { legend.instanceOverrides[id] = style; legendChanged() }
     func clearInstanceOverride(_ id: String) { legend.instanceOverrides[id] = nil; legendChanged() }
     func setDirectoryPromoted(_ dir: String, _ promoted: Bool) {
         if promoted { legend.promotedDirs.insert(dir) } else { legend.promotedDirs.remove(dir) }
