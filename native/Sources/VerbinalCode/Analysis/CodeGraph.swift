@@ -26,15 +26,25 @@ enum CallGraph {
                 symbolsByName[symbol.name, default: []].append(symbol)
             }
         }
-        // Precompile a matcher per qualifying name (length >= 3 to cut noise).
+        // A matcher per qualifying name (length >= 3 to cut noise), from the process-wide regex cache so a
+        // name's `\bNAME\s*\(` isn't recompiled on every rebuild (the same names recur across saves).
         var matchers: [(name: String, regex: NSRegularExpression)] = []
         for name in symbolsByName.keys where name.count >= 3 {
-            let pattern = "\\b\(NSRegularExpression.escapedPattern(for: name))\\s*\\("
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                matchers.append((name, regex))
-            }
+            if let regex = cachedMatcher(name) { matchers.append((name, regex)) }
         }
         return Index(symbolsByName: symbolsByName, matchers: matchers)
+    }
+
+    /// Compiled `\bNAME\s*\(` matcher for a function name, memoized process-wide. `NSCache` is itself
+    /// thread-safe (buildIndex runs off-main), so no lock is needed; it self-evicts under memory pressure.
+    nonisolated(unsafe) private static let regexCache = NSCache<NSString, NSRegularExpression>()
+    private static func cachedMatcher(_ name: String) -> NSRegularExpression? {
+        let key = name as NSString
+        if let r = regexCache.object(forKey: key) { return r }
+        let pattern = "\\b\(NSRegularExpression.escapedPattern(for: name))\\s*\\("
+        guard let r = try? NSRegularExpression(pattern: pattern) else { return nil }
+        regexCache.setObject(r, forKey: key)
+        return r
     }
 
     /// Call edges originating from one file's functions. `fromID` is always file-local, so unioning
