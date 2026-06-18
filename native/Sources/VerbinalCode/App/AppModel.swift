@@ -237,10 +237,7 @@ final class AppModel: ObservableObject {
 
     func returnToLive() {
         guard isTimeTravelling, let root = repo?.root else { clearCommitSelection(); return }
-        viewingCommit = nil
-        cleanupHistoryTemp()
-        contentRoot = nil
-        load(root: root)   // reload the working tree + resume watching
+        load(root: root)   // same root → load() drops the time-travel state but keeps the commit highlight
     }
 
     private func cleanupHistoryTemp() {
@@ -321,20 +318,28 @@ final class AppModel: ObservableObject {
     /// Load a repo off-main (so the progress bar paints), then analyze. Drives `buildProgress`
     /// through reading → analyzing → composing.
     func load(root: String) {
+        let switchingRepo = (repo?.root != root)
         stopWatching()            // a new load supersedes the old repo entirely — stop watching it first
+        // Leaving any History time-travel view: drop the extracted tree + the "viewing" state. The commit
+        // SELECTION/highlight is kept only when we're reloading the SAME repo (that's `returnToLive`);
+        // opening a different repo drops the now-stale highlight.
+        cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
+        if switchingRepo { clearCommitSelection() }
         analysisTask?.cancel()
         holdRepoScope(root)       // hold the security scope BEFORE git reads it (sandboxed .app build)
+        loadGen += 1; let gen = loadGen   // join the supersede protocol so a stale load can't win
         buildProgress = BuildProgress(phase: .reading)
-        Task.detached(priority: .userInitiated) { [weak self] in
+        analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let r = RepoLoader.load(root: root)
-            await self?.finishLoading(r, root: root)
+            await self?.finishLoading(r, root: root, gen: gen)
         }
     }
 
     /// Apply an off-main load result on the main actor. On failure, surface WHY (instead of silently
     /// leaving the previous repo on screen). A separate method so the detached task hops via `self?.…`
     /// instead of capturing `self` inside a nested closure — the latter is a Swift 6 concurrency error.
-    private func finishLoading(_ r: RepoModel?, root: String) {
+    private func finishLoading(_ r: RepoModel?, root: String, gen: Int) {
+        guard gen == loadGen else { return }   // a newer load (or applyRepoChanges) superseded this one
         buildProgress = nil
         if let r { setRepo(r); return }
         #if DEBUG
