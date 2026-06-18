@@ -53,6 +53,28 @@ enum RepoLoader {
         return files
     }
 
+    /// Files in a plain directory (not a git repo) — used to load a commit's tree extracted by
+    /// `GitTimeline.extractCommit`. Same size+LOC stat as `trackedFiles`, via a FileManager walk.
+    static func filesInDirectory(_ dir: String, maxFiles: Int = 6000) -> [FileEntry] {
+        let fm = FileManager.default
+        let base = dir.hasSuffix("/") ? dir : dir + "/"
+        guard let en = fm.enumerator(at: URL(fileURLWithPath: dir),
+                                     includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return [] }
+        var files: [FileEntry] = []
+        for case let url as URL in en {
+            if files.count >= maxFiles { break }
+            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  vals.isRegularFile == true, let size = vals.fileSize else { continue }
+            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count)) : url.lastPathComponent
+            var loc = 0
+            if size < 2_000_000, let content = try? String(contentsOf: url, encoding: .utf8) {
+                loc = content.utf8.lazy.filter { $0 == 0x0A }.count
+            }
+            files.append(FileEntry(path: rel, loc: loc, bytes: size))
+        }
+        return files
+    }
+
     static func load(root: String, maxFiles: Int = 6000) -> RepoModel? {
         let files = trackedFiles(root: root, maxFiles: maxFiles)
         if files.isEmpty { return nil }

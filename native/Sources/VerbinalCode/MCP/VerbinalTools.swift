@@ -16,6 +16,7 @@ enum VerbinalTools {
         t += capture()
         t += legend()
         t += group()
+        t += history()
         t += spray()
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit() }
         return t
@@ -103,6 +104,17 @@ enum VerbinalTools {
             tool("remove_from_group", "Remove elements from a group by canonical NodeID.", obj(["id": str("group id"), "ids": ["type": "array", "items": ["type": "string"], "description": "canonical NodeIDs to remove"]])) { a in AppActions.removeFromGroup(a["id"] as? String ?? "", (a["ids"] as? [String]) ?? []) },
             tool("rename_group", "Rename a group.", obj(["id": str("group id"), "name": str("new name")])) { a in AppActions.renameGroup(a["id"] as? String ?? "", a["name"] as? String ?? "") },
             tool("delete_group", "Delete a group (does not touch files or board geometry).", obj(["id": str("group id")])) { a in AppActions.deleteGroup(a["id"] as? String ?? "") },
+        ]
+    }
+
+    private static func history() -> [VerbinalTool] {
+        [
+            tool("list_commits", "The repo's recent commits (newest first): short SHA, date, author, subject.", obj(["limit": num("max commits (default 100)")])) { a in AppActions.listCommits(int(a["limit"]) ?? 100) },
+            tool("get_commit", "One commit's subject/author/date + the repo-relative paths of the files it changed.", obj(["sha": str("commit SHA (short or full)")])) { a in AppActions.getCommit(a["sha"] as? String ?? "") },
+            tool("highlight_commit", "Open the History tab on a commit: list its changed files and outline the ones present on the CodeWorld board (amber).", obj(["sha": str("commit SHA (short or full)")])) { a in AppActions.highlightCommit(a["sha"] as? String ?? "") },
+            tool("clear_commit_highlight", "Clear the commit selection + its affected-file outlines.", obj()) { _ in AppActions.clearCommitHighlight() },
+            tool("view_repo_at_commit", "Time-travel: reconstruct the CodeWorld board as the repo was at this commit (pauses the file watcher). Use return_to_live to come back.", obj(["sha": str("commit SHA (short or full)")])) { a in AppActions.viewRepoAt(a["sha"] as? String ?? "") },
+            tool("return_to_live", "Leave history time-travel and reload the live working tree (resumes the watcher).", obj()) { _ in AppActions.returnToLive() },
         ]
     }
 

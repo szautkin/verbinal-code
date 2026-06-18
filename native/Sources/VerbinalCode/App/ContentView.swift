@@ -39,6 +39,7 @@ struct ContentView: View {
                               version: model.sceneVersion,
                               selectedID: model.selectedFocusID,
                               selection: model.selection,
+                              highlightedFiles: model.highlightedFiles,
                               groups: model.resolvedGroups(),
                               offsets: model.memberFileOffsets(),
                               showLinks: model.showLinks,

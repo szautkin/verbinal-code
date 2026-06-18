@@ -31,6 +31,8 @@ final class MCPToolsTests: XCTestCase {
             "create_group", "create_group_from_selection", "list_groups", "select_group", "move_group",
             "apply_onion_layout", "reset_layout", "scatter_group",
             "add_to_group", "remove_from_group", "rename_group", "delete_group",
+            // history
+            "list_commits", "get_commit", "highlight_commit", "clear_commit_highlight", "view_repo_at_commit", "return_to_live",
             // spray
             "set_spray", "clear_spray",
         ]

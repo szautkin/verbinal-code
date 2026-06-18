@@ -114,7 +114,7 @@ final class AppModel: ObservableObject {
 
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
-    enum RightTab: String { case files, code, legend, selection }
+    enum RightTab: String { case files, code, legend, selection, history }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera?          // set by BoardViewport; MCP camera tools drive it
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
@@ -175,6 +175,76 @@ final class AppModel: ObservableObject {
         showPeople = on
         UserDefaults.standard.set(on, forKey: "VerbinalShowPeople")
         objectWillChange.send()
+    }
+
+    // CodeWorld History — the commit timeline (right-panel tab). Selecting a commit shows its affected
+    // files and outlines the ones present on the board; "view repo at this commit" reconstructs the scene.
+    @Published var commits: [Commit] = []
+    @Published var selectedCommit: Commit?
+    @Published var commitAffectedFiles: [String] = []   // every path the selected commit touched
+    @Published var highlightedFiles: Set<String> = []   // affected files on the board → amber-outlined
+    @Published var viewingCommit: Commit?               // non-nil = board reconstructed at this commit
+    private var contentRoot: String?                    // non-nil = read file contents from an extracted tree
+    private var historyTempDir: URL?
+    var isTimeTravelling: Bool { viewingCommit != nil }
+
+    private func loadCommits(root: String) {
+        Task.detached(priority: .utility) {
+            let cs = GitTimeline.commits(root: root)
+            await MainActor.run { if self.repo?.root == root { self.commits = cs } }
+        }
+    }
+
+    /// Select a commit: list its affected files + outline the ones on the board. Does NOT rebuild the scene.
+    func selectCommit(_ commit: Commit) {
+        selectedCommit = commit
+        guard let root = repo?.root else { return }
+        let boardFiles = Set(repo?.files.map { $0.path } ?? [])
+        Task.detached(priority: .utility) {
+            let affected = GitTimeline.affectedFiles(root: root, sha: commit.sha)
+            await MainActor.run {
+                guard self.selectedCommit == commit else { return }   // superseded by another click
+                self.commitAffectedFiles = affected
+                self.highlightedFiles = Set(affected).intersection(boardFiles)
+            }
+        }
+    }
+
+    func clearCommitSelection() { selectedCommit = nil; commitAffectedFiles = []; highlightedFiles = [] }
+
+    /// Reconstruct the board as the repo was at `commit` (extract the tree → analyze with the extracted
+    /// contents). Pauses the watcher; `returnToLive` restores the working tree. Spinner via buildProgress.
+    func viewRepoAtCommit(_ commit: Commit) {
+        guard let root = repo?.root else { return }
+        selectedCommit = commit; viewingCommit = commit
+        stopWatching()
+        buildProgress = BuildProgress(phase: .reading)
+        analysisTask?.cancel(); loadGen += 1; let gen = loadGen
+        cleanupHistoryTemp()
+        Task.detached(priority: .userInitiated) {
+            guard let dir = GitTimeline.extractCommit(root: root, sha: commit.sha) else {
+                await MainActor.run { if gen == self.loadGen { self.buildProgress = nil; self.viewingCommit = nil } }
+                return
+            }
+            let files = RepoLoader.filesInDirectory(dir.path)
+            await MainActor.run {
+                guard gen == self.loadGen else { try? FileManager.default.removeItem(at: dir); return }
+                self.historyTempDir = dir
+                self.setRepo(RepoModel(root: root, files: files), contentRoot: dir.path, watch: false)
+            }
+        }
+    }
+
+    func returnToLive() {
+        guard isTimeTravelling, let root = repo?.root else { clearCommitSelection(); return }
+        viewingCommit = nil
+        cleanupHistoryTemp()
+        contentRoot = nil
+        load(root: root)   // reload the working tree + resume watching
+    }
+
+    private func cleanupHistoryTemp() {
+        if let d = historyTempDir { try? FileManager.default.removeItem(at: d); historyTempDir = nil }
     }
 
     func setWatchEnabled(_ on: Bool) {
@@ -564,7 +634,10 @@ final class AppModel: ObservableObject {
         return RepoLoader.gitToplevel(of: p)
     }
 
-    private func setRepo(_ r: RepoModel) {
+    /// `contentRoot` non-nil = read file contents from an extracted commit tree (History time-travel);
+    /// `watch` false in that mode (you're viewing the past). Default = a normal live load of the working tree.
+    private func setRepo(_ r: RepoModel, contentRoot: String? = nil, watch: Bool = true) {
+        self.contentRoot = contentRoot
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         repo = r
@@ -580,15 +653,17 @@ final class AppModel: ObservableObject {
         loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
         loadLegend(root: r.root)
         loadOverlay(root: r.root)
+        if watch { loadCommits(root: r.root) }   // refresh the timeline on a live load
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
         loadGen += 1
-        analyze(r, gen: loadGen)
-        startWatching()          // live-update from on-disk changes (no-op if watch is disabled)
+        analyze(r, gen: loadGen, contentRoot: contentRoot)
+        if watch { startWatching() } else { stopWatching() }
     }
 
-    private func analyze(_ r: RepoModel, gen: Int) {
+    private func analyze(_ r: RepoModel, gen: Int, contentRoot: String? = nil) {
+        let readRoot = contentRoot ?? r.root   // History time-travel reads contents from the extracted tree
         analysisTask = Task.detached(priority: .userInitiated) {
             var functionsByFile: [String: [FunctionSymbol]] = [:]
             var importsByFile: [String: [ImportSpec]] = [:]
@@ -596,7 +671,7 @@ final class AppModel: ObservableObject {
             let total = r.files.count
             for (i, f) in r.files.enumerated() {
                 if Task.isCancelled { return }   // a newer load superseded this analysis
-                let full = r.root + "/" + f.path
+                let full = readRoot + "/" + f.path
                 if i % 16 == 0 {
                     await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .analyzing, done: i, total: total) } }
                 }

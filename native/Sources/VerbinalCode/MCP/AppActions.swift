@@ -233,6 +233,34 @@ enum AppActions {
         m.setShowPeople(on)
         return on ? "little developers will visit changed files" : "little developers off"
     }
+
+    // MARK: history (commit timeline)
+    private static func commit(for sha: String) -> Commit? {
+        m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }
+    }
+    static func listCommits(_ limit: Int) -> String {
+        json(GitTimeline.commits(root: m.repo?.root ?? "", limit: limit).map {
+            ["sha": $0.shortSHA, "date": $0.date, "author": $0.author, "subject": $0.subject]
+        })
+    }
+    static func getCommit(_ sha: String) -> String {
+        guard let root = m.repo?.root else { return "no repo open" }
+        let c = commit(for: sha)
+        return json(["sha": c?.shortSHA ?? sha, "subject": c?.subject ?? "", "author": c?.author ?? "",
+                     "date": c?.date ?? "", "affectedFiles": GitTimeline.affectedFiles(root: root, sha: sha)])
+    }
+    static func highlightCommit(_ sha: String) -> String {
+        guard let c = commit(for: sha) else { return "unknown commit \(sha)" }
+        m.rightTab = .history; m.selectCommit(c)
+        return "highlighting \(c.shortSHA): \(c.subject)"
+    }
+    static func clearCommitHighlight() -> String { m.clearCommitSelection(); return "cleared commit highlight" }
+    static func viewRepoAt(_ sha: String) -> String {
+        guard let c = commit(for: sha) else { return "unknown commit \(sha)" }
+        m.viewRepoAtCommit(c)
+        return "reconstructing the board at \(c.shortSHA)"
+    }
+    static func returnToLive() -> String { m.returnToLive(); return "returned to the live working tree" }
     static func loadRepo(_ path: String) -> String {
         let p = (path as NSString).expandingTildeInPath
         guard !p.isEmpty else { return "no path" }
