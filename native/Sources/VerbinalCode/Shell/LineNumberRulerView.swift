@@ -45,10 +45,13 @@ final class LineNumberRulerView: NSRulerView {
         let font = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
         let numberAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
 
-        // Glyphs currently visible (the ruler's visibleRect is synced to the scroll position).
-        let visible = visibleRect
-        let glyphRange = lm.glyphRange(forBoundingRect: NSRect(x: 0, y: visible.minY, width: tv.bounds.width,
-                                                               height: visible.height), in: tc)
+        // Glyphs currently visible. Use the TEXT VIEW's visibleRect — it tracks the scroll position; the
+        // ruler's own visibleRect does NOT, so reading it kept re-drawing the first viewport and the line
+        // numbers never advanced past the first screenful (~40). Convert tv → container coords (subtract
+        // the inset) and pad by it so the partially-visible top/bottom lines are still numbered.
+        let visible = tv.visibleRect
+        let glyphRange = lm.glyphRange(forBoundingRect: NSRect(x: 0, y: visible.minY - inset, width: tv.bounds.width,
+                                                               height: visible.height + inset * 2), in: tc)
 
         // 1-based line number of the first visible character (count newlines before it).
         let firstChar = lm.characterIndexForGlyph(at: glyphRange.location)

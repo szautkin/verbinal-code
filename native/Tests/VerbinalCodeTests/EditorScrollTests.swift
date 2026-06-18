@@ -98,6 +98,38 @@ final class EditorScrollTests: XCTestCase {
                           "line not near-centered: visible.midY=\(visible.midY) target.midY=\(target.midY)")
     }
 
+    /// The gutter line numbers must ADVANCE when the document is scrolled (they used to cap at the first
+    /// viewport, ~40, because `LineNumberRulerView` read the ruler's `visibleRect` instead of the text
+    /// view's). Replicates the ruler's fixed visible-range computation and asserts the first numbered line
+    /// jumps past 40 after scrolling deep.
+    func testGutterLineNumbersAdvanceWhenScrolled() throws {
+        let doc = try loadDoc(tallSwiftFile(200), tag: "gutter-scroll")
+        let (scroll, tv, coord) = makeEditor(doc, spotlight: nil)
+        scroll.frame = NSRect(x: 0, y: 0, width: 560, height: 400)
+        scroll.tile()
+        coord.onBufferReplaced()
+        spin()
+        tv.layoutManager!.ensureLayout(for: tv.textContainer!)
+        try XCTSkipIf(tv.visibleRect.height < 10, "clip never sized (headless)")
+
+        // Scroll so line ~120 is at the top.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: lineRect(120, tv, doc).minY))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        spin()
+
+        // The exact computation the (fixed) gutter does: visible range from tv.visibleRect.
+        let lm = tv.layoutManager!, tc = tv.textContainer!
+        let inset = tv.textContainerInset.height
+        let vis = tv.visibleRect
+        let glyphRange = lm.glyphRange(forBoundingRect: NSRect(x: 0, y: vis.minY - inset, width: tv.bounds.width,
+                                                               height: vis.height + inset * 2), in: tc)
+        let firstChar = lm.characterIndexForGlyph(at: glyphRange.location)
+        let ns = tv.string as NSString
+        var lineNo = 1, i = 0
+        while i < firstChar { if ns.character(at: i) == 10 { lineNo += 1 }; i += 1 }
+        XCTAssertGreaterThan(lineNo, 40, "gutter's first visible line should advance past 40 when scrolled deep (was pinned at the first viewport)")
+    }
+
     /// No spotlight + a tall file: pinning the clip to the top-left makes line 1 visible.
     func testNoSpotlightPinsToTop() throws {
         let doc = try loadDoc(tallSwiftFile(2000), tag: "top")
