@@ -39,7 +39,7 @@ struct MCPSettingsView: View {
                 Image(systemName: "wand.and.rays").font(.title2).foregroundStyle(.tint)
                 Text("AI agent (MCP) integration").font(.headline)
             }
-            Text("Let an MCP client (Claude Desktop / Claude Code) drive the 3D board, code view, and shape legend. Verbinal Code stays private until you turn this on.")
+            Text("Let an MCP client (Claude Desktop / Claude Code) drive CodeWorld (the 3D map), the code view, and the shape legend. Verbinal Code stays private until you turn this on.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

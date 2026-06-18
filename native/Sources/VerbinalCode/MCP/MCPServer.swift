@@ -126,13 +126,15 @@ final class MCPServer {
     /// General description handed to the MCP client at `initialize` (clients surface it to the model as
     /// server instructions) — the protocol-level overview of what Verbinal Code is and how to drive it.
     static let instructions = """
-    Verbinal Code is a native macOS 3D repository viewer: it renders a git repo as a CAD-style board \
-    where files, functions, and packages are shaped, colored 3D glyphs, alongside a right panel with \
-    Files / Code / Legend tabs. These tools drive that live app — query the repo and current view; \
-    orbit / pan / zoom / frame the camera; select and open files and functions; switch the panel tab and \
-    the board's function-vs-file granularity; customize the shape legend (per-category and per-instance \
-    shape, color, and material), promote directories to 3D module platforms, and paint graffiti tags; \
-    show an info banner; and capture the board to a PNG image. Call describe_app for a categorized tour. \
+    Verbinal Code is a native macOS app whose 3D repository view is called CodeWorld: it renders a git \
+    repo as a live 3D map where files, functions, and packages are shaped, colored 3D glyphs, alongside a \
+    right panel with Files / Code / Legend / Selection / History tabs. These tools drive that live app — \
+    query the repo and current view; orbit / pan / zoom / frame the camera; select and open files and \
+    functions; switch the panel tab and CodeWorld's function-vs-file granularity; customize the shape \
+    legend (per-category and per-instance shape, color, and material), promote directories to 3D module \
+    platforms, and paint graffiti tags; browse commit history (list_commits / highlight_commit / \
+    view_repo_at_commit) which outlines a commit's changed files on the map; show an info banner; and \
+    capture CodeWorld to a PNG image. Call describe_app for a categorized tour. \
     Camera/scene changes apply on the next rendered frame. Code-editing tools are present only when the \
     app was launched with VERBINAL_MCP_ALLOW_EDIT.
     """

@@ -17,15 +17,17 @@ enum AppActions {
     // MARK: query
     static func describeApp() -> String {
         """
-        Verbinal Code — a native macOS 3D repo viewer. The board renders files, functions, and packages \
-        as shaped, colored 3D glyphs; a right panel has Files, Code, and Legend tabs.
+        Verbinal Code — a native macOS app. Its 3D repository view is called CodeWorld: a live map that \
+        renders files, functions, and packages as shaped, colored 3D glyphs; a right panel has Files, \
+        Code, Legend, Selection, and History tabs.
 
         Tool categories:
         • Query — describe_app, get_current_view, get_repo_summary, list_files, list_functions, read_file.
         • Structure — get_structure, get_node, find_nodes, get_dependencies, select_node. The canonical code graph (folders, files, functions, imported modules, channels) with stable NodeIDs: dir:/file:/fn:/pkg:/ch:.
         • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
-        • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo.
-        • Capture — capture_scene (returns a PNG image of the board).
+        • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo, set_watch, set_people.
+        • History — list_commits, get_commit, highlight_commit (outline a commit's changed files on the map), clear_commit_highlight, view_repo_at_commit (time-travel), return_to_live.
+        • Capture — capture_scene (returns a PNG image of CodeWorld).
         • Legend/shape — promote_directory, set_category_style, set_instance_override, clear_override, reset_legend.
         • Groups — create_group / create_group_from_selection, list_groups, select_group, add_to_group / remove_from_group, rename_group, delete_group. Saved logical groupings (explicit + rule-based) that never move files on disk.
         • Spray — set_spray, clear_spray (graffiti tags on file boxes).

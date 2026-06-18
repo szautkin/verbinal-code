@@ -217,7 +217,7 @@ struct ContentView: View {
     }
     private var helpContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Verbinal Code — controls").font(.headline)
+            Text("CodeWorld — controls").font(.headline)
             VStack(alignment: .leading, spacing: 6) {
                 helpRow("Orbit", "drag");  helpRow("Pan", "right-drag");  helpRow("Zoom", "scroll")
                 helpRow("Reset view / projection", "F  /  P")
@@ -393,7 +393,7 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             Text("No repository open")
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
-            Text("Open a git repository to render it as a CAD board.")
+            Text("Open a git repository to explore it in CodeWorld — a live 3D map of its files, functions, and dependencies.")
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)
             Button {
