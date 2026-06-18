@@ -55,6 +55,9 @@ final class ProjectStore: ObservableObject {
     }
     func saveSprays(_ s: [String: SprayTag]) { save(s, .sprays) }
 
+    func loadNotes() -> NoteBook? { load(.notes) }          // new shard — no legacy UserDefaults to migrate
+    func saveNotes(_ n: NoteBook) { save(n, .notes) }
+
     private func load<T: Decodable>(_ shard: Shard) -> T? {
         guard let id = current?.id else { return nil }
         return fileStore.load(T.self, shard, project: id)

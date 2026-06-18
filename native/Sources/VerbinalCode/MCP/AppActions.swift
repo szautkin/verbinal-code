@@ -254,6 +254,28 @@ enum AppActions {
     /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
     private static func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 
+    // MARK: notes — note-comments on code nodes (persisted in the project's MetaRepo, never touching source)
+
+    static func addNote(_ target: String, _ body: String, _ author: String?) -> String {
+        let t = target.trimmingCharacters(in: .whitespaces)
+        let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !b.isEmpty else { return "target (canonical NodeID) and body are required" }
+        noteReading(t)   // an agent annotating a node is attention there → a devnion walks over to inspect
+        return "added \(m.addNote(target: t, body: b, author: author ?? "agent").id) on \(t)"
+    }
+    static func listNotes(_ target: String?) -> String {
+        let items: [Note] = (target?.isEmpty == false) ? m.notes(for: target!) : m.notes.notes
+        return json(items.map { ["id": $0.id, "target": $0.target, "body": $0.body, "author": $0.author] })
+    }
+    static func updateNote(_ id: String, _ body: String) -> String {
+        let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !b.isEmpty else { return "body is required" }
+        return m.updateNote(id, body: b) ? "updated \(id)" : "no such note: \(id)"
+    }
+    static func deleteNote(_ id: String) -> String {
+        m.deleteNote(id) ? "deleted \(id)" : "no such note: \(id)"
+    }
+
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {
         m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }

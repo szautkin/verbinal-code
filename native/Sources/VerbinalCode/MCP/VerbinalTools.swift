@@ -18,8 +18,29 @@ enum VerbinalTools {
         t += group()
         t += history()
         t += spray()
+        t += notes()
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit() }
         return t
+    }
+
+    /// Note-comments attached to code nodes — part of the project's persistent MetaRepo (the "git 3.0"
+    /// layer): they survive reopen and never touch the source files. Always available (read + annotate).
+    private static func notes() -> [VerbinalTool] {
+        [
+            tool("add_note", "Attach a persistent note-comment to a code node by canonical NodeID (file:… / fn:… / dir:… / pkg:… / ch:…). Lives in the project's MetaRepo, survives reopen, never edits source. Returns the note id.",
+                 obj(["target": str("canonical NodeID to annotate"), "body": str("the note text"),
+                      "author": str("who is noting (optional; defaults to 'agent')")]))
+                { a in AppActions.addNote(a["target"] as? String ?? "", a["body"] as? String ?? "", a["author"] as? String) },
+            tool("list_notes", "List note-comments — all of them, or only those on one node when `target` is given. Returns id/target/body/author per note.",
+                 obj(["target": str("canonical NodeID to filter by (optional)")]))
+                { a in AppActions.listNotes(a["target"] as? String) },
+            tool("update_note", "Replace a note's body by its id.",
+                 obj(["id": str("note id"), "body": str("the new text")]))
+                { a in AppActions.updateNote(a["id"] as? String ?? "", a["body"] as? String ?? "") },
+            tool("delete_note", "Delete a note-comment by its id.",
+                 obj(["id": str("note id")]))
+                { a in AppActions.deleteNote(a["id"] as? String ?? "") },
+        ]
     }
 
     private static func query() -> [VerbinalTool] {

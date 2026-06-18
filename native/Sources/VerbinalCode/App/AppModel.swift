@@ -77,6 +77,10 @@ final class AppModel: ObservableObject {
     // per repo like the legend. Mutating it bumps sceneVersion.
     @Published var overlay: SceneOverlay = .default
 
+    // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
+    // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.
+    @Published var notes: NoteBook = .default
+
     // Link declutter — a global on/off + which kinds are hidden (visibility-only; no scene rebuild needed,
     // the @Published change re-feeds the EdgePass). Transient view prefs.
     @Published var showLinks = true
@@ -368,6 +372,7 @@ final class AppModel: ObservableObject {
     private func loadAuthoredState(validPaths: Set<String>) {
         overlay = projectStore.loadOverlay(legacy: .standard) ?? .default
         legend = projectStore.loadLegend(legacy: .standard) ?? .default
+        notes = projectStore.loadNotes() ?? .default   // not pruned — a note survives its target's absence
         let loaded = projectStore.loadSprays(legacy: .standard) ?? [:]
         let pruned = loaded.filter { validPaths.contains($0.key) }
         sprays = pruned
@@ -536,6 +541,45 @@ final class AppModel: ObservableObject {
         let h = id.utf8.reduce(5381) { ($0 &* 33 &+ Int($1)) & 0x7fffffff }   // stable (no per-process hash seed)
         return sprayRGBclamped(h % sprayRGB.count)
     }
+
+    // MARK: notes (note-comments on code nodes) — persisted in the project's MetaRepo; never touch source
+
+    /// The canonical NodeID of the primary focus (last-clicked node), for features keyed on canonical ids
+    /// (notes now; grammar overrides later). Bridges the raw focus state to NodeID space.
+    var focusedNodeID: String? {
+        if let f = selectedFunction { return NodeID.function(f.id) }
+        if let p = selectedPath { return NodeID.file(p) }
+        if let id = selectedFocusID, id.hasPrefix("pkg:") || id.hasPrefix("ch:") { return id }
+        return nil
+    }
+
+    /// Notes on one node (oldest first).
+    func notes(for target: String) -> [Note] { notes.notes(for: target) }
+
+    @discardableResult
+    func addNote(target: String, body: String, author: String = "user") -> Note {
+        let note = Note(target: target, body: body, author: author)
+        notes.notes.append(note)
+        notesChanged()
+        return note
+    }
+    @discardableResult
+    func updateNote(_ id: String, body: String) -> Bool {
+        guard let i = notes.notes.firstIndex(where: { $0.id == id }) else { return false }
+        notes.notes[i].body = body
+        notes.notes[i].updatedAt = Date()
+        notesChanged()
+        return true
+    }
+    @discardableResult
+    func deleteNote(_ id: String) -> Bool {
+        let before = notes.notes.count
+        notes.notes.removeAll { $0.id == id }
+        guard notes.notes.count != before else { return false }
+        notesChanged()
+        return true
+    }
+    private func notesChanged() { projectStore.saveNotes(notes) }   // the @Published mutation already notified
 
     /// Switch between function-level and file-level board granularity.
     func toggleViewMode() {

@@ -20,6 +20,10 @@ struct SelectionPanel: View {
             }
             .controlSize(.small).padding(10)
             Divider()
+            if let target = model.focusedNodeID {
+                NotesSection(model: model, target: target, title: g.node(target)?.name ?? target)
+                Divider()
+            }
             if ids.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "cube.transparent").font(.system(size: 28, weight: .thin)).foregroundStyle(.secondary)
@@ -68,5 +72,50 @@ struct SelectionPanel: View {
     }
     private func sortKey(_ id: String, _ g: CodeGraph) -> String {
         let n = g.node(id); return "\(n?.kind.rawValue ?? "z")|\(n?.path ?? n?.name ?? id)"
+    }
+}
+
+/// The Notes subsection of the Selection tab: the focused node's note-comments (delete inline) + an add
+/// field. Notes live in the project's MetaRepo, so they persist across reopen and never touch source.
+private struct NotesSection: View {
+    @ObservedObject var model: AppModel
+    let target: String
+    let title: String
+    @State private var draft = ""
+
+    var body: some View {
+        let items = model.notes(for: target)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "note.text").foregroundStyle(.secondary)
+                Text("Notes — \(title)").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Spacer()
+                if !items.isEmpty { Text("\(items.count)").font(.caption).foregroundStyle(.secondary) }
+            }
+            ForEach(items) { note in
+                HStack(alignment: .top, spacing: 6) {
+                    Text(note.body).font(.system(size: 11)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { _ = model.deleteNote(note.id) } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain).help("Delete note")
+                }
+            }
+            HStack(spacing: 6) {
+                TextField("Add a note…", text: $draft).textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11)).onSubmit(commit)
+                Button("Add", action: commit).controlSize(.small)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(10)
+    }
+
+    private func commit() {
+        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        _ = model.addNote(target: target, body: t, author: "user")
+        draft = ""
     }
 }
