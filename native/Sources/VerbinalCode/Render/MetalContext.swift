@@ -35,6 +35,8 @@ final class MetalContext {
     let pipeline: MTLRenderPipelineState
     let shadowPipeline: MTLRenderPipelineState   // depth-only, from the light's POV
     let prepassPipeline: MTLRenderPipelineState  // depth-only, from the camera (feeds SSAO)
+    let personPipeline: MTLRenderPipelineState        // animated minifig — alpha-blended PBR + emissive screen
+    let personShadowPipeline: MTLRenderPipelineState  // minifig depth-only (casts a grounding shadow)
     let depthState: MTLDepthStencilState
     let meshes: [ShapeClass: MeshBuffers]
 
@@ -74,6 +76,33 @@ final class MetalContext {
         ppd.depthAttachmentPixelFormat = depthPixelFormat
         ppd.rasterSampleCount = 1
         self.prepassPipeline = try device.makeRenderPipelineState(descriptor: ppd)
+
+        // People: little-developer minifigs. Main = alpha-blended PBR (over the resolved scene) + an
+        // emissive laptop screen; shadow = depth-only so they cast a grounding contact shadow.
+        guard let personV = library.makeFunction(name: "person_vertex"),
+              let personF = library.makeFunction(name: "person_fragment"),
+              let personSV = library.makeFunction(name: "person_shadow_vertex") else { throw MetalError.noFunctions }
+        let perd = MTLRenderPipelineDescriptor()
+        perd.vertexFunction = personV
+        perd.fragmentFunction = personF
+        perd.colorAttachments[0].pixelFormat = colorPixelFormat
+        perd.colorAttachments[0].isBlendingEnabled = true
+        perd.colorAttachments[0].rgbBlendOperation = .add
+        perd.colorAttachments[0].alphaBlendOperation = .add
+        perd.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        perd.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        perd.colorAttachments[0].sourceAlphaBlendFactor = .one
+        perd.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        perd.depthAttachmentPixelFormat = depthPixelFormat
+        perd.rasterSampleCount = RenderConfig.sampleCount
+        self.personPipeline = try device.makeRenderPipelineState(descriptor: perd)
+
+        let pesd = MTLRenderPipelineDescriptor()
+        pesd.vertexFunction = personSV
+        pesd.fragmentFunction = nil
+        pesd.depthAttachmentPixelFormat = depthPixelFormat
+        pesd.rasterSampleCount = 1
+        self.personShadowPipeline = try device.makeRenderPipelineState(descriptor: pesd)
 
         let dsd = MTLDepthStencilDescriptor()
         dsd.depthCompareFunction = .less

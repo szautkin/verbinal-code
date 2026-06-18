@@ -7,6 +7,25 @@ struct GPUVertex {
     var normal: SIMD3<Float>
 }
 
+// The "little developer" minifig — its own vertex format (a per-vertex body-PART tag drives the
+// in-shader animation) and per-instance data, kept separate from the board's GPUVertex/GPUInstance.
+struct PersonVertex {           // stride 48 (16-aligned), matches MSL `PersonVertexIn`
+    var position: SIMD3<Float>
+    var normal: SIMD3<Float>
+    var part: Float             // 0 head · 1 torso · 2 leftHand · 3 rightHand · 4 legs · 5 laptopBase · 6 screen · 7 glasses
+}
+
+struct PersonInstance {         // stride 128, matches MSL `PersonInstance`
+    var model: simd_float4x4    // places on the ground, faces the file, base-scales to ~0.4u
+    var skin: SIMD4<Float>      // head/hands tone
+    var cloth: SIMD4<Float>     // hoodie / legs tone
+    var glow: SIMD4<Float>      // laptop-screen emissive (rgb may exceed 1 → blooms)
+    var age: Float = 0          // seconds since spawn — drives entrance / type / exit
+    var phase: Float = 0        // per-figure desync so a group isn't synchronised
+    var lifetime: Float = 5     // linger before the fade-out
+    var seed: Float = 0         // small per-figure variation
+}
+
 struct GPUInstance {
     var model: simd_float4x4
     var color: SIMD4<Float>

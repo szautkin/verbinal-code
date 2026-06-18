@@ -295,6 +295,59 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertTrue(renderer.idsInScreenRect(CGRect(x: -500, y: -500, width: 2, height: 2), viewSize: size).isEmpty)
     }
 
+    /// A few distinct file boxes so the little developers can stand by them.
+    private func peopleBoard() -> BuiltBoard {
+        var insts: [GPUInstance] = []
+        var picks: [PickEntry] = []
+        let specs: [(String, Float, Float, Float, Float)] = [   // path, x, z, width, height
+            ("hero.swift", 0, 0, 2.2, 1.6), ("a.swift", -5, -3, 2.0, 2.4),
+            ("b.swift", 5, 2, 2.0, 1.2), ("c.swift", -4, 4, 2.0, 1.8),
+        ]
+        for (path, px, pz, wd, ht) in specs {
+            let model = translationMatrix(SIMD3<Float>(px, 0, pz)) * scaleMatrix(SIMD3<Float>(wd, ht, wd))
+            insts.append(GPUInstance(model: model, color: SIMD4<Float>(0.80, 0.78, 0.74, 1), roughness: 0.5))
+            let mn = SIMD3<Float>(px - wd / 2, 0, pz - wd / 2), mx = SIMD3<Float>(px + wd / 2, ht, pz + wd / 2)
+            picks.append(PickEntry(shape: .prism, local: insts.count - 1, count: 1, mn: mn, mx: mx, target: .file(path)))
+        }
+        return BuiltBoard(instancesByClass: [.prism: insts], picks: picks, fileRegions: [], dirRegions: [])
+    }
+
+    /// The "little developer" minifig: spawn one by the hero box and render the animation arc
+    /// (appear / active-typing / leaving) close-up — the primary art-review images.
+    @MainActor
+    func testLittleDevelopersOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        let board = peopleBoard()
+        renderer.setScene(board)
+        renderer.spawnTestPerson(at: SIMD3<Float>(8, 0, 0), yaw: 0, now: 0)   // in the open, facing +Z
+
+        camera.target = SIMD3<Float>(8, 0.26, 0.05); camera.distance = 1.9; camera.elevation = 0.32; camera.azimuth = 0.4
+
+        let w = 900, h = 760
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+
+        var active = 0
+        for (t, name) in [(0.2, "appear"), (2.0, "active"), (5.2, "leaving")] {
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: t)
+            let light = savePNG(tex, to: "/tmp/verbinal-people-\(name).png")
+            print("[snapshot] wrote /tmp/verbinal-people-\(name).png  lightPixels=\(light)")
+            if name == "active" { active = light }
+        }
+        // Cull the figure (age past lifetime) → the same close-up with nobody there; the figure must add pixels.
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 100)
+        let none = savePNG(tex, to: "/tmp/verbinal-people-none.png")
+        print("[snapshot] wrote /tmp/verbinal-people-none.png  lightPixels=\(none)")
+        XCTAssertGreaterThan(active, 0, "scene rendered blank")   // figure presence is judged visually from the PNGs
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

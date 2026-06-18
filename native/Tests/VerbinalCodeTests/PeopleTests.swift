@@ -1,0 +1,89 @@
+import XCTest
+import Metal
+import simd
+@testable import VerbinalCode
+
+/// The "little developer" minifig mesh + the spawn/placement/cull logic.
+final class PeopleTests: XCTestCase {
+
+    // MARK: mesh
+
+    func testPersonMeshIsWellFormed() {
+        let (verts, idx) = PersonMesh.make()
+        XCTAssertGreaterThan(verts.count, 0)
+        XCTAssertFalse(idx.isEmpty)
+        XCTAssertEqual(idx.count % 3, 0, "triangles")
+        for i in idx { XCTAssertLessThan(Int(i), verts.count, "index in range") }
+
+        var parts = Set<Int>()
+        for v in verts {
+            parts.insert(Int(v.part.rounded()))
+            XCTAssertEqual(simd_length(v.normal), 1, accuracy: 0.01, "unit normal")
+            XCTAssertGreaterThanOrEqual(v.position.y, -0.001, "feet on the ground (y ≥ 0)")
+            XCTAssertLessThanOrEqual(v.position.y, PersonMesh.bounds.max.y + 0.001)
+            XCTAssertLessThanOrEqual(abs(v.position.x), abs(PersonMesh.bounds.max.x) + 0.001)
+        }
+        XCTAssertEqual(parts, [0, 1, 2, 3, 4, 5, 6, 7], "every body part is present and tagged")
+    }
+
+    // MARK: density (pure)
+
+    func testDensityIsOnePerFiveClamped() {
+        XCTAssertEqual(PeopleSystem.count(forChanged: 0), 0)
+        XCTAssertEqual(PeopleSystem.count(forChanged: 1), 1)   // a single edit still gets a dev
+        XCTAssertEqual(PeopleSystem.count(forChanged: 5), 1)
+        XCTAssertEqual(PeopleSystem.count(forChanged: 8), 2)   // round(1.6)
+        XCTAssertEqual(PeopleSystem.count(forChanged: 12), 2)  // round(2.4)
+        XCTAssertEqual(PeopleSystem.count(forChanged: 13), 3)  // round(2.6)
+        XCTAssertEqual(PeopleSystem.count(forChanged: 200), 8) // clamped — a branch switch isn't a mob
+    }
+
+    // MARK: spawn / placement / cull
+
+    @MainActor
+    func testSpawnPlacesDevelopersFacingTheirFiles() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let people = try XCTUnwrap(PeopleSystem(device: device, ringSize: 3))
+
+        // 10 distinct file boxes spread across the board.
+        var picks: [PickEntry] = []
+        var files: [String] = []
+        var centers: [SIMD2<Float>] = []
+        for i in 0..<10 {
+            let x = Float(i) * 2.5 - 11, z = Float(i % 4) * 2.5 - 3
+            picks.append(PickEntry(shape: .prism, local: i, count: 1,
+                                   mn: SIMD3(x - 1, 0, z - 1), mx: SIMD3(x + 1, 1.5, z + 1),
+                                   target: .file("f\(i).swift")))
+            files.append("f\(i).swift"); centers.append(SIMD2(x, z))
+        }
+        let board = BuiltBoard(instancesByClass: [.prism: []], picks: picks, fileRegions: [], dirRegions: [])
+
+        people.spawn(forFiles: files, in: board, mode: .file, now: 0)
+        XCTAssertEqual(people.spawnedCount, 2, "10 changed files → 2 developers")
+
+        for i in 0..<people.spawnedCount {
+            let p = people.spawnedPosition(i)
+            XCTAssertEqual(p.y, 0, accuracy: 0.001, "stands on the ground")
+            // faces a file box: the figure's forward axis points toward the nearest box centre.
+            let here = SIMD2(p.x, p.z)
+            let nearest = centers.min { simd_distance($0, here) < simd_distance($1, here) }!
+            let toBox = simd_normalize(nearest - here)
+            let fwd = people.spawnedFacing(i)
+            XCTAssertGreaterThan(simd_dot(SIMD2(fwd.x, fwd.z), toBox), 0.7, "the developer looks at its file")
+        }
+        // desynced so a crowd isn't robotic
+        if people.spawnedCount >= 2 { XCTAssertNotEqual(people.spawnedPhase(0), people.spawnedPhase(1)) }
+
+        people.update(now: 100)   // past lifetime + fade
+        XCTAssertEqual(people.spawnedCount, 0, "removed after their linger")
+    }
+
+    @MainActor
+    func testNoDevelopersWhenNothingChanged() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let people = try XCTUnwrap(PeopleSystem(device: device, ringSize: 3))
+        people.spawn(forFiles: [], in: BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: []),
+                     mode: .file, now: 0)
+        XCTAssertEqual(people.spawnedCount, 0)
+    }
+}

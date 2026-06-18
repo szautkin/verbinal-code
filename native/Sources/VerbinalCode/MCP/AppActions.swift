@@ -42,7 +42,8 @@ enum AppActions {
             "selectedFile": m.selectedPath ?? "",
             "selectedFunction": m.selectedFunction?.name ?? "",
             "shapeEditMode": m.shapeEditMode,
-            "watching": m.watchRunning
+            "watching": m.watchRunning,
+            "people": m.showPeople
         ]
         if let c = m.boardCamera {
             let azDeg = Double(c.azimuth) * 180 / .pi
@@ -227,6 +228,10 @@ enum AppActions {
     static func setWatch(_ on: Bool) -> String {
         m.setWatchEnabled(on)
         return on ? "watching the repo for changes (running: \(m.watchRunning))" : "stopped watching the repo"
+    }
+    static func setPeople(_ on: Bool) -> String {
+        m.setShowPeople(on)
+        return on ? "little developers will visit changed files" : "little developers off"
     }
     static func loadRepo(_ path: String) -> String {
         let p = (path as NSString).expandingTildeInPath

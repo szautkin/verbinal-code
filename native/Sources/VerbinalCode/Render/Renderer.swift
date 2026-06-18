@@ -30,6 +30,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let composite: CompositePass
     private let ssao: SSAOPass
     private let bloom: BloomPass
+    private let people: PeopleSystem            // transient "little developer" minifigs on a watcher change
 
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
@@ -59,6 +60,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
         self.ssao = try SSAOPass(device: context.device)
         self.bloom = try BloomPass(device: context.device)
+        guard let ppl = PeopleSystem(device: context.device, ringSize: maxInFlight) else { throw MetalError.noBuffer }
+        self.people = ppl
         super.init()
         for _ in 0..<maxInFlight {
             guard let b = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
@@ -75,6 +78,17 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     func setOverlays(_ passes: [ScenePass]) { overlays = passes }
+
+    /// Spawn the transient "little developer" minifigs at `files` using the freshly-built board's geometry
+    /// (called right after `setScene` on a watcher rebuild). No-op when `files` is empty.
+    func spawnPeople(forFiles files: [String], in board: BuiltBoard, mode: ViewMode,
+                     now: CFTimeInterval = CACurrentMediaTime()) {
+        people.spawn(forFiles: files, in: board, mode: mode, now: now)
+    }
+    /// Test seam for the offscreen art-review: one figure at a known open spot.
+    func spawnTestPerson(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval) {
+        people.spawnOne(at: pos, yaw: yaw, now: now)
+    }
 
     // MARK: scene
 
@@ -255,8 +269,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
         let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
         targets.ensure(size: size)
-        frameTime = Float(CACurrentMediaTime() - sceneSetTime)
+        let now = CACurrentMediaTime()
+        frameTime = Float(now - sceneSetTime)
         writeUniforms(into: ubuf)
+        people.update(now: now)
+        people.writeInstances(slot: frameIndex, now: now)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture, size: size),
                     commandBuffer: cmd, uniformBuffer: ubuf)
         cmd.present(drawable)
@@ -278,6 +295,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             sp.depthAttachment.storeAction = .store
             if let enc = cmd.makeRenderCommandEncoder(descriptor: sp) {
                 encodeShadow(into: enc, uniformBuffer: ubuf)
+                people.encodeShadow(into: enc, uniformBuffer: ubuf,
+                                    pipeline: context.personShadowPipeline, depth: context.depthState)
                 enc.endEncoding()
             }
         }
@@ -310,6 +329,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         main.depthAttachment.storeAction = .dontCare
         if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
             encodeSolids(into: enc, uniformBuffer: ubuf)
+            people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
+                              depth: context.depthState, shadowMap: targets.shadowMap)
             for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf) }
             enc.endEncoding()
         }
@@ -333,12 +354,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// Headless render to `colorTexture` (the snapshot harness). Synchronous: commits + waits.
     /// `time` defaults past the reveal duration so snapshots capture the settled board.
-    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize, time: Float = 10) {
+    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize, time: Float = 10, peopleNow: CFTimeInterval = 0) {
         frameTime = time
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
         targets.ensure(size: size)
         let ubuf = uniformBuffers[0]
         writeUniforms(into: ubuf)
+        people.update(now: peopleNow)
+        people.writeInstances(slot: 0, now: peopleNow)
         guard let cmd = context.queue.makeCommandBuffer() else { return }
         renderFrame(into: RenderDestination(colorTexture: colorTexture, size: size),
                     commandBuffer: cmd, uniformBuffer: ubuf)

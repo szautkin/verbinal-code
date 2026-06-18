@@ -166,6 +166,17 @@ final class AppModel: ObservableObject {
     var animateNextReveal = true
     var watchRunning: Bool { repoWatcher?.isRunning ?? false }
 
+    // "Little developer" minifigs that pop in at the changed files on a watcher rebuild. On by default,
+    // toggleable + persisted. `lastChangedFiles` is set on each watch rebuild and consumed once by
+    // BoardViewport to spawn the figures (empty on the initial load → no figures).
+    @Published var showPeople = (UserDefaults.standard.object(forKey: "VerbinalShowPeople") as? Bool) ?? true
+    var lastChangedFiles: [String] = []
+    func setShowPeople(_ on: Bool) {
+        showPeople = on
+        UserDefaults.standard.set(on, forKey: "VerbinalShowPeople")
+        objectWillChange.send()
+    }
+
     func setWatchEnabled(_ on: Bool) {
         watchEnabled = on
         UserDefaults.standard.set(on, forKey: "VerbinalWatchEnabled")
@@ -678,6 +689,7 @@ final class AppModel: ObservableObject {
                     self.repo = fresh
                     self.tree = FileTree.build(from: fresh.files)
                     self.pruneSelection(toFiles: currentPaths)
+                    self.lastChangedFiles = Array(added.union(modified))   // little devs visit the changed files
                     self.animateNextReveal = false
                     self.sceneVersion += 1
                     self.loadGen += 1
@@ -704,6 +716,7 @@ final class AppModel: ObservableObject {
                 self.callEdges = result.callEdges
                 self.externalRefs = result.externalRefs
                 self.pruneSelection(toFiles: currentPaths)
+                self.lastChangedFiles = Array(touched)   // little devs visit the changed files
                 self.animateNextReveal = false
                 self.sceneVersion += 1
             }

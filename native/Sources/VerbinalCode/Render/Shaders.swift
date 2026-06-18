@@ -158,4 +158,138 @@ fragment float4 fmain(VOut in [[stage_in]],
     rgb = mix(float3(0.012, 0.015, 0.025), rgb, in.reveal);   // fade in (toward the HDR clear color)
     return float4(rgb, in.color.a);
 }
+
+// ===== "Little developer" minifigs — animated, emissive-screen, alpha-faded =====
+
+struct PersonVertexIn { float3 position; float3 normal; float part; };
+struct PersonInstance {
+    float4x4 model;          // ground placement, faces the file, base scale (~0.4u)
+    float4 skin; float4 cloth; float4 glow;
+    float age; float phase; float lifetime; float seed;
+};
+struct PVOut {
+    float4 position [[position]];
+    float3 worldPos;
+    float3 normalWS;
+    float3 albedo;
+    float roughness [[flat]];
+    float metalness [[flat]];
+    float3 emissive   [[flat]];
+    float3 screenGlow [[flat]];   // the laptop colour — also a soft fill on the dev's front (face/hands)
+    float alpha       [[flat]];
+};
+
+static inline float3 rotY(float3 p, float a) { float c = cos(a), s = sin(a); return float3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z); }
+static inline float easeOutBack(float x) { const float c1 = 1.70158, c3 = c1 + 1.0; float m = x - 1.0; return 1.0 + c3 * m * m * m + c1 * m * m; }
+
+// Shared animation so the main pass and the shadow pass pose the figure identically (matching shadows).
+// Returns animated world position + world normal + the entrance/exit alpha.
+static inline void personAnim(PersonVertexIn v, PersonInstance inst,
+                              thread float4& worldPos, thread float3& worldN, thread float& alpha) {
+    int pid = int(round(v.part));
+    float age = inst.age;
+    float t = age + inst.phase;
+    float3 p = v.position;
+
+    if (pid == 2 || pid == 3) p.y += 0.012 * sin(t * 9.0 + (pid == 2 ? 0.0 : PI));  // hands tap (typing)
+    if (pid == 0 || pid == 7) p.y += 0.010 * sin(t * 2.0);                          // head/glasses bob
+
+    float sway = 0.045 * sin(t * 1.5);     // gentle whole-body sway about the feet
+    p = rotY(p, sway);
+    float3 n = rotY(v.normal, sway);
+
+    float appear = clamp(age / 0.4, 0.0, 1.0);
+    float s = (age < 0.4) ? easeOutBack(appear) : 1.0;     // elastic pop-in
+    float exitT = clamp((age - inst.lifetime) / 0.8, 0.0, 1.0);
+    s *= (1.0 - 0.12 * exitT);                              // slight shrink while leaving
+    p *= s;
+
+    worldPos = inst.model * float4(p, 1.0);
+    worldPos.y += exitT * 0.28;                             // drift up while dissolving
+    worldN = normalize((inst.model * float4(n, 0.0)).xyz);
+    alpha = clamp(age / 0.15, 0.0, 1.0) * (1.0 - exitT);    // quick fade-in, fade-out on exit
+}
+
+vertex PVOut person_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                           device const PersonVertexIn* verts [[buffer(0)]],
+                           device const PersonInstance* insts [[buffer(1)]],
+                           constant Uniforms& u               [[buffer(2)]])
+{
+    PersonVertexIn v = verts[vid];
+    PersonInstance inst = insts[iid];
+    float4 worldPos; float3 worldN; float alpha;
+    personAnim(v, inst, worldPos, worldN, alpha);
+
+    int pid = int(round(v.part));
+    float3 albedo; float rough; float metal; float3 emissive = float3(0.0);
+    if (pid == 0 || pid == 2 || pid == 3)      { albedo = inst.skin.rgb;          rough = 0.70; metal = 0.0; }   // head + hands
+    else if (pid == 1 || pid == 4)             { albedo = inst.cloth.rgb;         rough = 0.85; metal = 0.0; }   // hoodie + legs
+    else if (pid == 7)                         { albedo = float3(0.04,0.04,0.06); rough = 0.25; metal = 0.2; }   // glasses
+    else if (pid == 5)                         { albedo = float3(0.62,0.64,0.68); rough = 0.32; metal = 0.75; }  // laptop lid
+    else                                       { albedo = float3(0.02,0.03,0.04); rough = 0.20; metal = 0.0; emissive = inst.glow.rgb; } // screen
+
+    PVOut o;
+    o.position = u.viewProj * worldPos;
+    o.worldPos = worldPos.xyz;
+    o.normalWS = worldN;
+    o.albedo = albedo;
+    o.roughness = rough;
+    o.metalness = metal;
+    o.emissive = emissive;
+    o.screenGlow = inst.glow.rgb;
+    o.alpha = alpha;
+    return o;
+}
+
+vertex float4 person_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                   device const PersonVertexIn* verts [[buffer(0)]],
+                                   device const PersonInstance* insts [[buffer(1)]],
+                                   constant Uniforms& u               [[buffer(2)]])
+{
+    float4 worldPos; float3 worldN; float alpha;
+    personAnim(verts[vid], insts[iid], worldPos, worldN, alpha);
+    return u.lightViewProj * worldPos;
+}
+
+fragment float4 person_fragment(PVOut in [[stage_in]],
+                                constant Uniforms& u [[buffer(2)]],
+                                depth2d<float> shadowMap [[texture(0)]])
+{
+    float3 albedo = pow(max(in.albedo, 0.0), 2.2);
+    float roughness = clamp(in.roughness, 0.045, 1.0);
+    float metalness = clamp(in.metalness, 0.0, 1.0);
+
+    float3 N = normalize(in.normalWS);
+    float3 V = normalize(u.cameraPos.xyz - in.worldPos);
+    float3 L = normalize(-u.lightDir.xyz);
+    float3 H = normalize(L + V);
+    float ndl = max(dot(N, L), 0.0), ndv = max(dot(N, V), 1e-4), ndh = max(dot(N, H), 0.0), vdh = max(dot(V, H), 0.0);
+
+    float3 F0 = mix(float3(0.04), albedo, metalness);
+    float a = roughness * roughness, a2 = a * a;
+    float dn = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI * dn * dn);
+    float kg = (roughness + 1.0); kg = kg * kg / 8.0;
+    float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
+    float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
+    float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+    float3 diffuse = (1.0 - F) * (1.0 - metalness) * albedo / PI;
+
+    float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
+    float3 lightRad = pow(u.lightColor.rgb, 2.2) * u.lightColor.w;
+    float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
+
+    float3 sky = pow(u.skyColor.rgb, 2.2), ground = pow(u.groundColor.rgb, 2.2);
+    float3 ambDiffuse = albedo * mix(ground, sky, N.y * 0.5 + 0.5) * (1.0 - metalness);
+    float3 R = reflect(-V, N);
+    float3 skyRefl = mix(ground, sky, R.y * 0.5 + 0.5) * (1.3 - 0.8 * roughness);
+    float3 Fr = F0 + (max(float3(1.0 - roughness), F0) - F0) * pow(1.0 - ndv, 5.0);
+    float3 ambient = ambDiffuse + skyRefl * Fr;
+
+    // The laptop throws a soft tinted glow onto whatever faces it — the dev's front (face, chest, hands)
+    // catches a little screen-light, the "coder lit by their monitor" detail.
+    float3 fill = in.screenGlow * 0.085 * saturate(N.z);
+    float3 rgb = ambient + direct + in.emissive + fill;   // screen part emits (> 1 → blooms)
+    return float4(rgb, in.alpha);
+}
 """

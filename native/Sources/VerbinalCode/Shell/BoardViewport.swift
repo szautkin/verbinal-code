@@ -248,6 +248,11 @@ struct BoardViewport: NSViewRepresentable {
         } ?? .empty
         // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.
         coord.renderer?.setScene(board, animate: AppModel.shared.animateNextReveal)
+        // On a watcher rebuild, send the "little developers" to visit the changed files (consumed once).
+        if AppModel.shared.showPeople, !AppModel.shared.lastChangedFiles.isEmpty {
+            coord.renderer?.spawnPeople(forFiles: AppModel.shared.lastChangedFiles, in: board, mode: viewMode)
+            AppModel.shared.lastChangedFiles = []
+        }
         coord.linksBySelectable = board.linksBySelectable
         coord.fileFaces = board.fileFaces
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
