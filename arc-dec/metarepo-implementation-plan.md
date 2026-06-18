@@ -46,11 +46,14 @@ Projects/<uuid>/ project.json  analysis.json.gz  overlay.json(+.bak)  legend.jso
 - [x] **1 — Foundation.** MetaRepo layer; AppModel wires open-folder → project; snapshot persisted +
       warm fast-path reopen (skips parse, refills line-cache by plain read); authored state relocated
       from UserDefaults with one-time migration. (`f7de540`)
-- [ ] **2 — Notes.** Note model (precious shard) + MCP add/list/update/delete + Selection-panel section +
-      Notes tab + a 3D billboard badge on annotated nodes.
-- [ ] **3 — Diagnostics.** Feature extraction (available features) + SCC cycle detection + edge-direction
-      classification (inward/lateral/outward/cycle) + god-object flags; render cycles via the highlight
-      EdgePass. Cheap, deterministic, real review value.
+- [x] **2 — Notes.** Note/NoteBook (precious `notes` shard) + MCP add/list/update/delete + Selection-panel
+      section + `focusedNodeID` canonical-focus bridge. (`3643950`)  *Deferred polish: a dedicated Notes
+      tab + a 3D billboard badge on annotated nodes.*
+- [x] **3a — Cycle diagnostics.** Iterative-Tarjan SCC over the call graph → function + file cycles; MCP
+      `find_cycles`. (`fff203a`)
+- [ ] **3b — Diagnostics rendering + rest.** Render cycles in the 3D scene (amber/red EdgePass, reuse the
+      highlight path) + persist a `diagnostics` shard; edge-direction classification (inward/lateral/
+      outward/cycle); god-object / fan-in flags; the broader feature-extraction vector.
 - [ ] **4 — Shape grammar.** +9 procedural meshes; deterministic construct classifier (confidence→opacity);
       grammar table (shape/hue/scale=√(loc·fanIn)/finish); legend integration; MCP set_construct pin;
       PNG harness + known-repo oracle (run on verbinal-code itself).
