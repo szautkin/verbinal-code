@@ -56,6 +56,7 @@ enum AppActions {
     static func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(limit).map { $0.path })) }
     static func listFunctions(_ file: String?) -> String {
         if let file {
+            noteReading("file:" + file)
             return json((m.functionsByFile[file] ?? []).map { ["id": $0.id, "name": $0.name, "start": $0.startLine, "end": $0.endLine] })
         }
         return json(m.functionsByFile.mapValues { $0.count })
@@ -68,6 +69,7 @@ enum AppActions {
     /// Read a loaded-repo file's source (optionally a 1-based inclusive line range). Bounded so a huge
     /// file can't flood the wire.
     static func readFile(_ path: String, _ start: Int?, _ end: Int?) -> String {
+        noteReading("file:" + path)
         guard let root = m.repo?.root else { return "no repo loaded" }
         let url = URL(fileURLWithPath: root + "/" + path)
         guard let data = try? Data(contentsOf: url), data.count < 400_000,
@@ -121,6 +123,7 @@ enum AppActions {
 
     /// One node + its children (ids) and its in/out dependency edges (capped).
     static func getNode(_ id: String) -> String {
+        noteReading(id)
         let g = m.codeGraph
         guard let n = g.node(id) else { return json(["error": "no node \(id)"]) }
         var d = nodeDict(n)
@@ -146,6 +149,7 @@ enum AppActions {
 
     /// Dependency edges (imports/calls/external — not structural `contains`) touching a node.
     static func getDependencies(_ id: String, _ direction: String) -> String {
+        noteReading(id)
         let g = m.codeGraph
         guard g.node(id) != nil else { return json(["error": "no node \(id)"]) }
         let dir = EdgeDirection(rawValue: direction) ?? .both
@@ -165,7 +169,7 @@ enum AppActions {
     static func selectNode(_ id: String) -> String {
         if id.hasPrefix("fn:")  { return selectFunction(String(id.dropFirst(3))) }
         if id.hasPrefix("file:") { return selectFile(String(id.dropFirst(5))) }
-        if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; m.selection = [id]; return "focused \(id)" }
+        if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; m.selection = [id]; noteReading(id); return "focused \(id)" }
         if id.hasPrefix("dir:") { return "folders aren't directly selectable yet (\(id))" }
         return "unknown node id \(id)"
     }
@@ -190,12 +194,13 @@ enum AppActions {
             if let f = fns.first(where: { $0.id == id }) {
                 m.selectedFunction = f; m.selectedPath = f.filePath; m.selectedFocusID = f.id; m.rightTab = .code
                 m.selection = ["fn:\(f.id)"]
+                noteReading("fn:\(f.id)")
                 return "selected \(f.name)"
             }
         }
         return "no function with id \(id)"
     }
-    static func selectFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.selectedFocusID = path; m.selection = ["file:\(path)"]; return "selected \(path)" }
+    static func selectFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.selectedFocusID = path; m.selection = ["file:\(path)"]; noteReading("file:\(path)"); return "selected \(path)" }
     static func clearSelection() -> String { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = nil; m.selection = []; return "cleared" }
     /// Select many elements at once by canonical NodeID (multi-glow) — the agent's marquee.
     static func selectNodes(_ ids: [String]) -> String { m.selection = Set(ids); return "selected \(ids.count) node(s)" }
@@ -233,6 +238,8 @@ enum AppActions {
         m.setShowPeople(on)
         return on ? "little developers will visit changed files" : "little developers off"
     }
+    /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
+    private static func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {

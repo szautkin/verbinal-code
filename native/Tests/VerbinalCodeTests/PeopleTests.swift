@@ -78,6 +78,38 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(people.spawnedCount, 0, "removed after their linger")
     }
 
+    // MARK: walkers (idle roam + agent pointer)
+
+    @MainActor
+    func testWalkersRoamThenWindDown() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let people = try XCTUnwrap(PeopleSystem(device: device, ringSize: 3))
+        var picks: [PickEntry] = []
+        for i in 0..<4 {
+            let x = Float(i) * 4 - 6
+            picks.append(PickEntry(shape: .prism, local: i, count: 1,
+                                   mn: SIMD3(x - 1, 0, -1), mx: SIMD3(x + 1, 1.5, 1), target: .file("f\(i).swift")))
+        }
+        people.setBoardTargets(BuiltBoard(instancesByClass: [.prism: []], picks: picks, fileRegions: [], dirRegions: []))
+
+        people.setWanderers(2, now: 0)
+        XCTAssertEqual(people.walkerCountForTest, 2, "idle → ambient walkers spawned")
+
+        let start = people.spawnedPosition(0)
+        var peakGait: Float = 0
+        for k in 1...10 { people.update(now: Double(k) * 0.1); peakGait = max(peakGait, people.walkerGait(0)) }
+        let moved = people.spawnedPosition(0)
+        XCTAssertNotEqual(SIMD2(start.x, start.z), SIMD2(moved.x, moved.z), "the walker moved toward its target")
+        XCTAssertGreaterThan(peakGait, 0.5, "the walk gait blends in while moving")
+
+        people.setWanderers(0, now: 2.0)
+        XCTAssertEqual(people.walkerCountForTest, 0, "not idle → wanderers wound down")
+
+        // An agent-read visit with no walkers present spawns one heading to that box.
+        people.walkerVisit(boxCenter: SIMD2(6, 0), half: 1, now: 2.0)
+        XCTAssertEqual(people.walkerCountForTest, 1)
+    }
+
     @MainActor
     func testNoDevelopersWhenNothingChanged() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }

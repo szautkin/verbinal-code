@@ -10,6 +10,7 @@ import simd
 @MainActor protocol BoardRenderProxy: AnyObject {
     func snapshotPNG(width: Int, height: Int) -> Data?
     func focusPoint(forID id: String) -> SIMD3<Float>?
+    func walkerVisit(forID id: String)   // an MCP read sends a devnion to that box
 }
 
 // The MTKView delegate: one instanced draw call per shape class plus layered ScenePasses
@@ -30,7 +31,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let composite: CompositePass
     private let ssao: SSAOPass
     private let bloom: BloomPass
-    private let people: PeopleSystem            // transient "little developer" minifigs on a watcher change
+    private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
+    var peopleEnabled = true                    // mirrors AppModel.showPeople (set by BoardViewport)
+    private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
+    private var keepWalkersUntil: CFTimeInterval = 0    // an MCP read keeps walkers around briefly
+    private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement
 
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
@@ -85,9 +90,21 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                      now: CFTimeInterval = CACurrentMediaTime()) {
         people.spawn(forFiles: files, in: board, mode: mode, now: now)
     }
-    /// Test seam for the offscreen art-review: one figure at a known open spot.
-    func spawnTestPerson(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval) {
-        people.spawnOne(at: pos, yaw: yaw, now: now)
+
+    /// Send a devnion to walk to + inspect the box for `id` (an MCP read pointer — "agent is reading X").
+    /// Keeps walkers around briefly even if the user is otherwise active.
+    func walkerVisit(forID id: String) {
+        guard peopleEnabled, let box = pickAABB(forID: id) else { return }
+        let center = SIMD2<Float>((box.min.x + box.max.x) * 0.5, (box.min.z + box.max.z) * 0.5)
+        let half = max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5
+        let now = CACurrentMediaTime()
+        keepWalkersUntil = now + 10
+        people.walkerVisit(boxCenter: center, half: half, now: now)
+    }
+
+    /// Test seam for the offscreen art-review: one figure at a known open spot (gait>0 = walking pose).
+    func spawnTestPerson(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0) {
+        people.spawnOne(at: pos, yaw: yaw, now: now, gait: gait, walkPhase: walkPhase)
     }
 
     // MARK: scene
@@ -119,6 +136,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         pickIndexByID = [:]
         for (i, p) in picks.enumerated() { pickIndexByID[NodeID.of(p.target)] = i }
         computeShadowMatrix()
+        people.setBoardTargets(board)        // where the ambient walkers may roam
+        lastActivity = CACurrentMediaTime()  // a rebuild is activity → defer idle wandering
     }
 
     /// Fit the directional-light ortho frustum to the SURFACE stratum (boxes above the ground) so the
@@ -272,6 +291,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
         writeUniforms(into: ubuf)
+        // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
+        // board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
+        let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance,
+                                camera.target.x + camera.target.y + camera.target.z)
+        if pose != lastCamPose { lastCamPose = pose; lastActivity = now }
+        let idle = now - lastActivity > 6.0
+        people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? 3 : 0, now: now)
         people.update(now: now)
         people.writeInstances(slot: frameIndex, now: now)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture, size: size),

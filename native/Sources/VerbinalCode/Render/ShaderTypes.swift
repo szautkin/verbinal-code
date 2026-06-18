@@ -22,8 +22,12 @@ struct PersonInstance {         // stride 128, matches MSL `PersonInstance`
     var glow: SIMD4<Float>      // laptop-screen emissive (rgb may exceed 1 → blooms)
     var age: Float = 0          // seconds since spawn — drives entrance / type / exit
     var phase: Float = 0        // per-figure desync so a group isn't synchronised
-    var lifetime: Float = 5     // linger before the fade-out
+    var lifetime: Float = 5     // linger before the fade-out (huge for persistent walkers)
     var seed: Float = 0         // small per-figure variation
+    var gait: Float = 0         // 0 = idle/typing, 1 = walking (blends the leg-swing in)
+    var walkPhase: Float = 0    // step-cycle phase, CPU-advanced by distance walked
+    var pad0: Float = 0
+    var pad1: Float = 0         // → stride 144 (9×16)
 }
 
 struct GPUInstance {

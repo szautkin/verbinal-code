@@ -166,6 +166,7 @@ struct PersonInstance {
     float4x4 model;          // ground placement, faces the file, base scale (~0.4u)
     float4 skin; float4 cloth; float4 glow;
     float age; float phase; float lifetime; float seed;
+    float gait; float walkPhase; float pad0; float pad1;
 };
 struct PVOut {
     float4 position [[position]];
@@ -189,14 +190,26 @@ static inline void personAnim(PersonVertexIn v, PersonInstance inst,
     int pid = int(round(v.part));
     float age = inst.age;
     float t = age + inst.phase;
+    float g = clamp(inst.gait, 0.0, 1.0);   // 0 idle/typing → 1 walking
+    float idle = 1.0 - g;
     float3 p = v.position;
+    float3 n = v.normal;
 
-    if (pid == 2 || pid == 3) p.y += 0.012 * sin(t * 9.0 + (pid == 2 ? 0.0 : PI));  // hands tap (typing)
-    if (pid == 0 || pid == 7) p.y += 0.010 * sin(t * 2.0);                          // head/glasses bob
+    if (pid == 2 || pid == 3) p.y += idle * 0.012 * sin(t * 9.0 + (pid == 2 ? 0.0 : PI));  // hands tap (typing, damped when walking)
+    if (pid == 0 || pid == 7) p.y += 0.010 * sin(t * 2.0);                                 // head/glasses bob
 
-    float sway = 0.045 * sin(t * 1.5);     // gentle whole-body sway about the feet
+    // Walk cycle: the two legs swing fore-aft about the hip, out of phase (told apart by x-sign).
+    if (pid == 4 && g > 0.001) {
+        float side = (v.position.x < 0.0) ? 0.0 : PI;
+        float swing = g * 0.5 * sin(inst.walkPhase + side);
+        float hipY = 0.34, dy = p.y - hipY, c = cos(swing), s2 = sin(swing);
+        p.y = hipY + dy * c - p.z * s2;
+        p.z = dy * s2 + p.z * c;
+    }
+
+    float sway = (idle * 0.045 + g * 0.018) * sin(t * 1.5);   // gentle sway (damped while walking)
     p = rotY(p, sway);
-    float3 n = rotY(v.normal, sway);
+    n = rotY(n, sway);
 
     float appear = clamp(age / 0.4, 0.0, 1.0);
     float s = (age < 0.4) ? easeOutBack(appear) : 1.0;     // elastic pop-in
@@ -205,7 +218,8 @@ static inline void personAnim(PersonVertexIn v, PersonInstance inst,
     p *= s;
 
     worldPos = inst.model * float4(p, 1.0);
-    worldPos.y += exitT * 0.28;                             // drift up while dissolving
+    worldPos.y += exitT * 0.28;                            // drift up while dissolving
+    worldPos.y += g * 0.012 * abs(sin(inst.walkPhase));   // step-bob while walking
     worldN = normalize((inst.model * float4(n, 0.0)).xyz);
     alpha = clamp(age / 0.15, 0.0, 1.0) * (1.0 - exitT);    // quick fade-in, fade-out on exit
 }

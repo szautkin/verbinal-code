@@ -346,6 +346,13 @@ final class RenderSnapshotTests: XCTestCase {
         let none = savePNG(tex, to: "/tmp/verbinal-people-none.png")
         print("[snapshot] wrote /tmp/verbinal-people-none.png  lightPixels=\(none)")
         XCTAssertGreaterThan(active, 0, "scene rendered blank")   // figure presence is judged visually from the PNGs
+
+        // Walking pose (gait=1, mid-stride) — eyeball the leg swing + that it still holds the laptop.
+        renderer.spawnTestPerson(at: SIMD3<Float>(8, 0, 0), yaw: 0, now: 0, gait: 1, walkPhase: 1.4)
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 2.0)
+        let walk = savePNG(tex, to: "/tmp/verbinal-walk.png")
+        print("[snapshot] wrote /tmp/verbinal-walk.png  lightPixels=\(walk)")
+        XCTAssertGreaterThan(walk, 0)
     }
 
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
