@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func buildMenu() {
+    @MainActor private func buildMenu() {
         let mainMenu = NSMenu()
 
         // App menu

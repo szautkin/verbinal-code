@@ -3,7 +3,7 @@ import AppKit
 // Folder chooser used when no repo is resolvable from cwd/args/env — e.g. when run from
 // Xcode, whose working directory is DerivedData, not your repo. A first sliver of the
 // RepoPicker from the roadmap; lets "open in Xcode → Cmd-R" work with zero scheme config.
-func promptForRepoRoot() -> String? {
+@MainActor func promptForRepoRoot() -> String? {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false

@@ -25,7 +25,7 @@ enum VerbinalTools {
     private static func query() -> [VerbinalTool] {
         [
             tool("describe_app", "Overview of Verbinal Code and a categorized tour of these tools.", obj()) { _ in AppActions.describeApp() },
-            tool("get_current_view", "The current state as JSON: open repo, selected file/function, active right-panel tab, board view mode, shape-edit mode, and camera pose (azimuth/elevation in radians, distance, orthographic).", obj()) { _ in AppActions.currentView() },
+            tool("get_current_view", "The current state as JSON: open repo, selected file/function, active right-panel tab, board view mode, shape-edit mode, and camera pose (azimuthDeg/elevationDeg in DEGREES — matching camera_orbit — plus distance, orthographic).", obj()) { _ in AppActions.currentView() },
             tool("get_repo_summary", "Counts of files, functions, and imported packages in the open repo.", obj()) { _ in AppActions.repoSummary() },
             tool("list_files", "Repo-relative paths of the files on the board.", obj(["limit": num("max paths to return (default 200)")])) { a in AppActions.listFiles(int(a["limit"]) ?? 200) },
             tool("list_functions", "With `file`: that file's functions (id, name, start/end line). Without: a map of file → function count.", obj(["file": str("repo-relative file path (optional)")])) { a in AppActions.listFunctions(a["file"] as? String) },
