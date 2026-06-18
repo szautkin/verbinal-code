@@ -41,7 +41,10 @@ enum FunctionExtractor {
         case "py":
             return .python
         default:
-            // md, json, yaml, txt, css, html, and everything else → no functions.
+            // Deliberate scope: only Swift / JS-TS / Python get function extraction today. Go, Rust, Java,
+            // C/C++, C#, Kotlin, Ruby, PHP, … open with file boxes but NO function glyphs/cards/call-graph
+            // (the widest gap vs ParserKit's ~20 highlighter languages); routing them through ParserKit is a
+            // tracked follow-up. `FunctionExtractorScopeTests` pins this set so a regression is detectable.
             return .none
         }
     }

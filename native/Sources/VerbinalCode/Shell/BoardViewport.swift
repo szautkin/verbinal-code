@@ -85,7 +85,9 @@ struct BoardViewport: NSViewRepresentable {
             view.onMarquee = { [weak renderer, weak view] rect, committed in
                 marqueeDraw(committed ? nil : rect, committed)              // draw while dragging; clear on release
                 if committed, let renderer, let size = view?.bounds.size {
-                    AppModel.shared.selection = renderer.idsInScreenRect(rect, viewSize: size)   // area-select
+                    // A marquee can only START with shift/⌘ held (see BoardMTKView.mouseDown), so it means
+                    // "add these" — union with the current selection, matching the additive shift-CLICK path.
+                    AppModel.shared.selection.formUnion(renderer.idsInScreenRect(rect, viewSize: size))
                 }
             }
             let hover = onHover

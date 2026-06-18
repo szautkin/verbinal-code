@@ -89,6 +89,35 @@ final class RepoWatcherIntegrationTests: XCTestCase {
         XCTAssertEqual(Set(m.repo?.files.map { $0.path } ?? []), ["a.swift", "b.swift"])
     }
 
+    /// The structural / >200-file branch (a `git checkout` / `git pull`): a FULL reload re-reads the
+    /// on-disk set, prunes selection to survivors, and rebuilds the call graph — the only watcher-apply
+    /// branch the other tests don't cover (they all pass structural:false).
+    @MainActor
+    func testStructuralChangeDoesFullReload() async throws {
+        let dir = try makeRepo(); defer { try? FileManager.default.removeItem(atPath: dir) }
+        try write(dir, "a.swift", "func foo() {\n}\n")
+        try write(dir, "b.swift", "func bar() {\n  foo()\n}\n")
+
+        let m = AppModel.shared
+        let saved = save(m); defer { restore(m, saved) }
+        seed(m, root: dir, sources: ["a.swift": "func foo() {\n}", "b.swift": "func bar() {\n  foo()\n}"])
+        m.selection = ["file:a.swift", "file:gone.swift"]   // gone.swift isn't on disk → must prune
+        XCTAssertTrue(m.callEdges.contains { $0.fromID.hasPrefix("b.swift#bar") }, "precondition: bar→foo")
+
+        // Branch-switch-like: a new file appears and another changes; force the structural full-reload path.
+        try write(dir, "c.swift", "func baz() {\n}\n")
+        try write(dir, "b.swift", "func bar() {\n}\n")
+        m.applyRepoChanges(["b.swift", "c.swift"], structural: true)
+        await m.analysisTask?.value   // the apply task → triggers a fresh full re-analyze…
+        await m.analysisTask?.value   // …which is the new analysisTask; await it too
+
+        XCTAssertEqual(Set(m.repo?.files.map { $0.path } ?? []), ["a.swift", "b.swift", "c.swift"],
+                       "full reload picked up the new on-disk file set")
+        XCTAssertEqual(m.selection, ["file:a.swift"], "selection pruned to surviving files")
+        XCTAssertFalse(m.callEdges.contains { $0.fromID.hasPrefix("b.swift#bar") }, "call graph rebuilt — bar→foo gone")
+        XCTAssertNotNil(m.functionsByFile["c.swift"], "the added file was analyzed")
+    }
+
     @MainActor
     func testDeletionPrunesSelectionAndMaps() async throws {
         let dir = try makeRepo(); defer { try? FileManager.default.removeItem(atPath: dir) }
