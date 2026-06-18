@@ -210,18 +210,21 @@ final class PeopleSystem {
 
     func writeInstances(slot: Int, now: CFTimeInterval) {
         let buf = ring[slot % ring.count]
-        var arr = people.prefix(maxPeople).map { p -> PersonInstance in
-            let model = translationMatrix(SIMD3(p.pos.x, 0, p.pos.y)) * Self.rotationY(p.yaw)
-                      * scaleMatrix(SIMD3(repeating: figureHeight))
-            return PersonInstance(model: model, skin: p.skin, cloth: p.cloth, glow: p.glow,
-                                  age: Float(now - p.birth), phase: p.phase, lifetime: p.lifetime, seed: p.seed,
-                                  gait: p.gait, walkPhase: p.walkPhase)
-        }
-        if !arr.isEmpty {
-            buf.contents().copyMemory(from: &arr, byteCount: MemoryLayout<PersonInstance>.stride * arr.count)
+        let n = min(people.count, maxPeople)
+        // Write straight into the shared ring buffer — no per-frame throwaway array/closure (this runs at
+        // 60 Hz whenever any devnion exists). Mirrors writeUniforms.
+        let dst = buf.contents().bindMemory(to: PersonInstance.self, capacity: maxPeople)
+        let scale = scaleMatrix(SIMD3(repeating: figureHeight))
+        for i in 0..<n {
+            let p = people[i]
+            let t = translationMatrix(SIMD3(p.pos.x, 0, p.pos.y))
+            let r = Self.rotationY(p.yaw)
+            dst[i] = PersonInstance(model: t * r * scale, skin: p.skin, cloth: p.cloth, glow: p.glow,
+                                    age: Float(now - p.birth), phase: p.phase, lifetime: p.lifetime, seed: p.seed,
+                                    gait: p.gait, walkPhase: p.walkPhase)
         }
         currentBuffer = buf
-        currentCount = arr.count
+        currentCount = n
     }
 
     func encodeShadow(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer,

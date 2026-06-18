@@ -498,7 +498,11 @@ final class AppModel: ObservableObject {
     /// File-path → XZ rearrange offset, combining each group's whole-group translation `(dx,dz)` with its
     /// per-member `scatter` (a spread-about-centroid push, so a dense cluster fans out). Functions map to
     /// their file; a file in several offset groups takes the last.
+    private var memberOffsetsCache: (version: Int, offsets: [String: SIMD2<Float>])?
     func memberFileOffsets() -> [String: SIMD2<Float>] {
+        // Memoize by sceneVersion (offsets only change when the overlay bumps it) — `ContentView.body`
+        // re-runs on many unrelated @Published changes, and the scatter path rebuilds the whole treemap.
+        if let c = memberOffsetsCache, c.version == sceneVersion { return c.offsets }
         var offs: [String: SIMD2<Float>] = [:]
         // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
         let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && repo != nil)
@@ -520,6 +524,7 @@ final class AppModel: ObservableObject {
                 offs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
             }
         }
+        memberOffsetsCache = (sceneVersion, offs)
         return offs
     }
     /// File path → its (un-offset) treemap centre on the board — the deterministic base layout the onion
@@ -753,8 +758,16 @@ final class AppModel: ObservableObject {
         loadGen += 1
         let gen = loadGen
         analysisTask = Task.detached(priority: .utility) {
-            let current = RepoLoader.trackedFiles(root: root)
-            if Task.isCancelled || current.isEmpty { return }
+            // Cheap membership (git ls-files only) + reuse cached FileEntry for unchanged files — re-stat /
+            // re-read LOC ONLY for the changed + added files (was re-reading the whole working tree per save).
+            let paths = RepoLoader.trackedPaths(root: root)
+            if Task.isCancelled || paths.isEmpty { return }
+            let oldByPath = Dictionary(oldFiles.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+            let current: [FileEntry] = paths.compactMap { path in
+                if !changed.contains(path), let old = oldByPath[path] { return old }   // unchanged → reuse
+                return RepoLoader.statFile(root: root, path: path)                      // changed/new → re-stat + LOC
+            }
+            if current.isEmpty { return }
             let currentPaths = Set(current.map { $0.path })
             let oldPaths = Set(oldFiles.map { $0.path })
             let removed = oldPaths.subtracting(currentPaths)

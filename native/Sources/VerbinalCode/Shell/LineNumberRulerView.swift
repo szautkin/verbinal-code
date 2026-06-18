@@ -59,6 +59,10 @@ final class LineNumberRulerView: NSRulerView {
         var i = 0
         while i < firstChar { if ns.character(at: i) == 10 { lineNo += 1 }; i += 1 }
 
+        // Build the line→severity lookup ONCE (was an O(diagnostics) filter + a fresh Array per visible line).
+        var diagLine: [Int: Bool] = [:]   // line → hasError (else warning)
+        for d in diagnostics { diagLine[d.line] = (diagLine[d.line] ?? false) || (d.severity == .error) }
+
         // Non-wrapping editor ⇒ one fragment per logical line; draw the number at each fragment top.
         lm.enumerateLineFragments(forGlyphRange: glyphRange) { fragRect, _, _, _, _ in
             let yInRuler = self.convert(NSPoint(x: 0, y: fragRect.minY + inset), from: tv).y
@@ -67,9 +71,7 @@ final class LineNumberRulerView: NSRulerView {
             label.draw(at: NSPoint(x: self.ruleThickness - size.width - 8,
                                    y: yInRuler + (fragRect.height - size.height) / 2),
                        withAttributes: numberAttrs)
-            let onLine = self.diagnostics.filter { $0.line == lineNo }
-            if !onLine.isEmpty {
-                let hasError = onLine.contains { $0.severity == .error }
+            if let hasError = diagLine[lineNo] {
                 (hasError ? NSColor.systemRed : NSColor.systemOrange).setFill()
                 NSBezierPath(ovalIn: NSRect(x: 5, y: yInRuler + fragRect.height / 2 - 2.5,
                                             width: 5, height: 5)).fill()

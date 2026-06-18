@@ -37,20 +37,33 @@ enum RepoLoader {
         var seen = Set<String>()   // -z → NUL-delimited, never octal-quoted (non-ASCII names survive)
         let rels = listing.split(separator: "\0", omittingEmptySubsequences: true).map(String.init).filter { seen.insert($0).inserted }
 
-        let fm = FileManager.default
         var files: [FileEntry] = []
         files.reserveCapacity(min(rels.count, maxFiles))
         for rel in rels.prefix(maxFiles) {
-            let full = root + "/" + rel
-            guard let attrs = try? fm.attributesOfItem(atPath: full),
-                  let size = (attrs[.size] as? NSNumber)?.intValue else { continue }
-            var loc = 0
-            if size < 2_000_000, let content = try? String(contentsOfFile: full, encoding: .utf8) {
-                loc = content.utf8.lazy.filter { $0 == 0x0A }.count
-            }
-            files.append(FileEntry(path: rel, loc: loc, bytes: size))
+            if let fe = statFile(root: root, path: rel) { files.append(fe) }
         }
         return files
+    }
+
+    /// Just the working-tree path set (git ls-files), WITHOUT statting/reading each file — the cheap
+    /// membership oracle for the incremental watcher diff.
+    static func trackedPaths(root: String, maxFiles: Int = 6000) -> [String] {
+        guard let listing = runGit(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else { return [] }
+        var seen = Set<String>()
+        return Array(listing.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+            .filter { seen.insert($0).inserted }.prefix(maxFiles))
+    }
+
+    /// Stat one repo-relative file → size + LOC, or nil if unreadable (e.g. deleted).
+    static func statFile(root: String, path: String) -> FileEntry? {
+        let full = root + "/" + path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: full),
+              let size = (attrs[.size] as? NSNumber)?.intValue else { return nil }
+        var loc = 0
+        if size < 2_000_000, let content = try? String(contentsOfFile: full, encoding: .utf8) {
+            loc = content.utf8.lazy.filter { $0 == 0x0A }.count
+        }
+        return FileEntry(path: path, loc: loc, bytes: size)
     }
 
     /// Files in a plain directory (not a git repo) — used to load a commit's tree extracted by

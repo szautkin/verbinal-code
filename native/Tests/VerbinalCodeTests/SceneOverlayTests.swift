@@ -80,6 +80,7 @@ final class SceneOverlayTests: XCTestCase {
         m.overlay = SceneOverlay()
         m.overlay.groups = [BoardGroup(id: "group:s", name: "S",
             members: Set((0..<6).map { "file:f\($0).swift" }), scatter: 1.0)]
+        m.sceneVersion += 1   // memberFileOffsets() memoizes by sceneVersion (real mutators bump it)
 
         let offs = m.memberFileOffsets()
         XCTAssertEqual(offs.count, 6, "every member gets a scatter offset")
@@ -89,6 +90,7 @@ final class SceneOverlayTests: XCTestCase {
         XCTAssertTrue(offs.values.contains { simd_length($0) > 0.1 }, "members actually spread")
 
         m.overlay.groups[0].scatter = 2.0
+        m.sceneVersion += 1   // invalidate the offsets cache, as overlayChanged() would in production
         let wider = m.memberFileOffsets()
         let mag1 = offs.values.map { simd_length($0) }.max() ?? 0
         let mag2 = wider.values.map { simd_length($0) }.max() ?? 0
