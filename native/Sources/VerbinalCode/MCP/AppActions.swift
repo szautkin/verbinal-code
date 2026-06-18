@@ -276,6 +276,23 @@ enum AppActions {
         m.deleteNote(id) ? "deleted \(id)" : "no such note: \(id)"
     }
 
+    // MARK: diagnostics (analysis overlays)
+
+    /// Dependency cycles in the open repo — call-graph SCCs at file + function level. JSON with each cyclic
+    /// group (sorted, for determinism) + counts; empty lists for an acyclic repo.
+    static func findCycles() -> String {
+        let fileCycles = CycleDetection.fileCycles(callEdges: m.callEdges)
+            .map { $0.sorted() }.sorted { ($0.first ?? "") < ($1.first ?? "") }
+        let fnCycles = CycleDetection.functionCycles(callEdges: m.callEdges)
+            .map { $0.sorted() }.sorted { ($0.first ?? "") < ($1.first ?? "") }
+        return json([
+            "fileCycles": fileCycles,
+            "functionCycles": fnCycles,
+            "fileCycleCount": fileCycles.count,
+            "functionCycleCount": fnCycles.count,
+        ])
+    }
+
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {
         m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }

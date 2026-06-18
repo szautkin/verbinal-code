@@ -19,6 +19,7 @@ enum VerbinalTools {
         t += history()
         t += spray()
         t += notes()
+        t += diagnostics()
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit() }
         return t
     }
@@ -40,6 +41,15 @@ enum VerbinalTools {
             tool("delete_note", "Delete a note-comment by its id.",
                  obj(["id": str("note id")]))
                 { a in AppActions.deleteNote(a["id"] as? String ?? "") },
+        ]
+    }
+
+    /// Analysis overlays from the shape grammar (arc-dec/repo-to-3d-shape-grammar.md §6.2/§7) — heuristic
+    /// signal over the call graph, surfaced for review.
+    private static func diagnostics() -> [VerbinalTool] {
+        [
+            tool("find_cycles", "Find dependency cycles in the open repo: strongly-connected clusters of the call graph, at file level (files that mutually depend via cross-file calls) and function level (mutual recursion). Returns the cyclic groups + counts; a clean repo returns empty lists. Heuristic (call edges are name-matched).", obj())
+                { _ in AppActions.findCycles() },
         ]
     }
 
