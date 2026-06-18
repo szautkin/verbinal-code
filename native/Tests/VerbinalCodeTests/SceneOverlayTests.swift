@@ -43,7 +43,7 @@ final class SceneOverlayTests: XCTestCase {
     func testRuleOnlyGroupMatchesGraph() {
         let g = sampleGraph()
         let funcs = BoardGroup(id: "g", name: "fns", rule: GroupRule(kind: .function))
-        XCTAssertEqual(SceneOverlay().effectiveMembers(of: funcs, in: g), ["fn:app/Main.swift#main#1"])
+        XCTAssertEqual(SceneOverlay().effectiveMembers(of: funcs, in: g), ["fn:app/Main.swift#main#0"])
         let importers = BoardGroup(id: "g2", name: "imp", rule: GroupRule(importsModule: "Foundation"))
         XCTAssertEqual(SceneOverlay().effectiveMembers(of: importers, in: g), ["file:core/Engine.swift"])
     }

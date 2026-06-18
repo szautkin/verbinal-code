@@ -34,6 +34,22 @@ final class IncrementalAnalysisTests: XCTestCase {
         XCTAssertEqual(r.contentsByFile["a.swift"], lines(aNoCall), "touched file's contents updated")
     }
 
+    /// A line shift above a caller (same functions, same calls) keeps the function ids stable (occurrence-
+    /// based), so the splice fast-path fires and the call edge survives unchanged — no full rebuild, no
+    /// dangling edge. This is the #18 fix.
+    func testLineShiftPreservesEdgesViaSplice() {
+        let b = base(aSrc: aCalls, bSrc: bDef)              // a.swift: alpha → beta
+        let shifted = "\n\n" + aCalls                       // two blank lines pushed alpha down
+        let r = IncrementalAnalysis.apply(touched: ["a.swift"], removed: [], base: b) { f in
+            f == "a.swift" ? self.lines(shifted) : nil
+        }
+        XCTAssertEqual(Set(r.functionsByFile["a.swift"]?.map(\.id) ?? []),
+                       Set(b.functionsByFile["a.swift"]?.map(\.id) ?? []),
+                       "a.swift's function ids unchanged by the line shift (→ splice, not global rebuild)")
+        XCTAssertTrue(r.callEdges.contains { $0.fromID.hasPrefix("a.swift#alpha") },
+                      "the alpha→beta edge survives the line shift")
+    }
+
     /// Removing a file with a callee must drop edges INTO it from untouched files (no dangling toID) —
     /// the identity-set changed, so the graph rebuilds globally.
     func testRemoveFileDropsInboundEdges() {

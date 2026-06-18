@@ -4,8 +4,8 @@ import XCTest
 /// The read-only CodeGraph (Phase 0): canonical NodeIDs, structural ancestry, and typed dependency edges
 /// aggregated from the existing analysis.
 final class StructureGraphTests: XCTestCase {
-    private let fnMainID = "fn:app/Main.swift#main#1"
-    private let fnHelpID = "fn:app/Util.swift#help#1"
+    private let fnMainID = "fn:app/Main.swift#main#0"   // id keys on occurrence index now, not startLine
+    private let fnHelpID = "fn:app/Util.swift#help#0"
 
     private func sampleGraph() -> CodeGraph {
         let files = [

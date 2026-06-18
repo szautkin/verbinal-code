@@ -12,6 +12,12 @@ struct FunctionSymbol: Sendable, Identifiable {
     let kind: FunctionKind
     let isAsync: Bool
     let isExported: Bool
-    var id: String { "\(filePath)#\(name)#\(startLine)" }
+    /// Index among same-named functions in this file (0-based, document order) — assigned by
+    /// `FunctionExtractor`. It disambiguates overloads WITHOUT embedding `startLine`, so the `id` is stable
+    /// across line shifts: inserting a blank line above a function no longer changes its id, which lets the
+    /// incremental call-graph splice's fast path fire on the most common edit (and keeps every edge id /
+    /// NodeID / selection consistent — they all derive from this `id`).
+    var occurrence: Int = 0
+    var id: String { "\(filePath)#\(name)#\(occurrence)" }
     var loc: Int { max(1, endLine - startLine + 1) }
 }

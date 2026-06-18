@@ -9,16 +9,22 @@ enum FunctionExtractor {
 
     static func extract(path: String, content: String) -> [FunctionSymbol] {
         let relPath = repoRelative(path)
+        var syms: [FunctionSymbol]
         switch language(forPath: path) {
-        case .swift:
-            return extractSwift(path: relPath, content: content)
-        case .jsts(let jsx):
-            return extractJSTS(path: relPath, content: content, jsx: jsx)
-        case .python:
-            return extractPython(path: relPath, content: content)
-        case .none:
-            return []
+        case .swift:        syms = extractSwift(path: relPath, content: content)
+        case .jsts(let jsx): syms = extractJSTS(path: relPath, content: content, jsx: jsx)
+        case .python:       syms = extractPython(path: relPath, content: content)
+        case .none:         return []
         }
+        // Assign each function its occurrence index among same-named functions in this file (document
+        // order). This makes `FunctionSymbol.id` independent of `startLine` (see FunctionSymbol).
+        var counts: [String: Int] = [:]
+        for i in syms.indices {
+            let n = counts[syms[i].name, default: 0]
+            syms[i].occurrence = n
+            counts[syms[i].name] = n + 1
+        }
+        return syms
     }
 
     // MARK: - Language detection
