@@ -28,11 +28,16 @@ enum GitTimeline {
         }
     }
 
-    /// Repo-relative paths the commit touched (diff vs its parent; `--root` makes the initial commit list
-    /// all of its files instead of nothing).
+    /// Repo-relative paths the commit touched. `--root` makes the initial commit list all its files;
+    /// `-m` diffs a MERGE against each parent (else merge commits report nothing); `-z` gives NUL-delimited,
+    /// never-quoted paths so non-ASCII names survive.
     static func affectedFiles(root: String, sha: String) -> [String] {
-        guard let out = runGit(["-C", root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha]) else { return [] }
-        return out.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        guard let out = runGit(["-C", root, "diff-tree", "-m", "-z", "--no-commit-id", "--name-only", "-r", "--root", sha]) else { return [] }
+        var seen = Set<String>(), result: [String] = []
+        for p in out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) where seen.insert(p).inserted {
+            result.append(p)
+        }
+        return result
     }
 
     /// Extract a commit's tree (tracked files, no `.git`) into a fresh temp dir via `git archive | tar -x`.
@@ -46,8 +51,10 @@ enum GitTimeline {
         let tar = Process(); tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         tar.arguments = ["-x", "-C", dir.path]
         let pipe = Pipe()
-        archive.standardOutput = pipe; archive.standardError = Pipe()
-        tar.standardInput = pipe; tar.standardError = Pipe()
+        // Discard stderr to /dev/null (never a live unread Pipe): a >64KB stderr burst on a blocked
+        // waitUntilExit() deadlocks the whole pipeline.
+        archive.standardOutput = pipe; archive.standardError = FileHandle.nullDevice
+        tar.standardInput = pipe; tar.standardError = FileHandle.nullDevice
         do { try archive.run(); try tar.run() } catch { try? FileManager.default.removeItem(at: dir); return nil }
         archive.waitUntilExit(); tar.waitUntilExit()
         guard archive.terminationStatus == 0, tar.terminationStatus == 0 else {
@@ -62,11 +69,11 @@ enum GitTimeline {
         p.arguments = args
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = Pipe()
+        p.standardError = FileHandle.nullDevice   // discard, never a live unread Pipe (deadlock guard)
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { return nil }
-        return String(data: data, encoding: .utf8)
+        return String(decoding: data, as: UTF8.self)   // lossy: one bad byte must not drop the whole output
     }
 }

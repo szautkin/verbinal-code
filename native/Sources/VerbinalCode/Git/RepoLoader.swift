@@ -31,11 +31,11 @@ enum RepoLoader {
     /// board's file set always matches exactly what git would report. Empty if `git` fails / the tree is
     /// empty (callers treat empty as "no repo").
     static func trackedFiles(root: String, maxFiles: Int = 6000) -> [FileEntry] {
-        guard let listing = runGit(["-C", root, "ls-files", "--cached", "--others", "--exclude-standard"]) else {
+        guard let listing = runGit(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else {
             return []
         }
-        var seen = Set<String>()
-        let rels = listing.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+        var seen = Set<String>()   // -z → NUL-delimited, never octal-quoted (non-ASCII names survive)
+        let rels = listing.split(separator: "\0", omittingEmptySubsequences: true).map(String.init).filter { seen.insert($0).inserted }
 
         let fm = FileManager.default
         var files: [FileEntry] = []
@@ -90,11 +90,11 @@ enum RepoLoader {
         p.arguments = args
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = Pipe()
+        p.standardError = FileHandle.nullDevice   // discard, never a live unread Pipe (deadlock guard)
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { return nil }
-        return String(data: data, encoding: .utf8)
+        return String(decoding: data, as: UTF8.self)   // lossy: one bad byte must not drop the listing
     }
 }

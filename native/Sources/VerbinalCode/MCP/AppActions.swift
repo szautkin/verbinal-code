@@ -68,12 +68,23 @@ enum AppActions {
               "functions": m.functionsByFile.values.reduce(0) { $0 + $1.count },
               "packages": Set(m.importsByFile.values.flatMap { $0.map { $0.module } }).count])
     }
+    /// Resolve `path` under `root` and CONFINE it to the repo — reject absolute paths, `..` traversal, and
+    /// symlink escapes. MCP tools are driven by a prompt-injectable agent, so without this `read_file`
+    /// is an arbitrary-read primitive (`.env`, `~/.ssh/id_*`, `/etc/passwd`) on an unsandboxed build.
+    private static func confinedURL(root: String, path: String) -> URL? {
+        if path.hasPrefix("/") || path.split(separator: "/").contains("..") { return nil }
+        let rootURL = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath()
+        let target = rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+        let rootSlash = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+        return (target.path == rootURL.path || target.path.hasPrefix(rootSlash)) ? target : nil
+    }
+
     /// Read a loaded-repo file's source (optionally a 1-based inclusive line range). Bounded so a huge
     /// file can't flood the wire.
     static func readFile(_ path: String, _ start: Int?, _ end: Int?) -> String {
         noteReading("file:" + path)
         guard let root = m.repo?.root else { return "no repo loaded" }
-        let url = URL(fileURLWithPath: root + "/" + path)
+        guard let url = confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
         guard let data = try? Data(contentsOf: url), data.count < 400_000,
               let content = String(data: data, encoding: .utf8) else {
             return "could not read \(path) (missing, larger than ~400 KB, or not UTF-8)"
@@ -393,7 +404,7 @@ enum AppActions {
     // MARK: code edit (guarded; registered only when VERBINAL_MCP_ALLOW_EDIT is set)
     static func applyEdit(_ path: String, _ content: String) -> String {
         guard let root = m.repo?.root else { return "no repo loaded" }
-        let url = URL(fileURLWithPath: root + "/" + path)
+        guard let url = confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
         do { try Data(content.utf8).write(to: url, options: .atomic) } catch { return "write failed: \(error.localizedDescription)" }
         if m.document.path == path { m.document.reloadFromDisk() }
         return "wrote \(content.utf8.count) bytes to \(path)"

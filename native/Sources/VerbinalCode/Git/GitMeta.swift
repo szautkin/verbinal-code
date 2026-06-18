@@ -53,14 +53,14 @@ actor GitMeta {
         ]
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = Pipe()   // discard git chatter so it doesn't leak.
+        p.standardError = FileHandle.nullDevice   // discard to /dev/null — a live unread Pipe deadlocks waitUntilExit
 
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
 
-        guard p.terminationStatus == 0,
-              let raw = String(data: data, encoding: .utf8) else { return nil }
+        guard p.terminationStatus == 0 else { return nil }
+        let raw = String(decoding: data, as: UTF8.self)
 
         // Trim the trailing newline and take the first line only.
         let trimmed = raw.trimmingCharacters(in: .newlines)

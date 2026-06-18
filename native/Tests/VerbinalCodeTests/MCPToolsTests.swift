@@ -107,6 +107,24 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(r.content.first?["type"] as? String, "text")
     }
 
+    /// read_file / apply_edit must stay inside the repo — an MCP agent can't `../` out or pass an absolute
+    /// path to read secrets on an unsandboxed build.
+    @MainActor
+    func testReadFileIsConfinedToTheRepo() throws {
+        let m = AppModel.shared
+        let saved = m.repo; defer { m.repo = saved }
+        let dir = NSTemporaryDirectory() + "verbinal-confine-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try "in-repo".write(toFile: dir + "/ok.txt", atomically: true, encoding: .utf8)
+        m.repo = RepoModel(root: dir, files: [FileEntry(path: "ok.txt", loc: 1, bytes: 7)])
+
+        XCTAssertEqual(AppActions.readFile("ok.txt", nil, nil), "in-repo")
+        XCTAssertTrue(AppActions.readFile("../../../../etc/passwd", nil, nil).hasPrefix("path escapes"))
+        XCTAssertTrue(AppActions.readFile("/etc/passwd", nil, nil).hasPrefix("path escapes"))
+        XCTAssertTrue(AppActions.applyEdit("../escape.txt", "x").hasPrefix("path escapes"))
+    }
+
     // MARK: helpers
     @MainActor private func callContent(_ server: MCPServer, tool name: String) throws -> [[String: Any]] {
         let args: [String: Any] = [:]
