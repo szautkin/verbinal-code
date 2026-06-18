@@ -1,10 +1,11 @@
 import Foundation
 
-enum FunctionKind: String, Sendable {
+enum FunctionKind: String, Codable, Sendable {
     case pure, impure, event, component, generator, factory, entry
 }
 
-struct FunctionSymbol: Sendable, Identifiable {
+// Codable/Equatable so symbols round-trip through the persisted MetaRepo snapshot (MetaRepo/RepoSnapshot).
+struct FunctionSymbol: Codable, Equatable, Sendable, Identifiable {
     let name: String
     let filePath: String      // repo-relative
     let startLine: Int        // 1-based

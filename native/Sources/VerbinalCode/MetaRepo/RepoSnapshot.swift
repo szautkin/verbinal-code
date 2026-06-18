@@ -1,0 +1,30 @@
+import Foundation
+
+/// The persisted *derived representation* of a repo — everything the board needs to compose a scene
+/// without re-parsing source. Stored gzipped as the project's `analysis.json.gz` and applied as a warm
+/// paint on reopen; always either superseded by a fresh analysis (when the tree changed) or topped up with
+/// the source-line cache (when it didn't), so it is a cache, never the source of truth.
+///
+/// Note it deliberately omits `contentsByFile` (the full source text): that is large and trivially
+/// re-readable, so persisting it would bloat the snapshot for no gain. On a warm reopen the line cache is
+/// refilled by a cheap read pass (no re-parse) — see `AppModel.analyze`.
+struct RepoSnapshot: Codable, Equatable, Sendable {
+    var schema: Int = MetaSchema.current
+    var files: [FileEntry]
+    var functionsByFile: [String: [FunctionSymbol]]
+    var importsByFile: [String: [ImportSpec]]
+    var callEdges: [CallEdge]
+    var externalRefs: [ExternalRef]
+
+    /// Valid as a warm paint iff the working tree's file set + per-file sizes are byte-identical to when it
+    /// was captured (a cheap, git-free fingerprint). A near-miss — e.g. an uncommitted edit that preserves
+    /// line- and byte-count — is healed by the live watcher on the next save, so this only governs whether
+    /// the *instant* paint is trustworthy enough to show before the source-line cache is rebuilt.
+    func isValid(for repo: RepoModel) -> Bool {
+        guard files.count == repo.files.count else { return false }
+        func fingerprint(_ fs: [FileEntry]) -> Set<String> {
+            Set(fs.map { "\($0.path)|\($0.loc)|\($0.bytes)" })
+        }
+        return fingerprint(files) == fingerprint(repo.files)
+    }
+}

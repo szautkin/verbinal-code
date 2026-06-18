@@ -1,0 +1,38 @@
+import Foundation
+
+/// The single source of truth for the app's shared on-disk base directory. Both the MCP sidecar (its
+/// socket + discovery file) and the MetaRepo store (per-project metadata) resolve their base here, so the
+/// App Group identifier — which must stay in lockstep with `VerbinalCode.entitlements` — is declared once.
+///
+/// In the signed, sandboxed App Store build the App Group container is the only directory the GUI app and
+/// its `mcp` bridge subprocess (each in its own sandbox) both reach. In the unsandboxed `swift run` dev
+/// build the entitlement is absent, `groupContainer()` returns nil, and callers fall back to Application
+/// Support — which both unsandboxed processes resolve to the same real path. The same code is correct in
+/// both worlds.
+enum AppContainer {
+    /// App Group shared between the GUI app and the `mcp` bridge subprocess (the SAME signed binary, so one
+    /// entitlements file covers both). Team-ID-prefixed — a macOS requirement, unlike iOS's `group.` prefix.
+    /// The `A4ABW5VD88` team prefix is a placeholder; set it to the real App Store team ID before
+    /// submission. Keep in sync with `VerbinalCode.entitlements`.
+    static let appGroupID = "A4ABW5VD88.com.codebg.VerbinalCode"
+
+    /// The App Group container, or nil when the process isn't entitled for it (dev builds, unit tests).
+    static func groupContainer() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+    }
+
+    /// `~/Library/Application Support/VerbinalCode` — the per-user fallback base, always resolvable.
+    static func supportDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("VerbinalCode", isDirectory: true)
+    }
+
+    /// The base the app writes its own managed data under: the App Group container if entitled, else the
+    /// Application Support fallback. (The MCP sidecar keeps its own ordered candidate list with socket-path
+    /// length limits; this is the simpler "one writable base" the MetaRepo store builds its `Projects/` dir
+    /// under.)
+    static func managedBase() -> URL {
+        groupContainer() ?? supportDirectory()
+    }
+}

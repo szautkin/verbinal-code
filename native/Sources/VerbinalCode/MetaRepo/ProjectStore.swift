@@ -1,0 +1,83 @@
+import Foundation
+import Combine
+
+/// Owns the lifecycle of *projects* (one per opened repository) and brokers all MetaRepo persistence, so
+/// `AppModel` stays free of file paths. Authored shards (groups / legend / sprays) load through here —
+/// migrating once from the pre-project `UserDefaults` keys — and persist back here. The bulky derived
+/// snapshot round-trips through `fileStore` directly, off the main actor, inside the analysis task.
+@MainActor
+final class ProjectStore: ObservableObject {
+    /// The `Sendable` backing store, exposed for the off-main snapshot read/write in `AppModel.analyze`.
+    let fileStore: MetaRepoStore
+    @Published private(set) var projects: [ProjectMeta] = []
+    /// The project the app is currently showing; nil until a repo is activated. Persistence no-ops while
+    /// nil, so tests that seed `AppModel` directly (bypassing a real load) never touch disk.
+    private(set) var current: ProjectMeta?
+
+    init(store: MetaRepoStore) {
+        self.fileStore = store
+        self.projects = store.listProjects()
+    }
+
+    /// The production store under the app's managed container — or a per-process temp dir under tests, so
+    /// nothing ever writes to the real container during a test run.
+    static func makeDefault() -> ProjectStore {
+        let base: URL = AppModel.isRunningTests
+            ? FileManager.default.temporaryDirectory
+                .appendingPathComponent("VerbinalTestProjects-\(getpid())", isDirectory: true)
+            : AppContainer.managedBase()
+        return ProjectStore(store: FileMetaRepoStore(root: base.appendingPathComponent("Projects", isDirectory: true)))
+    }
+
+    /// Find-or-create the project for `repoRoot` and make it current. Cheap (small index JSON).
+    @discardableResult
+    func activate(repoRoot: String, name: String) -> ProjectMeta {
+        let p = fileStore.createOrActivate(repoRoot: repoRoot, name: name, now: Date())
+        current = p
+        projects = fileStore.listProjects()
+        return p
+    }
+
+    // MARK: authored shards — load migrates once from the legacy per-repo UserDefaults keys
+
+    func loadOverlay(legacy defaults: UserDefaults) -> SceneOverlay? {
+        load(.overlay) ?? migrate(SceneOverlay.self, .overlay, legacyKey: "VerbinalOverlay:", defaults: defaults)
+    }
+    func saveOverlay(_ o: SceneOverlay) { save(o, .overlay) }
+
+    func loadLegend(legacy defaults: UserDefaults) -> BoardLegend? {
+        load(.legend) ?? migrate(BoardLegend.self, .legend, legacyKey: "VerbinalLegend:", defaults: defaults)
+    }
+    func saveLegend(_ l: BoardLegend) { save(l, .legend) }
+
+    func loadSprays(legacy defaults: UserDefaults) -> [String: SprayTag]? {
+        load(.sprays) ?? migrate([String: SprayTag].self, .sprays, legacyKey: "VerbinalSprays:", defaults: defaults)
+    }
+    func saveSprays(_ s: [String: SprayTag]) { save(s, .sprays) }
+
+    private func load<T: Decodable>(_ shard: Shard) -> T? {
+        guard let id = current?.id else { return nil }
+        return fileStore.load(T.self, shard, project: id)
+    }
+    private func save<T: Encodable>(_ value: T, _ shard: Shard) {
+        guard let id = current?.id else { return }   // no current project → nothing to persist (tests)
+        fileStore.save(value, shard, project: id)
+    }
+    /// One-time import of a pre-project per-repo `UserDefaults` value into the project's shard. The old
+    /// key is left intact (rollback safety); the project shard wins on every subsequent load.
+    private func migrate<T: Codable>(_ type: T.Type, _ shard: Shard, legacyKey: String, defaults: UserDefaults) -> T? {
+        guard let id = current?.id, let root = current?.repoRoot,
+              let data = defaults.data(forKey: legacyKey + root),
+              let value = try? JSONDecoder().decode(T.self, from: data) else { return nil }
+        fileStore.save(value, shard, project: id)
+        return value
+    }
+
+    /// Forget the current project entirely (deletes its folder). The repo on disk is untouched.
+    func deleteCurrent() {
+        guard let id = current?.id else { return }
+        fileStore.deleteProject(id: id)
+        current = nil
+        projects = fileStore.listProjects()
+    }
+}

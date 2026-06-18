@@ -298,6 +298,11 @@ final class AppModel: ObservableObject {
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
 
+    // The per-repo MetaRepo: opening a folder creates/activates a project under the app's managed
+    // container, the analyzed representation persists there (instant warm reopen), and the authored
+    // overlay / legend / sprays live there too (migrated once from the legacy per-repo UserDefaults keys).
+    let projectStore = ProjectStore.makeDefault()
+
     private let lastRepoKey = "VerbinalLastRepo"
     private var loadGen = 0                       // bumps per load; discriminates analysis results
     var analysisTask: Task<Void, Never>?          // in-flight analysis/apply; awaited in tests, cancelled on a new load
@@ -351,41 +356,28 @@ final class AppModel: ObservableObject {
         a.runModal()
     }
 
-    /// Paint (or clear, when `tag` is nil) a graffiti spray on a file box. Persisted per repo.
+    /// Paint (or clear, when `tag` is nil) a graffiti spray on a file box. Persisted in the project.
     func setSpray(_ path: String, _ tag: SprayTag?) {
         if let tag { sprays[path] = tag } else { sprays[path] = nil }
-        guard let root = repo?.root, let data = try? JSONEncoder().encode(sprays) else { return }
-        UserDefaults.standard.set(data, forKey: "VerbinalSprays:" + root)
+        projectStore.saveSprays(sprays)
     }
 
-    private func loadSprays(root: String, validPaths: Set<String>) {
-        var loaded: [String: SprayTag] = [:]
-        if let data = UserDefaults.standard.data(forKey: "VerbinalSprays:" + root),
-           let s = try? JSONDecoder().decode([String: SprayTag].self, from: data) {
-            loaded = s
-        }
-        // Drop tags whose file was renamed/deleted so UserDefaults can't accumulate dead keys.
+    /// Load the project's authored state (overlay / legend / sprays), migrating once from the legacy
+    /// per-repo UserDefaults keys. Spray tags for files renamed/deleted since are pruned so the shard
+    /// can't accumulate dead keys.
+    private func loadAuthoredState(validPaths: Set<String>) {
+        overlay = projectStore.loadOverlay(legacy: .standard) ?? .default
+        legend = projectStore.loadLegend(legacy: .standard) ?? .default
+        let loaded = projectStore.loadSprays(legacy: .standard) ?? [:]
         let pruned = loaded.filter { validPaths.contains($0.key) }
         sprays = pruned
-        if pruned.count != loaded.count, let data = try? JSONEncoder().encode(pruned) {
-            UserDefaults.standard.set(data, forKey: "VerbinalSprays:" + root)
-        }
+        if pruned.count != loaded.count { projectStore.saveSprays(pruned) }
     }
 
     // MARK: legend (shape/material editing)
 
-    private func loadLegend(root: String) {
-        if let data = UserDefaults.standard.data(forKey: "VerbinalLegend:" + root),
-           let l = try? JSONDecoder().decode(BoardLegend.self, from: data) {
-            legend = l
-        } else {
-            legend = .default
-        }
-    }
     private func legendChanged() {
-        if let root = repo?.root, let data = try? JSONEncoder().encode(legend) {
-            UserDefaults.standard.set(data, forKey: "VerbinalLegend:" + root)
-        }
+        projectStore.saveLegend(legend)
         sceneVersion += 1   // rebuild the board with the new mapping
     }
     func setCategoryStyle(_ category: PrimitiveCategory, _ style: PrimitiveStyle) { legend.categories[category] = style; legendChanged() }
@@ -402,18 +394,8 @@ final class AppModel: ObservableObject {
 
     // MARK: groups (scene overlay) — persisted per repo like the legend; mutating bumps sceneVersion
 
-    private func loadOverlay(root: String) {
-        if let data = UserDefaults.standard.data(forKey: "VerbinalOverlay:" + root),
-           let o = try? JSONDecoder().decode(SceneOverlay.self, from: data) {
-            overlay = o
-        } else {
-            overlay = .default
-        }
-    }
     private func overlayChanged() {
-        if let root = repo?.root, let data = try? JSONEncoder().encode(overlay) {
-            UserDefaults.standard.set(data, forKey: "VerbinalOverlay:" + root)
-        }
+        projectStore.saveOverlay(overlay)
         sceneVersion += 1   // groups can affect the scene (containers — later phases)
     }
 
@@ -660,9 +642,10 @@ final class AppModel: ObservableObject {
         callEdges = []
         externalRefs = []
         contentsByFile = [:]
-        loadSprays(root: r.root, validPaths: Set(r.files.map { $0.path }))
-        loadLegend(root: r.root)
-        loadOverlay(root: r.root)
+        // Activate (or create) this repo's project, then load its authored state — overlay / legend /
+        // sprays live in the project now (migrated once from the legacy per-repo UserDefaults keys).
+        projectStore.activate(repoRoot: r.root, name: (r.root as NSString).lastPathComponent)
+        loadAuthoredState(validPaths: Set(r.files.map { $0.path }))
         if watch { loadCommits(root: r.root) }   // refresh the timeline on a live load
         sceneVersion += 1
         UserDefaults.standard.set(r.root, forKey: lastRepoKey)
@@ -674,7 +657,38 @@ final class AppModel: ObservableObject {
 
     private func analyze(_ r: RepoModel, gen: Int, contentRoot: String? = nil) {
         let readRoot = contentRoot ?? r.root   // History time-travel reads contents from the extracted tree
+        let live = (contentRoot == nil)        // only a live working-tree load reads/writes the snapshot cache
+        let projID = projectStore.current?.id
+        let store = projectStore.fileStore
         analysisTask = Task.detached(priority: .userInitiated) {
+            // Warm fast-path: a valid persisted snapshot paints the board instantly, skipping the heavy
+            // parse + call-graph + I/O scan. The source-line cache the live watcher needs is then refilled by
+            // a plain read (no re-parse) — far cheaper than a full analyze.
+            if live, let projID, let snap = store.load(RepoSnapshot.self, .snapshot, project: projID),
+               snap.isValid(for: r) {
+                await MainActor.run {
+                    guard gen == self.loadGen else { return }
+                    self.functionsByFile = snap.functionsByFile
+                    self.importsByFile = snap.importsByFile
+                    self.callEdges = snap.callEdges
+                    self.externalRefs = snap.externalRefs
+                    self.sceneVersion += 1
+                    self.buildProgress = nil   // board composes immediately from the cache
+                }
+                var warm: [String: [String]] = [:]
+                for f in r.files {
+                    if Task.isCancelled { return }
+                    let full = readRoot + "/" + f.path
+                    if let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
+                       let s = String(data: data, encoding: .utf8) {
+                        warm[f.path] = s.components(separatedBy: "\n")
+                    }
+                }
+                let filled = warm   // immutable snapshot for the concurrent hop (Swift-6 Sendable capture)
+                await MainActor.run { if gen == self.loadGen { self.contentsByFile = filled } }
+                return
+            }
+
             var functionsByFile: [String: [FunctionSymbol]] = [:]
             var importsByFile: [String: [ImportSpec]] = [:]
             var contentsByFile: [String: [String]] = [:]
@@ -729,6 +743,12 @@ final class AppModel: ObservableObject {
             await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .composing) } }
 
             let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs, cbf = contentsByFile
+            // Persist the derived representation so the next reopen of this repo paints instantly (off-main,
+            // gzipped). Skipped while time-travelling — a historical commit must not overwrite the live cache.
+            if live, let projID {
+                store.save(RepoSnapshot(files: r.files, functionsByFile: fbf, importsByFile: ibf,
+                                        callEdges: ce, externalRefs: er), .snapshot, project: projID)
+            }
             await MainActor.run {
                 guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
                 self.functionsByFile = fbf
@@ -752,6 +772,8 @@ final class AppModel: ObservableObject {
         guard let r = repo else { return }
         let root = r.root
         let oldFiles = r.files
+        let store = projectStore.fileStore
+        let projID = projectStore.current?.id
         let base = IncrementalAnalysis.Result(functionsByFile: functionsByFile, importsByFile: importsByFile,
                                               contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs)
         analysisTask?.cancel()
@@ -812,6 +834,12 @@ final class AppModel: ObservableObject {
                 self.lastChangedFiles = Array(touched)   // little devs visit the changed files
                 self.animateNextReveal = false
                 self.sceneVersion += 1
+            }
+            // Keep the persisted snapshot in step with the live model so the next reopen stays warm.
+            if let projID {
+                store.save(RepoSnapshot(files: current, functionsByFile: result.functionsByFile,
+                                        importsByFile: result.importsByFile, callEdges: result.callEdges,
+                                        externalRefs: result.externalRefs), .snapshot, project: projID)
             }
         }
     }

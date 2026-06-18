@@ -32,16 +32,16 @@ enum MCPSidecar {
     static let appBundleID = "com.codebg.VerbinalCode"
 
     /// App Group shared between the GUI app and the `mcp` bridge subprocess — both are the SAME signed
-    /// binary, so one entitlements file covers both. Team-ID-prefixed (a macOS requirement, unlike iOS's
-    /// `group.` prefix). Keep in sync with VerbinalCode.entitlements.
-    static let appGroupID = "A4ABW5VD88.com.codebg.VerbinalCode"
+    /// binary, so one entitlements file covers both. The identifier itself lives in `AppContainer` (the
+    /// single source shared with the MetaRepo store); this alias keeps the call sites here readable.
+    static let appGroupID = AppContainer.appGroupID
 
     static let fileName = "mcp.sock-path"
 
     /// Shared App Group container, or nil when the process isn't entitled for it (unsandboxed dev builds,
     /// unit tests) — callers fall back to the legacy per-bundle paths.
     static func groupContainerDirectory() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+        AppContainer.groupContainer()
     }
 
     /// Writable directories to HOST the socket + sidecar, most-preferred first. The app TRIES these in
