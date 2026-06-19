@@ -25,7 +25,27 @@ final class AppModel: ObservableObject {
     /// that changed and rebuild the call graph from memory — never re-reading unchanged files from disk.
     var contentsByFile: [String: [String]] = [:]
     @Published var sceneVersion = 0 {
-        didSet { if highlightCycles { recomputeCycleHighlight() } }   // keep the cycle overlay in step with edits
+        didSet {
+            if highlightCycles { recomputeCycleHighlight() }   // keep the cycle overlay in step with edits
+            scheduleRender()                                   // coalesce the (re-)render off the mutation point
+        }
+    }
+    // The board rebuilds on `renderTick`, not `sceneVersion`. `sceneVersion` still bumps IMMEDIATELY on
+    // every mutation (so the data caches + synchronous readers stay correct); `renderTick` catches up on the
+    // next runloop turn, coalesced. Effect: multiple scene mutations in one turn (e.g. a load's setup) →
+    // one rebuild, and the expensive rebuild NEVER runs synchronously inside an MCP tool invoke (so it can't
+    // delay the tool's reply). A later mutate-then-capture is safe: the pending rebuild is queued before the
+    // next tool call's main-actor hop, so it has already run by the time capture_scene fires.
+    @Published private(set) var renderTick = 0
+    private var renderPending = false
+    private func scheduleRender() {
+        guard !renderPending else { return }
+        renderPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renderPending = false
+            if self.renderTick != self.sceneVersion { self.renderTick = self.sceneVersion }
+        }
     }
     @Published var viewMode: ViewMode = .function
 

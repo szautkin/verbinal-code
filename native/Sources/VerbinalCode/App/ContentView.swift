@@ -36,7 +36,7 @@ struct ContentView: View {
                               importsByFile: model.importsByFile,
                               callEdges: model.callEdges,
                               externalRefs: model.externalRefs,
-                              version: model.sceneVersion,
+                              version: model.renderTick,   // coalesced rebuild gate (see AppModel.scheduleRender)
                               selectedID: model.selectedFocusID,
                               selection: model.selection,
                               highlightedFiles: model.highlightedFiles,
