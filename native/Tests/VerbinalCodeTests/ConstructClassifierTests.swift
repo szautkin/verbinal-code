@@ -1,0 +1,78 @@
+import XCTest
+@testable import VerbinalCode
+
+/// The construct classifier (shape grammar §3): deterministic role recovery from name / folder / structure
+/// signals, confidence that's faint when unsure, and the role→shape grammar mapping (§4).
+final class ConstructClassifierTests: XCTestCase {
+    private func fn(_ name: String, file: String = "a.swift", kind: FunctionKind = .impure,
+                   async: Bool = false, loc: Int = 10) -> FunctionSymbol {
+        FunctionSymbol(name: name, filePath: file, startLine: 1, endLine: loc, kind: kind,
+                       isAsync: async, isExported: false)
+    }
+    private func classify(_ f: FunctionSymbol, fanIn: Int = 0, fanOut: Int = 0,
+                          effects: Set<ExternalChannel> = []) -> Classification {
+        ConstructClassifier.classify(ConstructClassifier.features(f, fanIn: fanIn, fanOut: fanOut, effects: effects))
+    }
+
+    func testTokenizeSplitsCamelAndSnake() {
+        XCTAssertEqual(ConstructClassifier.tokenize("handleTapEvent"), ["handle", "tap", "event"])
+        XCTAssertEqual(ConstructClassifier.tokenize("make_user"), ["make", "user"])
+        XCTAssertEqual(ConstructClassifier.tokenize("main"), ["main"])
+    }
+
+    func testHandlerFactoryReducerAdapterFromName() {
+        XCTAssertEqual(classify(fn("handleTap")).construct, .handler)
+        XCTAssertEqual(classify(fn("render", kind: .event)).construct, .handler)
+        XCTAssertEqual(classify(fn("createSession")).construct, .factory)
+        XCTAssertEqual(classify(fn("reduceState", kind: .pure)).construct, .reducer)
+        XCTAssertEqual(classify(fn("toJSON")).construct, .adapter)
+    }
+
+    func testEntryPointAndGodObject() {
+        XCTAssertEqual(classify(fn("main", kind: .entry)).construct, .entryPoint)
+        let hub = classify(fn("process", file: "core/Hub.swift", loc: 120), fanIn: 9, fanOut: 9)
+        XCTAssertEqual(hub.construct, .godObject, "high fan-in AND fan-out → a hub")
+    }
+
+    func testPortFromFolderPlusAsync() {
+        XCTAssertEqual(classify(fn("request", file: "src/ports/Api.swift", async: true)).construct, .port)
+    }
+
+    func testUnclassifiedIsPlainAndFaint() {
+        let c = classify(fn("doStuff"))
+        XCTAssertEqual(c.construct, .plain)
+        XCTAssertEqual(c.confidence, 0.25, accuracy: 0.001, "unclassified → faint")
+    }
+
+    func testConfidenceClearsFloorWhenClassified() {
+        XCTAssertGreaterThanOrEqual(classify(fn("reduceTree", kind: .pure)).confidence, 0.45)
+    }
+
+    func testGrammarMappingAndNewShapesReachable() {
+        XCTAssertEqual(Construct.reducer.shape, .octahedron)
+        XCTAssertEqual(Construct.port.shape, .torus)
+        XCTAssertEqual(Construct.godObject.shape, .spikedSphere)
+        XCTAssertEqual(Construct.plain.shape, .prism)
+        let used = Set(Construct.allCases.map(\.shape))
+        for s in [ShapeClass.octahedron, .icosahedron, .sphere, .cone, .pyramid, .torus, .strata, .spikedSphere, .shard] {
+            XCTAssertTrue(used.contains(s), "\(s) is the home shape of some construct")
+        }
+    }
+
+    func testClassifyAllIsDeterministicAndKeyedById() {
+        let fns = ["a.swift": [fn("handleClick"), fn("createX")]]
+        let r1 = ConstructClassifier.classifyAll(functionsByFile: fns, callEdges: [], externalRefs: [])
+        let r2 = ConstructClassifier.classifyAll(functionsByFile: fns, callEdges: [], externalRefs: [])
+        XCTAssertEqual(r1, r2, "same graph in → same labels out")
+        XCTAssertEqual(r1["a.swift#handleClick#0"]?.construct, .handler)
+        XCTAssertEqual(r1["a.swift#createX#0"]?.construct, .factory)
+    }
+
+    /// Fan-in/out come from the call graph, lifting a heavy orchestrator that names give no hint of.
+    func testOrchestratorFromFanOut() {
+        let edges = (0..<8).map { CallEdge(fromID: "a.swift#run#0", toID: "b.swift#step\($0)#0") }
+        let r = ConstructClassifier.classifyAll(functionsByFile: ["a.swift": [fn("run")]],
+                                                callEdges: edges, externalRefs: [])
+        XCTAssertEqual(r["a.swift#run#0"]?.construct, .useCase, "8+ callees, impure → orchestration")
+    }
+}
