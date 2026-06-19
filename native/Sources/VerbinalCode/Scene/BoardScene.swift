@@ -254,7 +254,9 @@ enum BoardScene {
         let baseW = rect.w * (1 - gap), baseD = rect.d * (1 - gap)
         var sx = baseW, sz = baseD
         switch shape {
-        case .cylinder, .frustum, .capsule: let m = min(baseW, baseD); sx = m; sz = m
+        case .cylinder, .frustum, .capsule, .sphere, .octahedron, .icosahedron, .cone, .pyramid,
+             .torus, .strata, .spikedSphere, .shard:
+            let m = min(baseW, baseD); sx = m; sz = m   // rotationally-ish symmetric → square footprint
         case .panel: sz = min(baseD, 0.18)
         default: break
         }

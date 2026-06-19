@@ -10,12 +10,19 @@ import simd
 
 /// The family of extruded CAD primitives used to render a function shape.
 enum ShapeClass: Int, CaseIterable, Hashable, Codable {
+    // The original six. NEW cases are APPENDED (never reordered) so a persisted legend's Int raw values
+    // stay valid across versions.
     case prism, panel, cappedPrism, cylinder, frustum, capsule
+    // Shape-grammar lexicon (arc-dec/repo-to-3d-shape-grammar.md): construct shapes the classifier maps to.
+    case sphere, octahedron, icosahedron, cone, pyramid, torus, strata, spikedSphere, shard
 
     var label: String {
         switch self {
         case .prism: return "Box"; case .panel: return "Panel"; case .cappedPrism: return "Capped"
         case .cylinder: return "Cylinder"; case .frustum: return "Frustum"; case .capsule: return "Capsule"
+        case .sphere: return "Sphere"; case .octahedron: return "Octahedron"; case .icosahedron: return "Crystal"
+        case .cone: return "Cone"; case .pyramid: return "Pyramid"; case .torus: return "Ring"
+        case .strata: return "Strata"; case .spikedSphere: return "Spiked"; case .shard: return "Shard"
         }
     }
 }

@@ -129,6 +129,16 @@ final class MetalContext {
             .cylinder: try upload(ShapeMesh.cylinder(segments: 24)),
             .frustum: try upload(ShapeMesh.frustum(segments: 24)),
             .capsule: try upload(ShapeMesh.capsule(segments: 16)),
+            // Shape-grammar lexicon.
+            .sphere: try upload(ShapeMesh.sphere()),
+            .octahedron: try upload(ShapeMesh.octahedron()),
+            .icosahedron: try upload(ShapeMesh.icosahedron()),
+            .cone: try upload(ShapeMesh.cone()),
+            .pyramid: try upload(ShapeMesh.pyramid()),
+            .torus: try upload(ShapeMesh.torus()),
+            .strata: try upload(ShapeMesh.strata()),
+            .spikedSphere: try upload(ShapeMesh.spikedSphere()),
+            .shard: try upload(ShapeMesh.shard()),
         ]
     }
 }

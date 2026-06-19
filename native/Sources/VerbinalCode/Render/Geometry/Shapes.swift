@@ -303,4 +303,192 @@ enum ShapeMesh {
 
         return (b.vertices, b.indices)
     }
+
+    // MARK: - Shape-grammar lexicon
+    //
+    // Additional construct shapes from arc-dec/repo-to-3d-shape-grammar.md, same unit convention. Centered
+    // solids (sphere/octahedron/crystal/torus/spiked) are built about y = 0.5 so they sit in the unit slot;
+    // the per-instance scale then stretches them into their box. (Note: each `b.add` is a separate `let` —
+    // inlining it as an argument to `b.triangle` would be an overlapping mutable access to the builder.)
+
+    /// UV sphere — identity / Entity.
+    static func sphere(segments: Int = 22, rings: Int = 14) -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let r: Float = 0.5, cy: Float = 0.5
+        var starts: [UInt16] = []
+        for j in 0...rings {
+            let phi = -Float.pi / 2 + Float.pi * Float(j) / Float(rings)
+            let rr = r * cos(phi), y = cy + r * sin(phi)
+            starts.append(b.addRing(y: y, radius: rr, segments: segments) { dir in
+                safeNormalize(SIMD3<Float>(dir.x * rr, y - cy, dir.z * rr))
+            })
+        }
+        for j in 0..<rings { b.stitchRings(lower: starts[j], upper: starts[j + 1], segments: segments) }
+        return (b.vertices, b.indices)
+    }
+
+    /// Octahedron — pure decision / Reducer.
+    static func octahedron() -> (vertices: [GPUVertex], indices: [UInt16]) {
+        let belt = [SIMD3<Float>(0.5, 0.5, 0), SIMD3<Float>(0, 0.5, 0.5),
+                    SIMD3<Float>(-0.5, 0.5, 0), SIMD3<Float>(0, 0.5, -0.5)]
+        let top = SIMD3<Float>(0, 1, 0), bot = SIMD3<Float>(0, 0, 0)
+        var tris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = []
+        for k in 0..<4 {
+            let a = belt[k], c = belt[(k + 1) % 4]
+            tris.append((top, a, c)); tris.append((bot, c, a))
+        }
+        return flatFaces(tris, center: SIMD3<Float>(0, 0.5, 0))
+    }
+
+    /// Icosahedron — Value Object (a faceted crystal).
+    static func icosahedron() -> (vertices: [GPUVertex], indices: [UInt16]) {
+        let t = (1 + sqrt(Float(5))) / 2
+        let v = [SIMD3<Float>(-1, t, 0), SIMD3<Float>(1, t, 0), SIMD3<Float>(-1, -t, 0), SIMD3<Float>(1, -t, 0),
+                 SIMD3<Float>(0, -1, t), SIMD3<Float>(0, 1, t), SIMD3<Float>(0, -1, -t), SIMD3<Float>(0, 1, -t),
+                 SIMD3<Float>(t, 0, -1), SIMD3<Float>(t, 0, 1), SIMD3<Float>(-t, 0, -1), SIMD3<Float>(-t, 0, 1)]
+            .map { simd_normalize($0) * 0.5 + SIMD3<Float>(0, 0.5, 0) }
+        let f: [(Int, Int, Int)] = [
+            (0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4),
+            (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8),
+            (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+        return flatFaces(f.map { (v[$0.0], v[$0.1], v[$0.2]) }, center: SIMD3<Float>(0, 0.5, 0))
+    }
+
+    /// Cone — Adapter (a true apex, distinct from the truncated frustum).
+    static func cone(segments: Int = 28) -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let r: Float = 0.5, h: Float = 1
+        let slope = simd_normalize(SIMD2<Float>(h, r))
+        let radialN = slope.x, upN = slope.y
+        let base = b.addRing(y: 0, radius: r, segments: segments) { dir in
+            SIMD3<Float>(dir.x * radialN, upN, dir.z * radialN)
+        }
+        for i in 0..<segments {
+            let theta = 2 * Float.pi * (Float(i) + 0.5) / Float(segments)
+            let apexN = SIMD3<Float>(cos(theta) * radialN, upN, sin(theta) * radialN)
+            let apex = b.add(SIMD3<Float>(0, h, 0), apexN)
+            b.triangle(base + UInt16(i), base + UInt16(i + 1), apex)
+        }
+        b.addCap(centerY: 0, ringRadius: r, ringFirst: base, segments: segments,
+                 normal: SIMD3<Float>(0, -1, 0), flip: true)
+        return (b.vertices, b.indices)
+    }
+
+    /// Square pyramid — hierarchical root.
+    static func pyramid() -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let apex = SIMD3<Float>(0, 1, 0), c = SIMD3<Float>(0, 0.25, 0)
+        let base = [SIMD3<Float>(0.5, 0, 0.5), SIMD3<Float>(0.5, 0, -0.5),
+                    SIMD3<Float>(-0.5, 0, -0.5), SIMD3<Float>(-0.5, 0, 0.5)]
+        for k in 0..<4 {
+            let p0 = base[k], p1 = base[(k + 1) % 4]
+            let n = safeNormalize((p0 + p1 + apex) / 3 - c)
+            let i0 = b.add(p0, n); let i1 = b.add(p1, n); let i2 = b.add(apex, n)
+            b.triangle(i0, i1, i2)
+        }
+        let dn = SIMD3<Float>(0, -1, 0)
+        let q0 = b.add(base[0], dn); let q1 = b.add(base[3], dn)
+        let q2 = b.add(base[2], dn); let q3 = b.add(base[1], dn)
+        b.quad(q0, q1, q2, q3)
+        return (b.vertices, b.indices)
+    }
+
+    /// Torus — boundary contract / Port / loop (a flat ring on the XZ plane).
+    static func torus(major: Int = 30, minor: Int = 14) -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let bigR: Float = 0.36, smallR: Float = 0.13, cy: Float = 0.5
+        var starts: [UInt16] = []
+        for i in 0...major {
+            let u = 2 * Float.pi * Float(i) / Float(major)
+            let radial = SIMD3<Float>(cos(u), 0, sin(u))
+            let centerPt = SIMD3<Float>(radial.x * bigR, cy, radial.z * bigR)
+            let first = UInt16(b.vertices.count)
+            for j in 0...minor {
+                let vv = 2 * Float.pi * Float(j) / Float(minor)
+                let nrm = radial * cos(vv) + SIMD3<Float>(0, 1, 0) * sin(vv)
+                b.add(centerPt + nrm * smallR, safeNormalize(nrm))
+            }
+            starts.append(first)
+        }
+        for i in 0..<major { b.stitchRings(lower: starts[i], upper: starts[i + 1], segments: minor) }
+        return (b.vertices, b.indices)
+    }
+
+    /// Strata — Event store (stacked discs / layers).
+    static func strata(layers: Int = 4, segments: Int = 22) -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let r: Float = 0.46, slot = 1 / Float(layers), thick = (1 / Float(layers)) * 0.6
+        for k in 0..<layers {
+            let y0 = Float(k) * slot + slot * 0.2, y1 = y0 + thick
+            let lo = b.addRing(y: y0, radius: r, segments: segments) { $0 }
+            let hi = b.addRing(y: y1, radius: r, segments: segments) { $0 }
+            b.stitchRings(lower: lo, upper: hi, segments: segments)
+            b.addCap(centerY: y1, ringRadius: r, ringFirst: hi, segments: segments, normal: SIMD3<Float>(0, 1, 0), flip: false)
+            b.addCap(centerY: y0, ringRadius: r, ringFirst: lo, segments: segments, normal: SIMD3<Float>(0, -1, 0), flip: true)
+        }
+        return (b.vertices, b.indices)
+    }
+
+    /// Spiked sphere — God object (a small core studded with radial spikes).
+    static func spikedSphere(segments: Int = 16, rings: Int = 10) -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let center = SIMD3<Float>(0, 0.5, 0), coreR: Float = 0.30
+        var starts: [UInt16] = []
+        for j in 0...rings {
+            let phi = -Float.pi / 2 + Float.pi * Float(j) / Float(rings)
+            let rr = coreR * cos(phi), y = center.y + coreR * sin(phi)
+            starts.append(b.addRing(y: y, radius: rr, segments: segments) { dir in
+                safeNormalize(SIMD3<Float>(dir.x * rr, y - center.y, dir.z * rr))
+            })
+        }
+        for j in 0..<rings { b.stitchRings(lower: starts[j], upper: starts[j + 1], segments: segments) }
+        let t = (1 + sqrt(Float(5))) / 2
+        let dirs = [SIMD3<Float>(-1, t, 0), SIMD3<Float>(1, t, 0), SIMD3<Float>(-1, -t, 0), SIMD3<Float>(1, -t, 0),
+                    SIMD3<Float>(0, -1, t), SIMD3<Float>(0, 1, t), SIMD3<Float>(0, -1, -t), SIMD3<Float>(0, 1, -t),
+                    SIMD3<Float>(t, 0, -1), SIMD3<Float>(t, 0, 1), SIMD3<Float>(-t, 0, -1), SIMD3<Float>(-t, 0, 1)]
+            .map { simd_normalize($0) }
+        for d in dirs {
+            let up = abs(d.y) < 0.9 ? SIMD3<Float>(0, 1, 0) : SIMD3<Float>(1, 0, 0)
+            let u = safeNormalize(simd_cross(up, d)), w = simd_cross(d, u)
+            let baseC = center + d * (coreR * 0.92), tip = center + d * 0.52, s: Float = 0.07
+            let corners = [baseC + u * s, baseC + w * s, baseC - u * s, baseC - w * s]
+            for k in 0..<4 {
+                let p0 = corners[k], p1 = corners[(k + 1) % 4]
+                let n = safeNormalize((p0 + p1 + tip) / 3 - center)
+                let i0 = b.add(p0, n); let i1 = b.add(p1, n); let i2 = b.add(tip, n)
+                b.triangle(i0, i1, i2)
+            }
+        }
+        return (b.vertices, b.indices)
+    }
+
+    /// Jagged shard — interrupt / ISR (an irregular crystal).
+    static func shard() -> (vertices: [GPUVertex], indices: [UInt16]) {
+        let center = SIMD3<Float>(0, 0.5, 0)
+        let top = SIMD3<Float>(0.09, 1.0, -0.05), bot = SIMD3<Float>(-0.07, 0, 0.05)
+        let radii: [Float] = [0.34, 0.47, 0.29, 0.45, 0.36]
+        let belt: [SIMD3<Float>] = radii.indices.map { i in
+            let theta = 2 * Float.pi * Float(i) / Float(radii.count) + 0.3
+            return SIMD3<Float>(cos(theta) * radii[i], 0.54, sin(theta) * radii[i])
+        }
+        var tris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = []
+        for i in 0..<belt.count {
+            let a = belt[i], c = belt[(i + 1) % belt.count]
+            tris.append((top, a, c)); tris.append((bot, c, a))
+        }
+        return flatFaces(tris, center: center)
+    }
+
+    /// Emit triangles as flat-shaded faces, each normal pointing outward from `center` — robust for convex
+    /// polyhedra regardless of triangle winding (back-face culling is off, so only the normal matters).
+    private static func flatFaces(_ tris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)],
+                                  center: SIMD3<Float>) -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        for (p0, p1, p2) in tris {
+            let n = safeNormalize((p0 + p1 + p2) / 3 - center)
+            let i0 = b.add(p0, n); let i1 = b.add(p1, n); let i2 = b.add(p2, n)
+            b.triangle(i0, i1, i2)
+        }
+        return (b.vertices, b.indices)
+    }
 }
