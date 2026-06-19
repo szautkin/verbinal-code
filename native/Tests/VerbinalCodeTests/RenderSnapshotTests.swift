@@ -439,6 +439,47 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// 3D plates: each module floats at a different elevation (writes /tmp/verbinal-galaxy3d.png).
+    @MainActor
+    func testElevatedPlatesOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["core", "domain", "api", "io"]
+        var files: [FileEntry] = []
+        for mod in mods { for j in 1...3 { files.append(FileEntry(path: "\(mod)/f\(j).swift", loc: 40 + j * 20, bytes: 1500)) } }
+        let repo = RepoModel(root: "/r", files: files)
+        let offs = try XCTUnwrap(AppModel.plateFileOffsets(repo: repo))
+        var elev: [String: Float] = [:]
+        for f in files { elev[f.path] = Float(mods.firstIndex(of: String(f.path.prefix(while: { $0 != "/" }))) ?? 0) * 5 }
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, elevations: elev, mode: .file)
+
+        func topY(_ path: String) -> Float? {
+            for p in board.picks { if case .file(let fp) = p.target, fp == path { return p.mx.y } }
+            return nil
+        }
+        let lowY = try XCTUnwrap(topY("core/f1.swift")), highY = try XCTUnwrap(topY("io/f1.swift"))
+        XCTAssertGreaterThan(highY, lowY + 10, "the 'io' plate floats well above 'core' (3D elevation applied)")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(board)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
+        camera.target = SIMD3<Float>(0, 7, 0); camera.distance = 78; camera.elevation = 0.34; camera.azimuth = 0.7
+
+        let w = 1000, h = 720
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-galaxy3d.png")
+        print("[snapshot] wrote /tmp/verbinal-galaxy3d.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

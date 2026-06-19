@@ -288,6 +288,7 @@ struct BoardViewport: NSViewRepresentable {
                              visibleTiers: visibleTiers,
                              paradigmHue: paradigmHue,
                              platesActive: AppModel.shared.platesEnabled || AppModel.shared.galaxyMode,
+                             elevations: AppModel.shared.memberFileElevations(),
                              mode: viewMode)
         } ?? .empty
         // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.

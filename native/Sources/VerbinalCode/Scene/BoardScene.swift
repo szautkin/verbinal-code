@@ -27,6 +27,7 @@ enum BoardScene {
                       visibleTiers: Set<Tier> = Set(Tier.allCases),
                       paradigmHue: Bool = false,
                       platesActive: Bool = false,   // plates / galaxy layout → render a base slab per module
+                      elevations: [String: Float] = [:],   // file path → Y lift, so plates float in 3D (galaxy)
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
@@ -63,6 +64,7 @@ enum BoardScene {
         var fileFaces: [String: FileFace] = [:]         // file path → top-face placement (spray decal)
         var linksBySelectable: [String: [LineSeg]] = [:] // function id / file path → its own links (focus)
         var plateBounds: [String: Rect] = [:]            // module → bounding rect of its laid-out files (plate slab)
+        var moduleElevation: [String: Float] = [:]       // module → Y lift, so its plate slab floats with its files
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
@@ -84,10 +86,12 @@ enum BoardScene {
             let fileRect = offsets[file.path].map {
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
-            fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
+            let elevation = elevations[file.path] ?? 0
+            fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
             if platesActive {
                 let mod = file.path.contains("/") ? String(file.path.prefix(while: { $0 != "/" })) : "·root"
                 plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, fileRect) } ?? fileRect
+                moduleElevation[mod] = elevation
             }
 
             if mode == .file {
@@ -97,13 +101,13 @@ enum BoardScene {
                 let fr = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
                 let fileColorOverride = legend.instanceOverrides[file.path]?.color ?? legend.categories[.file]?.color
                 let h = fileHeight(file.loc) * fr.heightScale
-                emitFileStripes(file: file, fileRect: fileRect, height: h,
+                emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
                                 functions: functionsByFile[file.path] ?? [],
                                 colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
                                 addInstance: addInstance, addPick: addPick)
-                filePos[file.path] = SIMD3<Float>(fileRect.centerX, h + 0.2, fileRect.centerZ)
+                filePos[file.path] = SIMD3<Float>(fileRect.centerX, elevation + h + 0.2, fileRect.centerZ)
                 let fi = innerRect(fileRect)
-                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, h, fileRect.centerZ),
+                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + h, fileRect.centerZ),
                                                 halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
                 continue
             }
@@ -113,10 +117,10 @@ enum BoardScene {
 
             if funcs.isEmpty {
                 let r = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
-                let (inst, mn, mx) = slab(in: fileRect, color: r.color, rough: r.roughness, metal: r.metalness)
+                let (inst, mn, mx) = slab(in: fileRect, color: r.color, rough: r.roughness, metal: r.metalness, originY: elevation)
                 emit(.prism, inst, mn, mx, .file(file.path))
                 let fi = innerRect(fileRect)
-                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, Glossary.slabHeight, fileRect.centerZ),
+                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + Glossary.slabHeight, fileRect.centerZ),
                                                 halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
             } else {
                 fileRegions.append(fileRect)
@@ -141,13 +145,13 @@ enum BoardScene {
                         let h = funcHeight(fn.loc) * r.heightScale * importance
                         maxH = max(maxH, h)
                         let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: r.color,
-                                                           rough: r.roughness, metal: r.metalness)
+                                                           rough: r.roughness, metal: r.metalness, originY: elevation)
                         emit(r.shape, inst, mn, mx, .function(fn))
-                        positions[fn.id] = SIMD3<Float>(rects[k].centerX, h + 0.15, rects[k].centerZ)
+                        positions[fn.id] = SIMD3<Float>(rects[k].centerX, elevation + h + 0.15, rects[k].centerZ)
                     }
                 }
                 // Function view: float the decal just above the tallest glyph in the cluster.
-                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, maxH + 0.1, fileRect.centerZ),
+                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + maxH + 0.1, fileRect.centerZ),
                                                 halfX: max(inner.w * 0.5, 0.05), halfZ: max(inner.d * 0.5, 0.05))
             }
         }
@@ -158,7 +162,7 @@ enum BoardScene {
                 let pad: Float = 0.7
                 let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
                 let tint = Glossary.districtColor(mod) * 0.45
-                let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
+                let model = translationMatrix(SIMD3<Float>(rect.centerX, moduleElevation[mod] ?? 0, rect.centerZ))
                           * scaleMatrix(SIMD3<Float>(rect.w, 0.12, rect.d))
                 _ = addInstance(.prism, GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
                                                     roughness: 0.85, metalness: 0))
@@ -310,7 +314,7 @@ enum BoardScene {
     }
 
     private static func shapeInstance(in rect: Rect, height: Float, shape: ShapeClass,
-                                      color: SIMD3<Float>, rough: Float, metal: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+                                      color: SIMD3<Float>, rough: Float, metal: Float, originY: Float = 0) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let gap = Glossary.funcGap
         let baseW = rect.w * (1 - gap), baseD = rect.d * (1 - gap)
         var sx = baseW, sz = baseD
@@ -321,19 +325,19 @@ enum BoardScene {
         case .panel: sz = min(baseD, 0.18)
         default: break
         }
-        let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
+        let model = translationMatrix(SIMD3<Float>(rect.centerX, originY, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(max(sx, 0.02), height, max(sz, 0.02)))
         return (GPUInstance(model: model, color: SIMD4<Float>(color.x, color.y, color.z, 1), roughness: rough, metalness: metal),
-                SIMD3<Float>(rect.x, 0, rect.z),
-                SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
+                SIMD3<Float>(rect.x, originY, rect.z),
+                SIMD3<Float>(rect.x + rect.w, originY + height, rect.z + rect.d))
     }
 
-    private static func slab(in rect: Rect, color: SIMD3<Float>, rough: Float, metal: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+    private static func slab(in rect: Rect, color: SIMD3<Float>, rough: Float, metal: Float, originY: Float = 0) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let gap = Glossary.slabGap, h = Glossary.slabHeight
-        let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
+        let model = translationMatrix(SIMD3<Float>(rect.centerX, originY, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), h, rect.d * (1 - gap)))
         return (GPUInstance(model: model, color: SIMD4<Float>(color.x, color.y, color.z, 1), roughness: rough, metalness: metal),
-                SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, h, rect.z + rect.d))
+                SIMD3<Float>(rect.x, originY, rect.z), SIMD3<Float>(rect.x + rect.w, originY + h, rect.z + rect.d))
     }
 
     private static func fileHeight(_ loc: Int) -> Float {
@@ -345,30 +349,30 @@ enum BoardScene {
         r.inset(by: min(Glossary.fileInsetMax, r.w * Glossary.fileInsetFrac))
     }
 
-    private static func fileBox(in rect: Rect, height: Float, color c: SIMD3<Float>, rough: Float, metal: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+    private static func fileBox(in rect: Rect, height: Float, color c: SIMD3<Float>, rough: Float, metal: Float, originY: Float = 0) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let gap = Glossary.fileBoxGap
-        let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
+        let model = translationMatrix(SIMD3<Float>(rect.centerX, originY, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
         return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1), roughness: rough, metalness: metal),
-                SIMD3<Float>(rect.x, 0, rect.z), SIMD3<Float>(rect.x + rect.w, height, rect.z + rect.d))
+                SIMD3<Float>(rect.x, originY, rect.z), SIMD3<Float>(rect.x + rect.w, originY + height, rect.z + rect.d))
     }
 
     // A file box striped VERTICALLY by its functions — one flush stripe per function (width ∝ LOC,
     // colored by kind), tiling into one solid block, orthogonal to the underground resistors'
     // horizontal bands. No functions ⇒ a solid district box. One pick = the file.
-    private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float,
+    private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float, originY: Float = 0,
                                         functions: [FunctionSymbol],
                                         colorOverride: SIMD3<Float>?, rough: Float, metal: Float,
                                         addInstance: (ShapeClass, GPUInstance) -> Int,
                                         addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
-        let mn = SIMD3<Float>(fileRect.x, 0, fileRect.z)
-        let mx = SIMD3<Float>(fileRect.x + fileRect.w, height, fileRect.z + fileRect.d)
+        let mn = SIMD3<Float>(fileRect.x, originY, fileRect.z)
+        let mx = SIMD3<Float>(fileRect.x + fileRect.w, originY + height, fileRect.z + fileRect.d)
         let inner = innerRect(fileRect)
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
 
         if funcs.isEmpty || inner.w <= 0.01 {
             let c = colorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
-            let (inst, _, _) = fileBox(in: fileRect, height: height, color: c, rough: rough, metal: metal)
+            let (inst, _, _) = fileBox(in: fileRect, height: height, color: c, rough: rough, metal: metal, originY: originY)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path), 1)
             return
         }
@@ -382,7 +386,7 @@ enum BoardScene {
             let base = colorOverride ?? glyphStyle(for: fn.kind).color
             let c = (i % 2 == 1) ? base * 0.7 : base
             let x = inner.x + (Float(i) + 0.5) * stripeW
-            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, 0, inner.centerZ))
+            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, originY, inner.centerZ))
                                        * scaleMatrix(SIMD3<Float>(max(stripeW, 0.02), height, max(inner.d, 0.02))),
                                    color: SIMD4<Float>(c.x, c.y, c.z, 1), roughness: rough, metalness: metal)
             let local = addInstance(.prism, inst)

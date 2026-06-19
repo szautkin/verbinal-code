@@ -604,6 +604,56 @@ final class AppModel: ObservableObject {
         memberOffsetsCache = (sceneVersion, offs)
         return offs
     }
+
+    private var elevationCache: (version: Int, elev: [String: Float])?
+    /// File-path → Y lift so the per-module plates float in 3D (galaxy = by volatility band, pure/stable
+    /// core grounded and I/O edge high; grid plates = terraced by index). Read alongside memberFileOffsets
+    /// and fed to BoardScene. Layout-only, memoized by sceneVersion; empty unless plates/galaxy is on.
+    func memberFileElevations() -> [String: Float] {
+        if let c = elevationCache, c.version == sceneVersion { return c.elev }
+        var elev: [String: Float] = [:]
+        if let dr = displayRepo, dr.files.count > 1, galaxyMode || platesEnabled {
+            var byModule: [String: [FileEntry]] = [:]
+            for f in dr.files {
+                let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"
+                byModule[top, default: []].append(f)
+            }
+            if byModule.count > 1 {
+                let modules = byModule.keys.sorted()
+                if galaxyMode {
+                    let ioFns = Set(externalRefs.filter { $0.channel != .console }.map { $0.functionID })
+                    let bandLift: [Float] = [0, 6.5, 14]   // core grounded → edge floats high (a 3D galaxy)
+                    for mod in modules {
+                        let b = Self.volatilityBand(byModule[mod]!, functionsByFile: functionsByFile, ioFns: ioFns)
+                        for f in byModule[mod]! { elev[f.path] = bandLift[b] }
+                    }
+                } else {                                   // grid plates: terraced by index
+                    for (i, mod) in modules.enumerated() {
+                        let e = Float(i % 3) * 5
+                        for f in byModule[mod]! { elev[f.path] = e }
+                    }
+                }
+            }
+        }
+        elevationCache = (sceneVersion, elev)
+        return elev
+    }
+    /// Volatility band of a module: 0 core (pure-heavy, low I/O), 2 edge (I/O-heavy), 1 between.
+    nonisolated static func volatilityBand(_ files: [FileEntry], functionsByFile: [String: [FunctionSymbol]],
+                                           ioFns: Set<String>) -> Int {
+        var total = 0, pure = 0, io = 0
+        for f in files {
+            for fn in functionsByFile[f.path] ?? [] {
+                total += 1
+                if fn.kind == .pure { pure += 1 }
+                if ioFns.contains(fn.id) { io += 1 }
+            }
+        }
+        guard total > 0 else { return 1 }
+        if Double(io) / Double(total) >= 0.3 { return 2 }
+        if Double(pure) / Double(total) >= 0.4 { return 0 }
+        return 1
+    }
     /// File path → its (un-offset) treemap centre on the board — the deterministic base layout the onion
     /// arranger computes ring offsets against.
     nonisolated static func treemapCenters(repo: RepoModel) -> [String: SIMD2<Float>] {
