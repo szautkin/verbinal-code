@@ -621,11 +621,11 @@ final class AppModel: ObservableObject {
             if byModule.count > 1 {
                 let modules = byModule.keys.sorted()
                 if galaxyMode {
-                    let ioFns = Set(externalRefs.filter { $0.channel != .console }.map { $0.functionID })
-                    let bandLift: [Float] = [0, 6.5, 14]   // core grounded → edge floats high (a 3D galaxy)
-                    for mod in modules {
-                        let b = Self.volatilityBand(byModule[mod]!, functionsByFile: functionsByFile, ioFns: ioFns)
-                        for f in byModule[mod]! { elev[f.path] = bandLift[b] }
+                    // Same smooth-spiral placement as the XZ offsets → elevation rises continuously with rank.
+                    let placement = Self.galaxyPlacement(repo: dr, functionsByFile: functionsByFile, externalRefs: externalRefs)
+                    for (mod, files) in byModule {
+                        let e = placement[mod]?.elevation ?? 0
+                        for f in files { elev[f.path] = e }
                     }
                 } else {                                   // grid plates: terraced by index
                     for (i, mod) in modules.enumerated() {
@@ -637,22 +637,6 @@ final class AppModel: ObservableObject {
         }
         elevationCache = (sceneVersion, elev)
         return elev
-    }
-    /// Volatility band of a module: 0 core (pure-heavy, low I/O), 2 edge (I/O-heavy), 1 between.
-    nonisolated static func volatilityBand(_ files: [FileEntry], functionsByFile: [String: [FunctionSymbol]],
-                                           ioFns: Set<String>) -> Int {
-        var total = 0, pure = 0, io = 0
-        for f in files {
-            for fn in functionsByFile[f.path] ?? [] {
-                total += 1
-                if fn.kind == .pure { pure += 1 }
-                if ioFns.contains(fn.id) { io += 1 }
-            }
-        }
-        guard total > 0 else { return 1 }
-        if Double(io) / Double(total) >= 0.3 { return 2 }
-        if Double(pure) / Double(total) >= 0.4 { return 0 }
-        return 1
     }
     /// File path → its (un-offset) treemap centre on the board — the deterministic base layout the onion
     /// arranger computes ring offsets against.
@@ -702,57 +686,64 @@ final class AppModel: ObservableObject {
         return offs
     }
 
-    /// Volatility-Galaxy variant of `plateFileOffsets` (§6 / "Volatility Galaxy"): each module is placed on
-    /// a concentric ring by its volatility BAND — pure/stable core inner, I/O-heavy edge outer — instead of
-    /// the packed grid. Reuses the offsets seam (deterministic; nil for ≤1 module).
-    nonisolated static func galaxyFileOffsets(repo: RepoModel?, functionsByFile: [String: [FunctionSymbol]],
-                                              externalRefs: [ExternalRef]) -> [String: SIMD2<Float>]? {
-        guard let repo, repo.files.count > 1 else { return nil }
+    /// Per-module 3D placement for the Volatility Galaxy: ONE smooth spiral. Modules are sorted by a
+    /// continuous volatility score (pure/stable → I/O-heavy) and laid on a golden-angle spiral whose radius
+    /// and elevation both rise smoothly with rank — no discrete bands. The single source of truth for both
+    /// the XZ offsets and the Y lift, so they stay coherent. Returns center XZ + footprint side + Y per module.
+    nonisolated static func galaxyPlacement(repo: RepoModel, functionsByFile: [String: [FunctionSymbol]],
+                                            externalRefs: [ExternalRef]) -> [String: (center: SIMD2<Float>, side: Float, elevation: Float)] {
         var byModule: [String: [FileEntry]] = [:]
         for f in repo.files {
             let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"
             byModule[top, default: []].append(f)
         }
-        guard byModule.count > 1 else { return nil }
-        let global = treemapCenters(repo: repo)
         let ioFns = Set(externalRefs.filter { $0.channel != .console }.map { $0.functionID })
-
-        // Volatility band per module: 0 core (pure-heavy, low I/O), 2 edge (I/O-heavy), 1 boundary between.
-        func band(_ files: [FileEntry]) -> Int {
-            var total = 0, pure = 0, io = 0
-            for f in files {
-                for fn in functionsByFile[f.path] ?? [] {
-                    total += 1
-                    if fn.kind == .pure { pure += 1 }
-                    if ioFns.contains(fn.id) { io += 1 }
-                }
-            }
-            guard total > 0 else { return 1 }
-            if Double(io) / Double(total) >= 0.3 { return 2 }
-            if Double(pure) / Double(total) >= 0.4 { return 0 }
-            return 1
+        // Continuous volatility = fraction of a module's functions that do I/O (0 = pure/stable core).
+        func score(_ files: [FileEntry]) -> Double {
+            var total = 0, io = 0
+            for f in files { for fn in functionsByFile[f.path] ?? [] { total += 1; if ioFns.contains(fn.id) { io += 1 } } }
+            return total > 0 ? Double(io) / Double(total) : 0.35
         }
+        let modules = byModule.keys.sorted { a, b in
+            let sa = score(byModule[a]!), sb = score(byModule[b]!)
+            return sa != sb ? sa < sb : a < b   // core (low I/O) first; deterministic tie-break by name
+        }
+        let n = modules.count
+        let b = Glossary.boardSize, golden = Float(2.39996323)
+        var out: [String: (center: SIMD2<Float>, side: Float, elevation: Float)] = [:]
+        for (i, mod) in modules.enumerated() {
+            let rank = n > 1 ? Float(i) / Float(n - 1) : 0          // 0 (core) … 1 (edge) — smooth
+            let radius = b * (0.35 + 1.75 * sqrt(rank))             // continuous; small base so the core doesn't pile up
+            let angle = Float(i) * golden
+            let center = SIMD2<Float>(cos(angle) * radius, sin(angle) * radius)
+            let elevation = 16 * rank                               // smooth rise: core grounded → edge high
+            let modLoc = byModule[mod]!.reduce(0) { $0 + $1.loc }
+            let side = min(b, max(6, Float(modLoc).squareRoot() * 1.6))
+            out[mod] = (center, side, elevation)
+        }
+        return out
+    }
 
-        let b = Glossary.boardSize
-        let radii: [Float] = [b * 0.6, b * 1.5, b * 2.6]
-        let modules = byModule.keys.sorted()
-        var bandOf: [String: Int] = [:]
-        for m in modules { bandOf[m] = band(byModule[m]!) }
-
+    /// Volatility-Galaxy XZ offsets (§6 / "Volatility Galaxy") from the shared smooth spiral placement.
+    /// Reuses the offsets seam (deterministic; nil for ≤1 module).
+    nonisolated static func galaxyFileOffsets(repo: RepoModel?, functionsByFile: [String: [FunctionSymbol]],
+                                              externalRefs: [ExternalRef]) -> [String: SIMD2<Float>]? {
+        guard let repo, repo.files.count > 1 else { return nil }
+        let placement = galaxyPlacement(repo: repo, functionsByFile: functionsByFile, externalRefs: externalRefs)
+        guard placement.count > 1 else { return nil }
+        let global = treemapCenters(repo: repo)
+        var byModule: [String: [FileEntry]] = [:]
+        for f in repo.files {
+            let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"
+            byModule[top, default: []].append(f)
+        }
         var offs: [String: SIMD2<Float>] = [:]
-        for bnd in 0...2 {
-            let mods = modules.filter { bandOf[$0] == bnd }
-            for (i, mod) in mods.enumerated() {
-                let angle = 2 * Float.pi * Float(i) / Float(max(1, mods.count))
-                let radius: Float = (bnd == 0 && mods.count <= 1) ? 0 : radii[bnd]   // a lone core sits centered
-                let center = SIMD2<Float>(cos(angle) * radius, sin(angle) * radius)
-                let modLoc = byModule[mod]!.reduce(0) { $0 + $1.loc }
-                let side = min(b, max(6, Float(modLoc).squareRoot() * 1.6))
-                let rect = Rect(x: center.x - side / 2, z: center.y - side / 2, w: side, d: side)
-                let (cells, _) = TreemapLayout.compute(files: byModule[mod]!, rect: rect)
-                for (file, r) in cells {
-                    offs[file.path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[file.path] ?? .zero)
-                }
+        for (mod, p) in placement {
+            guard let files = byModule[mod] else { continue }
+            let rect = Rect(x: p.center.x - p.side / 2, z: p.center.y - p.side / 2, w: p.side, d: p.side)
+            let (cells, _) = TreemapLayout.compute(files: files, rect: rect)
+            for (file, r) in cells {
+                offs[file.path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[file.path] ?? .zero)
             }
         }
         return offs

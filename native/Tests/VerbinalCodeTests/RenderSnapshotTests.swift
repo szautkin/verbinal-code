@@ -443,13 +443,15 @@ final class RenderSnapshotTests: XCTestCase {
     @MainActor
     func testElevatedPlatesOffscreen() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
-        let mods = ["core", "domain", "api", "io"]
         var files: [FileEntry] = []
+        let mods = (0..<7).map { "m\($0)" }
         for mod in mods { for j in 1...3 { files.append(FileEntry(path: "\(mod)/f\(j).swift", loc: 40 + j * 20, bytes: 1500)) } }
         let repo = RepoModel(root: "/r", files: files)
-        let offs = try XCTUnwrap(AppModel.plateFileOffsets(repo: repo))
+        // the REAL smooth-galaxy placement: spiral XZ + continuous elevation, one shared source.
+        let offs = try XCTUnwrap(AppModel.galaxyFileOffsets(repo: repo, functionsByFile: [:], externalRefs: []))
+        let placement = AppModel.galaxyPlacement(repo: repo, functionsByFile: [:], externalRefs: [])
         var elev: [String: Float] = [:]
-        for f in files { elev[f.path] = Float(mods.firstIndex(of: String(f.path.prefix(while: { $0 != "/" }))) ?? 0) * 5 }
+        for f in files { elev[f.path] = placement[String(f.path.prefix(while: { $0 != "/" }))]?.elevation ?? 0 }
         let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true, elevations: elev, mode: .file)
 
@@ -457,8 +459,8 @@ final class RenderSnapshotTests: XCTestCase {
             for p in board.picks { if case .file(let fp) = p.target, fp == path { return p.mx.y } }
             return nil
         }
-        let lowY = try XCTUnwrap(topY("core/f1.swift")), highY = try XCTUnwrap(topY("io/f1.swift"))
-        XCTAssertGreaterThan(highY, lowY + 10, "the 'io' plate floats well above 'core' (3D elevation applied)")
+        let lowY = try XCTUnwrap(topY("m0/f1.swift")), highY = try XCTUnwrap(topY("m6/f1.swift"))
+        XCTAssertGreaterThan(highY, lowY + 8, "the outer module floats above the inner one (smooth galaxy)")
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera()
@@ -468,7 +470,7 @@ final class RenderSnapshotTests: XCTestCase {
         renderer.setOverlays([baseplate])
         renderer.setScene(board)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
-        camera.target = SIMD3<Float>(0, 7, 0); camera.distance = 78; camera.elevation = 0.34; camera.azimuth = 0.7
+        camera.target = SIMD3<Float>(0, 8, 0); camera.distance = 98; camera.elevation = 0.34; camera.azimuth = 0.7
 
         let w = 1000, h = 720
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
