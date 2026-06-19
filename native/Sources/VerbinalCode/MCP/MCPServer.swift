@@ -127,16 +127,19 @@ final class MCPServer {
     /// server instructions) — the protocol-level overview of what Verbinal Code is and how to drive it.
     static let instructions = """
     Verbinal Code is a native macOS app whose 3D repository view is called CodeWorld: it renders a git \
-    repo as a live 3D map where files, functions, and packages are shaped, colored 3D glyphs, alongside a \
-    right panel with Files / Code / Legend / Selection / History tabs. These tools drive that live app — \
-    query the repo and current view; orbit / pan / zoom / frame the camera; select and open files and \
-    functions; switch the panel tab and CodeWorld's function-vs-file granularity; customize the shape \
-    legend (per-category and per-instance shape, color, and material), promote directories to 3D module \
-    platforms, and paint graffiti tags; browse commit history (list_commits / highlight_commit / \
-    view_repo_at_commit) which outlines a commit's changed files on the map; show an info banner; and \
-    capture CodeWorld to a PNG image. Call describe_app for a categorized tour. \
-    Camera/scene changes apply on the next rendered frame. Code-editing tools are present only when the \
-    app was launched with VERBINAL_MCP_ALLOW_EDIT.
+    repo as a live 3D map where files, functions, and packages are shaped, colored 3D glyphs — SHAPE = a \
+    function's recovered architectural role, HUE = its module's paradigm — alongside a right panel with \
+    Files / Code / Legend / Selection / History tabs. Each opened repo is a persistent MetaRepo "project". \
+    These tools drive that live app — manage projects (list_projects / open_project); query the repo, the \
+    canonical code graph, and the current view; orbit / pan / zoom / frame the camera; select and open \
+    files and functions; classify a function's construct and pin its shape (classify_node / set_construct), \
+    read per-module paradigms and tint by them (list_paradigms / set_paradigm_hue); reshape the layout \
+    (set_plates, set_galaxy, apply_onion_layout); find and highlight dependency cycles (find_cycles / \
+    highlight_cycles); attach persistent note-comments to code nodes (add_note / list_notes); customize the \
+    shape legend, promote directories, and paint graffiti tags; browse commit history (list_commits / \
+    highlight_commit / view_repo_at_commit); show an info banner; and capture CodeWorld to a PNG. Call \
+    describe_app for a categorized tour. Camera/scene/layout changes apply on the next rendered frame. \
+    Code-editing tools are present only when the app was launched with VERBINAL_MCP_ALLOW_EDIT.
     """
 
     func serve(on transport: MCPTransport) async {

@@ -18,12 +18,18 @@ enum AppActions {
     static func describeApp() -> String {
         """
         Verbinal Code — a native macOS app. Its 3D repository view is called CodeWorld: a live map that \
-        renders files, functions, and packages as shaped, colored 3D glyphs; a right panel has Files, \
-        Code, Legend, Selection, and History tabs.
+        renders files, functions, and packages as shaped, colored 3D glyphs, where SHAPE = a function's \
+        recovered architectural role and HUE = its module's paradigm; a right panel has Files, Code, \
+        Legend, Selection, and History tabs. Each opened repo is a persistent MetaRepo "project".
 
         Tool categories:
+        • Projects — list_projects, get_current_project, open_project. One MetaRepo project per repo ever opened (persists notes / layout / overrides across reopen).
         • Query — describe_app, get_current_view, get_repo_summary, list_files, list_functions, read_file.
         • Structure — get_structure, get_node, find_nodes, get_dependencies, select_node. The canonical code graph (folders, files, functions, imported modules, channels) with stable NodeIDs: dir:/file:/fn:/pkg:/ch:.
+        • Shape grammar — classify_node (a function's recovered construct + confidence), set_construct (pin its shape), list_paradigms (per-module paradigm), set_paradigm_hue (tint by paradigm).
+        • Layout — set_plates (separate modules into spatial plates), set_galaxy (Volatility Galaxy — modules on rings by volatility), apply_onion_layout, scatter_group, move_group, reset_layout.
+        • Diagnostics — find_cycles (dependency cycles, file + function level), highlight_cycles (outline them on the map).
+        • Notes — add_note, list_notes, update_note, delete_note. Persistent note-comments attached to code nodes (live in the project's MetaRepo; never edit source).
         • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
         • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo, set_watch, set_people.
         • History — list_commits, get_commit, highlight_commit (outline a commit's changed files on the map), clear_commit_highlight, view_repo_at_commit (time-travel), return_to_live.
@@ -33,7 +39,7 @@ enum AppActions {
         • Spray — set_spray, clear_spray (graffiti tags on file boxes).
         • Code edit (present only with VERBINAL_MCP_ALLOW_EDIT) — apply_edit, save_file.
 
-        Camera and legend changes apply on the next rendered frame.
+        Camera, scene, and layout changes apply on the next rendered frame.
         """
     }
     static func currentView() -> String {
