@@ -115,8 +115,15 @@ enum MCPSidecar {
     }
 }
 
-/// Minimal MCP JSON-RPC dispatcher: initialize / tools/list / tools/call → the verbinal tools. Runs on
-/// the main actor so tool invokes can mutate the UI safely.
+/// Minimal MCP JSON-RPC dispatcher: initialize / tools/list / tools/call → the verbinal tools.
+///
+/// `handle` (and therefore each tool `invoke`) runs on the main actor so tools can mutate the UI safely —
+/// but `serve`'s socket read/send loop is `nonisolated` (runs off the main actor). This separation is
+/// load-bearing: a scene-mutating tool (e.g. apply_onion_layout) bumps `sceneVersion`, which triggers a
+/// full board re-render ON THE MAIN ACTOR; if the serve loop also lived on the main actor, that re-render
+/// would starve the response send and the client would time out (the "layout hangs the MCP server" bug).
+/// With serve off-main, the response is delivered as soon as `invoke` returns — the re-render runs
+/// independently and never blocks the reply.
 @MainActor
 final class MCPServer {
     private let tools: [VerbinalTool]
@@ -142,8 +149,10 @@ final class MCPServer {
     Code-editing tools are present only when the app was launched with VERBINAL_MCP_ALLOW_EDIT.
     """
 
-    func serve(on transport: MCPTransport) async {
-        do { for try await frame in transport.incoming { if let resp = handle(frame) { try? await transport.send(resp) } } }
+    /// `nonisolated` so the socket read/send runs OFF the main actor; only `handle` (and the tool invoke
+    /// inside it) hops onto the main actor. A tool-triggered re-render therefore can't block the reply.
+    nonisolated func serve(on transport: MCPTransport) async {
+        do { for try await frame in transport.incoming { if let resp = await handle(frame) { try? await transport.send(resp) } } }
         catch { /* connection ended */ }
         await transport.close()
     }
