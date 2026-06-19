@@ -58,12 +58,15 @@ Projects/<uuid>/ project.json  analysis.json.gz  overlay.json(+.bak)  legend.jso
 - [x] **4a — Shape lexicon.** 9 new procedural meshes (sphere/octahedron/icosahedron/cone/pyramid/torus/
       strata/spikedSphere/shard) → ShapeClass grows 6→15 (appended, raw-value-stable); MetalContext
       registers them; legend picker auto-exposes them. (`525be3f`)
-- [ ] **4b — Construct classifier.** Deterministic scorer (construct + confidence) over the available
-      features → drives shape via the grammar table + confidence→opacity + scale=√(loc·fanIn); MCP
-      set_construct pin-override; known-repo oracle (run on verbinal-code itself). The research-grade piece.
-- [ ] **5 — Multiple plates.** Plate model + partition (by module default) + per-plate treemap + 3D plate
-      origin applied at the BoardScene `offsets` seam (extend SIMD2→3D) + cross-plate edge coloring +
-      MCP create/assign/move. Selection/highlight/walkers are position-driven → plate-aware for free.
+- [x] **4b — Construct classifier.** `Analysis/ConstructClassifier.swift` — deterministic role scorer (name
+      lexicon + folder role + kind + effects + call-graph fan-in/out) → construct + confidence; BoardScene
+      drives each function's shape from it (kind-shape fallback when plain) + confidence→gentle desaturation;
+      MCP classify_node + set_construct (pin reuses legend instance overrides). (`4cebbc6`, `72f0525`)
+      *Deferred: scale=√(loc·fanIn); known-repo oracle PNG.*
+- [x] **5 — Multiple plates.** `AppModel.plateFileOffsets` — nested squarified layout (modules as weighted
+      plates → files within), emitted through the offsets seam so picks/highlights/walkers follow with no
+      renderer change; persisted toggle + MCP set_plates + settings UI. (`084019e`)  *Deferred (5b): per-plate
+      base slab + plate-local box sizing + cross-plate edge coloring.*
 - [ ] **6 — Paradigm + Volatility Galaxy (research tail, gated on validation).** Paradigm fingerprints
       (default neutral) + band-radial plate arrangement.
 
