@@ -255,6 +255,11 @@ enum AppActions {
         m.setPlatesEnabled(on)
         return on ? "spatial plates on — files separated into per-module plates" : "plates off — single board"
     }
+    static func setGalaxy(_ on: Bool) -> String {
+        m.setGalaxyMode(on)
+        return on ? "volatility galaxy on — modules on concentric rings (pure/stable core inner, I/O edge outer)"
+                  : "galaxy off"
+    }
     /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
     private static func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 

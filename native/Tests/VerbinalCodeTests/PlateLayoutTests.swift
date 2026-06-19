@@ -57,4 +57,38 @@ final class PlateLayoutTests: XCTestCase {
         XCTAssertTrue(AppActions.setPlates(false).contains("plates off"))
         XCTAssertTrue(m.memberFileOffsets().isEmpty)
     }
+
+    // MARK: Volatility Galaxy
+
+    func testGalaxyPlacesCoreInnerAndEdgeOuter() throws {
+        let r = RepoModel(root: "/r", files: [FileEntry(path: "core/Pure.swift", loc: 30, bytes: 300),
+                                              FileEntry(path: "io/Net.swift", loc: 30, bytes: 300)])
+        let fns: [String: [FunctionSymbol]] = [
+            "core/Pure.swift": [FunctionSymbol(name: "calc", filePath: "core/Pure.swift", startLine: 1, endLine: 10,
+                                               kind: .pure, isAsync: false, isExported: false)],
+            "io/Net.swift": [FunctionSymbol(name: "fetch", filePath: "io/Net.swift", startLine: 1, endLine: 10,
+                                            kind: .impure, isAsync: false, isExported: false)]]
+        let refs = [ExternalRef(functionID: "io/Net.swift#fetch#0", channel: .network, outbound: true)]
+        let offs = try XCTUnwrap(AppModel.galaxyFileOffsets(repo: r, functionsByFile: fns, externalRefs: refs))
+        XCTAssertEqual(Set(offs.keys), Set(r.files.map(\.path)))
+        let global = AppModel.treemapCenters(repo: r)
+        func radius(_ p: String) -> Float { simd_length((global[p] ?? .zero) + (offs[p] ?? .zero)) }
+        XCTAssertLessThan(radius("core/Pure.swift"), radius("io/Net.swift"),
+                          "the pure core module sits inner; the I/O module on an outer ring")
+    }
+
+    @MainActor
+    func testMCPGalaxyToggleWinsOverPlates() {
+        let m = AppModel.shared
+        let saved = (m.repo, m.galaxyMode, m.platesEnabled, m.functionsByFile, m.externalRefs, m.overlay)
+        defer { m.repo = saved.0; m.setGalaxyMode(saved.1); m.setPlatesEnabled(saved.2)
+                m.functionsByFile = saved.3; m.externalRefs = saved.4; m.overlay = saved.5 }
+        m.overlay = SceneOverlay(); m.functionsByFile = [:]; m.externalRefs = []
+        m.repo = RepoModel(root: "/r", files: [FileEntry(path: "a/x.swift", loc: 10, bytes: 100),
+                                               FileEntry(path: "b/y.swift", loc: 10, bytes: 100)])
+        XCTAssertTrue(AppActions.setGalaxy(true).contains("galaxy on"))
+        XCTAssertTrue(m.galaxyMode)
+        XCTAssertEqual(m.memberFileOffsets().count, 2, "galaxy relocates every file")
+        XCTAssertTrue(AppActions.setGalaxy(false).contains("off"))
+    }
 }
