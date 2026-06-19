@@ -17,6 +17,21 @@ final class NoiseDisplayTests: XCTestCase {
         }
     }
 
+    func testLargeAssetsAndGlobalStylesAreLowSignal() {
+        XCTAssertTrue(FileSignal.isLowSignal("app/globals.css"), "global stylesheet by name (any size)")
+        XCTAssertTrue(FileSignal.isLowSignal(path: "app/globals.css", loc: 40))
+        // big non-code asset/data/style → low-signal by SIZE
+        XCTAssertTrue(FileSignal.isLowSignal(path: "styles/theme.css", loc: 600))
+        XCTAssertTrue(FileSignal.isLowSignal(path: "data/cities.json", loc: 5000))
+        XCTAssertTrue(FileSignal.isLowSignal(path: "assets/logo.svg", loc: 800))
+        // small ones stay full-size
+        XCTAssertFalse(FileSignal.isLowSignal(path: "components/Button.css", loc: 30))
+        XCTAssertFalse(FileSignal.isLowSignal(path: "tsconfig.json", loc: 40))
+        // real code is never size-dampened — even big + in an unparsed language
+        XCTAssertFalse(FileSignal.isLowSignal(path: "server/main.go", loc: 2000))
+        XCTAssertFalse(FileSignal.isLowSignal(path: "src/App.tsx", loc: 2000))
+    }
+
     func testVisualLOCAndDampened() {
         XCTAssertEqual(FileSignal.visualLOC(path: "package-lock.json", loc: 18000, dampen: true), FileSignal.dampedCap)
         XCTAssertEqual(FileSignal.visualLOC(path: "package-lock.json", loc: 18000, dampen: false), 18000)

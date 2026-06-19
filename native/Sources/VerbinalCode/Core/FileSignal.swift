@@ -13,18 +13,29 @@ enum NoiseDisplay: String, Codable, CaseIterable, Sendable {
 enum FileSignal {
     /// Visual LOC cap for a low-signal file — small but non-zero, so it reads as a marker, not a tower.
     static let dampedCap = 25
+    /// A non-code asset/data/style file bigger than this carries no architecture worth its footprint.
+    static let assetLOCThreshold = 150
 
-    /// Lockfiles + generated/minified/sourcemap artifacts: huge line counts, no architectural meaning.
+    /// Name-based low-signal — noise at ANY size: lockfiles, generated/minified bundles, sourcemaps, and
+    /// global / vendored stylesheets (globals.css, normalize.css, …).
     static func isLowSignal(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent.lowercased()
-        if lockfiles.contains(name) { return true }
+        if lockfiles.contains(name) || globalStyles.contains(name) { return true }
         for s in lowSignalSuffixes where name.hasSuffix(s) { return true }
         return name.contains(".generated.") || name.contains(".bundle.")
     }
 
+    /// Low-signal for LAYOUT: name-based noise (any size) OR a LARGE non-code asset/data/style file
+    /// (.css/.scss/.json/.svg/.csv/.yaml…) — big by line count but with no code architecture to show.
+    /// Real code (any language, by extension) and small config/styles stay full-size.
+    static func isLowSignal(path: String, loc: Int) -> Bool {
+        if isLowSignal(path) { return true }
+        return loc > assetLOCThreshold && assetExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
     /// Effective LOC for visual layout. `dampen == false` returns the real LOC.
     static func visualLOC(path: String, loc: Int, dampen: Bool) -> Int {
-        (dampen && isLowSignal(path)) ? min(loc, dampedCap) : loc
+        (dampen && isLowSignal(path: path, loc: loc)) ? min(loc, dampedCap) : loc
     }
 
     /// `files` with every low-signal file's LOC capped (preserving path + bytes). A no-op returning the
@@ -32,7 +43,8 @@ enum FileSignal {
     static func dampened(_ files: [FileEntry], _ dampen: Bool) -> [FileEntry] {
         guard dampen else { return files }
         return files.map { f in
-            isLowSignal(f.path) && f.loc > dampedCap ? FileEntry(path: f.path, loc: dampedCap, bytes: f.bytes) : f
+            isLowSignal(path: f.path, loc: f.loc) && f.loc > dampedCap
+                ? FileEntry(path: f.path, loc: dampedCap, bytes: f.bytes) : f
         }
     }
 
@@ -44,4 +56,11 @@ enum FileSignal {
     private static let lowSignalSuffixes: [String] = [
         ".lock", ".map", ".snap", ".min.js", ".min.mjs", ".min.css", ".pb.go", "_pb2.py", ".g.dart",
         ".freezed.dart"]
+
+    /// Global / vendored stylesheets — boilerplate at any size.
+    private static let globalStyles: Set<String> = ["globals.css", "global.css", "normalize.css", "reset.css"]
+
+    /// Non-code asset / data / style extensions: a LARGE one (over assetLOCThreshold) is low-signal.
+    private static let assetExtensions: Set<String> = [
+        "css", "scss", "sass", "less", "svg", "csv", "json", "xml", "yaml", "yml", "toml"]
 }

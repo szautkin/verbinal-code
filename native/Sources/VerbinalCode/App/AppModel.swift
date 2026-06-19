@@ -251,7 +251,7 @@ final class AppModel: ObservableObject {
             switch noiseDisplay {
             case .real:   return base
             case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))
-            case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal($0.path) })
+            case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal(path: $0.path, loc: $0.loc) })
             }
         }
         displayRepoCache = (sceneVersion, r)
