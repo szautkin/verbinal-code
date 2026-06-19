@@ -21,6 +21,7 @@ enum VerbinalTools {
         t += notes()
         t += diagnostics()
         t += grammar()
+        t += projects()
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit() }
         return t
     }
@@ -68,6 +69,18 @@ enum VerbinalTools {
                 { _ in AppActions.listParadigms() },
             tool("set_paradigm_hue", "Toggle the paradigm-hue tint: when on, each function is colored by its module's detected paradigm instead of its kind color (hue = paradigm). Persisted.", obj(["on": boolp("true = tint by paradigm, false = kind colors")]))
                 { a in AppActions.setParadigmHue((a["on"] as? Bool) ?? true) },
+        ]
+    }
+
+    /// The per-repo MetaRepo projects (the "git 3.0" workspace): one project per repo ever opened.
+    private static func projects() -> [VerbinalTool] {
+        [
+            tool("list_projects", "List the MetaRepo projects — one per repository ever opened. Returns id / name / repoRoot and which is current, most-recently-opened first.", obj())
+                { _ in AppActions.listProjects() },
+            tool("get_current_project", "The current project (the open repo's MetaRepo): id / name / repoRoot, or open=false when no repo is open.", obj())
+                { _ in AppActions.currentProject() },
+            tool("open_project", "Switch to a project by id (loads its repo). Use list_projects to get the ids.", obj(["id": str("project id")]))
+                { a in AppActions.openProject(a["id"] as? String ?? "") },
         ]
     }
 

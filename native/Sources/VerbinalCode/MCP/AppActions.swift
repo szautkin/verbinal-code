@@ -350,6 +350,28 @@ enum AppActions {
         return on ? "paradigm hue on — functions tinted by their module's paradigm" : "paradigm hue off — kind colors"
     }
 
+    // MARK: projects (the per-repo MetaRepo)
+
+    /// Every MetaRepo project (one per repo ever opened), most-recently-opened first.
+    static func listProjects() -> String {
+        json(m.projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }.map {
+            ["id": $0.id, "name": $0.name, "repoRoot": $0.repoRoot, "current": $0.id == m.projectStore.current?.id]
+        })
+    }
+    /// The current project (the open repo's MetaRepo).
+    static func currentProject() -> String {
+        guard let p = m.projectStore.current else { return json(["open": false]) }
+        return json(["open": true, "id": p.id, "name": p.name, "repoRoot": p.repoRoot])
+    }
+    /// Switch to a project by id (loads its repo).
+    static func openProject(_ id: String) -> String {
+        guard let p = m.projectStore.projects.first(where: { $0.id == id }) else {
+            return "no such project: \(id) (use list_projects for ids)"
+        }
+        m.load(root: p.repoRoot)
+        return "opening project \(p.name) — \(p.repoRoot)"
+    }
+
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {
         m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }
