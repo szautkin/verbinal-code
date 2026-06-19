@@ -28,6 +28,24 @@ final class BoardGrammarTests: XCTestCase {
                        "an unclassified function falls back to its FunctionKind shape")
     }
 
+    func testHighFanInFunctionStandsTaller() throws {
+        let repo = RepoModel(root: "/r", files: [FileEntry(path: "a.swift", loc: 20, bytes: 200)])
+        let popular = FunctionSymbol(name: "popular", filePath: "a.swift", startLine: 1, endLine: 10,
+                                     kind: .pure, isAsync: false, isExported: false)
+        let lonely = FunctionSymbol(name: "lonely", filePath: "a.swift", startLine: 11, endLine: 20,
+                                    kind: .pure, isAsync: false, isExported: false)
+        let edges = (0..<9).map { CallEdge(fromID: "a.swift#caller\($0)#0", toID: "a.swift#popular#0") }
+        let board = BoardScene.build(repo: repo, functionsByFile: ["a.swift": [popular, lonely]],
+                                     importsByFile: [:], callEdges: edges, externalRefs: [], mode: .function)
+        func height(_ id: String) -> Float? {
+            for p in board.picks { if case .function(let f) = p.target, f.id == id { return p.mx.y - p.mn.y } }
+            return nil
+        }
+        let hp = try XCTUnwrap(height("a.swift#popular#0"))
+        let hl = try XCTUnwrap(height("a.swift#lonely#0"))
+        XCTAssertGreaterThan(hp, hl, "a heavily-depended-on function stands taller (scale ∝ √(loc·fanIn))")
+    }
+
     @MainActor
     func testMCPClassifyAndPinConstruct() {
         let m = AppModel.shared

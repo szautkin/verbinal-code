@@ -48,6 +48,9 @@ enum BoardScene {
             ? ParadigmClassifier.classifyModules(functionsByFile: functionsByFile, importsByFile: importsByFile,
                                                  classifications: classifications)
             : [:]
+        // Scale ∝ √(loc·fanIn) (§4 magnitude): a heavily-depended-on function stands taller.
+        var fanIn: [String: Int] = [:]
+        for e in callEdges { fanIn[e.toID, default: 0] += 1 }
 
         var byClass: [ShapeClass: [GPUInstance]] = [:]
         var picks: [PickEntry] = []
@@ -128,7 +131,8 @@ enum BoardScene {
                         let baseHue = paradigmHue ? (modulePara[ParadigmClassifier.module(of: fn.filePath)] ?? .neutral).hue : bi.color
                         let roleColor = Self.desaturate(baseHue, by: conf)
                         let r = legend.resolve(.function, id: fn.id, builtinShape: roleShape, builtinColor: roleColor)
-                        let h = funcHeight(fn.loc) * r.heightScale
+                        let importance = min(Float(2.2), 0.8 + 0.2 * sqrt(Float(max(1, fanIn[fn.id] ?? 0))))
+                        let h = funcHeight(fn.loc) * r.heightScale * importance
                         maxH = max(maxH, h)
                         let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: r.color,
                                                            rough: r.roughness, metal: r.metalness)
