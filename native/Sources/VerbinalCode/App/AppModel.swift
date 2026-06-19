@@ -231,6 +231,33 @@ final class AppModel: ObservableObject {
         sceneVersion += 1
     }
 
+    // How low-signal files (lockfiles / generated / minified / sourcemaps) are sized in CodeWorld: shrunk by
+    // default so a 20k-line package-lock.json doesn't dwarf real code, with options for real size or hidden.
+    @Published private(set) var noiseDisplay: NoiseDisplay =
+        NoiseDisplay(rawValue: UserDefaults.standard.string(forKey: "VerbinalNoiseDisplay") ?? "") ?? .shrunk
+    func setNoiseDisplay(_ mode: NoiseDisplay) {
+        noiseDisplay = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "VerbinalNoiseDisplay")
+        sceneVersion += 1
+    }
+    private var displayRepoCache: (version: Int, repo: RepoModel?)?
+    /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
+    /// (BoardScene's treemap + plate / galaxy / onion offsets) reads this, so positions stay consistent; the
+    /// Files panel / tree / LOC readouts use the real `repo`. Memoized by sceneVersion (a no-op vs `repo`
+    /// when the mode is `.real`).
+    var displayRepo: RepoModel? {
+        if let c = displayRepoCache, c.version == sceneVersion { return c.repo }
+        let r: RepoModel? = repo.map { base in
+            switch noiseDisplay {
+            case .real:   return base
+            case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))
+            case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal($0.path) })
+            }
+        }
+        displayRepoCache = (sceneVersion, r)
+        return r
+    }
+
     // CodeWorld History — the commit timeline (right-panel tab). Selecting a commit shows its affected
     // files and outlines the ones present on the board; "view repo at this commit" reconstructs the scene.
     @Published var commits: [Commit] = []
@@ -489,7 +516,7 @@ final class AppModel: ObservableObject {
     /// Idempotent — offsets are computed from the un-offset treemap, not the current arrangement.
     func applyOnionLayout(spacing: Float = 6) {
         guard let repo else { return }
-        let centers = Self.treemapCenters(repo: repo)
+        let centers = Self.treemapCenters(repo: displayRepo ?? repo)
         let golden = 2.39996323   // ~137.5° — spreads same-radius rings so clusters don't stack
         for (i, g) in overlay.groups.enumerated() {
             let pts = groupMembers(g.id).compactMap { Self.fileOfNode($0).flatMap { centers[$0] } }
@@ -546,8 +573,8 @@ final class AppModel: ObservableObject {
         if let c = memberOffsetsCache, c.version == sceneVersion { return c.offsets }
         var offs: [String: SIMD2<Float>] = [:]
         // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
-        let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && repo != nil)
-            ? Self.treemapCenters(repo: repo!) : [:]
+        let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && displayRepo != nil)
+            ? Self.treemapCenters(repo: displayRepo!) : [:]
         for g in overlay.groups where g.dx != 0 || g.dz != 0 || g.scatter != 0 {
             let translate = SIMD2<Float>(g.dx, g.dz)
             let files = Set(groupMembers(g.id).compactMap { Self.fileOfNode($0) })
@@ -569,8 +596,8 @@ final class AppModel: ObservableObject {
         // composes additively with any group nudges above. Layout-only — boxes / links / picks / highlights /
         // walkers all follow the offset, no renderer change.
         let plates = galaxyMode
-            ? Self.galaxyFileOffsets(repo: repo, functionsByFile: functionsByFile, externalRefs: externalRefs)
-            : (platesEnabled ? Self.plateFileOffsets(repo: repo) : nil)
+            ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
+            : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
         if let plates {
             for (f, o) in plates { offs[f, default: .zero] += o }
         }

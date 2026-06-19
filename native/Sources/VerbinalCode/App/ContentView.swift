@@ -31,7 +31,7 @@ struct ContentView: View {
     var body: some View {
         HSplitView {
             ZStack(alignment: .topLeading) {
-                BoardViewport(repo: model.repo,
+                BoardViewport(repo: model.displayRepo,   // low-signal files shrunk/hidden per noiseDisplay
                               functionsByFile: model.functionsByFile,
                               importsByFile: model.importsByFile,
                               callEdges: model.callEdges,
@@ -358,6 +358,11 @@ struct ContentView: View {
                     Toggle("Spatial plates (separate modules)", isOn: Binding(get: { model.platesEnabled }, set: { model.setPlatesEnabled($0) }))
                     Toggle("Paradigm hue (tint by module paradigm)", isOn: Binding(get: { model.paradigmHue }, set: { model.setParadigmHue($0) }))
                     Toggle("Volatility galaxy (rings by volatility)", isOn: Binding(get: { model.galaxyMode }, set: { model.setGalaxyMode($0) }))
+                    Picker("Lock/generated files", selection: Binding(get: { model.noiseDisplay }, set: { model.setNoiseDisplay($0) })) {
+                        Text("Shrink").tag(NoiseDisplay.shrunk)
+                        Text("Real size").tag(NoiseDisplay.real)
+                        Text("Hide").tag(NoiseDisplay.hidden)
+                    }.pickerStyle(.menu)
                 } label: {
                     Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))

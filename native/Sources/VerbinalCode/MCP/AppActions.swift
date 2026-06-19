@@ -266,6 +266,16 @@ enum AppActions {
         return on ? "volatility galaxy on — modules on concentric rings (pure/stable core inner, I/O edge outer)"
                   : "galaxy off"
     }
+    static func setNoiseDisplay(_ mode: String) -> String {
+        guard let m2 = NoiseDisplay(rawValue: mode) else { return "unknown mode: \(mode) — use shrunk | real | hidden" }
+        m.setNoiseDisplay(m2)
+        let n = m.repo?.files.filter { FileSignal.isLowSignal($0.path) }.count ?? 0
+        switch m2 {
+        case .shrunk: return "low-signal files (\(n): lockfiles/generated/minified) shrunk on the board"
+        case .real:   return "showing real LOC-based size for all files"
+        case .hidden: return "hiding \(n) low-signal file\(n == 1 ? "" : "s") from the board"
+        }
+    }
     /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
     private static func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 
