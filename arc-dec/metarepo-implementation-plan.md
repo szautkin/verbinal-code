@@ -74,10 +74,14 @@ Projects/<uuid>/ project.json  analysis.json.gz  overlay.json(+.bak)  legend.jso
       MCP set_galaxy. (`2077241`)
 - [x] **Polish — scale ∝ √(loc·fanIn).** Load-bearing functions stand taller (gentle, capped). (`34ebd40`)
 
-**Status: the whole shape-grammar doc + metarepo vision is implemented.** Remaining items are optional
-polish: per-plate base slab + plate-local box sizing + cross-plate edge coloring (5b); edge-direction/
-god-object diagnostics + a persisted `diagnostics` shard; a dedicated Notes tab + 3D note badge; a rendered
-PNG shape-sheet of all 15 shapes; a known-repo classifier oracle.
+- [x] **Polish — plate base slabs + shape-sheet.** A district-tinted base platform under each module's
+      cluster when plates/galaxy is active; a rendered `/tmp/verbinal-shapes.png` sheet of all 15 shapes
+      (visually verified — geometry + normals correct). (`e1e6ccc`)
+
+**Status: the whole shape-grammar doc + metarepo vision is implemented + verified.** Remaining items are
+small optional polish: plate-local box sizing + cross-plate edge coloring + enlarging the baseplate to fit
+plates that overhang it; edge-direction/god-object diagnostics + a persisted `diagnostics` shard; a dedicated
+Notes tab + 3D note badge; a known-repo classifier oracle.
 
 ## Integration seams (verified in the codebase)
 
