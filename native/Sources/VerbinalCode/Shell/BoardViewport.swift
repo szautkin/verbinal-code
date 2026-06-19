@@ -125,6 +125,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.device = device
             context.coordinator.camera = camera
             context.coordinator.renderer = renderer
+            context.coordinator.baseplate = baseplate
             context.coordinator.regionPass = regions
             context.coordinator.edgePass = edges
             context.coordinator.selectionEdges = selectionEdges
@@ -245,6 +246,14 @@ struct BoardViewport: NSViewRepresentable {
                 LineSeg(a: c2, b: c3, color: color), LineSeg(a: c3, b: c0, color: color)]
     }
 
+    /// The half-extent (max |x|,|z| over the scene's pick AABBs) the ground must cover so a spread-out
+    /// layout (plates / galaxy / onion / scatter) never overhangs the table. Never below the default 13.
+    static func sceneHalfExtent(_ board: BuiltBoard) -> Float {
+        var e: Float = 13
+        for p in board.picks { e = max(e, abs(p.mn.x), abs(p.mx.x), abs(p.mn.z), abs(p.mx.z)) }
+        return e + 2.5
+    }
+
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
     // current board's file faces, with textures from the cache.
     private func rebuildDecals(_ coord: Coordinator) {
@@ -307,6 +316,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
             coord.commitHighlight?.setSegments([], device: dev)  // re-applied below against the rebuilt picks
             coord.cycleHighlight?.setSegments([], device: dev)   // re-applied below against the rebuilt picks
+            coord.baseplate?.setExtent(Self.sceneHalfExtent(board), device: dev)   // grow the table to fit the layout
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
         coord.edgePass?.brightness = Self.ambientLinkBrightness
@@ -334,6 +344,7 @@ struct BoardViewport: NSViewRepresentable {
         var device: MTLDevice?
         var renderer: Renderer?
         var camera: Camera?
+        var baseplate: BaseplatePass?
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?

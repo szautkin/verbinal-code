@@ -13,8 +13,9 @@ final class BaseplatePass: ScenePass {
 
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
-    private let quadBuffer: MTLBuffer
+    private var quadBuffer: MTLBuffer
     private let vertexCount: Int
+    private var currentExtent: Float = 13   // half-extent of the ground quad; grows to fit spread-out layouts
     var shadowMap: MTLTexture?   // set by the viewport once; the ground receives box shadows
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
@@ -124,17 +125,9 @@ final class BaseplatePass: ScenePass {
         }
         self.depthState = ds
 
-        // Ground quad spanning X,Z in [-13, 13] at y = 0, two triangles (6 verts).
-        let e: Float = 13.0
-        let verts: [PlateVertex] = [
-            PlateVertex(position: SIMD3<Float>(-e, 0, -e)),
-            PlateVertex(position: SIMD3<Float>( e, 0, -e)),
-            PlateVertex(position: SIMD3<Float>( e, 0,  e)),
-
-            PlateVertex(position: SIMD3<Float>(-e, 0, -e)),
-            PlateVertex(position: SIMD3<Float>( e, 0,  e)),
-            PlateVertex(position: SIMD3<Float>(-e, 0,  e)),
-        ]
+        // Ground quad spanning X,Z in [-13, 13] at y = 0 (two triangles, procedural grid in the shader).
+        // Grows via setExtent to fit spread-out layouts (plates / galaxy / onion) so nothing overhangs.
+        let verts = Self.quadVerts(13)
         self.vertexCount = verts.count
         guard let buf = device.makeBuffer(bytes: verts,
                                           length: MemoryLayout<PlateVertex>.stride * verts.count,
@@ -142,6 +135,26 @@ final class BaseplatePass: ScenePass {
             throw PassError.build
         }
         self.quadBuffer = buf
+    }
+
+    private static func quadVerts(_ e: Float) -> [PlateVertex] {
+        [PlateVertex(position: SIMD3<Float>(-e, 0, -e)), PlateVertex(position: SIMD3<Float>(e, 0, -e)),
+         PlateVertex(position: SIMD3<Float>(e, 0, e)),
+         PlateVertex(position: SIMD3<Float>(-e, 0, -e)), PlateVertex(position: SIMD3<Float>(e, 0, e)),
+         PlateVertex(position: SIMD3<Float>(-e, 0, e))]
+    }
+
+    /// Resize the ground quad to a half-extent (never below the default 13) so a spread-out layout's plates
+    /// stay on the table. No-op on a tiny change, to avoid per-frame buffer churn.
+    func setExtent(_ half: Float, device: MTLDevice) {
+        let clamped = max(13, half)
+        guard abs(clamped - currentExtent) > 0.5 else { return }
+        currentExtent = clamped
+        let verts = Self.quadVerts(clamped)
+        if let buf = device.makeBuffer(bytes: verts, length: MemoryLayout<PlateVertex>.stride * verts.count,
+                                       options: .storageModeShared) {
+            quadBuffer = buf
+        }
     }
 
     func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {

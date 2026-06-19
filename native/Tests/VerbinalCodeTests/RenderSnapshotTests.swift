@@ -426,6 +426,7 @@ final class RenderSnapshotTests: XCTestCase {
         baseplate.shadowMap = renderer.targets.shadowMap
         renderer.setOverlays([baseplate])
         renderer.setScene(withSlabs)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(withSlabs), device: device)   // grow the table to fit
         camera.target = SIMD3<Float>(0, 1.0, 0); camera.distance = 80; camera.elevation = 0.6; camera.azimuth = 0.7
 
         let w = 1000, h = 700
