@@ -67,8 +67,17 @@ Projects/<uuid>/ project.json  analysis.json.gz  overlay.json(+.bak)  legend.jso
       plates → files within), emitted through the offsets seam so picks/highlights/walkers follow with no
       renderer change; persisted toggle + MCP set_plates + settings UI. (`084019e`)  *Deferred (5b): per-plate
       base slab + plate-local box sizing + cross-plate edge coloring.*
-- [ ] **6 — Paradigm + Volatility Galaxy (research tail, gated on validation).** Paradigm fingerprints
-      (default neutral) + band-radial plate arrangement.
+- [x] **6 — Paradigm + Volatility Galaxy.** 6a: `Analysis/ParadigmClassifier.swift` (per-module paradigm
+      from construct mix + folder/import idioms, neutral default) → `paradigmHue` tint toggle + MCP
+      list_paradigms/set_paradigm_hue. (`24b480c`)  6b: `AppModel.galaxyFileOffsets` — volatility band per
+      module (pure core ↔ I/O edge) → concentric-ring layout via the offsets seam; `galaxyMode` toggle +
+      MCP set_galaxy. (`2077241`)
+- [x] **Polish — scale ∝ √(loc·fanIn).** Load-bearing functions stand taller (gentle, capped). (`34ebd40`)
+
+**Status: the whole shape-grammar doc + metarepo vision is implemented.** Remaining items are optional
+polish: per-plate base slab + plate-local box sizing + cross-plate edge coloring (5b); edge-direction/
+god-object diagnostics + a persisted `diagnostics` shard; a dedicated Notes tab + 3D note badge; a rendered
+PNG shape-sheet of all 15 shapes; a known-repo classifier oracle.
 
 ## Integration seams (verified in the codebase)
 
