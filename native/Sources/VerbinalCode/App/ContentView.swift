@@ -49,6 +49,7 @@ struct ContentView: View {
                               activeGroupID: model.activeGroupID,
                               visibleTiers: model.visibleTiers,
                               viewMode: model.viewMode,
+                              paradigmHue: model.paradigmHue,
                               sprays: model.sprays,
                               legend: model.legend,
                               onPick: { target, additive, clicks in
@@ -355,6 +356,7 @@ struct ContentView: View {
                     Toggle("Watch repo for changes", isOn: Binding(get: { model.watchEnabled }, set: { model.setWatchEnabled($0) }))
                     Toggle("Little developers ✨", isOn: Binding(get: { model.showPeople }, set: { model.setShowPeople($0) }))
                     Toggle("Spatial plates (separate modules)", isOn: Binding(get: { model.platesEnabled }, set: { model.setPlatesEnabled($0) }))
+                    Toggle("Paradigm hue (tint by module paradigm)", isOn: Binding(get: { model.paradigmHue }, set: { model.setParadigmHue($0) }))
                 } label: {
                     Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))

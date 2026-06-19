@@ -330,6 +330,21 @@ enum AppActions {
         return "pinned fn:\(raw) as \(c.rawValue) (\(c.shape.label))"
     }
 
+    /// The detected paradigm of each top-level module (the grammar's hue channel).
+    static func listParadigms() -> String {
+        let all = ConstructClassifier.classifyAll(functionsByFile: m.functionsByFile,
+                                                  callEdges: m.callEdges, externalRefs: m.externalRefs)
+        let para = ParadigmClassifier.classifyModules(functionsByFile: m.functionsByFile,
+                                                      importsByFile: m.importsByFile, classifications: all)
+        return json(para.sorted { $0.key < $1.key }.map { ["module": $0.key, "paradigm": $0.value.rawValue] })
+    }
+
+    /// Toggle the paradigm-hue tint (functions colored by their module's paradigm instead of kind).
+    static func setParadigmHue(_ on: Bool) -> String {
+        m.setParadigmHue(on)
+        return on ? "paradigm hue on — functions tinted by their module's paradigm" : "paradigm hue off — kind colors"
+    }
+
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {
         m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }

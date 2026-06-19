@@ -193,6 +193,15 @@ final class AppModel: ObservableObject {
         sceneVersion += 1   // re-layout (memberFileOffsets memoizes by sceneVersion)
     }
 
+    // Paradigm hue: when on, each function is tinted by its MODULE's detected paradigm (onion/mvu/otp/
+    // realtime/dataflow/neutral) — the grammar's "hue = paradigm" channel — instead of its kind color.
+    @Published private(set) var paradigmHue = (UserDefaults.standard.object(forKey: "VerbinalParadigmHue") as? Bool) ?? false
+    func setParadigmHue(_ on: Bool) {
+        paradigmHue = on
+        UserDefaults.standard.set(on, forKey: "VerbinalParadigmHue")
+        sceneVersion += 1   // recolor
+    }
+
     // CodeWorld History — the commit timeline (right-panel tab). Selecting a commit shows its affected
     // files and outlines the ones present on the board; "view repo at this commit" reconstructs the scene.
     @Published var commits: [Commit] = []

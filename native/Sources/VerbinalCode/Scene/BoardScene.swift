@@ -25,6 +25,7 @@ enum BoardScene {
                       legend: BoardLegend = .default,
                       offsets: [String: SIMD2<Float>] = [:],   // file path → XZ rearrange offset (groups)
                       visibleTiers: Set<Tier> = Set(Tier.allCases),
+                      paradigmHue: Bool = false,
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
@@ -42,6 +43,11 @@ enum BoardScene {
         // unsure). Legend category / per-instance overrides still win over the classifier's defaults.
         let classifications = ConstructClassifier.classifyAll(functionsByFile: functionsByFile,
                                                               callEdges: callEdges, externalRefs: externalRefs)
+        // Hue = paradigm (§5): classify each module's paradigm (only when the tint is on) → a per-function hue.
+        let modulePara: [String: Paradigm] = paradigmHue
+            ? ParadigmClassifier.classifyModules(functionsByFile: functionsByFile, importsByFile: importsByFile,
+                                                 classifications: classifications)
+            : [:]
 
         var byClass: [ShapeClass: [GPUInstance]] = [:]
         var picks: [PickEntry] = []
@@ -117,7 +123,10 @@ enum BoardScene {
                         let roleShape = cls.map { $0.construct != .plain ? $0.construct.shape : bi.shape } ?? bi.shape
                         let pinned = legend.instanceOverrides[fn.id]?.shape != nil
                         let conf = Float(pinned ? 1.0 : (cls?.confidence ?? 0.25))
-                        let roleColor = Self.desaturate(bi.color, by: conf)
+                        // Hue = paradigm (per module) when the tint is on, else the kind color; then a
+                        // confidence desaturation. Legend color overrides still win in resolve().
+                        let baseHue = paradigmHue ? (modulePara[ParadigmClassifier.module(of: fn.filePath)] ?? .neutral).hue : bi.color
+                        let roleColor = Self.desaturate(baseHue, by: conf)
                         let r = legend.resolve(.function, id: fn.id, builtinShape: roleShape, builtinColor: roleColor)
                         let h = funcHeight(fn.loc) * r.heightScale
                         maxH = max(maxH, h)

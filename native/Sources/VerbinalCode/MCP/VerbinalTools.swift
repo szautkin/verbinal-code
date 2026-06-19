@@ -64,6 +64,10 @@ enum VerbinalTools {
                 { a in AppActions.classifyNode(a["node"] as? String ?? "") },
             tool("set_construct", "Pin a function to an architectural construct, locking its shape (overrides the auto-classification; persists with the project). Constructs: reducer, valueObject, factory, entity, useCase, port, adapter, handler, entryPoint, godObject, isr, eventLog, actor, component, plain.", obj(["node": str("function NodeID"), "construct": str("construct name")]))
                 { a in AppActions.setConstruct(a["node"] as? String ?? "", a["construct"] as? String ?? "") },
+            tool("list_paradigms", "The detected architectural paradigm of each top-level module (the grammar's hue channel): onion / mvu / otp / realtime / dataflow / neutral. Heuristic from the module's construct mix + folder/import idioms.", obj())
+                { _ in AppActions.listParadigms() },
+            tool("set_paradigm_hue", "Toggle the paradigm-hue tint: when on, each function is colored by its module's detected paradigm instead of its kind color (hue = paradigm). Persisted.", obj(["on": boolp("true = tint by paradigm, false = kind colors")]))
+                { a in AppActions.setParadigmHue((a["on"] as? Bool) ?? true) },
         ]
     }
 

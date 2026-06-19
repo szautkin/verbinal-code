@@ -23,6 +23,7 @@ struct BoardViewport: NSViewRepresentable {
     let activeGroupID: String?             // the group a Move-drag relocates
     let visibleTiers: Set<Tier>            // sky / surface / underground on-off
     let viewMode: ViewMode
+    let paradigmHue: Bool                  // tint functions by their module's detected paradigm (hue = paradigm)
     let sprays: [String: SprayTag] // graffiti tags → painted as GPU decals on box top faces
     let legend: BoardLegend        // user-editable primitive → shape/color/material mapping
     let onPick: (HoverTarget?, Bool, Int) -> Void   // target, additive (shift/cmd), clickCount (1=select, 2=code)
@@ -276,6 +277,7 @@ struct BoardViewport: NSViewRepresentable {
                              legend: legend,
                              offsets: offsets,
                              visibleTiers: visibleTiers,
+                             paradigmHue: paradigmHue,
                              mode: viewMode)
         } ?? .empty
         // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.
