@@ -300,6 +300,32 @@ enum AppActions {
         return on ? "highlighting \(n) file\(n == 1 ? "" : "s") in dependency cycles" : "cycle highlight off"
     }
 
+    // MARK: shape grammar (construct classification)
+
+    /// Recover a function's architectural role: its construct + confidence + the shape it maps to.
+    static func classifyNode(_ id: String) -> String {
+        let raw = id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
+        let all = ConstructClassifier.classifyAll(functionsByFile: m.functionsByFile,
+                                                  callEdges: m.callEdges, externalRefs: m.externalRefs)
+        guard let c = all[raw] else { return json(["error": "no such function: \(id)"]) }
+        return json(["node": "fn:" + raw, "construct": c.construct.rawValue,
+                     "shape": c.construct.shape.label, "confidence": c.confidence])
+    }
+
+    /// Pin a function to a construct, locking its shape (overrides the auto-classification). Reuses the
+    /// legend's per-instance override, so it persists with the project like any other shape pin.
+    static func setConstruct(_ id: String, _ construct: String) -> String {
+        let raw = id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
+        guard let c = Construct(rawValue: construct) else {
+            return "unknown construct: \(construct) — try one of: \(Construct.allCases.map(\.rawValue).joined(separator: ", "))"
+        }
+        var style = m.legend.instanceOverrides[raw] ?? PrimitiveStyle()
+        style.shape = c.shape
+        m.setInstanceOverride(raw, style)
+        noteReading("fn:" + raw)
+        return "pinned fn:\(raw) as \(c.rawValue) (\(c.shape.label))"
+    }
+
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {
         m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }

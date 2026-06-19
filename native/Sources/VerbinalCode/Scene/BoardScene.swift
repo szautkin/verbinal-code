@@ -37,6 +37,12 @@ enum BoardScene {
         let showSurface = visibleTiers.contains(.surface)
         let showUnder = visibleTiers.contains(.underground)
 
+        // Shape grammar (arc-dec/repo-to-3d-shape-grammar.md §3–4): classify each function's architectural
+        // role (deterministic) → its base shape; confidence drives a gentle desaturation (faint when
+        // unsure). Legend category / per-instance overrides still win over the classifier's defaults.
+        let classifications = ConstructClassifier.classifyAll(functionsByFile: functionsByFile,
+                                                              callEdges: callEdges, externalRefs: externalRefs)
+
         var byClass: [ShapeClass: [GPUInstance]] = [:]
         var picks: [PickEntry] = []
         var fileRegions: [Rect] = []
@@ -105,7 +111,14 @@ enum BoardScene {
                     let rects = TreemapLayout.squarifyRects(funcs.map { Double($0.loc) }, in: inner)
                     for (k, fn) in funcs.enumerated() {
                         let bi = glyphStyle(for: fn.kind)
-                        let r = legend.resolve(.function, id: fn.id, builtinShape: bi.shape, builtinColor: bi.color)
+                        let cls = classifications[fn.id]
+                        // A classified function takes its construct shape; an unclassified one keeps the
+                        // familiar kind shape. A pinned (overridden) shape counts as certain → no fade.
+                        let roleShape = cls.map { $0.construct != .plain ? $0.construct.shape : bi.shape } ?? bi.shape
+                        let pinned = legend.instanceOverrides[fn.id]?.shape != nil
+                        let conf = Float(pinned ? 1.0 : (cls?.confidence ?? 0.25))
+                        let roleColor = Self.desaturate(bi.color, by: conf)
+                        let r = legend.resolve(.function, id: fn.id, builtinShape: roleShape, builtinColor: roleColor)
                         let h = funcHeight(fn.loc) * r.heightScale
                         maxH = max(maxH, h)
                         let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: r.color,
@@ -246,6 +259,15 @@ enum BoardScene {
 
     private static func funcHeight(_ loc: Int) -> Float {
         min(max(Float(loc) * Glossary.heightPerLOC, Glossary.minFuncHeight), Glossary.maxFuncHeight)
+    }
+
+    /// The grammar's confidence→opacity, done as a saturation pull toward neutral grey (so it needs no
+    /// alpha blending and doesn't collide with material finishes). Gentle: even a faint plain box keeps
+    /// ~2/3 of its hue, so the board never washes out.
+    private static func desaturate(_ c: SIMD3<Float>, by confidence: Float) -> SIMD3<Float> {
+        let t = max(0, min(1, 0.55 + 0.45 * confidence))   // plain(0.25) → 0.66, certain → 1.0
+        let grey = SIMD3<Float>(repeating: (c.x + c.y + c.z) / 3)
+        return grey + (c - grey) * t
     }
 
     private static func shapeInstance(in rect: Rect, height: Float, shape: ShapeClass,

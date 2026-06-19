@@ -20,6 +20,7 @@ enum VerbinalTools {
         t += spray()
         t += notes()
         t += diagnostics()
+        t += grammar()
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit() }
         return t
     }
@@ -52,6 +53,17 @@ enum VerbinalTools {
                 { _ in AppActions.findCycles() },
             tool("highlight_cycles", "Toggle the dependency-cycle overlay on the 3D board: when on, files in a call-graph cycle are outlined in magenta (and it tracks live edits). Returns how many files are outlined.", obj(["on": boolp("true to highlight cycles, false to clear")]))
                 { a in AppActions.setHighlightCycles(a["on"] as? Bool ?? true) },
+        ]
+    }
+
+    /// Shape grammar: the construct classification that drives each function's shape (arc-dec/repo-to-3d-
+    /// shape-grammar.md §3–4). Read the recovered role, or pin one.
+    private static func grammar() -> [VerbinalTool] {
+        [
+            tool("classify_node", "Recover a function's architectural role under the shape grammar: its construct + confidence + the shape it maps to. Pass a canonical fn: id or a raw function id.", obj(["node": str("function NodeID")]))
+                { a in AppActions.classifyNode(a["node"] as? String ?? "") },
+            tool("set_construct", "Pin a function to an architectural construct, locking its shape (overrides the auto-classification; persists with the project). Constructs: reducer, valueObject, factory, entity, useCase, port, adapter, handler, entryPoint, godObject, isr, eventLog, actor, component, plain.", obj(["node": str("function NodeID"), "construct": str("construct name")]))
+                { a in AppActions.setConstruct(a["node"] as? String ?? "", a["construct"] as? String ?? "") },
         ]
     }
 
