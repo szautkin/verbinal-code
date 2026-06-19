@@ -51,12 +51,16 @@ Projects/<uuid>/ project.json  analysis.json.gz  overlay.json(+.bak)  legend.jso
       tab + a 3D billboard badge on annotated nodes.*
 - [x] **3a — Cycle diagnostics.** Iterative-Tarjan SCC over the call graph → function + file cycles; MCP
       `find_cycles`. (`fff203a`)
-- [ ] **3b — Diagnostics rendering + rest.** Render cycles in the 3D scene (amber/red EdgePass, reuse the
-      highlight path) + persist a `diagnostics` shard; edge-direction classification (inward/lateral/
-      outward/cycle); god-object / fan-in flags; the broader feature-extraction vector.
-- [ ] **4 — Shape grammar.** +9 procedural meshes; deterministic construct classifier (confidence→opacity);
-      grammar table (shape/hue/scale=√(loc·fanIn)/finish); legend integration; MCP set_construct pin;
-      PNG harness + known-repo oracle (run on verbinal-code itself).
+- [x] **3b — Render cycles.** Magenta cycle-highlight EdgePass on the board (third independent highlight
+      pass) + MCP `highlight_cycles`, tracking live edits via a sceneVersion didSet. (`ea0a5a4`)
+      *Remaining (folded into a later diagnostics batch): edge-direction classification (inward/lateral/
+      outward/cycle), god-object / fan-in flags, a persisted `diagnostics` shard.*
+- [x] **4a — Shape lexicon.** 9 new procedural meshes (sphere/octahedron/icosahedron/cone/pyramid/torus/
+      strata/spikedSphere/shard) → ShapeClass grows 6→15 (appended, raw-value-stable); MetalContext
+      registers them; legend picker auto-exposes them. (`525be3f`)
+- [ ] **4b — Construct classifier.** Deterministic scorer (construct + confidence) over the available
+      features → drives shape via the grammar table + confidence→opacity + scale=√(loc·fanIn); MCP
+      set_construct pin-override; known-repo oracle (run on verbinal-code itself). The research-grade piece.
 - [ ] **5 — Multiple plates.** Plate model + partition (by module default) + per-plate treemap + 3D plate
       origin applied at the BoardScene `offsets` seam (extend SIMD2→3D) + cross-plate edge coloring +
       MCP create/assign/move. Selection/highlight/walkers are position-driven → plate-aware for free.
