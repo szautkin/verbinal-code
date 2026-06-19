@@ -24,7 +24,9 @@ final class AppModel: ObservableObject {
     /// Per-file source lines, retained after analysis so the live watcher can re-parse only the files
     /// that changed and rebuild the call graph from memory — never re-reading unchanged files from disk.
     var contentsByFile: [String: [String]] = [:]
-    @Published var sceneVersion = 0
+    @Published var sceneVersion = 0 {
+        didSet { if highlightCycles { recomputeCycleHighlight() } }   // keep the cycle overlay in step with edits
+    }
     @Published var viewMode: ViewMode = .function
 
     // Graffiti "spray" tags the user paints on file boxes (path → tag), persisted per repo.
@@ -187,6 +189,10 @@ final class AppModel: ObservableObject {
     @Published var selectedCommit: Commit?
     @Published var commitAffectedFiles: [String] = []   // every path the selected commit touched
     @Published var highlightedFiles: Set<String> = []   // affected files on the board → amber-outlined
+    // Dependency-cycle diagnostic overlay: when on, files in a call-graph cycle are outlined (magenta).
+    // Recomputed whenever the analysis changes (sceneVersion didSet) so it tracks live edits.
+    @Published var cycleFiles: Set<String> = []
+    @Published private(set) var highlightCycles = false
     @Published var viewingCommit: Commit?               // non-nil = board reconstructed at this commit
     private var contentRoot: String?                    // non-nil = read file contents from an extracted tree
     private var historyTempDir: URL?
@@ -580,6 +586,15 @@ final class AppModel: ObservableObject {
         return true
     }
     private func notesChanged() { projectStore.saveNotes(notes) }   // the @Published mutation already notified
+
+    // MARK: cycle diagnostic overlay
+
+    /// Toggle the dependency-cycle overlay. When on, files in a call-graph cycle are outlined on the board;
+    /// recomputed on each analysis change (sceneVersion didSet) so it tracks live edits.
+    func setHighlightCycles(_ on: Bool) { highlightCycles = on; recomputeCycleHighlight() }
+    private func recomputeCycleHighlight() {
+        cycleFiles = highlightCycles ? Set(CycleDetection.fileCycles(callEdges: callEdges).flatMap { $0 }) : []
+    }
 
     /// Switch between function-level and file-level board granularity.
     func toggleViewMode() {

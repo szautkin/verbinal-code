@@ -59,4 +59,22 @@ final class CycleDetectionTests: XCTestCase {
         let fileGroups = obj?["fileCycles"] as? [[String]]
         XCTAssertEqual(fileGroups?.first.map(Set.init), ["a.swift", "b.swift"])
     }
+
+    /// The board overlay: toggling on populates cycleFiles, an edit that removes the cycle clears it live
+    /// (the sceneVersion didSet recompute), and toggling off clears.
+    @MainActor
+    func testCycleHighlightOverlayTracksToggleAndEdits() {
+        let m = AppModel.shared
+        let savedEdges = m.callEdges, savedFlag = m.highlightCycles, savedFiles = m.cycleFiles
+        defer { m.callEdges = savedEdges; m.setHighlightCycles(savedFlag); m.cycleFiles = savedFiles }
+
+        m.setHighlightCycles(false)
+        m.callEdges = [e("a.swift#x#0", "b.swift#y#0"), e("b.swift#y#0", "a.swift#z#0")]   // a ⇄ b
+        XCTAssertTrue(m.cycleFiles.isEmpty, "off → nothing outlined")
+        m.setHighlightCycles(true)
+        XCTAssertEqual(m.cycleFiles, ["a.swift", "b.swift"], "on → both cycle files outlined")
+        m.callEdges = []; m.sceneVersion += 1   // an edit removing the cycle → didSet recompute
+        XCTAssertTrue(m.cycleFiles.isEmpty, "overlay tracks live edits while on")
+        XCTAssertEqual(AppActions.setHighlightCycles(false), "cycle highlight off")
+    }
 }

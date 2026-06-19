@@ -293,6 +293,13 @@ enum AppActions {
         ])
     }
 
+    /// Toggle the magenta dependency-cycle overlay on the 3D board.
+    static func setHighlightCycles(_ on: Bool) -> String {
+        m.setHighlightCycles(on)
+        let n = m.cycleFiles.count
+        return on ? "highlighting \(n) file\(n == 1 ? "" : "s") in dependency cycles" : "cycle highlight off"
+    }
+
     // MARK: history (commit timeline)
     private static func commit(for sha: String) -> Commit? {
         m.commits.first { $0.sha == sha || $0.shortSHA == sha || $0.sha.hasPrefix(sha) }

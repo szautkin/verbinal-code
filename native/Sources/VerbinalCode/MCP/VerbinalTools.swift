@@ -50,6 +50,8 @@ enum VerbinalTools {
         [
             tool("find_cycles", "Find dependency cycles in the open repo: strongly-connected clusters of the call graph, at file level (files that mutually depend via cross-file calls) and function level (mutual recursion). Returns the cyclic groups + counts; a clean repo returns empty lists. Heuristic (call edges are name-matched).", obj())
                 { _ in AppActions.findCycles() },
+            tool("highlight_cycles", "Toggle the dependency-cycle overlay on the 3D board: when on, files in a call-graph cycle are outlined in magenta (and it tracks live edits). Returns how many files are outlined.", obj(["on": boolp("true to highlight cycles, false to clear")]))
+                { a in AppActions.setHighlightCycles(a["on"] as? Bool ?? true) },
         ]
     }
 

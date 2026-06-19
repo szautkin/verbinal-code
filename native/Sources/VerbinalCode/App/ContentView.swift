@@ -40,6 +40,7 @@ struct ContentView: View {
                               selectedID: model.selectedFocusID,
                               selection: model.selection,
                               highlightedFiles: model.highlightedFiles,
+                              cycleFiles: model.cycleFiles,
                               groups: model.resolvedGroups(),
                               offsets: model.memberFileOffsets(),
                               showLinks: model.showLinks,

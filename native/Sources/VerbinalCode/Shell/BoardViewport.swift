@@ -14,6 +14,7 @@ struct BoardViewport: NSViewRepresentable {
     let selectedID: String?        // function id (function view) or file path (file view) — primary focus
     let selection: Set<String>     // canonical NodeIDs of the full selection set (drives multi-glow)
     let highlightedFiles: Set<String>      // History tab: files a commit touched → amber outline
+    let cycleFiles: Set<String>            // dependency-cycle diagnostic: files in a call-graph cycle → magenta
     let groups: [AppModel.ResolvedGroup]   // logical groups → tinted footprint outlines
     let offsets: [String: SIMD2<Float>]    // file path → XZ rearrange offset (group moves)
     let showLinks: Bool                    // global link on/off (declutter)
@@ -68,11 +69,13 @@ struct BoardViewport: NSViewRepresentable {
             selectionOutline.halfWidth = 0.07; selectionOutline.brightness = 2.6   // RTS-style selection marker
             let commitHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             commitHighlight.halfWidth = 0.055; commitHighlight.brightness = 2.2    // History: amber affected-file cages
+            let cycleHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
             // Layer order: baseplate → region/group outlines → decals → links → focus ribbons → commit
             // highlight → selection markers (topmost, so the RTS-style selection box is always visible).
-            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, selectionOutline])
+            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -127,6 +130,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.groupEdges = groupEdges
             context.coordinator.selectionOutline = selectionOutline
             context.coordinator.commitHighlight = commitHighlight
+            context.coordinator.cycleHighlight = cycleHighlight
             context.coordinator.decalPass = decals
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
@@ -175,6 +179,17 @@ struct BoardViewport: NSViewRepresentable {
                 }
             }
             if let dev = coord.device { coord.commitHighlight?.setSegments(segs, device: dev) }
+        }
+        // Diagnostics: magenta cages around files in a dependency cycle (independent of selection/commit).
+        if coord.appliedCycles != cycleFiles {
+            coord.appliedCycles = cycleFiles
+            var segs: [LineSeg] = []
+            for path in cycleFiles {
+                if let box = coord.renderer?.pickAABB(forID: "file:" + path) {
+                    segs += Self.boxOutline(box, inflate: 0.10, color: SIMD3<Float>(1.0, 0.16, 0.62))   // magenta
+                }
+            }
+            if let dev = coord.device { coord.cycleHighlight?.setSegments(segs, device: dev) }
         }
         rebuildGroupOutlines(coord)
         rebuildVisibleLinks(coord)
@@ -288,6 +303,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
             coord.commitHighlight?.setSegments([], device: dev)  // re-applied below against the rebuilt picks
+            coord.cycleHighlight?.setSegments([], device: dev)   // re-applied below against the rebuilt picks
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
         coord.edgePass?.brightness = Self.ambientLinkBrightness
@@ -296,6 +312,7 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedSelectionID = nil   // re-apply link focus against the rebuilt board
         coord.appliedSelection = []      // re-push the multi-glow (setScene cleared it)
         coord.appliedHighlight = []      // re-apply the commit highlight against the rebuilt picks
+        coord.appliedCycles = []         // re-apply the cycle highlight against the rebuilt picks
         coord.appliedGroupsSig = nil     // re-derive group outlines against the rebuilt pick AABBs
         coord.appliedLinkSig = nil       // re-feed the visible links against the rebuilt scene
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
@@ -321,6 +338,8 @@ struct BoardViewport: NSViewRepresentable {
         var selectionOutline: EdgePass?
         var commitHighlight: EdgePass?
         var appliedHighlight: Set<String> = []
+        var cycleHighlight: EdgePass?
+        var appliedCycles: Set<String> = []
         var decalPass: DecalPass?
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
