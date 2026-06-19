@@ -26,6 +26,7 @@ enum BoardScene {
                       offsets: [String: SIMD2<Float>] = [:],   // file path → XZ rearrange offset (groups)
                       visibleTiers: Set<Tier> = Set(Tier.allCases),
                       paradigmHue: Bool = false,
+                      platesActive: Bool = false,   // plates / galaxy layout → render a base slab per module
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
@@ -61,6 +62,7 @@ enum BoardScene {
         var filePos: [String: SIMD3<Float>] = [:]       // file path → top centre (file-mode links)
         var fileFaces: [String: FileFace] = [:]         // file path → top-face placement (spray decal)
         var linksBySelectable: [String: [LineSeg]] = [:] // function id / file path → its own links (focus)
+        var plateBounds: [String: Rect] = [:]            // module → bounding rect of its laid-out files (plate slab)
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
@@ -83,6 +85,10 @@ enum BoardScene {
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, 0, fileRect.centerZ)
+            if platesActive {
+                let mod = file.path.contains("/") ? String(file.path.prefix(while: { $0 != "/" })) : "·root"
+                plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, fileRect) } ?? fileRect
+            }
 
             if mode == .file {
                 // File-level: one box per file (height ∝ LOC), striped VERTICALLY by its FUNCTIONS
@@ -143,6 +149,19 @@ enum BoardScene {
                 // Function view: float the decal just above the tallest glyph in the cluster.
                 fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, maxH + 0.1, fileRect.centerZ),
                                                 halfX: max(inner.w * 0.5, 0.05), halfZ: max(inner.d * 0.5, 0.05))
+            }
+        }
+
+        // ── Plate base slabs: a thin tinted platform under each module's laid-out cluster (plates/galaxy) ──
+        if platesActive {
+            for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
+                let pad: Float = 0.7
+                let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
+                let tint = Glossary.districtColor(mod) * 0.45
+                let model = translationMatrix(SIMD3<Float>(rect.centerX, 0, rect.centerZ))
+                          * scaleMatrix(SIMD3<Float>(rect.w, 0.12, rect.d))
+                _ = addInstance(.prism, GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
+                                                    roughness: 0.85, metalness: 0))
             }
         }
 
@@ -272,6 +291,13 @@ enum BoardScene {
 
     private static func funcHeight(_ loc: Int) -> Float {
         min(max(Float(loc) * Glossary.heightPerLOC, Glossary.minFuncHeight), Glossary.maxFuncHeight)
+    }
+
+    /// Axis-aligned union (bounding rect) of two rects — accumulates a module's plate footprint.
+    private static func unionRect(_ a: Rect, _ b: Rect) -> Rect {
+        let minX = min(a.x, b.x), minZ = min(a.z, b.z)
+        let maxX = max(a.x + a.w, b.x + b.w), maxZ = max(a.z + a.d, b.z + b.d)
+        return Rect(x: minX, z: minZ, w: maxX - minX, d: maxZ - minZ)
     }
 
     /// The grammar's confidence→opacity, done as a saturation pull toward neutral grey (so it needs no

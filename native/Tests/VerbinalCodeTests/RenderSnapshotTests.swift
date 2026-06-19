@@ -355,6 +355,89 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(walk, 0)
     }
 
+    private func hsv(_ h: Float) -> SIMD3<Float> {
+        let s: Float = 0.55, v: Float = 0.92
+        let i = Int(h * 6) % 6, f = h * 6 - Float(Int(h * 6))
+        let p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s)
+        switch i {
+        case 0: return SIMD3(v, t, p); case 1: return SIMD3(q, v, p); case 2: return SIMD3(p, v, t)
+        case 3: return SIMD3(p, q, v); case 4: return SIMD3(t, p, v); default: return SIMD3(v, p, q)
+        }
+    }
+
+    /// One instance of every ShapeClass in a labeled-by-hue grid — the shape-grammar lexicon sheet.
+    private func shapeSheetBoard() -> BuiltBoard {
+        var byClass: [ShapeClass: [GPUInstance]] = [:]
+        let shapes = ShapeClass.allCases, cols = 5
+        let spacing: Float = 3.6, rows = (shapes.count + cols - 1) / cols
+        for (i, shape) in shapes.enumerated() {
+            let x = (Float(i % cols) - Float(cols - 1) / 2) * spacing
+            let z = (Float(i / cols) - Float(rows - 1) / 2) * spacing
+            let model = translationMatrix(SIMD3<Float>(x, 0, z)) * scaleMatrix(SIMD3<Float>(2.0, 2.4, 2.0))
+            let c = hsv(Float(i) / Float(shapes.count))
+            byClass[shape, default: []].append(GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1),
+                                                           roughness: 0.45, metalness: 0.05))
+        }
+        return BuiltBoard(instancesByClass: byClass, picks: [], fileRegions: [], dirRegions: [])
+    }
+
+    /// Render all 15 grammar shapes to /tmp/verbinal-shapes.png for visual review.
+    @MainActor
+    func testShapeSheetOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(shapeSheetBoard())
+        camera.target = SIMD3<Float>(0, 1.0, 0); camera.distance = 30; camera.elevation = 0.62; camera.azimuth = 0.7
+
+        let w = 1100, h = 750
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-shapes.png")
+        print("[snapshot] wrote /tmp/verbinal-shapes.png  shapes=\(ShapeClass.allCases.count)  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0, "shape sheet rendered blank")
+    }
+
+    /// Plate base slabs: one thin platform per module under its cluster (writes /tmp/verbinal-plates.png).
+    @MainActor
+    func testPlateSlabsOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        var files: [FileEntry] = []
+        for d in ["alpha", "beta", "gamma"] { for j in 1...4 { files.append(FileEntry(path: "\(d)/f\(j).swift", loc: 30 + j * 20, bytes: 1500)) } }
+        let repo = RepoModel(root: "/tmp/plates", files: files)
+        let offs = try XCTUnwrap(AppModel.plateFileOffsets(repo: repo))
+        let withSlabs = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                         externalRefs: [], offsets: offs, platesActive: true, mode: .file)
+        let without = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                       externalRefs: [], offsets: offs, platesActive: false, mode: .file)
+        let slabs = (withSlabs.instancesByClass[.prism]?.count ?? 0) - (without.instancesByClass[.prism]?.count ?? 0)
+        XCTAssertEqual(slabs, 3, "one base slab per module (alpha/beta/gamma)")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(withSlabs)
+        camera.target = SIMD3<Float>(0, 1.0, 0); camera.distance = 80; camera.elevation = 0.6; camera.azimuth = 0.7
+
+        let w = 1000, h = 700
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-plates.png")
+        print("[snapshot] wrote /tmp/verbinal-plates.png  slabs=\(slabs)  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

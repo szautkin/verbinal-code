@@ -278,6 +278,7 @@ struct BoardViewport: NSViewRepresentable {
                              offsets: offsets,
                              visibleTiers: visibleTiers,
                              paradigmHue: paradigmHue,
+                             platesActive: AppModel.shared.platesEnabled || AppModel.shared.galaxyMode,
                              mode: viewMode)
         } ?? .empty
         // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.
