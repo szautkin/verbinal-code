@@ -354,6 +354,7 @@ struct ContentView: View {
                     Toggle("3D view (off = top-down)", isOn: Binding(get: { model.is3D }, set: { model.setThreeD($0) }))
                     Toggle("Watch repo for changes", isOn: Binding(get: { model.watchEnabled }, set: { model.setWatchEnabled($0) }))
                     Toggle("Little developers ✨", isOn: Binding(get: { model.showPeople }, set: { model.setShowPeople($0) }))
+                    Toggle("Spatial plates (separate modules)", isOn: Binding(get: { model.platesEnabled }, set: { model.setPlatesEnabled($0) }))
                 } label: {
                     Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))

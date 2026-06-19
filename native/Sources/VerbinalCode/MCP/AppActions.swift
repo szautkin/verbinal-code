@@ -251,6 +251,10 @@ enum AppActions {
         m.setShowPeople(on)
         return on ? "little developers will visit changed files" : "little developers off"
     }
+    static func setPlates(_ on: Bool) -> String {
+        m.setPlatesEnabled(on)
+        return on ? "spatial plates on — files separated into per-module plates" : "plates off — single board"
+    }
     /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
     private static func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 

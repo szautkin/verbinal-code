@@ -183,6 +183,16 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
 
+    // Spatial plates: when on, files are grouped into per-module "plates" placed in a packed grid — the 3D
+    // scene becomes many separated regions instead of one board. Layout-only (the offsets seam) — no files
+    // are touched. Persisted (a view pref) so it survives reopen.
+    @Published private(set) var platesEnabled = (UserDefaults.standard.object(forKey: "VerbinalPlates") as? Bool) ?? false
+    func setPlatesEnabled(_ on: Bool) {
+        platesEnabled = on
+        UserDefaults.standard.set(on, forKey: "VerbinalPlates")
+        sceneVersion += 1   // re-layout (memberFileOffsets memoizes by sceneVersion)
+    }
+
     // CodeWorld History — the commit timeline (right-panel tab). Selecting a commit shows its affected
     // files and outlines the ones present on the board; "view repo at this commit" reconstructs the scene.
     @Published var commits: [Commit] = []
@@ -517,6 +527,11 @@ final class AppModel: ObservableObject {
                 offs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
             }
         }
+        // Spatial plates: relocate every file into its module's plate (composes additively with any group
+        // nudges above). Layout-only; boxes / links / picks / highlights / walkers all follow the offset.
+        if platesEnabled, let plate = Self.plateFileOffsets(repo: repo) {
+            for (f, o) in plate { offs[f, default: .zero] += o }
+        }
         memberOffsetsCache = (sceneVersion, offs)
         return offs
     }
@@ -528,6 +543,44 @@ final class AppModel: ObservableObject {
         var out: [String: SIMD2<Float>] = [:]
         for (file, r) in cells { out[file.path] = SIMD2<Float>(r.centerX, r.centerZ) }
         return out
+    }
+
+    /// File-path → XZ offset that relocates each file from its global treemap spot into its MODULE's plate.
+    /// A nested squarified layout: the top-level directories are laid out as weighted plates (area ∝ total
+    /// LOC) over a larger board, each inset by a gap; a file is then treemapped WITHIN its plate. The result
+    /// is "spatial separation, not one plate but many" carried entirely by the offsets seam — so the
+    /// renderer, picks, highlights and walkers all follow with no scene/renderer change. Deterministic
+    /// (modules sorted). Returns nil when there's nothing to separate (≤1 module).
+    nonisolated static func plateFileOffsets(repo: RepoModel?) -> [String: SIMD2<Float>]? {
+        guard let repo, repo.files.count > 1 else { return nil }
+        var byModule: [String: [FileEntry]] = [:]
+        for f in repo.files {
+            let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"
+            byModule[top, default: []].append(f)
+        }
+        guard byModule.count > 1 else { return nil }   // one module → no separation to do
+
+        let global = treemapCenters(repo: repo)
+        let b = Glossary.boardSize * 1.6   // give the separated plates more total room than a single board
+        // 1) lay out the MODULES as weighted pseudo-cells (area ∝ total LOC), sorted for determinism.
+        let modulePseudo = byModule.keys.sorted().map { mod in
+            FileEntry(path: mod, loc: max(1, byModule[mod]!.reduce(0) { $0 + $1.loc }), bytes: 0)
+        }
+        let (moduleCells, _) = TreemapLayout.compute(files: modulePseudo,
+                                                     rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
+        var offs: [String: SIMD2<Float>] = [:]
+        for (pseudo, rect) in moduleCells {
+            guard let files = byModule[pseudo.path] else { continue }
+            // 2) inset the module rect to leave a gap between plates, then treemap its files inside.
+            let gap = min(rect.w, rect.d) * 0.12
+            let plate = Rect(x: rect.x + gap, z: rect.z + gap,
+                             w: max(rect.w - 2 * gap, 0.5), d: max(rect.d - 2 * gap, 0.5))
+            let (cells, _) = TreemapLayout.compute(files: files, rect: plate)
+            for (file, r) in cells {
+                offs[file.path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[file.path] ?? .zero)
+            }
+        }
+        return offs
     }
     nonisolated static func fileOfNode(_ id: String) -> String? {
         if id.hasPrefix("file:") { return String(id.dropFirst(5)) }
