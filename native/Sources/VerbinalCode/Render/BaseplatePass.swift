@@ -24,7 +24,7 @@ final class BaseplatePass: ScenePass {
         using namespace metal;
 
         struct VIn { float3 position; };
-        // Reads a prefix of the shared uniform buffer — through params0 (for the shadow bias).
+        // Reads a prefix of the shared uniform buffer — through the atmosphere block (fog).
         struct U {
             float4x4 viewProj;
             float4 lightDir;
@@ -34,6 +34,12 @@ final class BaseplatePass: ScenePass {
             float4 groundColor;
             float4 lightColor;
             float4 params0;   // y = shadowBias
+            float4 params1;
+            float4 skyZenith;
+            float4 skyHorizon;
+            float4 skyGround;
+            float4 fogColor;  // rgb + w density
+            float4 fogParams; // x start, y maxFog
         };
         struct VOut {
             float4 position [[position]];
@@ -83,21 +89,31 @@ final class BaseplatePass: ScenePass {
 
         fragment float4 plate_fragment(VOut in [[stage_in]],
                                        constant U& u [[buffer(1)]],
+                                       constant float4& ground [[buffer(2)]],   // x = quad half-extent
                                        depth2d<float> shadowMap [[texture(0)]]) {
             // Authored sRGB-display greys → linear (the composite re-encodes sRGB after ACES).
             float3 base  = pow(float3(0.10, 0.11, 0.13), 2.2);
             float3 minor = pow(float3(0.18, 0.20, 0.24), 2.2);
             float3 major = pow(float3(0.28, 0.31, 0.36), 2.2);
 
-            float minorCov = grid_coverage(in.world, 1.0);
-            float majorCov = grid_coverage(in.world, 5.0);
+            // Grid fades with radial distance so far lines dissolve into the base (atmospheric, no moiré).
+            float rn = length(in.world) / max(ground.x, 1.0);   // 0 center → 1 quad edge
+            float gridFade = 1.0 - smoothstep(0.35, 0.95, rn);
+            float minorCov = grid_coverage(in.world, 1.0) * gridFade;
+            float majorCov = grid_coverage(in.world, 5.0) * gridFade;
 
             float3 color = base;
             color = mix(color, minor, minorCov);
             color = mix(color, major, majorCov);
+            color *= mix(1.0, 0.55, smoothstep(0.45, 1.0, rn));   // darken toward the edge (a seated "pad")
 
             float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
             color *= mix(0.32, 1.0, sh);
+
+            // Same atmospheric perspective as the geometry: the ground recedes into the horizon haze.
+            float dist = length(u.cameraPos.xyz - in.worldPos);
+            float fog = clamp(1.0 - exp(-max(0.0, dist - u.fogParams.x) * u.fogColor.w), 0.0, u.fogParams.y);
+            color = mix(color, pow(max(u.fogColor.rgb, 0.0), 2.2), fog);
 
             return float4(color, 1.0);
         }
@@ -164,6 +180,8 @@ final class BaseplatePass: ScenePass {
         encoder.setVertexBuffer(quadBuffer, offset: 0, index: 0)
         encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
         encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+        var ground = SIMD4<Float>(currentExtent, 0, 0, 0)   // x = quad half-extent (radial fade + fog)
+        encoder.setFragmentBytes(&ground, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setFragmentTexture(shadowMap, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
     }
