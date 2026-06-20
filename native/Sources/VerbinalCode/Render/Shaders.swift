@@ -27,7 +27,20 @@ struct Uniforms {
     float4 skyGround;      // sky gradient bottom
     float4 fogColor;       // rgb + w = fog density
     float4 fogParams;      // x = start dist, y = max fog
+    float4 fillLightDir;   // 3-point lighting (appended): direction the cool fill travels
+    float4 fillLightColor; // rgb + intensity(w) — shadowless diffuse fill
+    float4 rimParams;      // rgb + w = rim (fresnel back-glow) intensity
 };
+
+// Fill + rim: a cool shadowless diffuse fill so key-shadow sides aren't crushed, plus a fresnel
+// back-glow that lifts silhouette edges off the dark sky — the studio 3-point look.
+static inline float3 fillAndRim(float3 albedo, float3 N, float ndv, float metalness, constant Uniforms& u) {
+    float3 Lf = normalize(-u.fillLightDir.xyz);
+    float3 fillRad = pow(max(u.fillLightColor.rgb, 0.0), 2.2) * u.fillLightColor.w;
+    float3 fill = albedo * (1.0 / PI) * max(dot(N, Lf), 0.0) * fillRad * (1.0 - metalness);
+    float3 rim = pow(max(u.rimParams.rgb, 0.0), 2.2) * (pow(1.0 - ndv, 3.5) * u.rimParams.w);
+    return fill + rim;
+}
 
 // Atmospheric perspective: fade a lit color toward the fog/horizon color with camera distance, so far
 // plates dissolve into the sky (the depth cue an RTS diorama lives on).
@@ -164,7 +177,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 Fr = F0 + (max(float3(1.0 - roughness), F0) - F0) * pow(1.0 - ndv, 5.0);
     float3 ambient = ambDiffuse + skyRefl * Fr * ao;
 
-    float3 rgb = ambient + direct;
+    float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }
@@ -317,7 +330,7 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
     // The laptop throws a soft tinted glow onto whatever faces it — the dev's front (face, chest, hands)
     // catches a little screen-light, the "coder lit by their monitor" detail.
     float3 fill = in.screenGlow * 0.085 * saturate(N.z);
-    float3 rgb = ambient + direct + in.emissive + fill;   // screen part emits (> 1 → blooms)
+    float3 rgb = ambient + direct + in.emissive + fill + fillAndRim(albedo, N, ndv, metalness, u);   // screen emits (>1 → blooms)
     rgb = applyFog(rgb, in.worldPos, u);                  // atmospheric perspective
     return float4(rgb, in.alpha);
 }

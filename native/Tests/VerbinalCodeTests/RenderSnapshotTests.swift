@@ -548,6 +548,65 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// A recurring cinematic "hero" frame (perspective, low angle) to eyeball render polish across the
+    /// art-direction batches — rich surface boxes, packages, channels, a devnion, sky + fog + studio light.
+    @MainActor
+    func testHeroShotOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["app", "core"]
+        let kinds: [FunctionKind] = [.entry, .pure, .event, .component, .factory, .generator]
+        var files: [FileEntry] = []
+        var fbf: [String: [FunctionSymbol]] = [:]
+        var imports: [String: [ImportSpec]] = [:]
+        var ext: [ExternalRef] = []
+        var edges: [CallEdge] = []
+        var firstFn: [String: FunctionSymbol] = [:]
+        for mod in mods {
+            for j in 1...3 {
+                let path = "\(mod)/f\(j).swift"
+                files.append(FileEntry(path: path, loc: 80 + j * 30, bytes: 2200))
+                var fns: [FunctionSymbol] = []
+                for k in 0..<4 {
+                    fns.append(FunctionSymbol(name: "\(mod)\(j)fn\(k)", filePath: path, startLine: k * 20 + 1,
+                                              endLine: k * 20 + 18, kind: kinds[(j + k) % kinds.count],
+                                              isAsync: false, isExported: k == 0))
+                }
+                fbf[path] = fns
+                if j == 1 { firstFn[mod] = fns[0] }
+                imports[path] = [ImportSpec(module: "Foundation", isExternal: true), ImportSpec(module: "\(mod)Kit", isExternal: true)]
+                ext.append(ExternalRef(functionID: fns[0].id, channel: [.network, .storage, .console][j % 3], outbound: true))
+                for k in 1..<4 { edges.append(CallEdge(fromID: fns[0].id, toID: fns[k].id)) }
+            }
+        }
+        edges.append(CallEdge(fromID: firstFn["app"]!.id, toID: firstFn["core"]!.id))   // cross-plate flow
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi * 2 - 1) * 9, 0) } }
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: edges,
+                                     externalRefs: ext, offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        camera.isOrthographic = false                    // perspective → a game-like hero frame
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(board)
+        renderer.spawnTestPerson(at: SIMD3<Float>(-9, 0, 2.5), yaw: 2.4, now: 0)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 30; camera.elevation = 0.18; camera.azimuth = 0.8
+
+        let w = 1280, h = 800
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 2.0)
+        let light = savePNG(tex, to: "/tmp/verbinal-hero.png")
+        print("[snapshot] wrote /tmp/verbinal-hero.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

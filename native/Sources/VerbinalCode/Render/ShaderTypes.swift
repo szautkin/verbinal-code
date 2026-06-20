@@ -62,4 +62,8 @@ struct GPUUniforms {
     var skyGround: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)        // sky gradient — bottom (foreground)
     var fogColor: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)         // rgb + w = fog density
     var fogParams: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // x=start dist, y=max fog, z/w spare
+    // 3-point studio lighting (appended) — key is lightDir/lightColor above; these add fill + rim.
+    var fillLightDir: SIMD4<Float> = SIMD4<Float>(0, -1, 0, 0)    // xyz = direction the cool fill travels
+    var fillLightColor: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)   // rgb + intensity(w); shadowless diffuse
+    var rimParams: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // rgb + w = rim (fresnel back-glow) intensity
 }

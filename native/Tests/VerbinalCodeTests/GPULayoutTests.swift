@@ -19,8 +19,8 @@ final class GPULayoutTests: XCTestCase {
     }
 
     func testGPUUniformsLayout() {
-        // viewProj(64) + lightDir(16) + cameraPos(16) + lightViewProj(64) + 5×float4(80) + atmosphere 5×float4(80)
-        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 320)
+        // base 240 + atmosphere 5×float4(80) + 3-point lighting 3×float4(48)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 368)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightDir) ?? -1, 64)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.cameraPos) ?? -1, 80)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightViewProj) ?? -1, 96)
