@@ -489,8 +489,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.skyZenith  = SIMD4<Float>(0.020, 0.028, 0.045, 1)
         u.skyHorizon = SIMD4<Float>(0.058, 0.078, 0.120, 1)
         u.skyGround  = SIMD4<Float>(0.012, 0.015, 0.025, 1)
-        u.fogColor   = SIMD4<Float>(0.058, 0.078, 0.120, 0.018)     // rgb ≈ horizon band, w = density
-        u.fogParams  = SIMD4<Float>(8.0, 0.55, 0, 0)                // x = start dist, y = max fog
+        u.fogColor   = SIMD4<Float>(0.058, 0.078, 0.120, 0.5)       // rgb ≈ horizon band, w = MAX fog
+        u.fogParams  = SIMD4<Float>(2.5, 0.05, 0, 0)               // x = haze-top height, y = density/unit below
         // 3-point studio lighting: a cool shadowless fill (opposite the warm key) + a cool fresnel rim.
         u.fillLightDir   = SIMD4<Float>(0.55, -0.35, 0.50, 0)       // comes from the key's opposite/lower side
         u.fillLightColor = SIMD4<Float>(0.42, 0.54, 0.78, 0.6)      // cool sky fill, gentle

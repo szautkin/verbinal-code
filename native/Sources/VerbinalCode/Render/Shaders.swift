@@ -68,11 +68,12 @@ static inline float vnoise(float3 x) {
     return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
 }
 
-// Atmospheric perspective: fade a lit color toward the fog/horizon color with camera distance, so far
-// plates dissolve into the sky (the depth cue an RTS diorama lives on).
+// Atmospheric perspective as HEIGHT haze: it settles low (ground / underground) and clears toward the
+// surface + sky. Camera-independent, so it reads the same under ortho or perspective at any zoom — unlike
+// camera-distance fog, which washes a far ortho framing uniformly.
+//   fogParams.x = haze-top height (0 fog above it) · fogParams.y = density per unit below · fogColor.w = max fog
 static inline float3 applyFog(float3 rgb, float3 worldPos, constant Uniforms& u) {
-    float dist = length(u.cameraPos.xyz - worldPos);
-    float fog = clamp(1.0 - exp(-max(0.0, dist - u.fogParams.x) * u.fogColor.w), 0.0, u.fogParams.y);
+    float fog = clamp((u.fogParams.x - worldPos.y) * u.fogParams.y, 0.0, u.fogColor.w);
     return mix(rgb, pow(max(u.fogColor.rgb, 0.0), 2.2), fog);
 }
 

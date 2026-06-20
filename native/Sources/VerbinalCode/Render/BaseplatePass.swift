@@ -116,15 +116,17 @@ final class BaseplatePass: ScenePass {
             float3 color = base;
             color = mix(color, minor, minorCov);
             color = mix(color, major, majorCov);
-            color *= mix(1.0, 0.55, smoothstep(0.45, 1.0, rn));   // darken toward the edge (a seated "pad")
+            color *= mix(1.0, 0.6, smoothstep(0.45, 1.0, rn));    // darken toward the edge (a seated "pad")
 
             float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
             color *= mix(0.32, 1.0, sh);
 
-            // Same atmospheric perspective as the geometry: the ground recedes into the horizon haze.
-            float dist = length(u.cameraPos.xyz - in.worldPos);
-            float fog = clamp(1.0 - exp(-max(0.0, dist - u.fogParams.x) * u.fogColor.w), 0.0, u.fogParams.y);
-            color = mix(color, pow(max(u.fogColor.rgb, 0.0), 2.2), fog);
+            // Recede into atmosphere: the far ground blends into the horizon color (meets the sky), plus the
+            // same height haze as the geometry so tones match. Camera-independent (works at any ortho zoom).
+            float3 horizon = pow(max(u.fogColor.rgb, 0.0), 2.2);
+            color = mix(color, horizon, smoothstep(0.55, 1.0, rn) * 0.9);
+            float hfog = clamp((u.fogParams.x - in.worldPos.y) * u.fogParams.y, 0.0, u.fogColor.w);
+            color = mix(color, horizon, hfog);
 
             return float4(color, 1.0);
         }
