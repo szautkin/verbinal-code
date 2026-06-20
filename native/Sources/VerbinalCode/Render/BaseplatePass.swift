@@ -119,7 +119,7 @@ final class BaseplatePass: ScenePass {
             color *= mix(1.0, 0.6, smoothstep(0.45, 1.0, rn));    // darken toward the edge (a seated "pad")
 
             float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
-            color *= mix(0.32, 1.0, sh);
+            color *= mix(0.16, 1.0, sh);                          // deep contact shadow = crisp ground anchor
 
             // Recede into atmosphere: the far ground blends into the horizon color (meets the sky), plus the
             // same height haze as the geometry so tones match. Camera-independent (works at any ortho zoom).

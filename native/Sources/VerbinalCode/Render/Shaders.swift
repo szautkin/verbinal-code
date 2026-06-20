@@ -46,7 +46,7 @@ static inline float3 fillAndRim(float3 albedo, float3 N, float ndv, float metaln
     float3 Lf = normalize(-u.fillLightDir.xyz);
     float3 fillRad = pow(max(u.fillLightColor.rgb, 0.0), 2.2) * u.fillLightColor.w;
     float3 fill = albedo * (1.0 / PI) * max(dot(N, Lf), 0.0) * fillRad * (1.0 - metalness);
-    float3 rim = pow(max(u.rimParams.rgb, 0.0), 2.2) * (pow(1.0 - ndv, 3.5) * u.rimParams.w);
+    float3 rim = pow(max(u.rimParams.rgb, 0.0), 2.2) * (pow(1.0 - ndv, 3.5) * u.rimParams.w * (1.0 - metalness));
     return fill + rim;
 }
 

@@ -479,10 +479,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                             lightDir: SIMD4<Float>(lightDir.x, lightDir.y, lightDir.z, 0),
                             cameraPos: SIMD4<Float>(camera.eye, 1))
         u.lightViewProj = lightViewProj
-        // Lighting/ambient (consumed by PBR in A5; harmless to the current flat shader).
-        u.skyColor = SIMD4<Float>(0.34, 0.40, 0.52, 1)
-        u.groundColor = SIMD4<Float>(0.10, 0.09, 0.10, 1)
-        u.lightColor = SIMD4<Float>(1.0, 0.93, 0.80, 2.5)            // warm key sun, rgb + intensity(w)
+        // Key-DOMINANT studio lighting: a strong warm key with deep, shaped shadow; the cool hemispheric
+        // ambient + fill are kept low (~15% of key) so they no longer flatten the form (the art-review fix).
+        u.skyColor = SIMD4<Float>(0.20, 0.25, 0.34, 1)               // cool sky ambient (was drowning the key)
+        u.groundColor = SIMD4<Float>(0.045, 0.045, 0.055, 1)        // dim ground bounce
+        u.lightColor = SIMD4<Float>(1.0, 0.94, 0.82, 3.4)           // dominant warm key sun, rgb + intensity(w)
         u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, 1)           // time, shadowBias, _, exposure
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
         // Atmosphere: a deep, premium-dark sky gradient + distance fog that fades geometry into the horizon.
@@ -491,10 +492,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.skyGround  = SIMD4<Float>(0.012, 0.015, 0.025, 1)
         u.fogColor   = SIMD4<Float>(0.058, 0.078, 0.120, 0.5)       // rgb ≈ horizon band, w = MAX fog
         u.fogParams  = SIMD4<Float>(2.5, 0.05, 0, 0)               // x = haze-top height, y = density/unit below
-        // 3-point studio lighting: a cool shadowless fill (opposite the warm key) + a cool fresnel rim.
+        // 3-point: a cool shadowless fill at ~15% of the key (lifts the dark side without flattening) + rim.
         u.fillLightDir   = SIMD4<Float>(0.55, -0.35, 0.50, 0)       // comes from the key's opposite/lower side
-        u.fillLightColor = SIMD4<Float>(0.42, 0.54, 0.78, 0.6)      // cool sky fill, gentle
-        u.rimParams      = SIMD4<Float>(0.50, 0.66, 0.95, 0.35)     // cool rim glow lifting silhouettes
+        u.fillLightColor = SIMD4<Float>(0.40, 0.52, 0.78, 0.5)      // cool sky fill, gentle (~15% of key)
+        u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.32)     // cool rim glow lifting silhouettes
         withUnsafeBytes(of: u) { ubuf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
 }
