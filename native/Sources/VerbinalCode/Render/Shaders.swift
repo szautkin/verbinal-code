@@ -18,7 +18,7 @@ constant float2 POISSON12[12] = {
 
 struct VertexIn { float3 position; float3 normal; };
 struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
-                  float roughness; float metalness; float appearDelay; float pad0; float pad1; };
+                  float roughness; float metalness; float appearDelay; float emissive; float pad1; };
 // Full mirror of GPUUniforms (overlays read a prefix of the same buffer).
 struct Uniforms {
     float4x4 viewProj;
@@ -84,6 +84,7 @@ struct VOut {
     float roughness [[flat]];
     float metalness [[flat]];
     float reveal [[flat]];
+    float emissive [[flat]];
     uint flags [[flat]];
 };
 
@@ -134,6 +135,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.roughness = inst.roughness;
     o.metalness = inst.metalness;
     o.reveal = reveal;
+    o.emissive = inst.emissive;
     o.flags = inst.flags;
     return o;
 }
@@ -217,6 +219,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 ambient = ambDiffuse + skyRefl * Fr * ao;
 
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
+    rgb += albedo * in.emissive;      // beacon glow (channels) — pushes >1 so it blooms
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }

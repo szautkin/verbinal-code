@@ -40,7 +40,7 @@ struct GPUInstance {
     var roughness: Float = 0.6  // PBR roughness (matte-resin default); was the old alignment `pad`
     var metalness: Float = 0.0  // PBR metalness (0 = dielectric)
     var appearDelay: Float = 0  // seconds before this instance rises in during the assemble-in reveal
-    var pad0: Float = 0
+    var emissive: Float = 0     // glow strength added post-lighting (channels/beacons bloom); was pad0
     var pad1: Float = 0         // → stride 112 (7×16), matches MSL `Instance`
 }
 
