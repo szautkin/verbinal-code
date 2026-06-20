@@ -483,6 +483,71 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// The per-plate three-tier foundation: surface boxes on each plate, its imported packages hanging
+    /// below it, its channels floating above it, and cross-plate call-flow dropping to a common floor.
+    @MainActor
+    func testPerPlateThreeTierColumnsOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["alpha", "beta", "gamma"]
+        var files: [FileEntry] = []
+        var fbf: [String: [FunctionSymbol]] = [:]
+        var imports: [String: [ImportSpec]] = [:]
+        var ext: [ExternalRef] = []
+        var firstFn: [String: FunctionSymbol] = [:]   // module → representative function (cross-module edges)
+        for (mi, mod) in mods.enumerated() {
+            for j in 1...2 {
+                let path = "\(mod)/f\(j).swift"
+                files.append(FileEntry(path: path, loc: 60 + j * 20, bytes: 1800))
+                let fn = FunctionSymbol(name: "run\(j)", filePath: path, startLine: 1, endLine: 40, kind: .entry, isAsync: false, isExported: true)
+                fbf[path] = [fn]
+                if j == 1 { firstFn[mod] = fn }
+                imports[path] = [ImportSpec(module: "Foundation", isExternal: true),    // shared dep
+                                 ImportSpec(module: "\(mod)Kit", isExternal: true)]      // module-own dep
+                let ch: ExternalChannel = [.network, .storage, .console][mi % 3]
+                ext.append(ExternalRef(functionID: fn.id, channel: ch, outbound: true))
+            }
+        }
+        // cross-module call flow alpha → beta → gamma (must floor-route between the elevated plates)
+        let edges = [CallEdge(fromID: firstFn["alpha"]!.id, toID: firstFn["beta"]!.id),
+                     CallEdge(fromID: firstFn["beta"]!.id, toID: firstFn["gamma"]!.id)]
+        let repo = RepoModel(root: "/r", files: files)
+        var elev: [String: Float] = [:], offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in mods.enumerated() {
+            for j in 1...2 {
+                elev["\(mod)/f\(j).swift"] = 12 + Float(mi) * 6              // floating plates (galaxy-like heights)
+                offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi - 1) * 16, 0)   // three plates in a row
+            }
+        }
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: edges,
+                                     externalRefs: ext, offsets: offs, platesActive: true, elevations: elev,
+                                     plateShape: .octagon, mode: .file)
+        XCTAssertFalse(board.instancesByClass[.cylinder]?.isEmpty ?? true, "per-plate package resistors below plates")
+        XCTAssertFalse(board.instancesByClass[.capsule]?.isEmpty ?? true, "per-plate sky channels above plates")
+        // a cross-plate call arc drops to the common floor (~0.25) and rises to the elevated plate
+        let callYs = (board.segmentsByKind[.calls] ?? []).flatMap { [$0.a.y, $0.b.y] }
+        XCTAssertLessThan(callYs.min() ?? 99, 0.6, "cross-plate flow drops to the common floor")
+        XCTAssertGreaterThan(callYs.max() ?? 0, 5, "...and climbs to the elevated plate on the far side")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(board)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
+        camera.target = SIMD3<Float>(0, 16, 0); camera.distance = 96; camera.elevation = 0.30; camera.azimuth = 0.6
+
+        let w = 1000, h = 720
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-plate-column.png")
+        print("[snapshot] wrote /tmp/verbinal-plate-column.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

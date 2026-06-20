@@ -80,6 +80,22 @@ enum BoardScene {
             addPick(shape, addInstance(shape, inst), mn, mx, target)
         }
 
+        // ── Per-module plate datum (the foundation) ─────────────────────────────────────────
+        // Each plate is a module's full vertical territory: its surface boxes ride on the slab, its
+        // imported packages hang below it, its outside-world channels float above it. We fix the
+        // footprint + elevation here, before the tiers, so all three anchor to the same per-plate origin
+        // and travel together when a plate is moved/elevated. Independent of which tiers are visible.
+        if platesActive {
+            for (file, rawRect) in fileCells {
+                let r = offsets[file.path].map {
+                    Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
+                } ?? rawRect
+                let mod = ParadigmClassifier.module(of: file.path)
+                plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, r) } ?? r
+                moduleElevation[mod] = elevations[file.path] ?? 0
+            }
+        }
+
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
         // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
         // derive from `fileRect`, so they relocate together. Files on disk are untouched.
@@ -89,11 +105,6 @@ enum BoardScene {
             } ?? rawRect
             let elevation = elevations[file.path] ?? 0
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
-            if platesActive {
-                let mod = file.path.contains("/") ? String(file.path.prefix(while: { $0 != "/" })) : "·root"
-                plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, fileRect) } ?? fileRect
-                moduleElevation[mod] = elevation
-            }
 
             if mode == .file {
                 // File-level: one box per file (height ∝ LOC), striped VERTICALLY by its FUNCTIONS
@@ -186,53 +197,121 @@ enum BoardScene {
                                                 roughness: r.roughness, metalness: r.metalness))
         }
 
-        // ── Underground: one resistor per package, links from every importing file ──────────
+        // ── Underground: resistor per package, links from every importing file. In plate mode each
+        //    module's packages hang directly beneath ITS plate (a per-plate dependency basement); on the
+        //    single board they share one global shelf. ─────────────────────────────────────────────────
         var packageLabels: [PackageLabel] = []
         if showUnder {
-            emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
-                         addInstance: addInstance, addPick: addPick, segments: &segments,
-                         linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+            if platesActive {
+                emitPackagesPerPlate(importsByFile: importsByFile, fileCenter: fileCenter,
+                                     plateBounds: plateBounds, moduleElevation: moduleElevation,
+                                     depth: depth, legend: legend, addInstance: addInstance, addPick: addPick,
+                                     segments: &segments, linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+            } else {
+                emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
+                             addInstance: addInstance, addPick: addPick, segments: &segments,
+                             linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+            }
         }
         let afterImports = segments.count   // [0..<afterImports] = import risers (link-kind tagging)
 
-        // ── Sky: channel anchors + beams from functions to the outside world ───────────────
-        let usedChannels = showSky ? Set(externalRefs.map { $0.channel }) : []
-        var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
-        for ch in usedChannels {
-            let p = Glossary.skyAnchorPosition(ch)
-            anchorPos[ch] = p
-            let c = Glossary.channelColor(ch)
-            let inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
-                                       * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
-                                   color: SIMD4<Float>(c.x, c.y, c.z, 1))
-            emit(.capsule, inst,
-                 SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7),
-                 SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),
-                 .channel(ch))
+        // ── Sky: channel anchors + beams to the outside world. In plate mode each plate gets its OWN
+        //    anchors for the channels it touches, floating directly above it (a per-plate heaven); on the
+        //    single board the channels share fixed global anchors. ─────────────────────────────────────
+        func addBeam(file: String, key: String, channel: ExternalChannel, from: SIMD3<Float>, to: SIMD3<Float>) {
+            let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(channel) * 1.1)
+            segments.append(beam)
+            // A beam belongs to BOTH ends: it glows when its channel OR its file/function is selected.
+            linksBySelectable["ch:\(channel.rawValue)", default: []].append(beam)
+            linksBySelectable[key, default: []].append(beam)
         }
-        if mode == .file {
-            var seen = Set<String>()
+        if showSky && platesActive {
+            // Per-(module, channel) anchor: above the plate, fanned out so multiple channels stay legible.
+            var chByModule: [String: Set<ExternalChannel>] = [:]
             for ref in externalRefs {
                 let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
-                      let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
-                let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
-                segments.append(beam)
-                // A beam belongs to BOTH ends: it glows when its channel OR its file is selected.
-                linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)
-                linksBySelectable[file, default: []].append(beam)
+                chByModule[ParadigmClassifier.module(of: file), default: []].insert(ref.channel)
+            }
+            var anchorAt: [String: SIMD3<Float>] = [:]   // "module|channel" → anchor
+            for (mod, chs) in chByModule {
+                guard let plate = plateBounds[mod] else { continue }
+                let elev = moduleElevation[mod] ?? 0
+                let ordered = chs.sorted { $0.rawValue < $1.rawValue }
+                let n = max(ordered.count, 1)
+                let ring = max(min(plate.w, plate.d) * 0.35, 1.2)
+                for (i, ch) in ordered.enumerated() {
+                    let ang = Float(i) / Float(n) * 2 * Float.pi
+                    let p = SIMD3<Float>(plate.centerX + cos(ang) * ring, elev + Glossary.skyHeight, plate.centerZ + sin(ang) * ring)
+                    anchorAt["\(mod)|\(ch.rawValue)"] = p
+                    let c = Glossary.channelColor(ch)
+                    let inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
+                                               * scaleMatrix(SIMD3<Float>(1.0, 1.7, 1.0)),
+                                           color: SIMD4<Float>(c.x, c.y, c.z, 1))
+                    emit(.capsule, inst,
+                         SIMD3<Float>(p.x - 0.6, p.y - 1.1, p.z - 0.6),
+                         SIMD3<Float>(p.x + 0.6, p.y + 1.1, p.z + 0.6),
+                         .channel(ch))
+                }
+            }
+            if mode == .file {
+                var seen = Set<String>()
+                for ref in externalRefs {
+                    let file = String(ref.functionID.prefix(while: { $0 != "#" }))
+                    let mod = ParadigmClassifier.module(of: file)
+                    guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
+                          let from = filePos[file], let to = anchorAt["\(mod)|\(ref.channel.rawValue)"] else { continue }
+                    addBeam(file: file, key: file, channel: ref.channel, from: from, to: to)
+                }
+            } else {
+                for ref in externalRefs {
+                    let mod = ParadigmClassifier.module(of: String(ref.functionID.prefix(while: { $0 != "#" })))
+                    guard let from = positions[ref.functionID], let to = anchorAt["\(mod)|\(ref.channel.rawValue)"] else { continue }
+                    addBeam(file: ref.functionID, key: ref.functionID, channel: ref.channel, from: from, to: to)
+                }
             }
         } else {
-            for ref in externalRefs {
-                guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
-                let beam = LineSeg(a: from, b: to - SIMD3<Float>(0, 1.1, 0), color: Glossary.channelColor(ref.channel) * 1.1)
-                segments.append(beam)
-                linksBySelectable["ch:\(ref.channel.rawValue)", default: []].append(beam)
-                linksBySelectable[ref.functionID, default: []].append(beam)
+            let usedChannels = showSky ? Set(externalRefs.map { $0.channel }) : []
+            var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
+            for ch in usedChannels {
+                let p = Glossary.skyAnchorPosition(ch)
+                anchorPos[ch] = p
+                let c = Glossary.channelColor(ch)
+                let inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
+                                           * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
+                                       color: SIMD4<Float>(c.x, c.y, c.z, 1))
+                emit(.capsule, inst,
+                     SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7),
+                     SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),
+                     .channel(ch))
+            }
+            if mode == .file {
+                var seen = Set<String>()
+                for ref in externalRefs {
+                    let file = String(ref.functionID.prefix(while: { $0 != "#" }))
+                    guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
+                          let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
+                    addBeam(file: file, key: file, channel: ref.channel, from: from, to: to)
+                }
+            } else {
+                for ref in externalRefs {
+                    guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
+                    addBeam(file: ref.functionID, key: ref.functionID, channel: ref.channel, from: from, to: to)
+                }
             }
         }
 
         let afterExternal = segments.count   // [afterImports..<afterExternal] = sky beams; rest = call arcs
+
+        // In plate mode a cross-PLATE flow drops to a common floor and rises on the far side (so links read
+        // as travelling along the ground between elevated plates, not cutting diagonally through the air);
+        // an intra-plate flow keeps the direct lifted arc. On the single board everything is a direct arc.
+        let floorY: Float = 0.25
+        func flowArc(_ a: SIMD3<Float>, _ b: SIMD3<Float>, modA: String, modB: String,
+                     from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
+            (platesActive && modA != modB)
+                ? Self.floorRoutedArc(a, b, floorY: floorY, from: from, to: to)
+                : arc(a, b, from: from, to: to)
+        }
 
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
         if mode == .file {
@@ -244,7 +323,8 @@ enum BoardScene {
                 if fa == fb { continue }
                 guard seen.insert(fa + "→" + fb).inserted,
                       let a = filePos[fa], let b = filePos[fb] else { continue }
-                let segs = arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo)
+                let segs = flowArc(a, b, modA: ParadigmClassifier.module(of: fa), modB: ParadigmClassifier.module(of: fb),
+                                   from: Glossary.flowFrom, to: Glossary.flowTo)
                 segments.append(contentsOf: segs)
                 linksBySelectable[fa, default: []].append(contentsOf: segs)
                 linksBySelectable[fb, default: []].append(contentsOf: segs)
@@ -260,18 +340,20 @@ enum BoardScene {
             var selBudget = Self.maxSelectionArcEdges
             for e in callEdges {
                 guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
+                let fa = String(e.fromID.prefix(while: { $0 != "#" }))
+                let fb = String(e.toID.prefix(while: { $0 != "#" }))
+                let mA = ParadigmClassifier.module(of: fa)
+                let mB = ParadigmClassifier.module(of: fb)
                 if selBudget > 0 {
                     selBudget -= 1
-                    let sel = arc(a, b, from: Glossary.selFrom, to: Glossary.selTo)
+                    let sel = flowArc(a, b, modA: mA, modB: mB, from: Glossary.selFrom, to: Glossary.selTo)
                     linksBySelectable[e.fromID, default: []].append(contentsOf: sel)
                     linksBySelectable[e.toID, default: []].append(contentsOf: sel)
                 }
                 // Default surface shows a deduped cross-file overview (one arc per file-pair).
-                let fa = e.fromID.prefix(while: { $0 != "#" })
-                let fb = e.toID.prefix(while: { $0 != "#" })
                 if fa != fb, flowBudget > 0, seenPairs.insert(fa + "→" + fb).inserted {
                     flowBudget -= 1
-                    segments.append(contentsOf: arc(a, b, from: Glossary.flowFrom, to: Glossary.flowTo))
+                    segments.append(contentsOf: flowArc(a, b, modA: mA, modB: mB, from: Glossary.flowFrom, to: Glossary.flowTo))
                 }
             }
         }
@@ -283,7 +365,8 @@ enum BoardScene {
             .calls:    Array(segments[afterExternal...]),
         ]
         #if DEBUG
-        FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(usedChannels.count)\n".utf8))
+        let skyCount = showSky ? Set(externalRefs.map { $0.channel }).count : 0
+        FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount)\n".utf8))
         #endif
         return BuiltBoard(instancesByClass: byClass,
                           picks: picks,
@@ -471,6 +554,80 @@ enum BoardScene {
         }
     }
 
+    // Plate mode: each module's imported packages hang in a basement directly beneath ITS plate, dropped
+    // by `depth` from the plate's elevation, so the dependency footprint travels with the plate. A package
+    // imported by several modules appears once under each — every plate owns its full dependency territory.
+    private static func emitPackagesPerPlate(importsByFile: [String: [ImportSpec]],
+                                             fileCenter: [String: SIMD3<Float>],
+                                             plateBounds: [String: Rect],
+                                             moduleElevation: [String: Float],
+                                             depth: Float, legend: BoardLegend,
+                                             addInstance: (ShapeClass, GPUInstance) -> Int,
+                                             addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
+                                             segments: inout [LineSeg],
+                                             linksByFile: inout [String: [LineSeg]],
+                                             packageLabels: inout [PackageLabel]) {
+        var external: [String: Bool] = [:]
+        var byModule: [String: [String: [String]]] = [:]   // importing module → package → its importing files
+        for (file, imps) in importsByFile {
+            let mod = ParadigmClassifier.module(of: file)
+            for imp in imps {
+                external[imp.module] = imp.isExternal
+                byModule[mod, default: [:]][imp.module, default: []].append(file)
+            }
+        }
+
+        let h = Glossary.packageHeight
+        let bands = 4
+        let bandH = h / Float(bands)
+
+        for (mod, pkgs) in byModule.sorted(by: { $0.key < $1.key }) {
+            guard let plate = plateBounds[mod], !pkgs.isEmpty else { continue }
+            let elev = moduleElevation[mod] ?? 0
+            let baseY = elev - depth                       // basement floor, `depth` below this plate
+            let names = pkgs.keys.sorted()
+            // This module's packages on a shelf the size of its plate footprint, sized by importer count.
+            let cells = TreemapLayout.squarifyRects(names.map { Double(pkgs[$0]!.count) }, in: plate)
+            for (i, pkg) in names.enumerated() {
+                let c = cells[i]
+                let files = pkgs[pkg]!
+                let isExt = external[pkg] ?? true
+                let rad = max(min(c.w, c.d) * 0.32, 0.05)
+                let colors = Glossary.resistorBands(pkg)
+                let pr = legend.resolve(.package, id: "pkg:\(pkg)", builtinShape: .cylinder, builtinColor: colors.first ?? SIMD3(0.5, 0.5, 0.5))
+                let colorOverride = legend.instanceOverrides["pkg:\(pkg)"]?.color ?? legend.categories[.package]?.color
+                var firstLocal = 0
+                for b in 0..<bands {
+                    let y = baseY + Float(b) * bandH
+                    let col = colorOverride ?? colors[b % colors.count]
+                    let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, y, c.centerZ))
+                                               * scaleMatrix(SIMD3<Float>(rad * 2, bandH, rad * 2)),
+                                           color: SIMD4<Float>(col.x, col.y, col.z, 1), roughness: pr.roughness, metalness: pr.metalness)
+                    let local = addInstance(.cylinder, inst)
+                    if b == 0 { firstLocal = local }
+                }
+                addPick(.cylinder, firstLocal,
+                        SIMD3<Float>(c.centerX - rad, baseY, c.centerZ - rad),
+                        SIMD3<Float>(c.centerX + rad, baseY + h, c.centerZ + rad),
+                        .package(module: pkg, external: isExt, importers: files.count),
+                        bands)
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, baseY - Glossary.packageLabelDrop, c.centerZ),
+                                                  half: max(rad, 0.05),
+                                                  text: Glossary.abbreviatePackage(pkg)))
+                // Risers: each importing file (on the plate) drops to this resistor's top — intra-column.
+                let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor
+                let top = SIMD3<Float>(c.centerX, baseY + h, c.centerZ)
+                let pkgKey = "pkg:\(pkg)"
+                for f in files {
+                    guard let fc = fileCenter[f] else { continue }
+                    let link = LineSeg(a: SIMD3<Float>(fc.x, elev - 0.05, fc.z), b: top, color: linkColor)
+                    segments.append(link)
+                    linksByFile[pkgKey, default: []].append(link)
+                }
+            }
+        }
+    }
+
     // MARK: arcs
 
     // Lifted bézier arc with a per-segment color gradient from `from` (at a) to `to` (at b).
@@ -492,6 +649,18 @@ enum BoardScene {
             let t = (Float(i) + 0.5) / Float(steps)
             segs.append(LineSeg(a: pts[i], b: pts[i + 1], color: from + (to - from) * t))
         }
+        return segs
+    }
+
+    // A cross-plate flow routed via a common floor: drop straight down from `a`, travel the floor as a
+    // gently-lifted arc, then rise to `b`. Reads as "leave the plate, cross on the ground, climb the other".
+    private static func floorRoutedArc(_ a: SIMD3<Float>, _ b: SIMD3<Float>, floorY: Float,
+                                       from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
+        let aFloor = SIMD3<Float>(a.x, floorY, a.z)
+        let bFloor = SIMD3<Float>(b.x, floorY, b.z)
+        var segs: [LineSeg] = [LineSeg(a: a, b: aFloor, color: from)]
+        segs.append(contentsOf: arc(aFloor, bFloor, from: from, to: to))
+        segs.append(LineSeg(a: bFloor, b: b, color: to))
         return segs
     }
 }
