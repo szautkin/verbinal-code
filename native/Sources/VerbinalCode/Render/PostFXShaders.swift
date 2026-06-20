@@ -23,7 +23,7 @@ inline float3 aces(float3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-// params: x = exposure, y = bloom intensity
+// params: x = exposure, y = bloom intensity, z = aspect (w/h)
 fragment float4 composite_frag(FSOut in [[stage_in]],
                                texture2d<float> hdr [[texture(0)]],
                                texture2d<float> bloom [[texture(1)]],
@@ -33,22 +33,27 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     c *= params.x;   // exposure
     float3 m = aces(c);   // tonemapped, display-linear [0,1]
 
-    // Filmic grade — gentle, premium: a touch of saturation + contrast, then a cool-shadow / warm-highlight
-    // split-tone to tie the cool sky and warm sun together cinematically.
+    // Black-point crush — push the void to true near-black (the lifted-grey wash was the #1 "not-premium"
+    // tell). Then a contrast S about mid-grey for separation.
+    m = max(m - 0.014, 0.0) / (1.0 - 0.014);
+    m = clamp((m - 0.5) * 1.18 + 0.5, 0.0, 1.0);
+
+    // Saturation, then a split-tone that tints by DARKENING off-channels (every tint channel ≤ 1, so
+    // highlights keep their hue instead of clipping to white). Cool shadows, faintly-warm highlights.
     float l = dot(m, float3(0.2126, 0.7152, 0.0722));
-    m = mix(float3(l), m, 1.07);                       // +7% saturation
-    m = clamp((m - 0.5) * 1.06 + 0.5, 0.0, 1.0);       // +6% contrast about mid-grey
-    float3 shadowTint = float3(0.95, 0.99, 1.07);      // cool shadows
-    float3 highTint   = float3(1.05, 1.01, 0.95);      // warm highlights
+    m = max(mix(float3(l), m, 1.10), 0.0);             // +10% saturation
+    float3 shadowTint = float3(0.90, 0.96, 1.00);      // cool shadows (keep blue, darken r/g)
+    float3 highTint   = float3(1.00, 0.98, 0.92);      // warm highlights (keep red, darken g/b)
     m *= mix(shadowTint, highTint, smoothstep(0.0, 1.0, l));
 
-    // Vignette — soft corner falloff frames the diorama (the "command center" look).
-    float r = length(in.uv - 0.5);                     // 0 center → ~0.707 corner
-    m *= mix(0.80, 1.0, smoothstep(0.80, 0.28, r));
+    // Vignette — aspect-corrected (circular, not stretched), framing the diorama.
+    float2 vd = in.uv - 0.5; vd.x *= max(params.z, 1.0);
+    m *= mix(0.76, 1.0, smoothstep(0.95, 0.30, length(vd)));
 
-    // Ordered hash dither → kills 8-bit banding in the smooth sky gradient.
-    float dz = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453);
-    m += (dz - 0.5) * (1.0 / 255.0);
+    // Triangular-PDF hash dither (~1 code) → kills 8-bit banding in the dark sky gradient.
+    float d1 = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453);
+    float d2 = fract(sin(dot(in.position.xy, float2(39.346, 11.135))) * 24634.6345);
+    m += (d1 + d2 - 1.0) * (1.0 / 255.0);
     return float4(clamp(m, 0.0, 1.0), 1.0);
 }
 

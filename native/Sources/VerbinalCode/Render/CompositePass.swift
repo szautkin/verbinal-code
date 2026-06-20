@@ -7,7 +7,7 @@ final class CompositePass {
     enum CompositeError: Error { case build }
 
     private let pipeline: MTLRenderPipelineState
-    var exposure: Float = 1.0
+    var exposure: Float = 0.92
     var bloomIntensity: Float = 0.55
 
     init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
@@ -26,7 +26,8 @@ final class CompositePass {
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentTexture(hdr, index: 0)
         enc.setFragmentTexture(bloom, index: 1)
-        var params = SIMD4<Float>(exposure, bloomIntensity, 0, 0)
+        let aspect = hdr.height > 0 ? Float(hdr.width) / Float(hdr.height) : 1
+        var params = SIMD4<Float>(exposure, bloomIntensity, aspect, 0)   // z = aspect (circular vignette)
         enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }

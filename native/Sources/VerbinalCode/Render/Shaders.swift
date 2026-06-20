@@ -225,7 +225,7 @@ fragment float4 fmain(VOut in [[stage_in]],
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
-    rgb = mix(u.skyGround.rgb, rgb, in.reveal);               // fade in (toward the sky bottom)
+    rgb = mix(pow(max(u.skyGround.rgb, 0.0), 2.2), rgb, in.reveal);   // fade in toward the sky bottom (linearized)
     return float4(rgb, in.color.a);
 }
 

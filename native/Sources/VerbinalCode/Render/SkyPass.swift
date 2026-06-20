@@ -37,10 +37,7 @@ final class SkyPass {
             float up = smoothstep(hb, 0.0, y);       // 1 toward the top (zenith)
             float dn = smoothstep(hb, 1.0, y);       // 1 toward the bottom (foreground)
             float3 c = mix(mix(hor, zen, up), gnd, dn);
-            // a faint vertical dither breaks 16f → display banding in the smooth gradient
-            float d = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453);
-            c += (d - 0.5) * (1.0 / 255.0);
-            return float4(c, 1.0);
+            return float4(c, 1.0);   // dithered downstream in the composite (this 16f target is re-graded)
         }
         """
         let library = try device.makeLibrary(source: source, options: nil)
