@@ -31,7 +31,25 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = hdr.sample(s, in.uv).rgb + bloom.sample(s, in.uv).rgb * params.y;
     c *= params.x;   // exposure
-    return float4(aces(c), 1.0);
+    float3 m = aces(c);   // tonemapped, display-linear [0,1]
+
+    // Filmic grade — gentle, premium: a touch of saturation + contrast, then a cool-shadow / warm-highlight
+    // split-tone to tie the cool sky and warm sun together cinematically.
+    float l = dot(m, float3(0.2126, 0.7152, 0.0722));
+    m = mix(float3(l), m, 1.07);                       // +7% saturation
+    m = clamp((m - 0.5) * 1.06 + 0.5, 0.0, 1.0);       // +6% contrast about mid-grey
+    float3 shadowTint = float3(0.95, 0.99, 1.07);      // cool shadows
+    float3 highTint   = float3(1.05, 1.01, 0.95);      // warm highlights
+    m *= mix(shadowTint, highTint, smoothstep(0.0, 1.0, l));
+
+    // Vignette — soft corner falloff frames the diorama (the "command center" look).
+    float r = length(in.uv - 0.5);                     // 0 center → ~0.707 corner
+    m *= mix(0.80, 1.0, smoothstep(0.80, 0.28, r));
+
+    // Ordered hash dither → kills 8-bit banding in the smooth sky gradient.
+    float dz = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453);
+    m += (dz - 0.5) * (1.0 / 255.0);
+    return float4(clamp(m, 0.0, 1.0), 1.0);
 }
 
 // ---- Bloom: soft-threshold the bright HDR, then separable Gaussian ----
