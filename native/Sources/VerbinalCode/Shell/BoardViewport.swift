@@ -19,8 +19,9 @@ struct BoardViewport: NSViewRepresentable {
     let offsets: [String: SIMD2<Float>]    // file path → XZ rearrange offset (group moves)
     let showLinks: Bool                    // global link on/off (declutter)
     let hiddenLinkKinds: Set<LinkKind>     // per-kind declutter (imports / calls / external)
-    let moveMode: Bool                     // drag relocates the active group instead of orbiting
-    let activeGroupID: String?             // the group a Move-drag relocates
+    let moveMode: Bool                     // drag relocates the active group/plate instead of orbiting
+    let activeGroupID: String?             // the authored group a Move-drag relocates
+    let activePlateModule: String?         // the plate (module) a Move-drag relocates when no group is active
     let visibleTiers: Set<Tier>            // sky / surface / underground on-off
     let viewMode: ViewMode
     let paradigmHue: Bool                  // tint functions by their module's detected paradigm (hue = paradigm)
@@ -106,21 +107,29 @@ struct BoardViewport: NSViewRepresentable {
             let cameraMove = onCameraMove
             view.onCameraMove = { cameraMove() }
 
-            // Move-drag: preview by shifting the active group's member cages; commit relocates the group.
+            // Move-drag: preview by shifting the active group/plate's member cages; commit relocates it.
+            // Authored groups win over the plate-under-the-pick when both are armed.
             view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in
-                if committed { AppModel.shared.nudgeActiveGroup(dx: dx, dz: dz); return }
-                guard let renderer, let coord, let active = AppModel.shared.activeGroupID else { return }
+                let m = AppModel.shared
+                if committed {
+                    if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }
+                    else if m.activePlateModule != nil { m.nudgeActivePlate(dx: dx, dz: dz) }
+                    return
+                }
+                guard let renderer, let coord else { return }
+                let memberIDs: [String] = m.activeGroupID.map { Array(m.groupMembers($0)) }
+                              ?? m.activePlateModule.map(m.plateMembers) ?? []
                 let shift = SIMD3<Float>(dx, 0, dz)
                 var segs: [LineSeg] = []
-                for id in AppModel.shared.groupMembers(active) where renderer.pickAABB(forID: id) != nil {
-                    let b = renderer.pickAABB(forID: id)!
+                for id in memberIDs {
+                    guard let b = renderer.pickAABB(forID: id) else { continue }
                     segs += BoardViewport.boxOutline((min: b.min + shift, max: b.max + shift), inflate: 0.06,
                                                      color: SIMD3<Float>(0.25, 1.0, 0.85))
                 }
                 if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
             }
             view.moveMode = moveMode
-            view.hasActiveGroup = activeGroupID != nil
+            view.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
 
             context.coordinator.device = device
             context.coordinator.camera = camera
@@ -146,7 +155,7 @@ struct BoardViewport: NSViewRepresentable {
     func updateNSView(_ nsView: MTKView, context: Context) {
         if let bv = nsView as? BoardMTKView {
             bv.moveMode = moveMode
-            bv.hasActiveGroup = activeGroupID != nil
+            bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
         }
         applyScene(to: context.coordinator)
         let coord = context.coordinator
@@ -289,6 +298,7 @@ struct BoardViewport: NSViewRepresentable {
                              paradigmHue: paradigmHue,
                              platesActive: AppModel.shared.platesEnabled || AppModel.shared.galaxyMode,
                              elevations: AppModel.shared.memberFileElevations(),
+                             plateShape: AppModel.shared.plateShape,
                              mode: viewMode)
         } ?? .empty
         // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.

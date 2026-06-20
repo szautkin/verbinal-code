@@ -453,7 +453,8 @@ final class RenderSnapshotTests: XCTestCase {
         var elev: [String: Float] = [:]
         for f in files { elev[f.path] = placement[String(f.path.prefix(while: { $0 != "/" }))]?.elevation ?? 0 }
         let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
-                                     externalRefs: [], offsets: offs, platesActive: true, elevations: elev, mode: .file)
+                                     externalRefs: [], offsets: offs, platesActive: true, elevations: elev,
+                                     plateShape: .octagon, mode: .file)
 
         func topY(_ path: String) -> Float? {
             for p in board.picks { if case .file(let fp) = p.target, fp == path { return p.mx.y } }

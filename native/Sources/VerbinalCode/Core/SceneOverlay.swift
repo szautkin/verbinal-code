@@ -9,6 +9,9 @@ import Foundation
 /// (the struct is versioned so they can be added without breaking persisted overlays).
 struct SceneOverlay: Codable, Equatable {
     var groups: [BoardGroup] = []
+    /// Manual per-module plate nudges (module → world offset, x/z on the ground + y elevation), layered on
+    /// top of the auto plate / galaxy layout so the user can reposition a plate. Authored & persisted.
+    var plateOffsets: [String: SIMD3<Float>] = [:]
     var version: Int = 1
 
     static let `default` = SceneOverlay()
@@ -16,15 +19,17 @@ struct SceneOverlay: Codable, Equatable {
     init() {}
     // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
     // (which would silently reset the user's groups). The synthesized encoder is kept.
-    enum CodingKeys: String, CodingKey { case groups, version }
+    enum CodingKeys: String, CodingKey { case groups, plateOffsets, version }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
+        plateOffsets = try c.decodeIfPresent([String: SIMD3<Float>].self, forKey: .plateOffsets) ?? [:]
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(groups, forKey: .groups)
+        try c.encode(plateOffsets, forKey: .plateOffsets)
         try c.encode(version, forKey: .version)
     }
 

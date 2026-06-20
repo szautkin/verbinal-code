@@ -28,6 +28,7 @@ enum BoardScene {
                       paradigmHue: Bool = false,
                       platesActive: Bool = false,   // plates / galaxy layout → render a base slab per module
                       elevations: [String: Float] = [:],   // file path → Y lift, so plates float in 3D (galaxy)
+                      plateShape: PlateShape = .rect,       // plate base shape: rect / circle / octagon
                       mode: ViewMode) -> BuiltBoard {
 
         let board = Glossary.boardSize
@@ -162,10 +163,14 @@ enum BoardScene {
                 let pad: Float = 0.7
                 let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
                 let tint = Glossary.districtColor(mod) * 0.45
+                let cls = plateShape.shapeClass
+                // round/octagon circumscribe the cluster's rect so the boxes stay on the platform
+                let diag = sqrt(rect.w * rect.w + rect.d * rect.d)
+                let scale = cls == .prism ? SIMD3<Float>(rect.w, 0.12, rect.d) : SIMD3<Float>(diag, 0.12, diag)
                 let model = translationMatrix(SIMD3<Float>(rect.centerX, moduleElevation[mod] ?? 0, rect.centerZ))
-                          * scaleMatrix(SIMD3<Float>(rect.w, 0.12, rect.d))
-                _ = addInstance(.prism, GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
-                                                    roughness: 0.85, metalness: 0))
+                          * scaleMatrix(scale)
+                _ = addInstance(cls, GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
+                                                 roughness: 0.85, metalness: 0))
             }
         }
 

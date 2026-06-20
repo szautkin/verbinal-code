@@ -138,6 +138,19 @@ final class AppModel: ObservableObject {
         mutateGroup(id) { $0.dx += dx; $0.dz += dz }
     }
 
+    /// The plate (top-level module) a Move-drag relocates when no authored group is active — armed by
+    /// clicking a file/package on the board while a plate/galaxy layout is showing.
+    @Published var activePlateModule: String?
+    /// File-box pick IDs in a plate, for the live drag preview (the cages that shift with the cursor).
+    func plateMembers(_ module: String) -> [String] {
+        (displayRepo?.files ?? []).map(\.path).filter { ParadigmClassifier.module(of: $0) == module }
+    }
+    /// Commit a finished plate drag (ground XZ) → one persisted offset bump + rebuild.
+    func nudgeActivePlate(dx: Float, dz: Float) {
+        guard let mod = activePlateModule else { return }
+        movePlate(mod, dx: dx, dy: 0, dz: dz)
+    }
+
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
     enum RightTab: String { case files, code, legend, selection, history }
@@ -239,6 +252,26 @@ final class AppModel: ObservableObject {
         noiseDisplay = mode
         UserDefaults.standard.set(mode.rawValue, forKey: "VerbinalNoiseDisplay")
         sceneVersion += 1
+    }
+
+    // Plate base shape (rect / circle / octagon) — the foundation slab under each module's cluster.
+    @Published private(set) var plateShape: PlateShape =
+        PlateShape(rawValue: UserDefaults.standard.string(forKey: "VerbinalPlateShape") ?? "") ?? .rect
+    func setPlateShape(_ s: PlateShape) {
+        plateShape = s
+        UserDefaults.standard.set(s.rawValue, forKey: "VerbinalPlateShape")
+        sceneVersion += 1
+    }
+
+    // Manual plate moves (module → world nudge: x/z on the ground + y elevation), layered on the auto
+    // plate/galaxy layout. Persisted in the overlay (authored). Reset clears them.
+    func movePlate(_ module: String, dx: Float, dy: Float, dz: Float) {
+        overlay.plateOffsets[module, default: .zero] += SIMD3<Float>(dx, dy, dz)
+        overlayChanged()
+    }
+    func resetPlateOffsets() {
+        guard !overlay.plateOffsets.isEmpty else { return }
+        overlay.plateOffsets = [:]; overlayChanged()
     }
     private var displayRepoCache: (version: Int, repo: RepoModel?)?
     /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
@@ -601,6 +634,14 @@ final class AppModel: ObservableObject {
         if let plates {
             for (f, o) in plates { offs[f, default: .zero] += o }
         }
+        // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout.
+        if (galaxyMode || platesEnabled), !overlay.plateOffsets.isEmpty, let dr = displayRepo {
+            for f in dr.files {
+                if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)] {
+                    offs[f.path, default: .zero] += SIMD2<Float>(po.x, po.z)
+                }
+            }
+        }
         memberOffsetsCache = (sceneVersion, offs)
         return offs
     }
@@ -631,6 +672,14 @@ final class AppModel: ObservableObject {
                     for (i, mod) in modules.enumerated() {
                         let e = Float(i % 3) * 5
                         for f in byModule[mod]! { elev[f.path] = e }
+                    }
+                }
+            }
+            // Manual per-plate elevation nudges (move_plate / drag).
+            if !overlay.plateOffsets.isEmpty {
+                for f in dr.files {
+                    if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)], po.y != 0 {
+                        elev[f.path, default: 0] += po.y
                     }
                 }
             }
@@ -830,9 +879,18 @@ final class AppModel: ObservableObject {
     /// space clears — unless additive.
     func selectPicked(_ target: HoverTarget?, additive: Bool) {
         guard let target else {
-            if !additive { selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil }
+            if !additive { selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil; activePlateModule = nil }
             return
         }
+        // Arm the plate under this pick for a Move-drag (only while a plate/galaxy layout is showing).
+        if platesEnabled || galaxyMode {
+            switch target {
+            case .file(let p):          activePlateModule = ParadigmClassifier.module(of: p)
+            case .function(let f):      activePlateModule = ParadigmClassifier.module(of: f.filePath)
+            case .package(let m, _, _): activePlateModule = m
+            case .channel:              break
+            }
+        } else { activePlateModule = nil }
         let id = NodeID.of(target)
         if additive {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }

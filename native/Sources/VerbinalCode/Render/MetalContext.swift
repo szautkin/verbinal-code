@@ -139,6 +139,7 @@ final class MetalContext {
             .strata: try upload(ShapeMesh.strata()),
             .spikedSphere: try upload(ShapeMesh.spikedSphere()),
             .shard: try upload(ShapeMesh.shard()),
+            .octagon: try upload(ShapeMesh.cylinder(segments: 8)),   // plate base option
         ]
     }
 }

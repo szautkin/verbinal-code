@@ -15,6 +15,8 @@ enum ShapeClass: Int, CaseIterable, Hashable, Codable {
     case prism, panel, cappedPrism, cylinder, frustum, capsule
     // Shape-grammar lexicon (arc-dec/repo-to-3d-shape-grammar.md): construct shapes the classifier maps to.
     case sphere, octahedron, icosahedron, cone, pyramid, torus, strata, spikedSphere, shard
+    // Plate base option (an 8-sided prism).
+    case octagon
 
     var label: String {
         switch self {
@@ -23,7 +25,17 @@ enum ShapeClass: Int, CaseIterable, Hashable, Codable {
         case .sphere: return "Sphere"; case .octahedron: return "Octahedron"; case .icosahedron: return "Crystal"
         case .cone: return "Cone"; case .pyramid: return "Pyramid"; case .torus: return "Ring"
         case .strata: return "Strata"; case .spikedSphere: return "Spiked"; case .shard: return "Shard"
+        case .octagon: return "Octagon"
         }
+    }
+}
+
+/// The base shape of a plate's foundation slab.
+enum PlateShape: String, Codable, CaseIterable, Sendable {
+    case rect, circle, octagon
+    /// The mesh used to render the plate slab (round/octagon circumscribe the cluster's rect).
+    var shapeClass: ShapeClass {
+        switch self { case .rect: return .prism; case .circle: return .cylinder; case .octagon: return .octagon }
     }
 }
 

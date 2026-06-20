@@ -47,6 +47,7 @@ struct ContentView: View {
                               hiddenLinkKinds: model.hiddenLinkKinds,
                               moveMode: model.moveMode,
                               activeGroupID: model.activeGroupID,
+                              activePlateModule: model.activePlateModule,
                               visibleTiers: model.visibleTiers,
                               viewMode: model.viewMode,
                               paradigmHue: model.paradigmHue,
@@ -302,7 +303,7 @@ struct ContentView: View {
                     .controlSize(.small)
                     .help("Create a logical group from the current selection (doesn't move files)")
                 }
-                if model.activeGroupID != nil {
+                if model.activeGroupID != nil || model.activePlateModule != nil {
                     Button {
                         model.moveMode.toggle()
                     } label: {
@@ -311,24 +312,33 @@ struct ContentView: View {
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.moveMode ? .accentColor : nil)
-                    .help("Move mode: drag the active group to relocate it (files stay on disk)")
+                    .help("Move mode: drag the active group/plate to relocate it (files stay on disk)")
 
-                    // Split-button: click to spread the active group a bit more (repeatable); the menu
-                    // gathers back, onion-arranges, or resets. Files never move on disk.
-                    Menu {
-                        Button("Spread more") { model.scatterActiveGroup(by: 0.35) }
-                        Button("Gather") { model.scatterActiveGroup(by: -0.35) }
-                        Divider()
-                        Button("Onion layout (all groups)") { model.applyOnionLayout() }
-                        Button("Reset layout") { model.resetLayout() }
-                    } label: {
-                        Label("Scatter", systemImage: "circle.hexagongrid")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    } primaryAction: {
-                        model.scatterActiveGroup(by: 0.35)
+                    if model.activeGroupID != nil {
+                        // Split-button: click to spread the active group a bit more (repeatable); the menu
+                        // gathers back, onion-arranges, or resets. Files never move on disk.
+                        Menu {
+                            Button("Spread more") { model.scatterActiveGroup(by: 0.35) }
+                            Button("Gather") { model.scatterActiveGroup(by: -0.35) }
+                            Divider()
+                            Button("Onion layout (all groups)") { model.applyOnionLayout() }
+                            Button("Reset layout") { model.resetLayout() }
+                        } label: {
+                            Label("Scatter", systemImage: "circle.hexagongrid")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        } primaryAction: {
+                            model.scatterActiveGroup(by: 0.35)
+                        }
+                        .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
+                        .help("Spread the active group's members apart (click); gather / onion / reset in the menu")
+                    } else if !model.overlay.plateOffsets.isEmpty {
+                        Button { model.resetPlateOffsets() } label: {
+                            Label("Reset plates", systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .help("Clear all manual plate moves — back to the auto layout")
                     }
-                    .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
-                    .help("Spread the active group's members apart (click); gather / onion / reset in the menu")
                 }
                 Button {
                     model.exportBoardImage()
@@ -362,6 +372,11 @@ struct ContentView: View {
                         Text("Shrink").tag(NoiseDisplay.shrunk)
                         Text("Real size").tag(NoiseDisplay.real)
                         Text("Hide").tag(NoiseDisplay.hidden)
+                    }.pickerStyle(.menu)
+                    Picker("Plate shape", selection: Binding(get: { model.plateShape }, set: { model.setPlateShape($0) })) {
+                        Text("Rectangle").tag(PlateShape.rect)
+                        Text("Circle").tag(PlateShape.circle)
+                        Text("Octagon").tag(PlateShape.octagon)
                     }.pickerStyle(.menu)
                 } label: {
                     Label("View", systemImage: "eye")

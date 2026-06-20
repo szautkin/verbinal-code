@@ -1,0 +1,79 @@
+import XCTest
+import simd
+@testable import VerbinalCode
+
+/// Moving plates (persisted per-module nudge, layered on the auto layout) + the plate base shape.
+@MainActor
+final class PlateControlTests: XCTestCase {
+    private func repo() -> RepoModel {
+        RepoModel(root: "/r", files: [FileEntry(path: "alpha/a.swift", loc: 30, bytes: 300),
+                                      FileEntry(path: "beta/b.swift", loc: 30, bytes: 300)])
+    }
+
+    func testMovePlateAccumulatesAndAppliesToLayout() {
+        let m = AppModel.shared
+        let saved = (m.repo, m.overlay, m.platesEnabled, m.galaxyMode)
+        defer { m.repo = saved.0; m.overlay = saved.1; m.setPlatesEnabled(saved.2); m.setGalaxyMode(saved.3) }
+        m.repo = repo(); m.overlay = SceneOverlay(); m.setGalaxyMode(false); m.setPlatesEnabled(true)
+
+        let offBefore = m.memberFileOffsets()["alpha/a.swift"] ?? .zero
+        let elevBefore = m.memberFileElevations()["alpha/a.swift"] ?? 0
+        m.movePlate("alpha", dx: 5, dy: 2, dz: -3)
+        m.movePlate("alpha", dx: 1, dy: 0, dz: 0)   // accumulates → dx 6
+        XCTAssertEqual(m.overlay.plateOffsets["alpha"], SIMD3<Float>(6, 2, -3))
+
+        let offAfter = m.memberFileOffsets()["alpha/a.swift"] ?? .zero
+        let elevAfter = m.memberFileElevations()["alpha/a.swift"] ?? 0
+        XCTAssertEqual(offAfter.x - offBefore.x, 6, accuracy: 0.001, "ground X nudge applied")
+        XCTAssertEqual(offAfter.y - offBefore.y, -3, accuracy: 0.001, "ground Z nudge applied (SIMD2.y = Z)")
+        XCTAssertEqual(elevAfter - elevBefore, 2, accuracy: 0.001, "elevation nudge applied")
+
+        m.resetPlateOffsets()
+        XCTAssertTrue(m.overlay.plateOffsets.isEmpty, "reset clears the moves")
+    }
+
+    func testMCPMovePlateAndShape() {
+        let m = AppModel.shared
+        let saved = (m.overlay, m.plateShape)
+        defer { m.overlay = saved.0; m.setPlateShape(saved.1) }
+        m.overlay = SceneOverlay()
+        XCTAssertTrue(AppActions.movePlate("alpha", 5, 0, 0).contains("moved plate"))
+        XCTAssertEqual(m.overlay.plateOffsets["alpha"]?.x, 5)
+        XCTAssertTrue(AppActions.setPlateShape("octagon").contains("octagon"))
+        XCTAssertEqual(m.plateShape, .octagon)
+        XCTAssertTrue(AppActions.setPlateShape("bogus").contains("unknown"))
+        XCTAssertTrue(AppActions.resetPlates().contains("cleared"))
+        XCTAssertTrue(m.overlay.plateOffsets.isEmpty)
+    }
+
+    func testInteractivePlateDragSeam() {
+        let m = AppModel.shared
+        let saved = (m.repo, m.overlay, m.platesEnabled, m.galaxyMode, m.activePlateModule)
+        defer { m.repo = saved.0; m.overlay = saved.1; m.setPlatesEnabled(saved.2); m.setGalaxyMode(saved.3); m.activePlateModule = saved.4 }
+        m.repo = repo(); m.overlay = SceneOverlay(); m.setGalaxyMode(false); m.setPlatesEnabled(true)
+
+        // Clicking a file box arms its plate (module) for a Move-drag, and exposes its member cages.
+        m.selectPicked(.file("alpha/a.swift"), additive: false)
+        XCTAssertEqual(m.activePlateModule, "alpha")
+        XCTAssertEqual(Set(m.plateMembers("alpha")), ["alpha/a.swift"])
+
+        // A committed drag nudges that plate's persisted ground offset (no Y from a ground drag).
+        m.nudgeActivePlate(dx: 4, dz: -2)
+        XCTAssertEqual(m.overlay.plateOffsets["alpha"], SIMD3<Float>(4, 0, -2))
+
+        // With no plate layout showing, a pick does not arm a plate.
+        m.setPlatesEnabled(false)
+        m.selectPicked(.file("beta/b.swift"), additive: false)
+        XCTAssertNil(m.activePlateModule)
+    }
+
+    func testPlateSlabUsesChosenShape() {
+        let r = repo()
+        let offs = AppModel.plateFileOffsets(repo: r) ?? [:]
+        let board = BoardScene.build(repo: r, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        XCTAssertFalse(board.instancesByClass[.octagon]?.isEmpty ?? true, "octagon plate slabs rendered")
+        XCTAssertEqual(PlateShape.circle.shapeClass, .cylinder)
+        XCTAssertEqual(PlateShape.rect.shapeClass, .prism)
+    }
+}

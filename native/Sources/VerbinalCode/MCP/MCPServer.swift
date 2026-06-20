@@ -141,7 +141,7 @@ final class MCPServer {
     canonical code graph, and the current view; orbit / pan / zoom / frame the camera; select and open \
     files and functions; classify a function's construct and pin its shape (classify_node / set_construct), \
     read per-module paradigms and tint by them (list_paradigms / set_paradigm_hue); reshape the layout \
-    (set_plates, set_galaxy, apply_onion_layout); find and highlight dependency cycles (find_cycles / \
+    (set_plates / set_galaxy, set_plate_shape, move_plate / reset_plates, apply_onion_layout); find and highlight dependency cycles (find_cycles / \
     highlight_cycles); attach persistent note-comments to code nodes (add_note / list_notes); customize the \
     shape legend, promote directories, and paint graffiti tags; browse commit history (list_commits / \
     highlight_commit / view_repo_at_commit); show an info banner; and capture CodeWorld to a PNG. Call \

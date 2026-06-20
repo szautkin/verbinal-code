@@ -27,7 +27,7 @@ enum AppActions {
         • Query — describe_app, get_current_view, get_repo_summary, list_files, list_functions, read_file.
         • Structure — get_structure, get_node, find_nodes, get_dependencies, select_node. The canonical code graph (folders, files, functions, imported modules, channels) with stable NodeIDs: dir:/file:/fn:/pkg:/ch:.
         • Shape grammar — classify_node (a function's recovered construct + confidence), set_construct (pin its shape), list_paradigms (per-module paradigm), set_paradigm_hue (tint by paradigm).
-        • Layout — set_plates (separate modules into spatial plates), set_galaxy (Volatility Galaxy — modules on rings by volatility), apply_onion_layout, scatter_group, move_group, reset_layout.
+        • Layout — set_plates (separate modules onto spatial plates — the ground/foundation per module), set_galaxy (Volatility Galaxy — plates float on a spiral at staggered heights), set_plate_shape (rect | circle | octagon), move_plate (nudge a plate in 3D: dx/dz on the ground, dy lifts it) / reset_plates, apply_onion_layout, scatter_group, move_group, reset_layout.
         • Diagnostics — find_cycles (dependency cycles, file + function level), highlight_cycles (outline them on the map).
         • Notes — add_note, list_notes, update_note, delete_note. Persistent note-comments attached to code nodes (live in the project's MetaRepo; never edit source).
         • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
@@ -276,6 +276,19 @@ enum AppActions {
         case .hidden: return "hiding \(n) low-signal file\(n == 1 ? "" : "s") from the board"
         }
     }
+    static func setPlateShape(_ s: String) -> String {
+        guard let shape = PlateShape(rawValue: s) else { return "unknown shape: \(s) — use rect | circle | octagon" }
+        m.setPlateShape(shape)
+        return "plate base shape = \(shape.rawValue)"
+    }
+    /// Nudge a plate (top-level module) in 3D, layered on the auto plate/galaxy layout. dy lifts it.
+    static func movePlate(_ module: String, _ dx: Double, _ dz: Double, _ dy: Double) -> String {
+        guard !module.isEmpty else { return "module is required (a top-level directory — see list_files)" }
+        m.movePlate(module, dx: Float(dx), dy: Float(dy), dz: Float(dz))
+        noteReading("dir:" + module)
+        return "moved plate '\(module)' by (dx \(dx), dz \(dz), dy \(dy))"
+    }
+    static func resetPlates() -> String { m.resetPlateOffsets(); return "plate moves cleared — back to the auto layout" }
     /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
     private static func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 

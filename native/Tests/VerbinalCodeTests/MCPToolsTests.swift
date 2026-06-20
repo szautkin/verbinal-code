@@ -35,6 +35,15 @@ final class MCPToolsTests: XCTestCase {
             "list_commits", "get_commit", "highlight_commit", "clear_commit_highlight", "view_repo_at_commit", "return_to_live",
             // spray
             "set_spray", "clear_spray",
+            // notes (metarepo)
+            "add_note", "list_notes", "update_note", "delete_note",
+            // analysis (cycles / classification / paradigm)
+            "find_cycles", "highlight_cycles", "classify_node", "set_construct", "list_paradigms",
+            // spatial layout (plates / galaxy / paradigm hue / noise / plate shape + move)
+            "set_plates", "set_galaxy", "set_paradigm_hue", "set_noise_display",
+            "set_plate_shape", "move_plate", "reset_plates",
+            // projects (metarepo)
+            "list_projects", "get_current_project", "open_project",
         ]
         XCTAssertTrue(expected.isSubset(of: names), "missing tools: \(expected.subtracting(names).sorted())")
     }
