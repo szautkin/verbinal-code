@@ -56,4 +56,10 @@ struct GPUUniforms {
     var lightColor: SIMD4<Float> = SIMD4<Float>(1, 1, 1, 1)       // rgb + intensity in w
     var params0: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)          // x=time, y=shadowBias, z=shadowTexelWorld, w=exposure
     var params1: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)          // x=hdrW, y=hdrH, z=riseHeight, w=riseDuration
+    // Atmosphere (appended; overlays read only the leading prefix, so growing this stays safe).
+    var skyZenith: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)        // sky gradient — top (deep)
+    var skyHorizon: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)       // sky gradient — horizon band (glow)
+    var skyGround: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)        // sky gradient — bottom (foreground)
+    var fogColor: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)         // rgb + w = fog density
+    var fogParams: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // x=start dist, y=max fog, z/w spare
 }

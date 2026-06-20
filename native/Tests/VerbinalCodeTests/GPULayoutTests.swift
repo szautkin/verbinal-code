@@ -19,8 +19,8 @@ final class GPULayoutTests: XCTestCase {
     }
 
     func testGPUUniformsLayout() {
-        // viewProj(64) + lightDir(16) + cameraPos(16) + lightViewProj(64) + 5×float4(80)
-        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 240)
+        // viewProj(64) + lightDir(16) + cameraPos(16) + lightViewProj(64) + 5×float4(80) + atmosphere 5×float4(80)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 320)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightDir) ?? -1, 64)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.cameraPos) ?? -1, 80)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightViewProj) ?? -1, 96)
@@ -29,6 +29,12 @@ final class GPULayoutTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightColor) ?? -1, 192)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.params0) ?? -1, 208)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.params1) ?? -1, 224)
+        // Appended atmosphere block (the MSL Uniforms / SkyPass U structs mirror these offsets).
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.skyZenith) ?? -1, 240)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.skyHorizon) ?? -1, 256)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.skyGround) ?? -1, 272)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.fogColor) ?? -1, 288)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.fogParams) ?? -1, 304)
     }
 
     // The mesh vertex buffer feeds MSL `VertexIn { float3 position; float3 normal; }` — float3 is

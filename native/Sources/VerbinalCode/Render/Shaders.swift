@@ -22,7 +22,20 @@ struct Uniforms {
     float4 lightColor;     // rgb + intensity(w)
     float4 params0;        // x=time, y=shadowBias, z=shadowTexelWorld, w=exposure
     float4 params1;        // x=hdrW, y=hdrH, z=riseHeight, w=riseDuration
+    float4 skyZenith;      // atmosphere (appended) — sky gradient top
+    float4 skyHorizon;     // sky gradient horizon band
+    float4 skyGround;      // sky gradient bottom
+    float4 fogColor;       // rgb + w = fog density
+    float4 fogParams;      // x = start dist, y = max fog
 };
+
+// Atmospheric perspective: fade a lit color toward the fog/horizon color with camera distance, so far
+// plates dissolve into the sky (the depth cue an RTS diorama lives on).
+static inline float3 applyFog(float3 rgb, float3 worldPos, constant Uniforms& u) {
+    float dist = length(u.cameraPos.xyz - worldPos);
+    float fog = clamp(1.0 - exp(-max(0.0, dist - u.fogParams.x) * u.fogColor.w), 0.0, u.fogParams.y);
+    return mix(rgb, pow(max(u.fogColor.rgb, 0.0), 2.2), fog);
+}
 
 struct VOut {
     float4 position [[position]];
@@ -155,7 +168,8 @@ fragment float4 fmain(VOut in [[stage_in]],
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }
-    rgb = mix(float3(0.012, 0.015, 0.025), rgb, in.reveal);   // fade in (toward the HDR clear color)
+    rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
+    rgb = mix(u.skyGround.rgb, rgb, in.reveal);               // fade in (toward the sky bottom)
     return float4(rgb, in.color.a);
 }
 
@@ -304,6 +318,7 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
     // catches a little screen-light, the "coder lit by their monitor" detail.
     float3 fill = in.screenGlow * 0.085 * saturate(N.z);
     float3 rgb = ambient + direct + in.emissive + fill;   // screen part emits (> 1 → blooms)
+    rgb = applyFog(rgb, in.worldPos, u);                  // atmospheric perspective
     return float4(rgb, in.alpha);
 }
 """

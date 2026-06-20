@@ -31,6 +31,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let composite: CompositePass
     private let ssao: SSAOPass
     private let bloom: BloomPass
+    private let sky: SkyPass                     // full-screen atmosphere gradient drawn behind the scene
     private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
     var peopleEnabled = true                    // mirrors AppModel.showPeople (set by BoardViewport)
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
@@ -65,6 +66,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
         self.ssao = try SSAOPass(device: context.device)
         self.bloom = try BloomPass(device: context.device)
+        self.sky = try SkyPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         guard let ppl = PeopleSystem(device: context.device, ringSize: maxInFlight) else { throw MetalError.noBuffer }
         self.people = ppl
         super.init()
@@ -354,6 +356,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         main.depthAttachment.clearDepth = 1.0
         main.depthAttachment.storeAction = .dontCare
         if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
+            sky.encode(into: enc, uniformBuffer: ubuf)   // atmosphere behind everything (no depth write)
             encodeSolids(into: enc, uniformBuffer: ubuf)
             people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
                               depth: context.depthState, shadowMap: targets.shadowMap)
@@ -482,6 +485,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.lightColor = SIMD4<Float>(1.0, 0.96, 0.90, 2.2)            // rgb + intensity(w)
         u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, 1)           // time, shadowBias, _, exposure
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
+        // Atmosphere: a deep, premium-dark sky gradient + distance fog that fades geometry into the horizon.
+        u.skyZenith  = SIMD4<Float>(0.020, 0.028, 0.045, 1)
+        u.skyHorizon = SIMD4<Float>(0.058, 0.078, 0.120, 1)
+        u.skyGround  = SIMD4<Float>(0.012, 0.015, 0.025, 1)
+        u.fogColor   = SIMD4<Float>(0.058, 0.078, 0.120, 0.018)     // rgb ≈ horizon band, w = density
+        u.fogParams  = SIMD4<Float>(8.0, 0.55, 0, 0)                // x = start dist, y = max fog
         withUnsafeBytes(of: u) { ubuf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
 }
