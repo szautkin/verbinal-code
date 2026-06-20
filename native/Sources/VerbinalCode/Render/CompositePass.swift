@@ -8,7 +8,7 @@ final class CompositePass {
 
     private let pipeline: MTLRenderPipelineState
     var exposure: Float = 0.92
-    var bloomIntensity: Float = 0.55
+    var bloomIntensity: Float = 0.85   // punchier glow on the (now higher-threshold) emissive beacons
 
     init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
         let library = try device.makeLibrary(source: postFXShaderSource, options: nil)

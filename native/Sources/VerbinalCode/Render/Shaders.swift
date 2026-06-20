@@ -233,7 +233,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 ambient = ambDiffuse + skyRefl * Fr * ao;
 
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
-    rgb += albedo * in.emissive;      // beacon glow (channels) — pushes >1 so it blooms
+    rgb += mix(albedo, float3(1.0), 0.32) * in.emissive;   // beacon: white-hot core + colored bloom halo
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }

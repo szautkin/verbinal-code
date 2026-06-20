@@ -10,7 +10,7 @@ final class BloomPass {
     private let thresholdPipeline: MTLRenderPipelineState
     private let blurPipeline: MTLRenderPipelineState
 
-    var threshold: Float = 1.0
+    var threshold: Float = 1.25   // only true emissives (beacons/arcs/glints) bloom — not the lit box tops
     var knee: Float = 0.7
     var iterations = 4   // wider, softer halo around the emissive beacons / glowing arcs (cinematic)
 
@@ -51,8 +51,9 @@ final class BloomPass {
             e.setFragmentBytes(&p, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         }
         var src = bloomA, dst = bloomB
-        for _ in 0..<iterations {
-            for dir in [SIMD4<Float>(1.0 / tw, 0, 0, 0), SIMD4<Float>(0, 1.0 / th, 0, 0)] {
+        for i in 0..<iterations {
+            let step = Float(i + 1)   // grow the radius each pass (mip-like) → smooth wide halo, no constant-step ripple
+            for dir in [SIMD4<Float>(step / tw, 0, 0, 0), SIMD4<Float>(0, step / th, 0, 0)] {
                 pass(cmd, into: dst) { e in
                     e.setRenderPipelineState(blurPipeline)
                     e.setFragmentTexture(src, index: 0)
