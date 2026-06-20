@@ -12,7 +12,7 @@ final class BloomPass {
 
     var threshold: Float = 1.0
     var knee: Float = 0.7
-    var iterations = 2   // even → final lands back in bloomA
+    var iterations = 4   // wider, softer halo around the emissive beacons / glowing arcs (cinematic)
 
     init(device: MTLDevice) throws {
         let lib = try device.makeLibrary(source: postFXShaderSource, options: nil)
