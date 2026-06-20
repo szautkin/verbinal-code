@@ -102,10 +102,11 @@ final class BaseplatePass: ScenePass {
                                        constant U& u [[buffer(1)]],
                                        constant float4& ground [[buffer(2)]],   // x = quad half-extent
                                        depth2d<float> shadowMap [[texture(0)]]) {
-            // Authored sRGB-display greys → linear (the composite re-encodes sRGB after ACES).
-            float3 base  = pow(float3(0.10, 0.11, 0.13), 2.2);
-            float3 minor = pow(float3(0.18, 0.20, 0.24), 2.2);
-            float3 major = pow(float3(0.28, 0.31, 0.36), 2.2);
+            // Near-black neutral-cool ground (was a muddy grey-mauve) + a crisp steel-cyan grid that reads
+            // as a tech datum against the void. Authored sRGB → linear.
+            float3 base  = pow(float3(0.022, 0.027, 0.037), 2.2);
+            float3 minor = pow(float3(0.10, 0.13, 0.17), 2.2);
+            float3 major = pow(float3(0.24, 0.34, 0.46), 2.2);
 
             // Grid fades with radial distance so far lines dissolve into the base (atmospheric, no moiré).
             float rn = length(in.world) / max(ground.x, 1.0);   // 0 center → 1 quad edge
@@ -120,6 +121,13 @@ final class BaseplatePass: ScenePass {
 
             float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
             color *= mix(0.16, 1.0, sh);                          // deep contact shadow = crisp ground anchor
+
+            // Glassy sheen: reflect the sky gradient, stronger at grazing angles (fresnel) — a dark wet
+            // floor that lifts the near-black base with sky light instead of muddy grey.
+            float3 Vv = normalize(u.cameraPos.xyz - in.worldPos);
+            float ry = clamp(Vv.y, 0.0, 1.0);                     // up-ness of the view (flat ground normal = +y)
+            float3 skyRefl = mix(pow(max(u.skyHorizon.rgb, 0.0), 2.2), pow(max(u.skyZenith.rgb, 0.0), 2.2), ry);
+            color += skyRefl * pow(1.0 - ry, 4.0) * 0.5;          // grazing → glassy horizon reflection
 
             // Recede into atmosphere: the far ground blends into the horizon color (meets the sky), plus the
             // same height haze as the geometry so tones match. Camera-independent (works at any ortho zoom).
