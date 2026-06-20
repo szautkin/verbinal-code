@@ -562,6 +562,7 @@ final class RenderSnapshotTests: XCTestCase {
         var edges: [CallEdge] = []
         var firstFn: [String: FunctionSymbol] = [:]
         for mod in mods {
+            var prev: FunctionSymbol?
             for j in 1...3 {
                 let path = "\(mod)/f\(j).swift"
                 files.append(FileEntry(path: path, loc: 80 + j * 30, bytes: 2200))
@@ -575,7 +576,8 @@ final class RenderSnapshotTests: XCTestCase {
                 if j == 1 { firstFn[mod] = fns[0] }
                 imports[path] = [ImportSpec(module: "Foundation", isExternal: true), ImportSpec(module: "\(mod)Kit", isExternal: true)]
                 ext.append(ExternalRef(functionID: fns[0].id, channel: [.network, .storage, .console][j % 3], outbound: true))
-                for k in 1..<4 { edges.append(CallEdge(fromID: fns[0].id, toID: fns[k].id)) }
+                if let p = prev { edges.append(CallEdge(fromID: p.id, toID: fns[0].id)) }   // cross-file arc on the plate
+                prev = fns[0]
             }
         }
         edges.append(CallEdge(fromID: firstFn["app"]!.id, toID: firstFn["core"]!.id))   // cross-plate flow
@@ -591,7 +593,9 @@ final class RenderSnapshotTests: XCTestCase {
         let renderer = try Renderer(context: ctx, camera: camera)
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
-        renderer.setOverlays([baseplate])
+        let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        links.setSegments(board.segments, device: device)   // import risers, sky beams, glowing call-flow arcs
+        renderer.setOverlays([baseplate, links])
         renderer.setScene(board)
         renderer.spawnTestPerson(at: SIMD3<Float>(-9, 0, 2.5), yaw: 2.4, now: 0)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)

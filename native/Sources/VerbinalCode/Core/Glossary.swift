@@ -106,8 +106,8 @@ enum Glossary {
 
     // Call-flow arcs are gradient: DARK at the call site (caller) → LIGHT at the definition (callee).
     // `from` colors the caller end (arc start), `to` colors the callee/definition end (arc end).
-    static let flowFrom = SIMD3<Float>(0.10, 0.24, 0.45)  // caller / call site (dark)
-    static let flowTo   = SIMD3<Float>(0.45, 0.82, 1.0)   // callee / definition (light)
+    static let flowFrom = SIMD3<Float>(0.12, 0.30, 0.55)  // caller / call site (dark)
+    static let flowTo   = SIMD3<Float>(0.55, 1.05, 1.40)  // callee / definition (HDR → the tip blooms: energy flow)
     static let selFrom  = SIMD3<Float>(0.42, 0.26, 0.06)  // selected: call site (dark)
     static let selTo    = SIMD3<Float>(1.0, 0.88, 0.50)   // selected: definition (light)
 
