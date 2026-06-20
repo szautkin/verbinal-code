@@ -42,6 +42,24 @@ static inline float3 fillAndRim(float3 albedo, float3 N, float ndv, float metaln
     return fill + rim;
 }
 
+// Cheap 3D value noise (hash-based) for UV-free procedural surface micro-detail.
+static inline float hash13(float3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+static inline float vnoise(float3 x) {
+    float3 i = floor(x), f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i), n100 = hash13(i + float3(1,0,0));
+    float n010 = hash13(i + float3(0,1,0)), n110 = hash13(i + float3(1,1,0));
+    float n001 = hash13(i + float3(0,0,1)), n101 = hash13(i + float3(1,0,1));
+    float n011 = hash13(i + float3(0,1,1)), n111 = hash13(i + float3(1,1,1));
+    float nx00 = mix(n000, n100, f.x), nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x), nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+}
+
 // Atmospheric perspective: fade a lit color toward the fog/horizon color with camera distance, so far
 // plates dissolve into the sky (the depth cue an RTS diorama lives on).
 static inline float3 applyFog(float3 rgb, float3 worldPos, constant Uniforms& u) {
@@ -140,6 +158,14 @@ fragment float4 fmain(VOut in [[stage_in]],
     float metalness = clamp(in.metalness, 0.0, 1.0);
 
     float3 N = normalize(in.normalWS);
+    // Procedural micro-detail (no UVs): worldPos value-noise grain in roughness + a large-scale tone
+    // mottle break the flat-plastic look; up-facing faces catch a touch more sky (a subtle form cue).
+    float grain = vnoise(in.worldPos * 3.5);
+    float mottle = vnoise(in.worldPos * 0.7);
+    roughness = clamp(roughness + (grain - 0.5) * 0.18, 0.045, 1.0);
+    albedo *= 1.0 + (mottle - 0.5) * 0.10;
+    albedo *= mix(0.93, 1.06, N.y * 0.5 + 0.5);
+
     float3 V = normalize(u.cameraPos.xyz - in.worldPos);
     float3 L = normalize(-u.lightDir.xyz);
     float3 H = normalize(L + V);
