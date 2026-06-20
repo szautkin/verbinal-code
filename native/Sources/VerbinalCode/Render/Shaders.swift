@@ -176,8 +176,10 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 N = normalize(in.normalWS);
     // Procedural micro-detail (no UVs): worldPos value-noise grain in roughness + a large-scale tone
     // mottle break the flat-plastic look; up-facing faces catch a touch more sky (a subtle form cue).
-    float grain = vnoise(in.worldPos * 3.5);
-    float mottle = vnoise(in.worldPos * 0.7);
+    // Sample at the SETTLED position (add back the reveal rise) so the grain doesn't crawl while rising in.
+    float3 detailPos = float3(in.worldPos.x, in.worldPos.y + (1.0 - in.reveal) * u.params1.z, in.worldPos.z);
+    float grain = vnoise(detailPos * 3.5);
+    float mottle = vnoise(detailPos * 0.7);
     roughness = clamp(roughness + (grain - 0.5) * 0.18, 0.045, 1.0);
     albedo *= 1.0 + (mottle - 0.5) * 0.10;
     albedo *= mix(0.93, 1.06, N.y * 0.5 + 0.5);
@@ -200,6 +202,13 @@ fragment float4 fmain(VOut in [[stage_in]],
     float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
     float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
     float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+    // Clearcoat: a thin, very smooth dielectric layer over the base → a tight wet specular hotspot, the
+    // single cue that reads "premium product" vs "matte clay". White (dielectric), lit by the key.
+    float ccA2 = (0.08 * 0.08) * (0.08 * 0.08);                 // alpha² for a ~0.08-rough coat
+    float ccDen = ndh * ndh * (ccA2 - 1.0) + 1.0;
+    float ccD = ccA2 / (PI * ccDen * ccDen);
+    float ccF = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
+    spec += ccD * ccF * 0.45;
     float3 kd = (1.0 - F) * (1.0 - metalness);
     float3 diffuse = kd * albedo / PI;
 

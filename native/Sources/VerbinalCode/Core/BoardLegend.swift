@@ -46,9 +46,9 @@ struct BoardLegend: Codable, Equatable {
     /// Built-in material fallback per category (so an un-customized repo still gets nice materials).
     static func builtinMaterial(_ category: PrimitiveCategory) -> (roughness: Float, metalness: Float) {
         switch category {
-        case .function: return (0.55, 0.0)
-        case .file:     return (0.72, 0.0)
-        case .module:   return (0.85, 0.0)
+        case .function: return (0.38, 0.0)   // lacquered (was 0.55 matte) — catches a crisp key highlight
+        case .file:     return (0.45, 0.0)   // semi-gloss painted resin (was 0.72 clay)
+        case .module:   return (0.60, 0.0)   // plates a touch softer than the boxes
         case .package:  return (0.5, 0.28)   // resistors read as slightly metallic
         }
     }
