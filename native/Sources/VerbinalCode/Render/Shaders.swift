@@ -8,6 +8,14 @@ using namespace metal;
 constant float SHADOW_SIZE = 2048.0;
 constant float PI = 3.14159265358979;
 
+// 12-tap Poisson disk — rotated per fragment for soft, dither-free shadow penumbrae.
+constant float2 POISSON12[12] = {
+    float2(-0.326, -0.406), float2(-0.840, -0.074), float2(-0.696,  0.457),
+    float2(-0.203,  0.621), float2( 0.962, -0.195), float2( 0.473, -0.480),
+    float2( 0.519,  0.767), float2( 0.185, -0.893), float2( 0.507,  0.064),
+    float2( 0.896,  0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)
+};
+
 struct VertexIn { float3 position; float3 normal; };
 struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
                   float roughness; float metalness; float appearDelay; float pad0; float pad1; };
@@ -89,11 +97,16 @@ static inline float shadowFactor(float3 worldPos, float3 N, constant Uniforms& u
     constexpr sampler ss(filter::linear, address::clamp_to_edge, compare_func::less_equal);
     float bias = u.params0.y;
     float texel = 1.0 / SHADOW_SIZE;
+    // Rotated 12-tap Poisson disk → soft penumbra; per-fragment rotation turns banding into fine noise.
+    float ang = fract(sin(dot(worldPos.xz, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+    float2 rc = float2(cos(ang), sin(ang));
     float sum = 0.0;
-    for (int dy = -1; dy <= 1; dy++)
-        for (int dx = -1; dx <= 1; dx++)
-            sum += shadowMap.sample_compare(ss, uv + float2(dx, dy) * texel, ndc.z - bias);
-    return sum / 9.0;
+    for (int i = 0; i < 12; i++) {
+        float2 p = POISSON12[i];
+        float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 2.6);
+        sum += shadowMap.sample_compare(ss, uv + o, ndc.z - bias);
+    }
+    return sum / 12.0;
 }
 
 vertex VOut vmain(uint vid [[vertex_id]],

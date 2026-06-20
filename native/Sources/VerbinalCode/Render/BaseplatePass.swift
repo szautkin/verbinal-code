@@ -58,7 +58,14 @@ final class BaseplatePass: ScenePass {
             return out;
         }
 
-        // PCF shadow on the ground — the boxes casting onto the gridded plane is what sells "on a table".
+        // Soft rotated-disk PCF shadow on the ground — the boxes casting onto the gridded plane is what
+        // sells "on a table"; a wider penumbra reads softer/more natural than a hard 3×3.
+        constant float2 PD12[12] = {
+            float2(-0.326, -0.406), float2(-0.840, -0.074), float2(-0.696,  0.457),
+            float2(-0.203,  0.621), float2( 0.962, -0.195), float2( 0.473, -0.480),
+            float2( 0.519,  0.767), float2( 0.185, -0.893), float2( 0.507,  0.064),
+            float2( 0.896,  0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)
+        };
         static inline float plate_shadow(float3 worldPos, constant U& u, depth2d<float> shadowMap) {
             float4 lp = u.lightViewProj * float4(worldPos + float3(0.0, 0.02, 0.0), 1.0);
             float3 ndc = lp.xyz / lp.w;
@@ -67,11 +74,15 @@ final class BaseplatePass: ScenePass {
             constexpr sampler ss(filter::linear, address::clamp_to_edge, compare_func::less_equal);
             float bias = u.params0.y;
             float texel = 1.0 / 2048.0;
+            float ang = fract(sin(dot(worldPos.xz, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+            float2 rc = float2(cos(ang), sin(ang));
             float sum = 0.0;
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++)
-                    sum += shadowMap.sample_compare(ss, uv + float2(dx, dy) * texel, ndc.z - bias);
-            return sum / 9.0;
+            for (int i = 0; i < 12; i++) {
+                float2 p = PD12[i];
+                float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 3.2);
+                sum += shadowMap.sample_compare(ss, uv + o, ndc.z - bias);
+            }
+            return sum / 12.0;
         }
 
         // Anti-aliased coverage for a set of grid lines with the given period.
