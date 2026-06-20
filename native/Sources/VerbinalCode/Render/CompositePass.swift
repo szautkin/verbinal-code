@@ -7,8 +7,8 @@ final class CompositePass {
     enum CompositeError: Error { case build }
 
     private let pipeline: MTLRenderPipelineState
-    var exposure: Float = 0.92
-    var bloomIntensity: Float = 0.85   // punchier glow on the (now higher-threshold) emissive beacons
+    var exposure: Float = 0.90         // a touch under 1 to protect the hottest box highlights from clipping flat
+    var bloomIntensity: Float = 0.72   // pulled back off the clip line (was 0.85) — beacons were near blowing out
 
     init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
         let library = try device.makeLibrary(source: postFXShaderSource, options: nil)
