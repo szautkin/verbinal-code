@@ -79,7 +79,7 @@ final class BaseplatePass: ScenePass {
             float sum = 0.0;
             for (int i = 0; i < 12; i++) {
                 float2 p = PD12[i];
-                float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 3.2);
+                float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 2.2);
                 sum += shadowMap.sample_compare(ss, uv + o, ndc.z - bias);
             }
             return sum / 12.0;

@@ -105,7 +105,7 @@ static inline float shadowFactor(float3 worldPos, float3 N, constant Uniforms& u
     float sum = 0.0;
     for (int i = 0; i < 12; i++) {
         float2 p = POISSON12[i];
-        float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 2.6);
+        float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 1.8);
         sum += shadowMap.sample_compare(ss, uv + o, ndc.z - bias);
     }
     return sum / 12.0;
@@ -202,13 +202,17 @@ fragment float4 fmain(VOut in [[stage_in]],
     float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
     float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
     float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
-    // Clearcoat: a thin, very smooth dielectric layer over the base → a tight wet specular hotspot, the
-    // single cue that reads "premium product" vs "matte clay". White (dielectric), lit by the key.
-    float ccA2 = (0.08 * 0.08) * (0.08 * 0.08);                 // alpha² for a ~0.08-rough coat
+    // Clearcoat: a thin smooth dielectric layer over the base → a wet specular hotspot (the "premium
+    // product" cue). Kelemen-Szirmay-Kalos visibility BOUNDS the lobe — a raw NDF spikes to thousands of
+    // radiance (firefly + MSAA aliasing + bloom blowout); a ~0.13 roughness widens it so the hotspot is a
+    // visible streak across a face, not a sub-pixel glint. A min() cap kills any residual grazing spike.
+    float ccA = 0.13 * 0.13;
+    float ccA2 = ccA * ccA;
     float ccDen = ndh * ndh * (ccA2 - 1.0) + 1.0;
     float ccD = ccA2 / (PI * ccDen * ccDen);
+    float ccVis = 0.25 / max(vdh * vdh, 1e-3);                  // Kelemen visibility (replaces G/(4·ndv·ndl))
     float ccF = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-    spec += ccD * ccF * 0.45;
+    spec += min(ccD * ccVis * ccF, 10.0) * 0.5;                 // bounded wet glint
     float3 kd = (1.0 - F) * (1.0 - metalness);
     float3 diffuse = kd * albedo / PI;
 

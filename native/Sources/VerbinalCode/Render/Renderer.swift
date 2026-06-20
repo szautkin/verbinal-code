@@ -47,7 +47,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var pickIndexByID: [String: Int] = [:]  // canonical NodeID → pick index (drives setSelection)
     private let highlight = SIMD4<Float>(1.0, 0.92, 0.45, 1)
 
-    private let lightDir = SIMD3<Float>(-0.5, -1.0, -0.35)   // direction the key light travels
+    private let lightDir = SIMD3<Float>(-0.72, -0.66, -0.5)   // raking warm key (~37° elev) → strong lit/shadow face split
     private var lightViewProj = matrix_identity_float4x4     // recomputed per scene (static per repo)
 
     // Assemble-in reveal: time since the scene was set; shapes rise + fade in, cascading by radius.
