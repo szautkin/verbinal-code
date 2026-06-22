@@ -25,6 +25,9 @@ final class RenderTargets {
     private(set) var bloomA: MTLTexture?
     private(set) var bloomB: MTLTexture?
 
+    // Depth-of-field output (full-res HDR) — the scene with a tilt-shift focal blur, fed into bloom.
+    private(set) var hdrDof: MTLTexture?
+
     // Directional-light shadow map — size-independent, allocated once.
     private(set) var shadowMap: MTLTexture?
 
@@ -88,6 +91,13 @@ final class RenderTargets {
         res.usage = [.renderTarget, .shaderRead]
         res.storageMode = .private
         hdrColor = device.makeTexture(descriptor: res)
+
+        // DoF output — full-res HDR (the focal-blurred scene), then bloom + composite read it.
+        let dof = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                           width: w, height: h, mipmapped: false)
+        dof.usage = [.renderTarget, .shaderRead]
+        dof.storageMode = .private
+        hdrDof = device.makeTexture(descriptor: dof)
 
         // 4× MSAA depth — transient (never read after the pass), memoryless.
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,

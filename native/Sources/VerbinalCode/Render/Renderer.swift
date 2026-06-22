@@ -32,6 +32,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let composite: CompositePass
     private let ssao: SSAOPass
     private let bloom: BloomPass
+    private let dof: DoFPass                      // tilt-shift focal blur (miniature-diorama cue)
     private let sky: SkyPass                     // full-screen atmosphere gradient drawn behind the scene
     private let dust: DustPass                   // floating motes — atmosphere + scale in the void
     private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
@@ -68,6 +69,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
         self.ssao = try SSAOPass(device: context.device)
         self.bloom = try BloomPass(device: context.device)
+        self.dof = try DoFPass(device: context.device)
         self.sky = try SkyPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         self.dust = try DustPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         guard let ppl = PeopleSystem(device: context.device, ringSize: maxInFlight) else { throw MetalError.noBuffer }
@@ -470,10 +472,21 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             enc.endEncoding()
         }
 
-        // P5 — bloom (half-res) from the resolved HDR.
-        var bloomTex = hdrColor
+        // P4.5 — tilt-shift DoF: focus on the orbit target (focusDist = camera distance); blur falls off
+        // into the fore/background. Runs BEFORE bloom so out-of-focus emissives bloom into soft bokeh.
+        var scene = hdrColor
+        if let dofTex = targets.hdrDof, let sceneDepth = targets.sceneDepth {
+            let f = camera.distance
+            dof.encode(commandBuffer: cmd, hdr: hdrColor, depth: sceneDepth, out: dofTex,
+                       invProj: camera.projection(aspect: aspect).inverse,
+                       focusDist: f, focusRange: max(8, f * 0.40), maxCoC: 11, size: targets.size)
+            scene = dofTex
+        }
+
+        // P5 — bloom (half-res) from the DoF'd HDR.
+        var bloomTex = scene
         if let ba = targets.bloomA, let bb = targets.bloomB {
-            bloomTex = bloom.encode(commandBuffer: cmd, hdr: hdrColor, bloomA: ba, bloomB: bb, size: targets.bloomSize)
+            bloomTex = bloom.encode(commandBuffer: cmd, hdr: scene, bloomA: ba, bloomB: bb, size: targets.bloomSize)
         }
 
         // P6 — composite/tonemap (+ bloom) into the sRGB destination.
@@ -482,7 +495,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         comp.colorAttachments[0].loadAction = .dontCare   // fullscreen pass overwrites every pixel
         comp.colorAttachments[0].storeAction = .store
         if let enc = cmd.makeRenderCommandEncoder(descriptor: comp) {
-            composite.encode(into: enc, hdr: hdrColor, bloom: bloomTex)
+            composite.encode(into: enc, hdr: scene, bloom: bloomTex)
             enc.endEncoding()
         }
     }
