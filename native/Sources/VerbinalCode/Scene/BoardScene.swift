@@ -33,14 +33,8 @@ enum BoardScene {
                       rotations: [String: Float] = [:],     // module → spin (radians) about its plate's vertical axis
                       mode: ViewMode) -> BuiltBoard {
 
-        // A non-focused module's geometry mutes (desaturate toward grey + darken) so the selected plate
-        // reads as the focus; nil focus = everything full-colour.
-        func isMuted(_ module: String) -> Bool { focusedModule != nil && module != focusedModule }
-        func mute(_ c: SIMD3<Float>, _ module: String) -> SIMD3<Float> {
-            guard isMuted(module) else { return c }
-            let g = (c.x + c.y + c.z) / 3
-            return (SIMD3<Float>(repeating: g) + (c - SIMD3<Float>(repeating: g)) * 0.4) * 0.5
-        }
+        // The selected plate's slab is highlighted (below); the UNSELECTED plates dim via a smooth shader
+        // fade keyed on `focusRect` + `focusDim` (applyFocusDim) — so colours stay full in the build here.
 
         let board = Glossary.boardSize
         let depth = Glossary.undergroundDepth
@@ -132,7 +126,6 @@ enum BoardScene {
                 emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
                                 functions: functionsByFile[file.path] ?? [],
                                 colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
-                                muted: isMuted(fileMod),
                                 addInstance: addInstance, addPick: addPick)
                 filePos[file.path] = SIMD3<Float>(fileRect.centerX, elevation + h + 0.2, fileRect.centerZ)
                 let fi = innerRect(fileRect)
@@ -146,7 +139,7 @@ enum BoardScene {
 
             if funcs.isEmpty {
                 let r = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
-                let (inst, mn, mx) = slab(in: fileRect, color: mute(r.color, fileMod), rough: r.roughness, metal: r.metalness, originY: elevation)
+                let (inst, mn, mx) = slab(in: fileRect, color: r.color, rough: r.roughness, metal: r.metalness, originY: elevation)
                 emit(.prism, inst, mn, mx, .file(file.path))
                 let fi = innerRect(fileRect)
                 fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + Glossary.slabHeight, fileRect.centerZ),
@@ -173,7 +166,7 @@ enum BoardScene {
                         let importance = min(Float(2.2), 0.8 + 0.2 * sqrt(Float(max(1, fanIn[fn.id] ?? 0))))
                         let h = funcHeight(fn.loc) * r.heightScale * importance
                         maxH = max(maxH, h)
-                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: mute(r.color, fileMod),
+                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: r.color,
                                                            rough: r.roughness, metal: r.metalness, originY: elevation)
                         emit(r.shape, inst, mn, mx, .function(fn))
                         positions[fn.id] = SIMD3<Float>(rects[k].centerX, elevation + h + 0.15, rects[k].centerZ)
@@ -196,7 +189,7 @@ enum BoardScene {
                 let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
                 let focused = focusedModule == mod
                 // selected plate brightens + glows a rim; others mute with the rest of their module.
-                let tint = focused ? Glossary.districtColor(mod) * 0.85 : mute(Glossary.districtColor(mod) * 0.45, mod)
+                let tint = focused ? Glossary.districtColor(mod) * 0.85 : Glossary.districtColor(mod) * 0.45
                 let cls = plateShape.shapeClass
                 // round/octagon circumscribe the cluster's rect so the boxes stay on the platform
                 let diag = sqrt(rect.w * rect.w + rect.d * rect.d)
@@ -551,22 +544,15 @@ enum BoardScene {
     private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float, originY: Float = 0,
                                         functions: [FunctionSymbol],
                                         colorOverride: SIMD3<Float>?, rough: Float, metal: Float,
-                                        muted: Bool = false,
                                         addInstance: (ShapeClass, GPUInstance) -> Int,
                                         addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
-        // Plate-focus muting: desaturate toward grey + darken (matches BoardScene.mute).
-        func m(_ c: SIMD3<Float>) -> SIMD3<Float> {
-            guard muted else { return c }
-            let g = (c.x + c.y + c.z) / 3
-            return (SIMD3<Float>(repeating: g) + (c - SIMD3<Float>(repeating: g)) * 0.4) * 0.5
-        }
         let mn = SIMD3<Float>(fileRect.x, originY, fileRect.z)
         let mx = SIMD3<Float>(fileRect.x + fileRect.w, originY + height, fileRect.z + fileRect.d)
         let inner = innerRect(fileRect)
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
 
         if funcs.isEmpty || inner.w <= 0.01 {
-            let c = m(colorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" }))))
+            let c = colorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
             let (inst, _, _) = fileBox(in: fileRect, height: height, color: c, rough: rough, metal: metal, originY: originY)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path), 1)
             return
@@ -579,7 +565,7 @@ enum BoardScene {
         var firstLocal = 0
         for (i, fn) in funcs.enumerated() {
             let base = colorOverride ?? glyphStyle(for: fn.kind).color
-            let c = m((i % 2 == 1) ? base * 0.7 : base)
+            let c = (i % 2 == 1) ? base * 0.7 : base
             let x = inner.x + (Float(i) + 0.5) * stripeW
             let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(x, originY, inner.centerZ))
                                        * scaleMatrix(SIMD3<Float>(max(stripeW, 0.02), height, max(inner.d, 0.02))),

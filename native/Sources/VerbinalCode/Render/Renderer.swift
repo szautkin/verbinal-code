@@ -327,6 +327,29 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
     func endPlatePreview() { platePreview = []; previewBounds = nil }   // the commit rebuild replaces the geometry
 
+    // Plate focus dim — fragments outside the selected plate's footprint dim by `focusDim`, eased toward
+    // `focusTarget` each frame (a smooth fade). The footprint comes from the focused module's file picks;
+    // on deselect we keep the last rect and just fade `focusDim` back to 0.
+    private var focusRect = SIMD4<Float>(0, 0, 0, 0)
+    private var focusDim: Float = 0
+    private var focusTarget: Float = 0
+
+    func setFocus(module: String?) {
+        guard let module else { focusTarget = 0; return }
+        var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
+        var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
+        var any = false
+        for p in picks {
+            if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+                mnX = min(mnX, p.mn.x); mxX = max(mxX, p.mx.x); mnZ = min(mnZ, p.mn.z); mxZ = max(mxZ, p.mx.z); any = true
+            }
+        }
+        guard any else { focusTarget = 0; return }
+        let margin: Float = 1.5
+        focusRect = SIMD4<Float>(mnX - margin, mnZ - margin, mxX + margin, mxZ + margin)
+        focusTarget = 1
+    }
+
     // MARK: draw
 
     func draw(in view: MTKView) {
@@ -346,6 +369,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
         camera.advanceAnimations(now: now)   // smooth orbit-target glide on plate select
+        focusDim += (focusTarget - focusDim) * 0.18   // ease the dim of the unselected plates (~0.3s)
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
         // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
@@ -466,6 +490,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         frameTime = time
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
         targets.ensure(size: size)
+        focusDim = focusTarget   // settle the focus dim instantly for snapshots (no live easing here)
         let ubuf = uniformBuffers[0]
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[0])
@@ -579,7 +604,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.skyColor = SIMD4<Float>(0.20, 0.25, 0.34, 1)               // cool sky ambient (was drowning the key)
         u.groundColor = SIMD4<Float>(0.045, 0.045, 0.055, 1)        // dim ground bounce
         u.lightColor = SIMD4<Float>(1.0, 0.94, 0.82, 3.4)           // dominant warm key sun, rgb + intensity(w)
-        u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, 1)           // time, shadowBias, _, exposure
+        u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, focusDim)    // time, shadowBias, reflFlag(set per-pass), focusDim
+        u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
         // Atmosphere: a deep, premium-dark sky gradient + distance fog that fades geometry into the horizon.
         u.skyZenith  = SIMD4<Float>(0.020, 0.028, 0.045, 1)

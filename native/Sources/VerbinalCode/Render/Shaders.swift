@@ -38,7 +38,21 @@ struct Uniforms {
     float4 fillLightDir;   // 3-point lighting (appended): direction the cool fill travels
     float4 fillLightColor; // rgb + intensity(w) — shadowless diffuse fill
     float4 rimParams;      // rgb + w = rim (fresnel back-glow) intensity
+    float4 focusRect;      // selected plate footprint (minX,minZ,maxX,maxZ); params0.w = focusDim
 };
+
+// Plate focus: fragments OUTSIDE the selected plate's footprint desaturate + darken by focusDim (animated
+// 0→1 on select, →0 on deselect) — a smooth dim-fade of the unselected plates. No-op when focusDim≈0.
+static inline float3 applyFocusDim(float3 rgb, float3 worldPos, constant Uniforms& u) {
+    float dim = u.params0.w;
+    if (dim <= 0.001) return rgb;
+    float4 r = u.focusRect;
+    bool inFocus = worldPos.x >= r.x && worldPos.x <= r.z && worldPos.z >= r.y && worldPos.z <= r.w;
+    if (inFocus) return rgb;
+    float g = (rgb.x + rgb.y + rgb.z) / 3.0;
+    float3 muted = (float3(g) + (rgb - float3(g)) * 0.4) * 0.5;
+    return mix(rgb, muted, dim);
+}
 
 // Fill + rim: a cool shadowless diffuse fill so key-shadow sides aren't crushed, plus a fresnel
 // back-glow that lifts silhouette edges off the dark sky — the studio 3-point look.
@@ -242,6 +256,7 @@ fragment float4 fmain(VOut in [[stage_in]],
 
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
     rgb += mix(albedo, float3(1.0), 0.32) * in.emissive;   // beacon: white-hot core + colored bloom halo
+    rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
     }

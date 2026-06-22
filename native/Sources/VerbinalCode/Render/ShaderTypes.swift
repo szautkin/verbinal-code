@@ -66,4 +66,7 @@ struct GPUUniforms {
     var fillLightDir: SIMD4<Float> = SIMD4<Float>(0, -1, 0, 0)    // xyz = direction the cool fill travels
     var fillLightColor: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)   // rgb + intensity(w); shadowless diffuse
     var rimParams: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // rgb + w = rim (fresnel back-glow) intensity
+    // Plate focus (appended): fragments OUTSIDE focusRect dim by focusDim (animated) — a smooth dim-fade
+    // of the unselected plates. params0.w carries focusDim; focusRect is the selected plate's XZ footprint.
+    var focusRect: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // minX, minZ, maxX, maxZ (world XZ)
 }

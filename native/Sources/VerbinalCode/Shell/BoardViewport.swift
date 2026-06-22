@@ -431,6 +431,10 @@ struct BoardViewport: NSViewRepresentable {
         let animate = AppModel.shared.animateNextReveal
         coord.renderer?.setScene(board, animate: animate)
         if animate { AppModel.shared.animateNextReveal = false }
+        // Plate focus: the selected plate's footprint feeds the shader dim (the OTHER plates fade out
+        // smoothly via focusDim — no baked muting). Recomputed against the rebuilt picks.
+        let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+        coord.renderer?.setFocus(module: platesOn ? AppModel.shared.activePlateModule : nil)
         coord.renderer?.peopleEnabled = AppModel.shared.showPeople   // gates idle/agent walkers too
         // On a watcher rebuild, send the "little developers" to visit the changed files (consumed once).
         if AppModel.shared.showPeople, !AppModel.shared.lastChangedFiles.isEmpty {

@@ -496,26 +496,30 @@ final class RenderSnapshotTests: XCTestCase {
         var offs: [String: SIMD2<Float>] = [:]
         for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi - 1) * 16, 0) } }
 
-        // Unfocused build: everything full colour. Focused build: "core" pops, app/ui mute.
+        // Unfocused build: everything full colour. Focused build: "core"'s SLAB brightens (the dim of the
+        // others is now a smooth shader runtime effect keyed on focusRect — not baked into the build).
         let plain = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
         XCTAssertEqual(Set(plain.plateCenters.keys), ["app", "core", "ui"], "plate centres exposed for the camera")
         let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon,
                                      focusedModule: "core", mode: .file)
-        // A muted plate's boxes are dimmer than the same boxes unfocused; the focused plate's are unchanged.
-        func meanLuma(_ b: BuiltBoard, _ module: String) -> Float {
-            var sum: Float = 0, n: Float = 0
-            // only the file BOXES (.prism); the plate slab is .octagon here and is meant to brighten on focus.
+        // The slabs are .octagon. With focus on "core", at least one slab brightens (the focused one) AND
+        // has emissive > 0; unfocused builds have no emissive slab.
+        func slabs(_ b: BuiltBoard) -> [GPUInstance] { b.instancesByClass[.octagon] ?? [] }
+        XCTAssertFalse(slabs(plain).contains { $0.emissive > 0 }, "no slab glows without focus")
+        XCTAssertTrue(slabs(board).contains { $0.emissive > 0 }, "the focused plate's slab glows")
+        let plainMax = slabs(plain).map { $0.color.x + $0.color.y + $0.color.z }.max() ?? 0
+        let focusMax = slabs(board).map { $0.color.x + $0.color.y + $0.color.z }.max() ?? 0
+        XCTAssertGreaterThan(focusMax, plainMax + 0.01, "the focused slab is brighter than any unfocused slab")
+        // File boxes keep full colour in the build (the dim is applied in-shader, not baked).
+        func boxLuma(_ b: BuiltBoard, _ module: String) -> Float {
             for p in b.picks where p.shape == .prism { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
-                if let arr = b.instancesByClass[p.shape], p.local < arr.count {   // pick's first instance colour
-                    let col = arr[p.local].color; sum += col.x + col.y + col.z; n += 1
-                }
+                if let arr = b.instancesByClass[p.shape], p.local < arr.count { let c = arr[p.local].color; return c.x + c.y + c.z }
             } }
-            return n > 0 ? sum / n : 0
+            return 0
         }
-        XCTAssertLessThan(meanLuma(board, "app"), meanLuma(plain, "app") - 0.01, "unselected plate (app) mutes")
-        XCTAssertEqual(meanLuma(board, "core"), meanLuma(plain, "core"), accuracy: 0.02, "selected plate (core) keeps its colour")
+        XCTAssertEqual(boxLuma(board, "app"), boxLuma(plain, "app"), accuracy: 0.001, "unfocused boxes keep full colour (shader dims at runtime)")
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera(); camera.isOrthographic = false
@@ -523,9 +527,10 @@ final class RenderSnapshotTests: XCTestCase {
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
         renderer.setOverlays([baseplate]); renderer.setScene(board)
+        renderer.setFocus(module: "core")   // the shader dims the OTHER plates (settled in renderFrameForTest)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
         let c = try XCTUnwrap(board.plateCenters["core"])
-        camera.target = c; camera.distance = 34; camera.elevation = 0.22; camera.azimuth = 0.8
+        camera.target = c; camera.distance = 60; camera.elevation = 0.30; camera.azimuth = 0.8
 
         let w = 1100, h = 700
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
