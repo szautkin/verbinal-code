@@ -260,7 +260,8 @@ struct BoardViewport: NSViewRepresentable {
         let m = AppModel.shared
         guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
         if committed {
-            renderer.endPlatePreview(); coord.platePreviewActive = false; coord.previewBaseLinks = nil
+            renderer.endPlatePreview(); coord.platePreviewActive = false
+            coord.previewBaseLinks = nil; coord.previewBaseDecals = nil
             if dTheta != 0 { m.rotatePlate(mod, by: dTheta) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
             return true
@@ -269,17 +270,27 @@ struct BoardViewport: NSViewRepresentable {
             renderer.beginPlatePreview(module: mod); coord.platePreviewActive = true
             coord.previewBaseLinks = m.showLinks ? LinkKind.allCases.filter { !m.hiddenLinkKinds.contains($0) }
                 .flatMap { coord.segmentsByKind[$0] ?? [] } : []
+            coord.previewBaseDecals = coord.currentDecals
             if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
         }
         renderer.updatePlatePreview(dx: dx, dz: dz, dTheta: dTheta)
-        // Rubber-band the links: any endpoint inside the plate footprint rides the same transform.
-        if let b = renderer.previewBounds, let base = coord.previewBaseLinks, let dev = coord.device {
-            let xf = plateTransform(dx: dx, dz: dz, theta: dTheta, center: renderer.previewCenter)
-            func t(_ p: SIMD3<Float>) -> SIMD3<Float> {
-                guard p.x >= b.minX, p.x <= b.maxX, p.z >= b.minZ, p.z <= b.maxZ else { return p }
-                let v = xf * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
-            }
+        guard let b = renderer.previewBounds else { return true }
+        let xf = plateTransform(dx: dx, dz: dz, theta: dTheta, center: renderer.previewCenter)
+        func inFoot(_ x: Float, _ z: Float) -> Bool { x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ }
+        func t(_ p: SIMD3<Float>) -> SIMD3<Float> {
+            guard inFoot(p.x, p.z) else { return p }
+            let v = xf * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
+        }
+        // Rubber-band the links (any endpoint inside the footprint) and the captions / sprays (decals
+        // whose anchor is inside the footprint) so they ride the plate instead of being left behind.
+        if let base = coord.previewBaseLinks, let dev = coord.device {
             coord.edgePass?.setSegments(base.map { LineSeg(a: t($0.a), b: t($0.b), color: $0.color) }, device: dev)
+        }
+        if let base = coord.previewBaseDecals {
+            coord.decalPass?.setDecals(base.map { d in
+                let c = d.model.columns.3
+                return inFoot(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
+            })
         }
         return true
     }
@@ -377,6 +388,7 @@ struct BoardViewport: NSViewRepresentable {
             decals.append(DecalPass.Decal(model: model, texture: tex))
         }
         coord.decalPass?.setDecals(decals)
+        coord.currentDecals = decals   // cached so a live plate drag can rubber-band the captions
     }
 
     private func applyScene(to coord: Coordinator) {
@@ -481,6 +493,8 @@ struct BoardViewport: NSViewRepresentable {
         var baseplate: BaseplatePass?
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
         var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
+        var previewBaseDecals: [DecalPass.Decal]?  // package captions / sprays captured at drag-start, rubber-banded
+        var currentDecals: [DecalPass.Decal] = []  // the decal set last pushed to decalPass (for the drag snapshot)
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?
