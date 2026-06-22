@@ -33,7 +33,8 @@ enum ShapeClass: Int, CaseIterable, Hashable, Codable {
 /// The base shape of a plate's foundation slab.
 enum PlateShape: String, Codable, CaseIterable, Sendable {
     case rect, circle, octagon
-    /// The mesh used to render the plate slab (round/octagon circumscribe the cluster's rect).
+    /// The mesh used to render the plate slab. Round/octagon plates disc-pack their files (BoardScene
+    /// `discPack`) and size the slab to that disc, so the shape hugs the cluster instead of ringing it.
     var shapeClass: ShapeClass {
         switch self { case .rect: return .prism; case .circle: return .cylinder; case .octagon: return .octagon }
     }

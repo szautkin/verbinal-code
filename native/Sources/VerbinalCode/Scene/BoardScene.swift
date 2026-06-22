@@ -92,7 +92,13 @@ enum BoardScene {
         // imported packages hang below it, its outside-world channels float above it. We fix the
         // footprint + elevation here, before the tiers, so all three anchor to the same per-plate origin
         // and travel together when a plate is moved/elevated. Independent of which tiers are visible.
+        // Round plates (circle / octagon) re-pack their files into a DISC so the boxes fill the shape
+        // instead of sitting in a rectangle the round slab merely circumscribes (the empty-corner problem).
+        let roundLayout = platesActive && plateShape != .rect
+        var discRects: [String: Rect] = [:]     // file path → disc-packed cell (round plates only)
+        var plateRadius: [String: Float] = [:]  // module → disc radius (round slab is sized to this)
         if platesActive {
+            var moduleFiles: [String: [(path: String, loc: Int)]] = [:]
             for (file, rawRect) in fileCells {
                 let r = offsets[file.path].map {
                     Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
@@ -100,6 +106,21 @@ enum BoardScene {
                 let mod = ParadigmClassifier.module(of: file.path)
                 plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, r) } ?? r
                 moduleElevation[mod] = elevations[file.path] ?? 0
+                moduleFiles[mod, default: []].append((file.path, file.loc))
+            }
+            if roundLayout {   // re-lay each module's files as a sunflower disc at the plate's centre
+                for (mod, b) in plateBounds {
+                    let R = sqrt(max(b.w * b.d, 0.01) / .pi) * 1.12   // disc with ~the plate's area (a little breathing room)
+                    plateRadius[mod] = R
+                    for (p, rr) in Self.discPack(moduleFiles[mod] ?? [], center: SIMD2<Float>(b.centerX, b.centerZ), radius: R) {
+                        discRects[p] = rr
+                    }
+                }
+                // The plate footprint is now the disc, so re-derive the bounds from it.
+                for (mod, R) in plateRadius {
+                    let c = plateBounds[mod].map { SIMD2<Float>($0.centerX, $0.centerZ) } ?? .zero
+                    plateBounds[mod] = Rect(x: c.x - R, z: c.y - R, w: 2 * R, d: 2 * R)
+                }
             }
             for (mod, b) in plateBounds {   // plate centre (for the camera to re-frame on select)
                 plateCenters[mod] = SIMD3<Float>(b.centerX, (moduleElevation[mod] ?? 0) + 1.5, b.centerZ)
@@ -110,7 +131,7 @@ enum BoardScene {
         // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
         // derive from `fileRect`, so they relocate together. Files on disk are untouched.
         for (file, rawRect) in fileCells where showSurface {
-            let fileRect = offsets[file.path].map {
+            let fileRect = discRects[file.path] ?? offsets[file.path].map {   // round plates: disc-packed cell
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
             let elevation = elevations[file.path] ?? 0
@@ -192,9 +213,13 @@ enum BoardScene {
                 // selected plate brightens + glows a rim; others mute with the rest of their module.
                 let tint = focused ? Glossary.districtColor(mod) * 0.85 : Glossary.districtColor(mod) * 0.45
                 let cls = plateShape.shapeClass
-                // round/octagon circumscribe the cluster's rect so the boxes stay on the platform
-                let diag = sqrt(rect.w * rect.w + rect.d * rect.d)
-                let scale = cls == .prism ? SIMD3<Float>(rect.w, 0.12, rect.d) : SIMD3<Float>(diag, 0.12, diag)
+                // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that
+                // disc — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate
+                // (shouldn't happen) falls back to circumscribing the bounding diagonal.
+                let scale: SIMD3<Float>
+                if cls == .prism { scale = SIMD3<Float>(rect.w, 0.12, rect.d) }
+                else if let R = plateRadius[mod] { let d = 2 * R + 2 * pad; scale = SIMD3<Float>(d, 0.12, d) }
+                else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, 0.12, diag) }
                 let elev = moduleElevation[mod] ?? 0
                 let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
                 var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
@@ -208,7 +233,7 @@ enum BoardScene {
                 // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the
                 // void, NOT a glow blob (kept dim + tight so close single-plate views aren't washed out).
                 let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)
-                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, diag * 0.42),
+                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
                                             color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
             }
         }
@@ -483,6 +508,29 @@ enum BoardScene {
             let p = xform(m, SIMD3<Float>(xi, yi, zi)); lo = simd_min(lo, p); hi = simd_max(hi, p)
         }}}
         return (lo, hi)
+    }
+
+    /// Sunflower (phyllotaxis) packing of a module's files into a disc of `radius` at `center` — fills a
+    /// round (circle/octagon) plate so the boxes conform to its shape instead of sitting in a rectangle the
+    /// slab merely circumscribes. Box side ∝ √LOC (largest near the centre); deterministic (sorted).
+    static func discPack(_ files: [(path: String, loc: Int)], center: SIMD2<Float>, radius: Float) -> [String: Rect] {
+        let n = files.count
+        guard n > 0, radius > 0 else { return [:] }
+        let sorted = files.sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.path < $1.path }
+        let golden: Float = 2.39996323
+        let baseSide = radius / sqrt(Float(n))     // ~spacing between adjacent sunflower points
+        let maxLoc = Float(max(1, sorted.first!.loc))
+        var out: [String: Rect] = [:]
+        for (i, f) in sorted.enumerated() {
+            let t = (Float(i) + 0.5) / Float(n)
+            let r = radius * sqrt(t) * 0.90        // keep the outermost just inside the disc edge
+            let ang = Float(i) * golden
+            let cx = center.x + r * cos(ang), cz = center.y + r * sin(ang)
+            let norm = Float(max(1, f.loc)) / maxLoc
+            let side = max(baseSide * (0.85 + 0.55 * norm), 0.12)
+            out[f.path] = Rect(x: cx - side / 2, z: cz - side / 2, w: side, d: side)
+        }
+        return out
     }
 
     /// Axis-aligned union (bounding rect) of two rects — accumulates a module's plate footprint.

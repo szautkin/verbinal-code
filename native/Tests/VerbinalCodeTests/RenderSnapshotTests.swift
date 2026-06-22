@@ -699,10 +699,11 @@ final class RenderSnapshotTests: XCTestCase {
         var fbf: [String: [FunctionSymbol]] = [:]
         var imports: [String: [ImportSpec]] = [:]
         var ext: [ExternalRef] = []
-        for j in 1...8 {
+        let kinds: [FunctionKind] = [.entry, .pure, .event, .component, .factory, .generator]
+        for j in 1...24 {
             let path = "app/f\(j).swift"
-            files.append(FileEntry(path: path, loc: 50 + j * 25, bytes: 1800))
-            let fn = FunctionSymbol(name: "run\(j)", filePath: path, startLine: 1, endLine: 30, kind: .entry, isAsync: false, isExported: true)
+            files.append(FileEntry(path: path, loc: 30 + (j % 7) * 40, bytes: 1800))
+            let fn = FunctionSymbol(name: "run\(j)", filePath: path, startLine: 1, endLine: 30, kind: kinds[j % kinds.count], isAsync: false, isExported: j == 1)
             fbf[path] = [fn]
             imports[path] = [ImportSpec(module: "Foundation", isExternal: true)]
             if j == 1 { ext.append(ExternalRef(functionID: fn.id, channel: .network, outbound: true)) }
@@ -710,6 +711,23 @@ final class RenderSnapshotTests: XCTestCase {
         let repo = RepoModel(root: "/r", files: files)
         let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: [],
                                      externalRefs: ext, platesActive: true, plateShape: .octagon, mode: .file)
+        // Round plate → files pack into a DISC: the bounding-box CORNERS are empty (a circle inscribed in
+        // the box holds nearly all the boxes), whereas the rect treemap tiles the square and fills the
+        // corners. Compare the fraction of box centres OUTSIDE the inscribed circle.
+        let rectBoard = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: [],
+                                         externalRefs: ext, platesActive: true, plateShape: .rect, mode: .file)
+        func cornerFraction(_ b: BuiltBoard) -> Float {
+            var cs: [SIMD2<Float>] = []
+            for p in b.picks where p.shape == .prism { if case .file = p.target {
+                cs.append(SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
+            } }
+            guard !cs.isEmpty else { return 0 }
+            let cx = cs.reduce(SIMD2<Float>(0,0), +) / Float(cs.count)
+            let hx = cs.map { abs($0.x - cx.x) }.max() ?? 1, hz = cs.map { abs($0.y - cx.y) }.max() ?? 1
+            // a "corner" box is far on BOTH axes at once — impossible inside a disc, common in a square treemap.
+            return Float(cs.filter { abs($0.x - cx.x) > 0.6 * hx && abs($0.y - cx.y) > 0.6 * hz }.count) / Float(cs.count)
+        }
+        XCTAssertLessThan(cornerFraction(board), cornerFraction(rectBoard), "octagon plate empties the corners (disc), rect fills them")
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera(); camera.isOrthographic = false; camera.fov = 42 * .pi / 180
         let renderer = try Renderer(context: ctx, camera: camera)
@@ -720,7 +738,7 @@ final class RenderSnapshotTests: XCTestCase {
         let plateGlow = try PlateGlowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         plateGlow.setGlows(board.plateGlows, device: device)
         renderer.setOverlays([baseplate, plateGlow, links]); renderer.setScene(board)
-        camera.target = SIMD3<Float>(0, 4.5, 0); camera.distance = 24; camera.elevation = 0.32; camera.azimuth = 0.7
+        camera.target = SIMD3<Float>(0, 0.3, 0); camera.distance = 40; camera.elevation = 0.5; camera.azimuth = 0.6
 
         let w = 1300, h = 850
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
