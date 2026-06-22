@@ -108,18 +108,27 @@ struct BoardViewport: NSViewRepresentable {
             let cameraMove = onCameraMove
             view.onCameraMove = { cameraMove() }
 
-            // Move-drag: preview by shifting the active group/plate's member cages; commit relocates it.
-            // Authored groups win over the plate-under-the-pick when both are armed.
+            // Move-drag. A PLATE glides live under the cursor (its instances are translated directly in the
+            // buffer — no per-frame rebuild); an authored GROUP previews with member cages. Commit relocates.
             view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in
                 let m = AppModel.shared
+                guard let renderer, let coord else { return }
+                let isPlate = m.activeGroupID == nil && m.activePlateModule != nil
                 if committed {
-                    if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }
-                    else if m.activePlateModule != nil { m.nudgeActivePlate(dx: dx, dz: dz) }
+                    if isPlate { renderer.endPlatePreview(); coord.platePreviewActive = false; m.nudgeActivePlate(dx: dx, dz: dz) }
+                    else if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }
                     return
                 }
-                guard let renderer, let coord else { return }
-                let memberIDs: [String] = m.activeGroupID.map { Array(m.groupMembers($0)) }
-                              ?? m.activePlateModule.map(m.plateMembers) ?? []
+                if isPlate {
+                    if !coord.platePreviewActive {
+                        renderer.beginPlatePreview(module: m.activePlateModule!); coord.platePreviewActive = true
+                        // The plate itself moves now, so drop the cages + the (lagging) links for the drag.
+                        if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev); coord.edgePass?.setSegments([], device: dev) }
+                    }
+                    renderer.updatePlatePreview(dx: dx, dz: dz)
+                    return
+                }
+                let memberIDs: [String] = m.activeGroupID.map { Array(m.groupMembers($0)) } ?? []
                 let shift = SIMD3<Float>(dx, 0, dz)
                 var segs: [LineSeg] = []
                 for id in memberIDs {
@@ -450,6 +459,7 @@ struct BoardViewport: NSViewRepresentable {
         var renderer: Renderer?
         var camera: Camera?
         var baseplate: BaseplatePass?
+        var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?

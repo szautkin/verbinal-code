@@ -278,6 +278,48 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
 
+    // MARK: live plate move (drag without a rebuild)
+
+    // While dragging a plate, translate ITS instances directly in the shared buffer each frame — so the
+    // plate glides under the cursor with no per-frame board rebuild (the buttery RTS feel). The plate's
+    // instances are found by footprint (its file-pick AABBs ∪ margin), matching the build's rotation pass.
+    private var platePreview: [(shape: ShapeClass, index: Int, base: SIMD4<Float>)] = []
+    private static let modelTranslationOffset = 48   // float4x4 column 3 (translation) within GPUInstance
+
+    func beginPlatePreview(module: String) {
+        platePreview = []
+        var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
+        var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
+        var any = false
+        for p in picks {
+            if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+                mnX = min(mnX, p.mn.x); mxX = max(mxX, p.mx.x); mnZ = min(mnZ, p.mn.z); mxZ = max(mxZ, p.mx.z); any = true
+            }
+        }
+        guard any else { return }
+        let margin: Float = 3
+        mnX -= margin; mxX += margin; mnZ -= margin; mxZ += margin
+        for (shape, g) in groups {
+            guard let buf = g.buffer, g.count > 0 else { continue }
+            let base = buf.contents()
+            for i in 0..<g.count {
+                let col = base.advanced(by: MemoryLayout<GPUInstance>.stride * i + Self.modelTranslationOffset).load(as: SIMD4<Float>.self)
+                if col.x >= mnX, col.x <= mxX, col.z >= mnZ, col.z <= mxZ { platePreview.append((shape, i, col)) }
+            }
+        }
+    }
+
+    /// Translate the previewed plate's instances by a total (dx,dz) from where they were when the drag began.
+    func updatePlatePreview(dx: Float, dz: Float) {
+        for e in platePreview {
+            guard let buf = groups[e.shape]?.buffer else { continue }
+            var moved = e.base; moved.x += dx; moved.z += dz
+            let off = MemoryLayout<GPUInstance>.stride * e.index + Self.modelTranslationOffset
+            withUnsafeBytes(of: moved) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 16) }
+        }
+    }
+    func endPlatePreview() { platePreview = [] }   // the commit rebuild replaces the geometry at the same spot
+
     // MARK: draw
 
     func draw(in view: MTKView) {

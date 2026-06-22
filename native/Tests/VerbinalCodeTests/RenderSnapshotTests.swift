@@ -537,6 +537,42 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Live plate move: begin/update/end the in-buffer preview (no rebuild) renders the plate shifted.
+    @MainActor
+    func testLivePlateMovePreview() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["app", "core"]
+        var files: [FileEntry] = []
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { files.append(FileEntry(path: "\(mod)/f\(j).swift", loc: 70 + j * 20 + mi * 10, bytes: 1800)) } }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi * 2 - 1) * 9, 0) } }
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        renderer.setOverlays([baseplate]); renderer.setScene(board)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 40; camera.elevation = 0.35; camera.azimuth = 0.7
+
+        // Live-drag the "core" plate up and to the side (no rebuild) — the begin/update path must not crash.
+        renderer.beginPlatePreview(module: "core")
+        renderer.updatePlatePreview(dx: 6, dz: -5)
+
+        let w = 1100, h = 700
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-live-move.png")
+        print("[snapshot] wrote /tmp/verbinal-live-move.png  lightPixels=\(light)")
+        renderer.endPlatePreview()
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// Plate rotation: spinning a plate rotates its whole column (boxes + slab + tiers) about its centre.
     @MainActor
     func testPlateRotationOffscreen() throws {
