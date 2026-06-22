@@ -558,9 +558,9 @@ final class RenderSnapshotTests: XCTestCase {
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
         camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 40; camera.elevation = 0.35; camera.azimuth = 0.7
 
-        // Live-drag the "core" plate up and to the side (no rebuild) — the begin/update path must not crash.
+        // Live-drag the "core" plate to the side AND spin it (no rebuild) — begin/update must not crash.
         renderer.beginPlatePreview(module: "core")
-        renderer.updatePlatePreview(dx: 6, dz: -5)
+        renderer.updatePlatePreview(dx: 6, dz: -5, dTheta: .pi / 6)
 
         let w = 1100, h = 700
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)

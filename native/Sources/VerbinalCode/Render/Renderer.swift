@@ -280,14 +280,17 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     // MARK: live plate move (drag without a rebuild)
 
-    // While dragging a plate, translate ITS instances directly in the shared buffer each frame — so the
-    // plate glides under the cursor with no per-frame board rebuild (the buttery RTS feel). The plate's
-    // instances are found by footprint (its file-pick AABBs ∪ margin), matching the build's rotation pass.
-    private var platePreview: [(shape: ShapeClass, index: Int, base: SIMD4<Float>)] = []
-    private static let modelTranslationOffset = 48   // float4x4 column 3 (translation) within GPUInstance
+    // While dragging a plate, transform ITS instances (full model matrix) directly in the shared buffer
+    // each frame — so the plate glides AND spins under the cursor with no per-frame board rebuild (the
+    // buttery RTS feel). The plate's instances are found by footprint (its file-pick AABBs ∪ margin),
+    // matching the build's rotation pass. `previewBounds`/`previewCenter` are exposed so the viewport can
+    // rubber-band the links to the same transform.
+    private var platePreview: [(shape: ShapeClass, index: Int, base: simd_float4x4)] = []
+    private(set) var previewBounds: (minX: Float, maxX: Float, minZ: Float, maxZ: Float)?
+    private(set) var previewCenter = SIMD3<Float>(repeating: 0)
 
     func beginPlatePreview(module: String) {
-        platePreview = []
+        platePreview = []; previewBounds = nil
         var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
         var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
         var any = false
@@ -297,28 +300,32 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
         }
         guard any else { return }
+        previewCenter = SIMD3<Float>((mnX + mxX) * 0.5, 0, (mnZ + mxZ) * 0.5)
         let margin: Float = 3
         mnX -= margin; mxX += margin; mnZ -= margin; mxZ += margin
+        previewBounds = (mnX, mxX, mnZ, mxZ)
         for (shape, g) in groups {
             guard let buf = g.buffer, g.count > 0 else { continue }
             let base = buf.contents()
             for i in 0..<g.count {
-                let col = base.advanced(by: MemoryLayout<GPUInstance>.stride * i + Self.modelTranslationOffset).load(as: SIMD4<Float>.self)
-                if col.x >= mnX, col.x <= mxX, col.z >= mnZ, col.z <= mxZ { platePreview.append((shape, i, col)) }
+                let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * i).load(as: simd_float4x4.self)
+                let t = model.columns.3
+                if t.x >= mnX, t.x <= mxX, t.z >= mnZ, t.z <= mxZ { platePreview.append((shape, i, model)) }
             }
         }
     }
 
-    /// Translate the previewed plate's instances by a total (dx,dz) from where they were when the drag began.
-    func updatePlatePreview(dx: Float, dz: Float) {
+    /// Transform the previewed plate's instances by a total move (dx,dz) + spin (dTheta) from drag-start.
+    func updatePlatePreview(dx: Float, dz: Float, dTheta: Float) {
+        let xform = plateTransform(dx: dx, dz: dz, theta: dTheta, center: previewCenter)
         for e in platePreview {
             guard let buf = groups[e.shape]?.buffer else { continue }
-            var moved = e.base; moved.x += dx; moved.z += dz
-            let off = MemoryLayout<GPUInstance>.stride * e.index + Self.modelTranslationOffset
-            withUnsafeBytes(of: moved) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 16) }
+            var model = xform * e.base
+            let off = MemoryLayout<GPUInstance>.stride * e.index
+            withUnsafeBytes(of: &model) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 64) }
         }
     }
-    func endPlatePreview() { platePreview = [] }   // the commit rebuild replaces the geometry at the same spot
+    func endPlatePreview() { platePreview = []; previewBounds = nil }   // the commit rebuild replaces the geometry
 
     // MARK: draw
 

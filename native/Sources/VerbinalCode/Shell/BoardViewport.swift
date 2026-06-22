@@ -108,26 +108,13 @@ struct BoardViewport: NSViewRepresentable {
             let cameraMove = onCameraMove
             view.onCameraMove = { cameraMove() }
 
-            // Move-drag. A PLATE glides live under the cursor (its instances are translated directly in the
-            // buffer — no per-frame rebuild); an authored GROUP previews with member cages. Commit relocates.
+            // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
+            // rebuild); an authored GROUP previews with member cages. Commit relocates.
             view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in
-                let m = AppModel.shared
                 guard let renderer, let coord else { return }
-                let isPlate = m.activeGroupID == nil && m.activePlateModule != nil
-                if committed {
-                    if isPlate { renderer.endPlatePreview(); coord.platePreviewActive = false; m.nudgeActivePlate(dx: dx, dz: dz) }
-                    else if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }
-                    return
-                }
-                if isPlate {
-                    if !coord.platePreviewActive {
-                        renderer.beginPlatePreview(module: m.activePlateModule!); coord.platePreviewActive = true
-                        // The plate itself moves now, so drop the cages + the (lagging) links for the drag.
-                        if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev); coord.edgePass?.setSegments([], device: dev) }
-                    }
-                    renderer.updatePlatePreview(dx: dx, dz: dz)
-                    return
-                }
+                if Self.livePlateDrag(coord, renderer, dx: dx, dz: dz, dTheta: 0, committed: committed) { return }
+                let m = AppModel.shared
+                if committed { if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }; return }
                 let memberIDs: [String] = m.activeGroupID.map { Array(m.groupMembers($0)) } ?? []
                 let shift = SIMD3<Float>(dx, 0, dz)
                 var segs: [LineSeg] = []
@@ -138,10 +125,10 @@ struct BoardViewport: NSViewRepresentable {
                 }
                 if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
             }
-            // Rotate-drag (⌥ in move mode): spin the active plate on release (the coalesced rebuild shows it).
-            view.onRotateDrag = { dTheta, committed in
-                guard committed, let mod = AppModel.shared.activePlateModule else { return }
-                AppModel.shared.rotatePlate(mod, by: dTheta)
+            // Rotate-drag (⌥ in move mode): the plate spins LIVE under the cursor (same in-buffer path).
+            view.onRotateDrag = { [weak renderer, weak coord = context.coordinator] dTheta, committed in
+                guard let renderer, let coord else { return }
+                _ = Self.livePlateDrag(coord, renderer, dx: 0, dz: 0, dTheta: dTheta, committed: committed)
             }
             // Right-click contextual menu: actions for the plate/element under the cursor (select, move/
             // rotate, foundation shape) + selection (group) + layout — the RTS "right-click to command" feel.
@@ -262,6 +249,39 @@ struct BoardViewport: NSViewRepresentable {
             }
         }
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
+    }
+
+    /// Drive a live plate drag (move when dTheta==0, spin when dx==dz==0) entirely in-buffer — the plate's
+    /// instances AND its links transform under the cursor each frame with no board rebuild. On commit it
+    /// ends the preview and applies the delta to the overlay (the now-instant rebuild lands at the same
+    /// spot). Returns true if a plate handled the drag (so the caller skips the group-cage path).
+    @MainActor static func livePlateDrag(_ coord: Coordinator, _ renderer: Renderer,
+                                         dx: Float, dz: Float, dTheta: Float, committed: Bool) -> Bool {
+        let m = AppModel.shared
+        guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
+        if committed {
+            renderer.endPlatePreview(); coord.platePreviewActive = false; coord.previewBaseLinks = nil
+            if dTheta != 0 { m.rotatePlate(mod, by: dTheta) }
+            if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
+            return true
+        }
+        if !coord.platePreviewActive {
+            renderer.beginPlatePreview(module: mod); coord.platePreviewActive = true
+            coord.previewBaseLinks = m.showLinks ? LinkKind.allCases.filter { !m.hiddenLinkKinds.contains($0) }
+                .flatMap { coord.segmentsByKind[$0] ?? [] } : []
+            if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
+        }
+        renderer.updatePlatePreview(dx: dx, dz: dz, dTheta: dTheta)
+        // Rubber-band the links: any endpoint inside the plate footprint rides the same transform.
+        if let b = renderer.previewBounds, let base = coord.previewBaseLinks, let dev = coord.device {
+            let xf = plateTransform(dx: dx, dz: dz, theta: dTheta, center: renderer.previewCenter)
+            func t(_ p: SIMD3<Float>) -> SIMD3<Float> {
+                guard p.x >= b.minX, p.x <= b.maxX, p.z >= b.minZ, p.z <= b.maxZ else { return p }
+                let v = xf * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
+            }
+            coord.edgePass?.setSegments(base.map { LineSeg(a: t($0.a), b: t($0.b), color: $0.color) }, device: dev)
+        }
+        return true
     }
 
     /// The right-click contextual menu for the element under the cursor — RTS "right-click to command".
@@ -460,6 +480,7 @@ struct BoardViewport: NSViewRepresentable {
         var camera: Camera?
         var baseplate: BaseplatePass?
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
+        var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?
         var selectionEdges: EdgePass?
