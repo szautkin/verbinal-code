@@ -100,6 +100,7 @@ struct VOut {
     float metalness [[flat]];
     float reveal [[flat]];
     float emissive [[flat]];
+    float boxTint [[flat]];   // per-instance value variation (hash of the box centre) — breaks the flat-Lego look
     uint flags [[flat]];
 };
 
@@ -151,6 +152,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.metalness = inst.metalness;
     o.reveal = reveal;
     o.emissive = inst.emissive;
+    o.boxTint = hash13(inst.model.columns[3].xyz);   // stable per-instance value (box world centre)
     o.flags = inst.flags;
     return o;
 }
@@ -201,8 +203,16 @@ fragment float4 fmain(VOut in [[stage_in]],
     float grain = vnoise(detailPos * 3.5);
     float mottle = vnoise(detailPos * 0.7);
     roughness = clamp(roughness + (grain - 0.5) * 0.18, 0.045, 1.0);
-    albedo *= 1.0 + (mottle - 0.5) * 0.10;
+    albedo *= 1.0 + (mottle - 0.5) * 0.16;
     albedo *= mix(0.93, 1.06, N.y * 0.5 + 0.5);
+    // Kill the flat-Lego / untextured-primitive tell: pull ~16% saturation out (AAA reserves full
+    // saturation for emissives, so the boxes read as painted resin, not raw primaries), vary each box's
+    // value by a per-instance hash, and darken the chamfer bevels so edges read as defined seams.
+    float aLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+    albedo = mix(float3(aLuma), albedo, 0.84);
+    albedo *= mix(0.82, 1.14, in.boxTint);
+    float edge = 1.0 - max(max(abs(N.x), abs(N.y)), abs(N.z));   // 0 on faces → ~0.3 on bevels/corners
+    albedo *= 1.0 - edge * 0.32;
 
     // Geometric specular AA (Kaplanyan): widen roughness by the screen-space normal variance so the tight
     // clearcoat / GGX lobes don't shimmer or crawl on the hard cube edges — the aliasing 4× MSAA can't fix.
