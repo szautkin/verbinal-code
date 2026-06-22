@@ -252,7 +252,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float ccD = ccA2 / (PI * ccDen * ccDen);
     float ccVis = 0.25 / max(vdh * vdh, 1e-3);                  // Kelemen visibility (replaces G/(4·ndv·ndl))
     float ccF = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-    spec += min(ccD * ccVis * ccF, 10.0) * 0.5;                 // bounded wet glint
+    spec += min(ccD * ccVis * ccF, 10.0) * 0.10;               // a whisper of sheen — matte/clean, no "wet" glints
     float3 kd = (1.0 - F) * (1.0 - metalness);
     float3 diffuse = kd * albedo / PI;
 

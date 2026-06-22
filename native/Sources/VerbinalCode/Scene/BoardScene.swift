@@ -212,8 +212,10 @@ enum BoardScene {
                 let pad: Float = 0.7
                 let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
                 let focused = focusedModule == mod
-                // selected plate brightens + glows a rim; others mute with the rest of their module.
-                let tint = focused ? Glossary.districtColor(mod) * 0.85 : Glossary.districtColor(mod) * 0.45
+                // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district
+                // hue lifted toward a soft light grey, so plates read as bright surfaces. Selected pops brighter.
+                let lightened = mix(Glossary.districtColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: 0.45)
+                let tint = focused ? lightened * 1.12 : lightened * 0.90
                 let cls = shapeOf(mod).shapeClass
                 // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that
                 // disc — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate

@@ -77,9 +77,13 @@ struct BoardViewport: NSViewRepresentable {
             let plateGlow = try PlateGlowPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
             baseplate.reflectionTex = renderer.targets.reflection   // glassy floor reflects the bright elements
-            // Layer order: baseplate → plate glow-pools → region/group outlines → decals → links → focus
-            // ribbons → commit highlight → selection markers (topmost, always visible).
-            renderer.setOverlays([baseplate, plateGlow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
+            // Layer order: baseplate → region/group outlines → decals → links → focus ribbons → commit
+            // highlight → selection markers (topmost, always visible). NOTE: the additive plate glow-pools
+            // are intentionally NOT in the live view — on a real repo their radius (∝ module size) balloons
+            // into blown-out "light blobs", which the user does not want. (plateGlow is still built/wired so
+            // the drag rubber-band keeps compiling; just not rendered.)
+            _ = plateGlow
+            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
