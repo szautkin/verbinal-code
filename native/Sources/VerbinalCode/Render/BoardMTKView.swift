@@ -80,6 +80,8 @@ final class BoardMTKView: MTKView {
 
     override func mouseDragged(with event: NSEvent) {
         didDrag = true
+        onCameraMove?()   // ANY drag (orbit/pan/plate-move/spin/marquee) hides hover popovers — the early
+                          // returns below otherwise leave a card pinned to a now-moving box.
         let p = convert(event.locationInWindow, from: nil)
         // Move mode + active plate, ⌥ held: spin it (committed on release; no per-frame rebuild while dragging).
         if moveMode, hasActiveGroup, let sx = rotateStartX {
@@ -92,7 +94,6 @@ final class BoardMTKView: MTKView {
         if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false); return }   // live marquee
         let dx = Float(event.deltaX), dy = Float(event.deltaY)
         if event.modifierFlags.contains(.option) { camera.pan(dx: dx, dy: dy) } else { camera.orbit(dx: dx, dy: dy) }
-        onCameraMove?()
     }
 
     override func mouseUp(with event: NSEvent) {

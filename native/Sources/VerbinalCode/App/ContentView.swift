@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var showWork: DispatchWorkItem?     // pending dwell-to-show
     @State private var clearWork: DispatchWorkItem?    // pending away dismiss
     @State private var closedID: String?               // user-closed card: suppress reshow while still on it
+    @State private var suppressShowUntil: CFTimeInterval = 0   // no hover card during / just after a camera/plate gesture
     @State private var editTarget: EditTarget?         // shape-edit mode: the instance being edited
     @State private var showHelp = false                // controls help popover (decluttered off the board)
     @State private var marqueeRect: CGRect?            // live area-select rectangle
@@ -156,6 +157,7 @@ struct ContentView: View {
     }
 
     private func scheduleShow(_ target: HoverTarget, _ point: CGPoint) {
+        if CACurrentMediaTime() < suppressShowUntil { return }   // mid-gesture / settling → don't pop a card
         cancelShow()
         let work = DispatchWorkItem {
             withAnimation(.easeOut(duration: 0.18)) {
@@ -190,6 +192,7 @@ struct ContentView: View {
     // a panel over a moving scene is noise.
     private func dismissCard() {
         cancelShow(); cancelClear()
+        suppressShowUntil = CACurrentMediaTime() + 0.3   // hold off reshow through the gesture's momentum tail
         closedID = nil   // the box moved; don't let close-suppression outlive the interaction
         if hoveredTarget != nil { hoveredTarget = nil }
     }
