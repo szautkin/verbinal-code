@@ -750,6 +750,78 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Regression for "when I drag a plate, some lights/layers stay behind": the in-buffer poke moves the
+    /// plate's INSTANCES, but the lit-zone (focus dim) AABB and the additive glow-pool are separate overlays
+    /// anchored to the original footprint. They must ride the drag. Drag "app" far and assert both followed.
+    @MainActor
+    func testPlateDragCarriesLightAndGlow() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["app", "core"]
+        let kinds: [FunctionKind] = [.entry, .pure, .event, .component]
+        var files: [FileEntry] = []
+        var fbf: [String: [FunctionSymbol]] = [:]
+        for (mi, mod) in mods.enumerated() {
+            for j in 1...4 {
+                let path = "\(mod)/f\(j).swift"
+                files.append(FileEntry(path: path, loc: 60 + j * 20, bytes: 2000))
+                fbf[path] = [FunctionSymbol(name: "\(mod)\(j)", filePath: path, startLine: 1, endLine: 20, kind: kinds[(mi + j) % kinds.count], isAsync: false, isExported: j == 1)]
+            }
+        }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]   // separate the two plates so the dim + glow are unambiguous
+        for (mi, mod) in mods.enumerated() { for j in 1...4 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi * 2 - 1) * 12, 0) } }
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false; camera.fov = 42 * .pi / 180
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        let plateGlow = try PlateGlowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        plateGlow.setGlows(board.plateGlows, device: device)
+        renderer.setOverlays([baseplate, plateGlow]); renderer.setScene(board)
+        renderer.setFocus(module: "app")        // app is the selected/lit plate; core dims
+
+        // "app" sits at x≈-12 — find its glow pool (the one on the negative-x side).
+        let appGlowBefore = try XCTUnwrap(plateGlow.glows.min(by: { $0.posRadius.x < $1.posRadius.x }))
+        XCTAssertLessThan(appGlowBefore.posRadius.x, 0, "app's glow pool starts on the -x side")
+        let litBefore = renderer.focusRectForTest
+
+        // Drag "app" by +24 in x (toward and past core) — exactly what livePlateDrag drives each frame.
+        renderer.beginPlatePreview(module: "app")
+        let (dx, dz): (Float, Float) = (24, 3)
+        renderer.updatePlatePreview(dx: dx, dz: dz, dTheta: 0)
+        guard let pb = renderer.previewBounds else { return XCTFail("no preview bounds") }
+        let xf = plateTransform(dx: dx, dz: dz, theta: 0, center: renderer.previewCenter)
+        func inFoot(_ x: Float, _ z: Float) -> Bool { x >= pb.minX && x <= pb.maxX && z >= pb.minZ && z <= pb.maxZ }
+        plateGlow.setGlows(board.plateGlows.map { g in   // replicate the viewport's glow rubber-band
+            guard inFoot(g.posRadius.x, g.posRadius.z) else { return g }
+            let v = xf * SIMD4<Float>(g.posRadius.x, g.posRadius.y, g.posRadius.z, 1)
+            return PlateGlow(posRadius: SIMD4<Float>(v.x, v.y, v.z, g.posRadius.w), color: g.color)
+        }, device: device)
+
+        // 1) the lit zone rode the plate (its AABB shifted by the drag delta).
+        let litAfter = renderer.focusRectForTest
+        XCTAssertEqual(litAfter.x - litBefore.x, dx, accuracy: 0.01, "lit-zone minX follows the drag")
+        XCTAssertEqual(litAfter.z - litBefore.z, dx, accuracy: 0.01, "lit-zone maxX follows the drag")
+        XCTAssertEqual(litAfter.y - litBefore.y, dz, accuracy: 0.01, "lit-zone minZ follows the drag")
+        // 2) the glow pool rode the plate too: app started at min-x and (a +24 slide leaving it short of core)
+        //    is still the min-x pool — but now well to the +x side, not left behind at its origin.
+        let appGlowAfter = try XCTUnwrap(plateGlow.glows.min(by: { $0.posRadius.x < $1.posRadius.x }))
+        XCTAssertEqual(appGlowAfter.posRadius.x - appGlowBefore.posRadius.x, dx, accuracy: 0.2, "app's glow pool slid with the plate")
+        XCTAssertGreaterThan(appGlowAfter.posRadius.x, 0, "app's glow pool is no longer left behind on the -x side")
+
+        let w = 1200, h = 760
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        camera.target = SIMD3<Float>(0, 0.3, 0); camera.distance = 64; camera.elevation = 0.35; camera.azimuth = 0.5
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 1.0)
+        let light = savePNG(tex, to: "/tmp/verbinal-plate-drag.png")
+        print("[snapshot] wrote /tmp/verbinal-plate-drag.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// A recurring cinematic "hero" frame (perspective, low angle) to eyeball render polish across the
     /// art-direction batches — rich surface boxes, packages, channels, a devnion, sky + fog + studio light.
     @MainActor

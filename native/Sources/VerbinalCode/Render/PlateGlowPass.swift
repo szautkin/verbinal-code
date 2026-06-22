@@ -12,6 +12,7 @@ final class PlateGlowPass: ScenePass {
     private let depthState: MTLDepthStencilState
     private var buffer: MTLBuffer?
     private var count = 0
+    private(set) var glows: [PlateGlow] = []   // last-set pools, so a live plate drag can rubber-band them
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
         let source = """
@@ -59,6 +60,7 @@ final class PlateGlowPass: ScenePass {
     }
 
     func setGlows(_ glows: [PlateGlow], device: MTLDevice) {
+        self.glows = glows
         guard !glows.isEmpty else { buffer = nil; count = 0; return }
         buffer = device.makeBuffer(bytes: glows, length: MemoryLayout<PlateGlow>.stride * glows.count, options: .storageModeShared)
         count = glows.count

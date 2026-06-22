@@ -263,7 +263,7 @@ struct BoardViewport: NSViewRepresentable {
         guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
         if committed {
             renderer.endPlatePreview(); coord.platePreviewActive = false
-            coord.previewBaseLinks = nil; coord.previewBaseDecals = nil
+            coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil
             if dTheta != 0 { m.rotatePlate(mod, by: dTheta) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
             return true
@@ -273,6 +273,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.previewBaseLinks = m.showLinks ? LinkKind.allCases.filter { !m.hiddenLinkKinds.contains($0) }
                 .flatMap { coord.segmentsByKind[$0] ?? [] } : []
             coord.previewBaseDecals = coord.currentDecals
+            coord.previewBaseGlows = coord.plateGlow?.glows
             if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
         }
         renderer.updatePlatePreview(dx: dx, dz: dz, dTheta: dTheta)
@@ -293,6 +294,15 @@ struct BoardViewport: NSViewRepresentable {
                 let c = d.model.columns.3
                 return inFoot(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
             })
+        }
+        // The plate's light-pool rides too (it's a separate additive overlay, not an instance), so the glow
+        // doesn't stay anchored to the empty original spot.
+        if let base = coord.previewBaseGlows, let dev = coord.device {
+            coord.plateGlow?.setGlows(base.map { g in
+                guard inFoot(g.posRadius.x, g.posRadius.z) else { return g }
+                let p = t(SIMD3<Float>(g.posRadius.x, g.posRadius.y, g.posRadius.z))
+                return PlateGlow(posRadius: SIMD4<Float>(p.x, p.y, p.z, g.posRadius.w), color: g.color)
+            }, device: dev)
         }
         return true
     }
@@ -501,6 +511,7 @@ struct BoardViewport: NSViewRepresentable {
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
         var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
         var previewBaseDecals: [DecalPass.Decal]?  // package captions / sprays captured at drag-start, rubber-banded
+        var previewBaseGlows: [PlateGlow]?  // plate light-pools captured at drag-start, rubber-banded to the plate
         var currentDecals: [DecalPass.Decal] = []  // the decal set last pushed to decalPass (for the drag snapshot)
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?

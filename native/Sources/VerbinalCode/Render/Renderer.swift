@@ -305,6 +305,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
         }
         guard any else { return }
+        focusRectBase = focusRect   // the lit (un-dimmed) zone follows the drag, so the plate keeps its light
         previewCenter = SIMD3<Float>((mnX + mxX) * 0.5, 0, (mnZ + mxZ) * 0.5)
         let margin: Float = 3
         mnX -= margin; mxX += margin; mnZ -= margin; mxZ += margin
@@ -329,13 +330,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             let off = MemoryLayout<GPUInstance>.stride * e.index
             withUnsafeBytes(of: &model) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 64) }
         }
+        // Slide the lit zone with the plate (translation only — the AABB dim is soft, in-place spin barely
+        // shifts its centre), so the dragged plate stays bright instead of gliding into the dimmed region.
+        if focusTarget > 0 { focusRect = focusRectBase + SIMD4<Float>(dx, dz, dx, dz) }
     }
     func endPlatePreview() { platePreview = []; previewBounds = nil }   // the commit rebuild replaces the geometry
+    var focusRectForTest: SIMD4<Float> { focusRect }                    // test seam: the lit-zone AABB (minX,minZ,maxX,maxZ)
 
     // Plate focus dim — fragments outside the selected plate's footprint dim by `focusDim`, eased toward
     // `focusTarget` each frame (a smooth fade). The footprint comes from the focused module's file picks;
     // on deselect we keep the last rect and just fade `focusDim` back to 0.
     private var focusRect = SIMD4<Float>(0, 0, 0, 0)
+    private var focusRectBase = SIMD4<Float>(0, 0, 0, 0)   // focusRect at drag-start, so the lit zone rides the plate
     private var focusDim: Float = 0
     private var focusTarget: Float = 0
 
