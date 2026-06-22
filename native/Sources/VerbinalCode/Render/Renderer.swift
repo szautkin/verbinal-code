@@ -482,7 +482,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             let f = camera.distance
             dof.encode(commandBuffer: cmd, hdr: hdrColor, depth: sceneDepth, out: dofTex,
                        invProj: camera.projection(aspect: aspect).inverse,
-                       focusDist: f * 0.90, focusRange: max(11, f * 0.52), maxCoC: 10, size: targets.size)
+                       focusDist: f * 0.82, focusRange: max(11, f * 0.52), maxCoC: 10, size: targets.size)
             scene = dofTex
         }
 
