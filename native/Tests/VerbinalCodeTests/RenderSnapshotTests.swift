@@ -745,8 +745,8 @@ final class RenderSnapshotTests: XCTestCase {
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
         // Staged hero pose: a low, telephoto angle (tight FOV → cinematic compression) framing the "core"
         // plate off-centre on a third-line, with the "app" plate receding left into atmosphere.
-        camera.fov = 36 * .pi / 180
-        camera.target = SIMD3<Float>(5, 1.1, -0.5); camera.distance = 24; camera.elevation = 0.14; camera.azimuth = 0.78
+        camera.fov = 37 * .pi / 180
+        camera.target = SIMD3<Float>(3, 1.4, 0); camera.distance = 27.5; camera.elevation = 0.17; camera.azimuth = 0.78
 
         let w = 1600, h = 1000
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)

@@ -15,8 +15,10 @@ final class DustPass: ScenePass {
     struct Mote { var base: SIMD4<Float>; var seed: SIMD4<Float> }   // base xyz + size(w); seed xyzw (drift/phase)
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat,
-         extent: Float = 34, height: Float = 22, count: Int = 700) throws {
+         extent: Float = 26, height: Float = 16, count: Int = 1500) throws {
         // Deterministic scatter (no Date/random in the render path) — a hashed lattice fills the volume.
+        // Biased LOW + toward the centre (near the geometry) so it reads as haze hugging the scene, not a
+        // starfield; with size variation and depth fade so atmosphere is felt, not counted.
         var motes: [Mote] = []
         motes.reserveCapacity(count)
         func h(_ i: Int, _ s: Int) -> Float {
@@ -24,10 +26,11 @@ final class DustPass: ScenePass {
             return x - floor(x)
         }
         for i in 0..<count {
-            let x = (h(i, 1) - 0.5) * 2 * extent
-            let y = h(i, 2) * height + 0.5
-            let z = (h(i, 3) - 0.5) * 2 * extent
-            let size = 0.018 + h(i, 4) * 0.05
+            let rx = h(i, 1) - 0.5, rz = h(i, 3) - 0.5
+            let x = rx * abs(rx) * 4 * extent            // cubic-ish → denser toward the centre
+            let z = rz * abs(rz) * 4 * extent
+            let y = h(i, 2) * h(i, 2) * height + 0.3     // squared → biased toward the lower/mid void
+            let size = 0.010 + h(i, 4) * h(i, 4) * 0.08  // mostly tiny, a few larger
             motes.append(Mote(base: SIMD4<Float>(x, y, z, size),
                               seed: SIMD4<Float>(h(i, 5), h(i, 6), h(i, 7), h(i, 8))))
         }
@@ -49,31 +52,34 @@ final class DustPass: ScenePass {
                              device const Mote* motes [[buffer(0)]], constant U& u [[buffer(1)]]) {
             float time = u.params0.x;
             Mote m = motes[iid];
-            // Slow drift: rise + lateral sway, wrapping in a tall band so the field never depletes.
-            float t = time * (0.04 + m.seed.x * 0.05);
+            // Slow drift: rise + lateral sway, wrapping in a band so the field never depletes.
+            float t = time * (0.03 + m.seed.x * 0.04);
             float3 p = m.base.xyz;
-            p.y = fract((m.base.y / 24.0) + t) * 24.0;                         // wrap height 0..24
+            p.y = fract((m.base.y / 16.0) + t) * 16.0;                         // wrap height 0..16 (low/mid void)
             p.x += sin(time * 0.15 + m.seed.y * 6.283) * (0.4 + m.seed.z);
             p.z += cos(time * 0.12 + m.seed.w * 6.283) * (0.4 + m.seed.z);
             // Camera-facing quad.
             float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
-            float3 fwd = normalize(u.cameraPos.xyz - p);
+            float3 toCam = u.cameraPos.xyz - p;
+            float3 fwd = normalize(toCam);
             float3 right = normalize(cross(float3(0,1,0), fwd));
             float3 up = cross(fwd, right);
             float3 world = p + (right * corner.x + up * corner.y) * m.base.w;
             VOut o;
             o.position = u.viewProj * float4(world, 1.0);
             o.uv = corner;
-            // Fade in/out at the top/bottom of the wrap band + a gentle per-mote twinkle.
-            float fade = smoothstep(0.0, 3.0, p.y) * (1.0 - smoothstep(20.0, 24.0, p.y));
-            o.bright = fade * (0.5 + 0.5 * sin(time * (0.5 + m.seed.x) + m.seed.w * 6.283));
+            // Fade at the band ends + a gentle twinkle + ATMOSPHERIC distance fade (far motes vanish into
+            // haze, near ones read) so it's felt as depth, not counted as stars.
+            float fade = smoothstep(0.0, 2.0, p.y) * (1.0 - smoothstep(12.0, 16.0, p.y));
+            fade *= 1.0 - smoothstep(18.0, 60.0, length(toCam));
+            o.bright = fade * (0.45 + 0.55 * sin(time * (0.5 + m.seed.x) + m.seed.w * 6.283));
             return o;
         }
         fragment float4 dust_frag(VOut in [[stage_in]]) {
             float d = saturate(1.0 - length(in.uv));      // soft radial dot
             float a = d * d * in.bright;
-            // Cool-white motes — additive so they read as floating light catching the air, not stars.
-            return float4(float3(0.62, 0.70, 0.92) * a * 1.4, a);
+            // Cool-white motes — dim + additive so they read as haze catching light, not a starfield.
+            return float4(float3(0.58, 0.66, 0.86) * a * 0.7, a);
         }
         """
         let lib = try device.makeLibrary(source: source, options: nil)
