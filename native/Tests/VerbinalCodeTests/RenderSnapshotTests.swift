@@ -743,9 +743,12 @@ final class RenderSnapshotTests: XCTestCase {
         renderer.setScene(board)
         renderer.spawnTestPerson(at: SIMD3<Float>(-9, 0, 2.5), yaw: 2.4, now: 0)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
-        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 30; camera.elevation = 0.18; camera.azimuth = 0.8
+        // Staged hero pose: a low, telephoto angle (tight FOV → cinematic compression) framing the "core"
+        // plate off-centre on a third-line, with the "app" plate receding left into atmosphere.
+        camera.fov = 36 * .pi / 180
+        camera.target = SIMD3<Float>(5, 1.1, -0.5); camera.distance = 24; camera.elevation = 0.14; camera.azimuth = 0.78
 
-        let w = 1280, h = 800
+        let w = 1600, h = 1000
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
         let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
