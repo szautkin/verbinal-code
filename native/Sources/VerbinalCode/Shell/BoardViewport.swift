@@ -324,7 +324,11 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
         coord.segmentsByKind = board.segmentsByKind   // edgePass is fed by rebuildVisibleLinks (declutter)
         if let dev = coord.device {
-            coord.regionPass?.setRegions(board.dirRegions + board.fileRegions, device: dev)
+            // Directory district outlines live at the ORIGINAL treemap center (no plate offsets), so in
+            // plates/galaxy mode they strand as orphaned wireframes under/between the moved plates — and the
+            // plate IS the district there. Suppress them; single board keeps its ground districts.
+            let platesActive = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+            coord.regionPass?.setRegions(platesActive ? [] : board.dirRegions + board.fileRegions, device: dev)
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
             coord.commitHighlight?.setSegments([], device: dev)  // re-applied below against the rebuilt picks
             coord.cycleHighlight?.setSegments([], device: dev)   // re-applied below against the rebuilt picks
