@@ -136,7 +136,7 @@ final class BaseplatePass: ScenePass {
             // as a hard mirror — the premium "wet floor catches the lights" cue.
             constexpr sampler rs(filter::linear, address::clamp_to_edge);
             float3 refl = reflectionTex.sample(rs, in.position.xy / max(u.params1.xy, float2(1.0))).rgb;
-            color += refl * 0.32 * (1.0 - smoothstep(0.5, 1.0, rn));
+            color += refl * 0.28 * (1.0 - smoothstep(0.5, 1.0, rn));   // ~0.32→0.28: ease the beacon glare (final art note)
 
             // Recede into atmosphere: the far ground blends into the horizon color (meets the sky), plus the
             // same height haze as the geometry so tones match. Camera-independent (works at any ortho zoom).
