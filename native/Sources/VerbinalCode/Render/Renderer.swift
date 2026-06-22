@@ -33,6 +33,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let ssao: SSAOPass
     private let bloom: BloomPass
     private let dof: DoFPass                      // tilt-shift focal blur (miniature-diorama cue)
+    var cinematicDoF = false                      // DoF is a beauty-shot effect; OFF in the live working view
     private let sky: SkyPass                     // full-screen atmosphere gradient drawn behind the scene
     private let dust: DustPass                   // floating motes — atmosphere + scale in the void
     private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
@@ -472,10 +473,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             enc.endEncoding()
         }
 
-        // P4.5 — tilt-shift DoF: focus on the orbit target (focusDist = camera distance); blur falls off
-        // into the fore/background. Runs BEFORE bloom so out-of-focus emissives bloom into soft bokeh.
+        // P4.5 — tilt-shift DoF: a CINEMATIC effect (beauty shots), OFF by default in the live app — when
+        // you're inspecting code the whole view must be sharp, not blurred through a film lens.
         var scene = hdrColor
-        if let dofTex = targets.hdrDof, let sceneDepth = targets.sceneDepth {
+        if cinematicDoF, let dofTex = targets.hdrDof, let sceneDepth = targets.sceneDepth {
             // Focus slightly IN FRONT of the orbit target (on the near face of what you're looking at, not
             // its centre) and keep a wide sharp band, so the hero subject is tack-sharp and only the far/
             // extreme-near falls off — tilt-shift, not a soft-on-the-hero over-blur.

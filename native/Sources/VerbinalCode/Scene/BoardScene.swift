@@ -288,7 +288,7 @@ enum BoardScene {
                     var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
                                                * scaleMatrix(SIMD3<Float>(1.0, 1.7, 1.0)),
                                            color: SIMD4<Float>(c.x, c.y, c.z, 1))
-                    inst.emissive = 2.0   // channel beacon glows → blooms (the "energy" cue)
+                    inst.emissive = 1.3   // channel beacon glows → blooms (the "energy" cue)
                     emit(.capsule, inst,
                          SIMD3<Float>(p.x - 0.6, p.y - 1.1, p.z - 0.6),
                          SIMD3<Float>(p.x + 0.6, p.y + 1.1, p.z + 0.6),
@@ -321,7 +321,7 @@ enum BoardScene {
                 var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
                                            * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
                                        color: SIMD4<Float>(c.x, c.y, c.z, 1))
-                inst.emissive = 2.0   // channel beacon glows → blooms (the "energy" cue)
+                inst.emissive = 1.3   // channel beacon glows → blooms (the "energy" cue)
                 emit(.capsule, inst,
                      SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7),
                      SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),

@@ -775,6 +775,7 @@ final class RenderSnapshotTests: XCTestCase {
         let camera = Camera()
         camera.isOrthographic = false                    // perspective → a game-like hero frame
         let renderer = try Renderer(context: ctx, camera: camera)
+        renderer.cinematicDoF = true                     // the hero is a beauty shot → tilt-shift DoF on
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
         baseplate.reflectionTex = renderer.targets.reflection
