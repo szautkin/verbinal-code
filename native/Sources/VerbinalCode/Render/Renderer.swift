@@ -634,12 +634,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, focusDim)    // time, shadowBias, reflFlag(set per-pass), focusDim
         u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
-        // Atmosphere: a deep, premium-dark sky gradient + distance fog that fades geometry into the horizon.
-        u.skyZenith  = SIMD4<Float>(0.020, 0.028, 0.045, 1)
-        u.skyHorizon = SIMD4<Float>(0.058, 0.078, 0.120, 1)
-        u.skyGround  = SIMD4<Float>(0.012, 0.015, 0.025, 1)
-        u.fogColor   = SIMD4<Float>(0.058, 0.078, 0.120, 0.5)       // rgb ≈ horizon band, w = MAX fog
-        u.fogParams  = SIMD4<Float>(2.5, 0.05, 0, 0)               // x = haze-top height, y = density/unit below
+        // Atmosphere: a CLEAN, bright studio backdrop (not a black void — user: "everything should be
+        // visible, ambient clean and clear"). A soft blue-grey gradient so plates read against the
+        // environment; light fog just softens the far edge instead of swallowing the scene into the dark.
+        u.skyZenith  = SIMD4<Float>(0.16, 0.19, 0.26, 1)           // soft deep blue-grey overhead
+        u.skyHorizon = SIMD4<Float>(0.34, 0.40, 0.50, 1)           // brighter clean horizon band
+        u.skyGround  = SIMD4<Float>(0.12, 0.14, 0.19, 1)           // lifted lower band (no black floor)
+        u.fogColor   = SIMD4<Float>(0.34, 0.40, 0.50, 0.32)        // rgb ≈ horizon band, w = MAX fog (gentler)
+        u.fogParams  = SIMD4<Float>(2.5, 0.03, 0, 0)               // x = haze-top height, y = density/unit below (lighter)
         // 3-point: a cool shadowless fill at ~15% of the key (lifts the dark side without flattening) + rim.
         u.fillLightDir   = SIMD4<Float>(0.55, -0.35, 0.50, 0)       // comes from the key's opposite/lower side
         u.fillLightColor = SIMD4<Float>(0.50, 0.58, 0.74, 0.55)     // brighter, cleaner fill → lifts the shadow side

@@ -50,7 +50,7 @@ static inline float3 applyFocusDim(float3 rgb, float3 worldPos, constant Uniform
     bool inFocus = worldPos.x >= r.x && worldPos.x <= r.z && worldPos.z >= r.y && worldPos.z <= r.w;
     if (inFocus) return rgb;
     float g = (rgb.x + rgb.y + rgb.z) / 3.0;
-    float3 muted = (float3(g) + (rgb - float3(g)) * 0.4) * 0.5;
+    float3 muted = (float3(g) + (rgb - float3(g)) * 0.7) * 0.82;   // gentle: unselected plates stay clearly visible
     return mix(rgb, muted, dim);
 }
 
