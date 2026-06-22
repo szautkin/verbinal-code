@@ -44,11 +44,15 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     m = max(mix(float3(l), m, 1.10), 0.0);             // +10% saturation
     float3 shadowTint = float3(0.90, 0.96, 1.00);      // cool shadows (keep blue, darken r/g)
     float3 highTint   = float3(1.00, 0.98, 0.92);      // warm highlights (keep red, darken g/b)
-    m *= mix(shadowTint, highTint, smoothstep(0.0, 1.0, l));
+    // Protect the hero emissives: the hottest pixels (beacon cores) keep their neutral-white tone instead
+    // of being pulled warm by the split-tone, and shrug off the vignette so edge beacons don't darken.
+    float hot = smoothstep(0.75, 1.0, l);
+    m *= mix(mix(shadowTint, highTint, smoothstep(0.0, 1.0, l)), float3(1.0), hot);
 
-    // Vignette — aspect-corrected (circular, not stretched), framing the diorama.
+    // Vignette — aspect-corrected (circular, not stretched), framing the diorama. Lifted at high luma.
     float2 vd = in.uv - 0.5; vd.x *= max(params.z, 1.0);
-    m *= mix(0.76, 1.0, smoothstep(0.95, 0.30, length(vd)));
+    float vig = mix(0.76, 1.0, smoothstep(0.95, 0.30, length(vd)));
+    m *= mix(vig, 1.0, hot);
 
     // Triangular-PDF hash dither (~1 code) → kills 8-bit banding in the dark sky gradient.
     float d1 = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453);
