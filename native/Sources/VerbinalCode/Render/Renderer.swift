@@ -483,10 +483,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             scene = dofTex
         }
 
-        // P5 — bloom (half-res) from the DoF'd HDR.
+        // P5 — dual-filter mip bloom from the DoF'd HDR (a wide, smooth, ring-free glow).
         var bloomTex = scene
-        if let ba = targets.bloomA, let bb = targets.bloomB {
-            bloomTex = bloom.encode(commandBuffer: cmd, hdr: scene, bloomA: ba, bloomB: bb, size: targets.bloomSize)
+        if !targets.bloomMips.isEmpty {
+            bloomTex = bloom.encode(commandBuffer: cmd, hdr: scene, mips: targets.bloomMips)
         }
 
         // P6 — composite/tonemap (+ bloom) into the sRGB destination.

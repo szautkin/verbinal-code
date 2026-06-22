@@ -61,7 +61,7 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     return float4(clamp(m, 0.0, 1.0), 1.0);
 }
 
-// ---- Bloom: soft-threshold the bright HDR, then separable Gaussian ----
+// ---- Bloom: soft-threshold the bright HDR, then separable Gaussian (legacy) ----
 
 fragment float4 bloom_threshold_frag(FSOut in [[stage_in]],
                                      texture2d<float> hdr [[texture(0)]],
@@ -70,6 +70,54 @@ fragment float4 bloom_threshold_frag(FSOut in [[stage_in]],
     float3 c = hdr.sample(s, in.uv).rgb;
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
     return float4(c * smoothstep(params.x, params.x + params.y, luma), 1.0);  // x=threshold, y=knee
+}
+
+// ---- Dual-filter bloom (Jimenez / COD "Next-gen post"): 13-tap downsample, 9-tap tent upsample ----
+// `texel` is 1/sourceSize. The downsample reads the SOURCE mip; the upsample reads the LOWER mip and is
+// additively combined with the higher mip in the BloomPass (one-blend pipeline).
+
+fragment float4 bloom_down13_frag(FSOut in [[stage_in]],
+                                  texture2d<float> tex [[texture(0)]],
+                                  constant float2& texel [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 uv = in.uv;
+    float3 a = tex.sample(s, uv + texel * float2(-2,-2)).rgb;
+    float3 b = tex.sample(s, uv + texel * float2( 0,-2)).rgb;
+    float3 c = tex.sample(s, uv + texel * float2( 2,-2)).rgb;
+    float3 d = tex.sample(s, uv + texel * float2(-2, 0)).rgb;
+    float3 e = tex.sample(s, uv).rgb;
+    float3 f = tex.sample(s, uv + texel * float2( 2, 0)).rgb;
+    float3 g = tex.sample(s, uv + texel * float2(-2, 2)).rgb;
+    float3 h = tex.sample(s, uv + texel * float2( 0, 2)).rgb;
+    float3 i = tex.sample(s, uv + texel * float2( 2, 2)).rgb;
+    float3 j = tex.sample(s, uv + texel * float2(-1,-1)).rgb;
+    float3 k = tex.sample(s, uv + texel * float2( 1,-1)).rgb;
+    float3 l = tex.sample(s, uv + texel * float2(-1, 1)).rgb;
+    float3 m = tex.sample(s, uv + texel * float2( 1, 1)).rgb;
+    // weighted to avoid fireflies: inner 4 = 0.5, plus the 5 overlapping 3x3 boxes at 0.125 each
+    float3 sum = (j + k + l + m) * 0.5 * 0.25;
+    sum += (a + b + d + e) * 0.125 * 0.25;
+    sum += (b + c + e + f) * 0.125 * 0.25;
+    sum += (d + e + g + h) * 0.125 * 0.25;
+    sum += (e + f + h + i) * 0.125 * 0.25;
+    return float4(sum, 1.0);
+}
+
+fragment float4 bloom_up_tent_frag(FSOut in [[stage_in]],
+                                   texture2d<float> tex [[texture(0)]],
+                                   constant float2& texel [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 uv = in.uv;
+    float3 sum = tex.sample(s, uv + texel * float2(-1,-1)).rgb * 1.0;
+    sum += tex.sample(s, uv + texel * float2( 0,-1)).rgb * 2.0;
+    sum += tex.sample(s, uv + texel * float2( 1,-1)).rgb * 1.0;
+    sum += tex.sample(s, uv + texel * float2(-1, 0)).rgb * 2.0;
+    sum += tex.sample(s, uv).rgb * 4.0;
+    sum += tex.sample(s, uv + texel * float2( 1, 0)).rgb * 2.0;
+    sum += tex.sample(s, uv + texel * float2(-1, 1)).rgb * 1.0;
+    sum += tex.sample(s, uv + texel * float2( 0, 1)).rgb * 2.0;
+    sum += tex.sample(s, uv + texel * float2( 1, 1)).rgb * 1.0;
+    return float4(sum * (1.0 / 16.0), 1.0);
 }
 
 fragment float4 bloom_blur_frag(FSOut in [[stage_in]],

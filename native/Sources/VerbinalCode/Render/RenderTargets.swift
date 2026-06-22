@@ -135,8 +135,23 @@ final class RenderTargets {
         }
         bloomA = bloom()
         bloomB = bloom()
+
+        // Dual-filter bloom mip chain: 6 levels from half-res down, each half the previous. Down-then-up
+        // with tent filters gives a smooth, very wide, ring-free glow (vs the old fixed-res stair-step).
+        var mips: [MTLTexture] = []
+        var mw = bw, mh = bh
+        for _ in 0..<6 {
+            let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat, width: mw, height: mh, mipmapped: false)
+            md.usage = [.renderTarget, .shaderRead]; md.storageMode = .private
+            if let t = device.makeTexture(descriptor: md) { mips.append(t) }
+            mw = max(1, mw / 2); mh = max(1, mh / 2)
+            if mw <= 2 || mh <= 2 { break }
+        }
+        bloomMips = mips
     }
 
     /// Half-resolution bloom size (pixels).
     var bloomSize: CGSize { CGSize(width: max(1, Int(size.width) / 2), height: max(1, Int(size.height) / 2)) }
+    /// Dual-filter bloom down/up mip chain (index 0 = half-res).
+    private(set) var bloomMips: [MTLTexture] = []
 }

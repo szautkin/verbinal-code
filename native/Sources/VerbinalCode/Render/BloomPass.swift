@@ -1,38 +1,48 @@
 import Metal
 import CoreGraphics
 
-/// Subtle HDR bloom: soft-threshold the bright pixels (selection glow, sky-lit tops, future emissive
-/// accents), then a few separable Gaussian iterations at half resolution. The composite adds the
-/// result back before tonemapping. Returns the texture holding the final bloom.
+/// Dual-filter HDR bloom (Jimenez / "Next-gen post in Call of Duty"): soft-threshold the bright pixels,
+/// then a down/up mip pyramid — 13-tap downsample to the smallest mip, then 9-tap tent upsample additively
+/// back up. The result is a very wide, smooth, ring-free glow (vs the old fixed-res growing-Gaussian that
+/// stair-stepped). The composite adds the returned half-res texture before tonemapping.
 final class BloomPass {
     enum Err: Error { case build }
 
     private let thresholdPipeline: MTLRenderPipelineState
-    private let blurPipeline: MTLRenderPipelineState
+    private let downPipeline: MTLRenderPipelineState
+    private let upPipeline: MTLRenderPipelineState
 
-    var threshold: Float = 1.25   // only true emissives (beacons/arcs/glints) bloom — not the lit box tops
+    var threshold: Float = 1.15   // only true emissives (beacons/arcs/glints) bloom — not the lit box tops
     var knee: Float = 0.7
-    var iterations = 4   // wider, softer halo around the emissive beacons / glowing arcs (cinematic)
 
     init(device: MTLDevice) throws {
         let lib = try device.makeLibrary(source: postFXShaderSource, options: nil)
         guard let v = lib.makeFunction(name: "fullscreen_vtx"),
               let th = lib.makeFunction(name: "bloom_threshold_frag"),
-              let bl = lib.makeFunction(name: "bloom_blur_frag") else { throw Err.build }
-        let p1 = MTLRenderPipelineDescriptor()
-        p1.vertexFunction = v; p1.fragmentFunction = th
-        p1.colorAttachments[0].pixelFormat = RenderConfig.hdrFormat; p1.rasterSampleCount = 1
-        thresholdPipeline = try device.makeRenderPipelineState(descriptor: p1)
-        let p2 = MTLRenderPipelineDescriptor()
-        p2.vertexFunction = v; p2.fragmentFunction = bl
-        p2.colorAttachments[0].pixelFormat = RenderConfig.hdrFormat; p2.rasterSampleCount = 1
-        blurPipeline = try device.makeRenderPipelineState(descriptor: p2)
+              let dn = lib.makeFunction(name: "bloom_down13_frag"),
+              let up = lib.makeFunction(name: "bloom_up_tent_frag") else { throw Err.build }
+        func pipe(_ f: MTLFunction, additive: Bool) throws -> MTLRenderPipelineState {
+            let p = MTLRenderPipelineDescriptor()
+            p.vertexFunction = v; p.fragmentFunction = f
+            p.colorAttachments[0].pixelFormat = RenderConfig.hdrFormat; p.rasterSampleCount = 1
+            if additive {   // upsample accumulates each mip onto the higher one
+                p.colorAttachments[0].isBlendingEnabled = true
+                p.colorAttachments[0].rgbBlendOperation = .add
+                p.colorAttachments[0].sourceRGBBlendFactor = .one
+                p.colorAttachments[0].destinationRGBBlendFactor = .one
+            }
+            return try device.makeRenderPipelineState(descriptor: p)
+        }
+        thresholdPipeline = try pipe(th, additive: false)
+        downPipeline = try pipe(dn, additive: false)
+        upPipeline = try pipe(up, additive: true)
     }
 
-    private func pass(_ cmd: MTLCommandBuffer, into target: MTLTexture, _ body: (MTLRenderCommandEncoder) -> Void) {
+    private func draw(_ cmd: MTLCommandBuffer, into target: MTLTexture, load: MTLLoadAction = .dontCare,
+                      _ body: (MTLRenderCommandEncoder) -> Void) {
         let r = MTLRenderPassDescriptor()
         r.colorAttachments[0].texture = target
-        r.colorAttachments[0].loadAction = .dontCare
+        r.colorAttachments[0].loadAction = load
         r.colorAttachments[0].storeAction = .store
         guard let e = cmd.makeRenderCommandEncoder(descriptor: r) else { return }
         body(e)
@@ -40,29 +50,37 @@ final class BloomPass {
         e.endEncoding()
     }
 
+    /// `mips[0]` is half-res; each subsequent mip is half again. Returns mips[0] (the accumulated bloom).
     @discardableResult
-    func encode(commandBuffer cmd: MTLCommandBuffer, hdr: MTLTexture,
-                bloomA: MTLTexture, bloomB: MTLTexture, size: CGSize) -> MTLTexture {
-        let tw = Float(size.width), th = Float(size.height)
-        pass(cmd, into: bloomA) { e in
+    func encode(commandBuffer cmd: MTLCommandBuffer, hdr: MTLTexture, mips: [MTLTexture]) -> MTLTexture {
+        guard let m0 = mips.first else { return hdr }
+        // Threshold the full HDR straight into mip0 (half-res).
+        draw(cmd, into: m0) { e in
             e.setRenderPipelineState(thresholdPipeline)
             e.setFragmentTexture(hdr, index: 0)
             var p = SIMD4<Float>(threshold, knee, 0, 0)
             e.setFragmentBytes(&p, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         }
-        var src = bloomA, dst = bloomB
-        for i in 0..<iterations {
-            let step = Float(i + 1)   // grow the radius each pass (mip-like) → smooth wide halo, no constant-step ripple
-            for dir in [SIMD4<Float>(step / tw, 0, 0, 0), SIMD4<Float>(0, step / th, 0, 0)] {
-                pass(cmd, into: dst) { e in
-                    e.setRenderPipelineState(blurPipeline)
-                    e.setFragmentTexture(src, index: 0)
-                    var d = dir
-                    e.setFragmentBytes(&d, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-                }
-                swap(&src, &dst)
+        // Downsample chain: each mip[i] = down13(mip[i-1]).
+        for i in 1..<mips.count {
+            let src = mips[i - 1]
+            var texel = SIMD2<Float>(1.0 / Float(src.width), 1.0 / Float(src.height))
+            draw(cmd, into: mips[i]) { e in
+                e.setRenderPipelineState(downPipeline)
+                e.setFragmentTexture(src, index: 0)
+                e.setFragmentBytes(&texel, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
             }
         }
-        return src   // final bloom
+        // Upsample chain: additively accumulate the lower mip's tent into the higher mip, bottom-up.
+        for i in stride(from: mips.count - 1, to: 0, by: -1) {
+            let src = mips[i]
+            var texel = SIMD2<Float>(1.0 / Float(src.width), 1.0 / Float(src.height))
+            draw(cmd, into: mips[i - 1], load: .load) { e in   // load → keep the higher mip, add onto it
+                e.setRenderPipelineState(upPipeline)
+                e.setFragmentTexture(src, index: 0)
+                e.setFragmentBytes(&texel, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+            }
+        }
+        return m0
     }
 }
