@@ -75,6 +75,7 @@ struct BoardViewport: NSViewRepresentable {
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
+            baseplate.reflectionTex = renderer.targets.reflection   // glassy floor reflects the bright elements
             // Layer order: baseplate → region/group outlines → decals → links → focus ribbons → commit
             // highlight → selection markers (topmost, so the RTS-style selection box is always visible).
             renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])

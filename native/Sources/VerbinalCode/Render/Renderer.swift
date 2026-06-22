@@ -23,6 +23,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let maxInFlight = 3
     private let semaphore: DispatchSemaphore
     private var uniformBuffers: [MTLBuffer] = []
+    private var mirrorUniformBuffers: [MTLBuffer] = []   // same uniforms but viewProj reflected about y=0
     private var frameIndex = 0
     private var aspect: Float = 1
 
@@ -72,10 +73,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         super.init()
         for _ in 0..<maxInFlight {
             guard let b = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
+                                                    options: .storageModeShared),
+                  let m = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
                                                     options: .storageModeShared) else {
                 fatalError("failed to allocate uniform buffer")
             }
             uniformBuffers.append(b)
+            mirrorUniformBuffers.append(m)
         }
     }
 
@@ -293,6 +297,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
         writeUniforms(into: ubuf)
+        writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
         // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
         // board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
         let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance,
@@ -303,14 +308,15 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         people.update(now: now)
         people.writeInstances(slot: frameIndex, now: now)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture, size: size),
-                    commandBuffer: cmd, uniformBuffer: ubuf)
+                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex])
         cmd.present(drawable)
         cmd.commit()
     }
 
     /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the
     /// offscreen snapshot harness. Builds the per-pass encoders into `cmd`; does not commit/present.
-    func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer) {
+    func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer,
+                     mirrorUniformBuffer mbuf: MTLBuffer) {
         guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
               let depthMS = targets.depthMS else { return }
 
@@ -342,6 +348,29 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
             ssao.encode(commandBuffer: cmd, depth: sceneDepth, aoRaw: aoRaw, aoBlur: aoBlur,
                         proj: camera.projection(aspect: aspect), size: targets.size)
+        }
+
+        // P3.5 — planar reflection: solids mirrored about y=0 into a low-res target the glassy baseplate
+        // samples in the main pass. The low resolution heavily blurs it on upscale (the art-review demand
+        // that the reflection stay soft/dim so it reads premium, not like a cheap mirror).
+        if let rMS = targets.reflectionMS, let rTex = targets.reflection, let rDepth = targets.reflectionDepthMS {
+            let rp = MTLRenderPassDescriptor()
+            rp.colorAttachments[0].texture = rMS
+            rp.colorAttachments[0].resolveTexture = rTex
+            rp.colorAttachments[0].loadAction = .clear
+            rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+            rp.colorAttachments[0].storeAction = .multisampleResolve
+            rp.depthAttachment.texture = rDepth
+            rp.depthAttachment.loadAction = .clear
+            rp.depthAttachment.clearDepth = 1.0
+            rp.depthAttachment.storeAction = .dontCare
+            if let enc = cmd.makeRenderCommandEncoder(descriptor: rp) {
+                enc.setViewport(MTLViewport(originX: 0, originY: 0,
+                                            width: Double(RenderTargets.reflectionW), height: Double(RenderTargets.reflectionH),
+                                            znear: 0, zfar: 1))
+                encodeSolids(into: enc, uniformBuffer: mbuf)   // mirrored VP → boxes/beacons flipped below y=0
+                enc.endEncoding()
+            }
         }
 
         // P4 — main pass: solids (+ overlays) into the 4× HDR target, resolved to 1× hdrColor.
@@ -389,11 +418,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         targets.ensure(size: size)
         let ubuf = uniformBuffers[0]
         writeUniforms(into: ubuf)
+        writeMirrorUniforms(into: mirrorUniformBuffers[0])
         people.update(now: peopleNow)
         people.writeInstances(slot: 0, now: peopleNow)
         guard let cmd = context.queue.makeCommandBuffer() else { return }
         renderFrame(into: RenderDestination(colorTexture: colorTexture, size: size),
-                    commandBuffer: cmd, uniformBuffer: ubuf)
+                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[0])
         cmd.commit()
         cmd.waitUntilCompleted()
     }
@@ -475,6 +505,20 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     private func writeUniforms(into ubuf: MTLBuffer) {
+        let u = buildUniforms()
+        withUnsafeBytes(of: u) { ubuf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+    }
+
+    /// Same uniforms but with the view-projection reflected about the ground plane (y=0) — drives the
+    /// planar-reflection pass (the glassy floor samples its result).
+    private func writeMirrorUniforms(into buf: MTLBuffer) {
+        var u = buildUniforms()
+        let mirror = simd_float4x4(diagonal: SIMD4<Float>(1, -1, 1, 1))
+        u.viewProj = u.viewProj * mirror     // reflect world about y=0, then project with the real camera
+        withUnsafeBytes(of: u) { buf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+    }
+
+    private func buildUniforms() -> GPUUniforms {
         var u = GPUUniforms(viewProj: camera.viewProjection(aspect: aspect),
                             lightDir: SIMD4<Float>(lightDir.x, lightDir.y, lightDir.z, 0),
                             cameraPos: SIMD4<Float>(camera.eye, 1))
@@ -496,6 +540,6 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.fillLightDir   = SIMD4<Float>(0.55, -0.35, 0.50, 0)       // comes from the key's opposite/lower side
         u.fillLightColor = SIMD4<Float>(0.40, 0.52, 0.78, 0.5)      // cool sky fill, gentle (~15% of key)
         u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.32)     // cool rim glow lifting silhouettes
-        withUnsafeBytes(of: u) { ubuf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        return u
     }
 }

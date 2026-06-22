@@ -28,6 +28,15 @@ final class RenderTargets {
     // Directional-light shadow map — size-independent, allocated once.
     private(set) var shadowMap: MTLTexture?
 
+    // Planar floor reflection — a deliberately LOW, FIXED resolution (so it's heavily blurred by the
+    // upscale, and size-independent → the baseplate can hold it once like the shadow map). 4× MSAA source
+    // resolved into a sampleable 1× texture; transient depth.
+    static let reflectionW = 480, reflectionH = 270
+    private(set) var reflectionMS: MTLTexture?
+    private(set) var reflection: MTLTexture?
+    private(set) var reflectionDepthMS: MTLTexture?
+    var reflectionSize: CGSize { CGSize(width: Self.reflectionW, height: Self.reflectionH) }
+
     init(device: MTLDevice) {
         self.device = device
         let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
@@ -36,6 +45,26 @@ final class RenderTargets {
         sd.usage = [.renderTarget, .shaderRead]
         sd.storageMode = .private
         shadowMap = device.makeTexture(descriptor: sd)
+
+        let rms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                           width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
+        rms.textureType = .type2DMultisample
+        rms.sampleCount = RenderConfig.sampleCount
+        rms.usage = [.renderTarget]
+        rms.storageMode = .memoryless
+        reflectionMS = device.makeTexture(descriptor: rms)
+        let rr = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                          width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
+        rr.usage = [.renderTarget, .shaderRead]
+        rr.storageMode = .private
+        reflection = device.makeTexture(descriptor: rr)
+        let rd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
+                                                          width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
+        rd.textureType = .type2DMultisample
+        rd.sampleCount = RenderConfig.sampleCount
+        rd.usage = [.renderTarget]
+        rd.storageMode = .memoryless
+        reflectionDepthMS = device.makeTexture(descriptor: rd)
     }
 
     /// (Re)allocate for `size` (pixels). No-op when the size is unchanged. Safe to call every frame.

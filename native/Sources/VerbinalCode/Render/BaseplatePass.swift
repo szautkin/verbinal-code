@@ -17,6 +17,7 @@ final class BaseplatePass: ScenePass {
     private let vertexCount: Int
     private var currentExtent: Float = 13   // half-extent of the ground quad; grows to fit spread-out layouts
     var shadowMap: MTLTexture?   // set by the viewport once; the ground receives box shadows
+    var reflectionTex: MTLTexture?   // low-res planar reflection (set once; size-independent), sampled by screen UV
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
         let source = """
@@ -101,7 +102,8 @@ final class BaseplatePass: ScenePass {
         fragment float4 plate_fragment(VOut in [[stage_in]],
                                        constant U& u [[buffer(1)]],
                                        constant float4& ground [[buffer(2)]],   // x = quad half-extent
-                                       depth2d<float> shadowMap [[texture(0)]]) {
+                                       depth2d<float> shadowMap [[texture(0)]],
+                                       texture2d<float> reflectionTex [[texture(1)]]) {
             // Near-black neutral-cool ground (was a muddy grey-mauve) + a crisp steel-cyan grid that reads
             // as a tech datum against the void. Authored sRGB → linear.
             float3 base  = pow(float3(0.022, 0.027, 0.037), 2.2);
@@ -128,6 +130,13 @@ final class BaseplatePass: ScenePass {
             float ry = clamp(Vv.y, 0.0, 1.0);                     // up-ness of the view (flat ground normal = +y)
             float3 skyRefl = mix(pow(max(u.skyHorizon.rgb, 0.0), 2.2), pow(max(u.skyZenith.rgb, 0.0), 2.2), ry);
             color += skyRefl * pow(1.0 - ry, 4.0) * 0.5;          // grazing → glassy horizon reflection
+
+            // Planar reflection of the bright boxes/beacons (rendered mirrored about y=0 at low res → soft).
+            // Self-masking (black where nothing's above), dim, and faded toward the edge so it never reads
+            // as a hard mirror — the premium "wet floor catches the lights" cue.
+            constexpr sampler rs(filter::linear, address::clamp_to_edge);
+            float3 refl = reflectionTex.sample(rs, in.position.xy / max(u.params1.xy, float2(1.0))).rgb;
+            color += refl * 0.32 * (1.0 - smoothstep(0.5, 1.0, rn));
 
             // Recede into atmosphere: the far ground blends into the horizon color (meets the sky), plus the
             // same height haze as the geometry so tones match. Camera-independent (works at any ortho zoom).
@@ -204,6 +213,7 @@ final class BaseplatePass: ScenePass {
         var ground = SIMD4<Float>(currentExtent, 0, 0, 0)   // x = quad half-extent (radial fade + fog)
         encoder.setFragmentBytes(&ground, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setFragmentTexture(shadowMap, index: 0)
+        encoder.setFragmentTexture(reflectionTex, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
     }
 }

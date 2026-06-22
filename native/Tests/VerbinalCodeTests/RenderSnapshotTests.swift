@@ -593,6 +593,7 @@ final class RenderSnapshotTests: XCTestCase {
         let renderer = try Renderer(context: ctx, camera: camera)
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
+        baseplate.reflectionTex = renderer.targets.reflection
         let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         links.setSegments(board.segments, device: device)   // import risers, sky beams, glowing call-flow arcs
         renderer.setOverlays([baseplate, links])
