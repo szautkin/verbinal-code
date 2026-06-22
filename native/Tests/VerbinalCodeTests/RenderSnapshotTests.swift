@@ -468,6 +468,7 @@ final class RenderSnapshotTests: XCTestCase {
         let renderer = try Renderer(context: ctx, camera: camera)
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
+        baseplate.hidden = true   // plates-active → no global ground (matches live)
         renderer.setOverlays([baseplate])
         renderer.setScene(board)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
@@ -533,6 +534,7 @@ final class RenderSnapshotTests: XCTestCase {
         let renderer = try Renderer(context: ctx, camera: camera)
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
+        baseplate.hidden = true   // plates-active → no global ground (matches live)
         renderer.setOverlays([baseplate])
         renderer.setScene(board)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
@@ -594,6 +596,7 @@ final class RenderSnapshotTests: XCTestCase {
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
         baseplate.reflectionTex = renderer.targets.reflection
+        baseplate.hidden = true   // plates-active scene → no global ground (matches the live plates/galaxy behavior)
         let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         links.setSegments(board.segments, device: device)   // import risers, sky beams, glowing call-flow arcs
         renderer.setOverlays([baseplate, links])

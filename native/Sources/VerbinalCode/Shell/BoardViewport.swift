@@ -329,6 +329,9 @@ struct BoardViewport: NSViewRepresentable {
             coord.commitHighlight?.setSegments([], device: dev)  // re-applied below against the rebuilt picks
             coord.cycleHighlight?.setSegments([], device: dev)   // re-applied below against the rebuilt picks
             coord.baseplate?.setExtent(Self.sceneHalfExtent(board), device: dev)   // grow the table to fit the layout
+            // Plates/galaxy: each module plate is its own foundation, so suppress the global ground under
+            // them (it reads as a redundant "strange base"). Single board keeps its gridded baseplate.
+            coord.baseplate?.hidden = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
         coord.edgePass?.brightness = Self.ambientLinkBrightness

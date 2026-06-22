@@ -18,6 +18,8 @@ final class BaseplatePass: ScenePass {
     private var currentExtent: Float = 13   // half-extent of the ground quad; grows to fit spread-out layouts
     var shadowMap: MTLTexture?   // set by the viewport once; the ground receives box shadows
     var reflectionTex: MTLTexture?   // low-res planar reflection (set once; size-independent), sampled by screen UV
+    var hidden = false   // suppressed when module plates are active — each plate is its own foundation, so the
+                         // global ground under them is a redundant "strange base" (the plates float independently)
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
         let source = """
@@ -204,6 +206,7 @@ final class BaseplatePass: ScenePass {
     }
 
     func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
+        if hidden { return }   // module plates are the foundations → no global ground under them
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
