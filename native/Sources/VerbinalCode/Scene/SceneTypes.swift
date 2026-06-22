@@ -80,6 +80,7 @@ struct BuiltBoard {
     var linksBySelectable: [String: [LineSeg]] = [:]   // function id / file path → its links (focus)
     var fileFaces: [String: FileFace] = [:]            // file path → top-face placement (spray decal)
     var packageLabels: [PackageLabel] = []             // default name decals under package resistors
+    var plateCenters: [String: SIMD3<Float>] = [:]     // module → plate world centre (camera re-frames here on select)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

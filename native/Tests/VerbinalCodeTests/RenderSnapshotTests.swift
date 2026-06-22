@@ -484,6 +484,58 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Plate focus: selecting one module mutes the others (dim + desaturate) and highlights the selected
+    /// plate; the build also exposes plate centres (camera re-frames there on select).
+    @MainActor
+    func testPlateFocusOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["app", "core", "ui"]
+        var files: [FileEntry] = []
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { files.append(FileEntry(path: "\(mod)/f\(j).swift", loc: 60 + j * 20 + mi * 10, bytes: 1800)) } }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi - 1) * 16, 0) } }
+
+        // Unfocused build: everything full colour. Focused build: "core" pops, app/ui mute.
+        let plain = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        XCTAssertEqual(Set(plain.plateCenters.keys), ["app", "core", "ui"], "plate centres exposed for the camera")
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon,
+                                     focusedModule: "core", mode: .file)
+        // A muted plate's boxes are dimmer than the same boxes unfocused; the focused plate's are unchanged.
+        func meanLuma(_ b: BuiltBoard, _ module: String) -> Float {
+            var sum: Float = 0, n: Float = 0
+            for p in b.picks { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+                if let arr = b.instancesByClass[p.shape], p.local < arr.count {   // pick's first instance colour
+                    let col = arr[p.local].color; sum += col.x + col.y + col.z; n += 1
+                }
+            } }
+            return n > 0 ? sum / n : 0
+        }
+        XCTAssertLessThan(meanLuma(board, "app"), meanLuma(plain, "app") - 0.01, "unselected plate (app) mutes")
+        XCTAssertEqual(meanLuma(board, "core"), meanLuma(plain, "core"), accuracy: 0.02, "selected plate (core) keeps its colour")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        renderer.setOverlays([baseplate]); renderer.setScene(board)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
+        let c = try XCTUnwrap(board.plateCenters["core"])
+        camera.target = c; camera.distance = 34; camera.elevation = 0.22; camera.azimuth = 0.8
+
+        let w = 1100, h = 700
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-focus.png")
+        print("[snapshot] wrote /tmp/verbinal-focus.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// The per-plate three-tier foundation: surface boxes on each plate, its imported packages hanging
     /// below it, its channels floating above it, and cross-plate call-flow dropping to a common floor.
     @MainActor
