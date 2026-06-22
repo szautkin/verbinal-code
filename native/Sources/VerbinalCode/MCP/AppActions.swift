@@ -276,10 +276,12 @@ enum AppActions {
         case .hidden: return "hiding \(n) low-signal file\(n == 1 ? "" : "s") from the board"
         }
     }
-    static func setPlateShape(_ s: String) -> String {
+    static func setPlateShape(_ s: String, module: String? = nil) -> String {
         guard let shape = PlateShape(rawValue: s) else { return "unknown shape: \(s) — use rect | circle | octagon" }
-        m.setPlateShape(shape)
-        return "plate base shape = \(shape.rawValue)"
+        let mod = (module?.isEmpty == false) ? module : nil
+        m.setPlateShape(shape, for: mod)   // module → just that plate; nil → the default for all un-overridden plates
+        if let mod { noteReading("dir:" + mod); return "plate '\(mod)' base shape = \(shape.rawValue)" }
+        return "default plate base shape = \(shape.rawValue)"
     }
     /// Nudge a plate (top-level module) in 3D, layered on the auto plate/galaxy layout. dy lifts it.
     static func movePlate(_ module: String, _ dx: Double, _ dz: Double, _ dy: Double) -> String {

@@ -28,7 +28,8 @@ enum BoardScene {
                       paradigmHue: Bool = false,
                       platesActive: Bool = false,   // plates / galaxy layout → render a base slab per module
                       elevations: [String: Float] = [:],   // file path → Y lift, so plates float in 3D (galaxy)
-                      plateShape: PlateShape = .rect,       // plate base shape: rect / circle / octagon
+                      plateShape: PlateShape = .rect,       // DEFAULT plate base shape: rect / circle / octagon
+                      plateShapes: [String: PlateShape] = [:],  // per-module shape override (one plate ≠ the rest)
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
                       rotations: [String: Float] = [:],     // module → spin (radians) about its plate's vertical axis
                       mode: ViewMode) -> BuiltBoard {
@@ -94,7 +95,9 @@ enum BoardScene {
         // and travel together when a plate is moved/elevated. Independent of which tiers are visible.
         // Round plates (circle / octagon) re-pack their files into a DISC so the boxes fill the shape
         // instead of sitting in a rectangle the round slab merely circumscribes (the empty-corner problem).
-        let roundLayout = platesActive && plateShape != .rect
+        // The shape is per-module: `plateShapes[mod]` overrides the global `plateShape` default, so one
+        // plate can be round while the rest stay square.
+        func shapeOf(_ mod: String) -> PlateShape { plateShapes[mod] ?? plateShape }
         var discRects: [String: Rect] = [:]     // file path → disc-packed cell (round plates only)
         var plateRadius: [String: Float] = [:]  // module → disc radius (round slab is sized to this)
         if platesActive {
@@ -108,19 +111,18 @@ enum BoardScene {
                 moduleElevation[mod] = elevations[file.path] ?? 0
                 moduleFiles[mod, default: []].append((file.path, file.loc))
             }
-            if roundLayout {   // re-lay each module's files as a sunflower disc at the plate's centre
-                for (mod, b) in plateBounds {
-                    let R = sqrt(max(b.w * b.d, 0.01) / .pi) * 1.12   // disc with ~the plate's area (a little breathing room)
-                    plateRadius[mod] = R
-                    for (p, rr) in Self.discPack(moduleFiles[mod] ?? [], center: SIMD2<Float>(b.centerX, b.centerZ), radius: R) {
-                        discRects[p] = rr
-                    }
+            // Re-lay each ROUND module's files as a sunflower disc at its plate centre; square plates keep
+            // their treemap. Only round modules get a plateRadius (→ the slab is sized to the disc below).
+            for (mod, b) in plateBounds where shapeOf(mod) != .rect {
+                let R = sqrt(max(b.w * b.d, 0.01) / .pi) * 1.12   // disc with ~the plate's area (a little breathing room)
+                plateRadius[mod] = R
+                for (p, rr) in Self.discPack(moduleFiles[mod] ?? [], center: SIMD2<Float>(b.centerX, b.centerZ), radius: R) {
+                    discRects[p] = rr
                 }
-                // The plate footprint is now the disc, so re-derive the bounds from it.
-                for (mod, R) in plateRadius {
-                    let c = plateBounds[mod].map { SIMD2<Float>($0.centerX, $0.centerZ) } ?? .zero
-                    plateBounds[mod] = Rect(x: c.x - R, z: c.y - R, w: 2 * R, d: 2 * R)
-                }
+            }
+            for (mod, R) in plateRadius {   // a disc-packed module's footprint is now the disc — re-derive it.
+                let c = plateBounds[mod].map { SIMD2<Float>($0.centerX, $0.centerZ) } ?? .zero
+                plateBounds[mod] = Rect(x: c.x - R, z: c.y - R, w: 2 * R, d: 2 * R)
             }
             for (mod, b) in plateBounds {   // plate centre (for the camera to re-frame on select)
                 plateCenters[mod] = SIMD3<Float>(b.centerX, (moduleElevation[mod] ?? 0) + 1.5, b.centerZ)
@@ -212,7 +214,7 @@ enum BoardScene {
                 let focused = focusedModule == mod
                 // selected plate brightens + glows a rim; others mute with the rest of their module.
                 let tint = focused ? Glossary.districtColor(mod) * 0.85 : Glossary.districtColor(mod) * 0.45
-                let cls = plateShape.shapeClass
+                let cls = shapeOf(mod).shapeClass
                 // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that
                 // disc — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate
                 // (shouldn't happen) falls back to circumscribing the bounding diagonal.

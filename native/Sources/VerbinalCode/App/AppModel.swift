@@ -264,13 +264,33 @@ final class AppModel: ObservableObject {
         sceneVersion += 1
     }
 
-    // Plate base shape (rect / circle / octagon) — the foundation slab under each module's cluster.
+    // Plate base shape (rect / circle / octagon) — the foundation slab under each module's cluster. This is
+    // the DEFAULT for plates without an explicit per-module override (see `overlay.plateShapes`).
     @Published private(set) var plateShape: PlateShape =
         PlateShape(rawValue: UserDefaults.standard.string(forKey: "VerbinalPlateShape") ?? "") ?? .rect
     func setPlateShape(_ s: PlateShape) {
         plateShape = s
         UserDefaults.standard.set(s.rawValue, forKey: "VerbinalPlateShape")
         sceneVersion += 1
+    }
+    /// Set ONE plate's foundation shape (right-click a plate → Foundation shape). `module == nil` sets the
+    /// global default instead. Picking the shape that equals the current default drops the override, so the
+    /// plate tracks the default again — the natural "back to default" path (PlateShape has no `.default`).
+    func setPlateShape(_ s: PlateShape, for module: String?) {
+        guard let module else { setPlateShape(s); return }
+        if s == plateShape { overlay.plateShapes[module] = nil } else { overlay.plateShapes[module] = s }
+        overlayChanged()
+    }
+    /// Per-module shape overrides the build consumes (over the default). Empty unless a plate layout shows.
+    var plateShapes: [String: PlateShape] { (platesEnabled || galaxyMode) ? overlay.plateShapes : [:] }
+    /// The effective foundation shape for a module: its override, else the global default.
+    func plateShape(for module: String) -> PlateShape { overlay.plateShapes[module] ?? plateShape }
+    /// Make EVERY plate this shape: set the default and clear all per-module overrides (so none differ).
+    func setAllPlateShapes(_ s: PlateShape) {
+        overlay.plateShapes.removeAll()
+        plateShape = s
+        UserDefaults.standard.set(s.rawValue, forKey: "VerbinalPlateShape")
+        overlayChanged()   // persists the cleared overrides + rebuilds the board
     }
 
     // Manual plate moves (module → world nudge: x/z on the ground + y elevation), layered on the auto

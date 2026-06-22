@@ -330,9 +330,11 @@ struct BoardViewport: NSViewRepresentable {
             menu.addItem(ClosureMenuItem("Move / rotate (drag moves · ⌥-drag spins)") { m.activePlateModule = mod; m.moveMode = true })
             let shape = NSMenuItem(title: "Foundation shape", action: nil, keyEquivalent: "")
             let sub = NSMenu()
-            for s in PlateShape.allCases { sub.addItem(ClosureMenuItem(s.rawValue.capitalized, checked: m.plateShape == s) { m.setPlateShape(s) }) }
+            let effective = m.plateShape(for: mod)   // this plate's own shape (override, else the default)
+            for s in PlateShape.allCases { sub.addItem(ClosureMenuItem(s.rawValue.capitalized, checked: effective == s) { m.setPlateShape(s, for: mod) }) }
             shape.submenu = sub
             menu.addItem(shape)
+            menu.addItem(ClosureMenuItem("All plates → this shape") { m.setAllPlateShapes(effective) })
             menu.addItem(.separator())
         } else if let t = target, case .file(let p) = t {
             menu.addItem(ClosureMenuItem("Open in Code") { m.openInCode(.file(p)) })
@@ -420,6 +422,7 @@ struct BoardViewport: NSViewRepresentable {
                              platesActive: AppModel.shared.platesEnabled || AppModel.shared.galaxyMode,
                              elevations: AppModel.shared.memberFileElevations(),
                              plateShape: AppModel.shared.plateShape,
+                             plateShapes: AppModel.shared.plateShapes,
                              focusedModule: (AppModel.shared.platesEnabled || AppModel.shared.galaxyMode) ? AppModel.shared.activePlateModule : nil,
                              rotations: AppModel.shared.plateRotations,
                              mode: viewMode)

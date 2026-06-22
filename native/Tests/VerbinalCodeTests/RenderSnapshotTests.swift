@@ -822,6 +822,78 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Per-slab foundation shapes: each plate can carry its OWN shape (not one global shape for all). Build
+    /// three modules with distinct shapes and assert each slab got the right mesh + the round ones disc-pack
+    /// while the rect one keeps its treemap. Renders a mixed board to eyeball.
+    @MainActor
+    func testPerPlateFoundationShapes() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["ui", "core", "data"]
+        let shapes: [String: PlateShape] = ["ui": .octagon, "core": .circle, "data": .rect]
+        let kinds: [FunctionKind] = [.entry, .pure, .event, .component, .factory]
+        var files: [FileEntry] = []
+        var fbf: [String: [FunctionSymbol]] = [:]
+        for (mi, mod) in mods.enumerated() {
+            for j in 1...8 {
+                let path = "\(mod)/f\(j).swift"
+                files.append(FileEntry(path: path, loc: 40 + (j % 6) * 30, bytes: 1900))
+                fbf[path] = [FunctionSymbol(name: "\(mod)\(j)", filePath: path, startLine: 1, endLine: 20, kind: kinds[(mi + j) % kinds.count], isAsync: false, isExported: j == 1)]
+            }
+        }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]   // spread the three plates along x
+        for (mi, mod) in mods.enumerated() { for j in 1...8 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi - 1) * 22, 0) } }
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true,
+                                     plateShape: .rect, plateShapes: shapes, mode: .file)
+
+        // The slab mesh is per-module: octagon plates emit a `.octagon` slab, circle plates a `.cylinder`
+        // slab (both target a file → distinct from `.cylinder` packages, which target `.package`); rect plates
+        // stay `.prism`. So the set of modules with a ROUND slab must be exactly {ui, core}.
+        func roundSlabModules(_ b: BuiltBoard) -> Set<String> {
+            var s = Set<String>()
+            for p in b.picks where p.shape == .octagon || p.shape == .cylinder {
+                if case .file(let path) = p.target { s.insert(ParadigmClassifier.module(of: path)) }
+            }
+            return s
+        }
+        XCTAssertEqual(roundSlabModules(board), ["ui", "core"], "ui→octagon + core→circle get round slabs; data→rect does not")
+
+        // The round plates disc-pack (empty bounding-box corners); the rect plate fills its square corners.
+        func cornerFraction(_ b: BuiltBoard, _ mod: String) -> Float {
+            var cs: [SIMD2<Float>] = []
+            for p in b.picks where p.shape == .prism {   // file boxes (the rect slab is .prism too but sits dead-centre)
+                if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == mod {
+                    cs.append(SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
+                }
+            }
+            guard cs.count > 2 else { return 0 }
+            let cx = cs.reduce(SIMD2<Float>(0,0), +) / Float(cs.count)
+            let hx = cs.map { abs($0.x - cx.x) }.max() ?? 1, hz = cs.map { abs($0.y - cx.y) }.max() ?? 1
+            return Float(cs.filter { abs($0.x - cx.x) > 0.6 * hx && abs($0.y - cx.y) > 0.6 * hz }.count) / Float(cs.count)
+        }
+        XCTAssertLessThan(cornerFraction(board, "ui"), cornerFraction(board, "data"), "the octagon plate empties its corners; the rect plate fills them")
+        XCTAssertLessThan(cornerFraction(board, "core"), cornerFraction(board, "data"), "the circle plate empties its corners; the rect plate fills them")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false; camera.fov = 44 * .pi / 180
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        let plateGlow = try PlateGlowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        plateGlow.setGlows(board.plateGlows, device: device)
+        renderer.setOverlays([baseplate, plateGlow]); renderer.setScene(board)
+        camera.target = SIMD3<Float>(0, 0.0, 0); camera.distance = 78; camera.elevation = 0.32; camera.azimuth = 0.55
+        let w = 1500, h = 760
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 1.0)
+        let light = savePNG(tex, to: "/tmp/verbinal-mixed-shapes.png")
+        print("[snapshot] wrote /tmp/verbinal-mixed-shapes.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// A recurring cinematic "hero" frame (perspective, low angle) to eyeball render polish across the
     /// art-direction batches — rich surface boxes, packages, channels, a devnion, sky + fog + studio light.
     @MainActor

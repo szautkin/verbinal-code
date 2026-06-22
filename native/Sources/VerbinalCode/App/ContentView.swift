@@ -373,7 +373,9 @@ struct ContentView: View {
                         Text("Real size").tag(NoiseDisplay.real)
                         Text("Hide").tag(NoiseDisplay.hidden)
                     }.pickerStyle(.menu)
-                    Picker("Plate shape", selection: Binding(get: { model.plateShape }, set: { model.setPlateShape($0) })) {
+                    // The DEFAULT shape for plates without an override; right-click a single plate →
+                    // "Foundation shape" overrides just that one (and "All plates →" clears overrides).
+                    Picker("Default plate shape", selection: Binding(get: { model.plateShape }, set: { model.setPlateShape($0) })) {
                         Text("Rectangle").tag(PlateShape.rect)
                         Text("Circle").tag(PlateShape.circle)
                         Text("Octagon").tag(PlateShape.octagon)
