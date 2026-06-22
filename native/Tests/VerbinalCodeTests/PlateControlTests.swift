@@ -67,6 +67,33 @@ final class PlateControlTests: XCTestCase {
         XCTAssertNil(m.activePlateModule)
     }
 
+    func testPlateSelectionDrivesFocusAndRecenter() {
+        let m = AppModel.shared
+        let saved = (m.repo, m.overlay, m.platesEnabled, m.galaxyMode, m.activePlateModule)
+        defer { m.repo = saved.0; m.overlay = saved.1; m.setPlatesEnabled(saved.2); m.setGalaxyMode(saved.3); m.activePlateModule = saved.4 }
+        m.repo = repo(); m.overlay = SceneOverlay(); m.setGalaxyMode(false); m.setPlatesEnabled(true)
+        m.activePlateModule = nil; m.pendingPlateRecenter = false
+        let v0 = m.sceneVersion
+
+        // Selecting a plate arms focus: flags a one-shot recenter + bumps sceneVersion (→ focused rebuild).
+        m.selectPicked(.file("alpha/a.swift"), additive: false)
+        XCTAssertEqual(m.activePlateModule, "alpha")
+        XCTAssertTrue(m.pendingPlateRecenter)
+        XCTAssertGreaterThan(m.sceneVersion, v0)
+
+        // Re-selecting the SAME plate (another of its files) does not re-trigger.
+        m.pendingPlateRecenter = false
+        let v1 = m.sceneVersion
+        m.selectPicked(.file("alpha/zzz.swift"), additive: false)
+        XCTAssertFalse(m.pendingPlateRecenter, "same plate → no re-focus / no rebuild")
+        XCTAssertEqual(m.sceneVersion, v1)
+
+        // Deselect (empty click) clears the focus + flags a recenter (to the scene centroid).
+        m.selectPicked(nil, additive: false)
+        XCTAssertNil(m.activePlateModule)
+        XCTAssertTrue(m.pendingPlateRecenter)
+    }
+
     func testPlateSlabUsesChosenShape() {
         let r = repo()
         let offs = AppModel.plateFileOffsets(repo: r) ?? [:]

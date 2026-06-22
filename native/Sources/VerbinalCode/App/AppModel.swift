@@ -138,9 +138,19 @@ final class AppModel: ObservableObject {
         mutateGroup(id) { $0.dx += dx; $0.dz += dz }
     }
 
-    /// The plate (top-level module) a Move-drag relocates when no authored group is active — armed by
-    /// clicking a file/package on the board while a plate/galaxy layout is showing.
-    @Published var activePlateModule: String?
+    /// The selected plate (top-level module) — armed by clicking a file/package/slab on the board while a
+    /// plate/galaxy layout is showing. It's the plate a Move-drag relocates AND the focus: on change the
+    /// board rebuilds (selected plate pops, others mute) and the camera re-centres its orbit on it (once).
+    @Published var activePlateModule: String? {
+        didSet {
+            guard oldValue != activePlateModule, platesEnabled || galaxyMode else { return }
+            pendingPlateRecenter = true   // BoardViewport re-frames the camera after the rebuilt board lands
+            sceneVersion += 1             // rebuild with the new focus (mute the others / highlight this one)
+        }
+    }
+    /// One-shot: a plate selection changed, so the next rebuild should re-centre the camera (but a watcher
+    /// rebuild while a plate stays selected must NOT yank the camera — hence "once per selection change").
+    var pendingPlateRecenter = false
     /// File-box pick IDs in a plate, for the live drag preview (the cages that shift with the cursor).
     func plateMembers(_ module: String) -> [String] {
         (displayRepo?.files ?? []).map(\.path).filter { ParadigmClassifier.module(of: $0) == module }

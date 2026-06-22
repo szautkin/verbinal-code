@@ -300,8 +300,21 @@ struct BoardViewport: NSViewRepresentable {
                              platesActive: AppModel.shared.platesEnabled || AppModel.shared.galaxyMode,
                              elevations: AppModel.shared.memberFileElevations(),
                              plateShape: AppModel.shared.plateShape,
+                             focusedModule: (AppModel.shared.platesEnabled || AppModel.shared.galaxyMode) ? AppModel.shared.activePlateModule : nil,
                              mode: viewMode)
         } ?? .empty
+        // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the
+        // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
+        if AppModel.shared.pendingPlateRecenter {
+            AppModel.shared.pendingPlateRecenter = false
+            if let f = AppModel.shared.activePlateModule, let c = board.plateCenters[f] {
+                coord.camera?.target = c
+            } else if !board.plateCenters.isEmpty {
+                let vals = Array(board.plateCenters.values)
+                coord.camera?.target = vals.reduce(SIMD3<Float>(0, 0, 0), +) / Float(vals.count)
+            }
+            onCameraMove()   // dismiss hover cards + reset the idle clock, like any camera move
+        }
         // Live watcher rebuilds skip the assemble-in rise (no replay on every save); a real load animates.
         coord.renderer?.setScene(board, animate: AppModel.shared.animateNextReveal)
         coord.renderer?.peopleEnabled = AppModel.shared.showPeople   // gates idle/agent walkers too
