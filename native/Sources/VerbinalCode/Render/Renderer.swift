@@ -33,6 +33,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let ssao: SSAOPass
     private let bloom: BloomPass
     private let sky: SkyPass                     // full-screen atmosphere gradient drawn behind the scene
+    private let dust: DustPass                   // floating motes — atmosphere + scale in the void
     private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
     var peopleEnabled = true                    // mirrors AppModel.showPeople (set by BoardViewport)
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
@@ -68,6 +69,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         self.ssao = try SSAOPass(device: context.device)
         self.bloom = try BloomPass(device: context.device)
         self.sky = try SkyPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        self.dust = try DustPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         guard let ppl = PeopleSystem(device: context.device, ringSize: maxInFlight) else { throw MetalError.noBuffer }
         self.people = ppl
         super.init()
@@ -463,6 +465,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             encodeSolids(into: enc, uniformBuffer: ubuf)
             people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
                               depth: context.depthState, shadowMap: targets.shadowMap)
+            dust.encode(into: enc, uniformBuffer: ubuf)   // floating motes (additive, depth-tested) — atmosphere
             for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf) }
             enc.endEncoding()
         }
