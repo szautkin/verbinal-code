@@ -173,10 +173,15 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedSelection != selection {
             coord.appliedSelection = selection
             coord.renderer?.setSelection(selection)
+            // In plate mode the selected PLATE glows (focus), so the per-box cyan cages are redundant clutter
+            // — the "routes under the plates" the user saw. Skip them there; single board keeps the cages.
+            let platesActive = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
             var segs: [LineSeg] = []
-            for id in selection {
-                if let box = coord.renderer?.pickAABB(forID: id) {
-                    segs += Self.boxOutline(box, inflate: 0.06, color: SIMD3<Float>(0.25, 1.0, 0.85))   // bright cyan cage
+            if !platesActive {
+                for id in selection {
+                    if let box = coord.renderer?.pickAABB(forID: id) {
+                        segs += Self.boxOutline(box, inflate: 0.06, color: SIMD3<Float>(0.25, 1.0, 0.85))   // bright cyan cage
+                    }
                 }
             }
             if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
@@ -229,9 +234,13 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedGroupsSig == sig { return }
         coord.appliedGroupsSig = sig
         var segs: [LineSeg] = []
-        for g in groups {
-            guard let box = coord.renderer?.boundingBox(ofIDs: g.memberIDs) else { continue }
-            segs += Self.rectOutline(box, y: 0.08, color: g.color)
+        // Group footprints are flat ground outlines (single-board concept); in plate mode they'd strand as
+        // "routes" under the floating plates, so skip them there.
+        if !(AppModel.shared.platesEnabled || AppModel.shared.galaxyMode) {
+            for g in groups {
+                guard let box = coord.renderer?.boundingBox(ofIDs: g.memberIDs) else { continue }
+                segs += Self.rectOutline(box, y: 0.08, color: g.color)
+            }
         }
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
     }

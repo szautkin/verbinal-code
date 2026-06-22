@@ -506,7 +506,8 @@ final class RenderSnapshotTests: XCTestCase {
         // A muted plate's boxes are dimmer than the same boxes unfocused; the focused plate's are unchanged.
         func meanLuma(_ b: BuiltBoard, _ module: String) -> Float {
             var sum: Float = 0, n: Float = 0
-            for p in b.picks { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+            // only the file BOXES (.prism); the plate slab is .octagon here and is meant to brighten on focus.
+            for p in b.picks where p.shape == .prism { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
                 if let arr = b.instancesByClass[p.shape], p.local < arr.count {   // pick's first instance colour
                     let col = arr[p.local].color; sum += col.x + col.y + col.z; n += 1
                 }
