@@ -168,6 +168,12 @@ fragment float4 fmain(VOut in [[stage_in]],
                       depth2d<float> shadowMap [[texture(0)]],
                       texture2d<float> aoTex [[texture(1)]])
 {
+    // Reflection pass (params0.z=1): drop geometry below the mirror plane — underground packages/basements
+    // sit at y<0 and must NOT appear flipped-up in the floor reflection. in.worldPos is the un-mirrored
+    // world position (the mirror lives only in viewProj), so this is the true-world test.
+    bool reflPass = u.params0.z > 0.5;
+    if (reflPass && in.worldPos.y < -0.01) discard_fragment();
+
     // Authored colors are sRGB-display values; work in linear light, the composite re-encodes sRGB.
     float3 albedo = pow(max(in.color.rgb, 0.0), 2.2);
     float roughness = clamp(in.roughness, 0.045, 1.0);
@@ -221,8 +227,10 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
 
     // Ambient: hemispheric sky/ground + a cheap fresnel sky-reflection ("satin IBL"). AO darkens it.
+    // The screen-space AO buffer is main-target-sized; in the low-res reflection pass that UV is wrong, so
+    // skip AO there (the reflection is heavily blurred/dimmed anyway — neutral ambient is correct).
     constexpr sampler aoSamp(filter::linear, address::clamp_to_edge);
-    float ao = aoTex.sample(aoSamp, in.position.xy / max(u.params1.xy, float2(1.0))).r;
+    float ao = reflPass ? 1.0 : aoTex.sample(aoSamp, in.position.xy / max(u.params1.xy, float2(1.0))).r;
     float3 sky = pow(u.skyColor.rgb, 2.2);
     float3 ground = pow(u.groundColor.rgb, 2.2);
     float3 ambColor = mix(ground, sky, N.y * 0.5 + 0.5);

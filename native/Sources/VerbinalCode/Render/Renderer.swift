@@ -515,6 +515,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         var u = buildUniforms()
         let mirror = simd_float4x4(diagonal: SIMD4<Float>(1, -1, 1, 1))
         u.viewProj = u.viewProj * mirror     // reflect world about y=0, then project with the real camera
+        u.params0.z = 1                       // reflection-pass flag: drop sub-floor geometry + skip (mis-sized) AO
         withUnsafeBytes(of: u) { buf.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
 
