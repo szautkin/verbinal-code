@@ -74,11 +74,12 @@ struct BoardViewport: NSViewRepresentable {
             let cycleHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
+            let plateGlow = try PlateGlowPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
             baseplate.reflectionTex = renderer.targets.reflection   // glassy floor reflects the bright elements
-            // Layer order: baseplate → region/group outlines → decals → links → focus ribbons → commit
-            // highlight → selection markers (topmost, so the RTS-style selection box is always visible).
-            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
+            // Layer order: baseplate → plate glow-pools → region/group outlines → decals → links → focus
+            // ribbons → commit highlight → selection markers (topmost, always visible).
+            renderer.setOverlays([baseplate, plateGlow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -150,6 +151,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.commitHighlight = commitHighlight
             context.coordinator.cycleHighlight = cycleHighlight
             context.coordinator.decalPass = decals
+            context.coordinator.plateGlow = plateGlow
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
             rebuildVisibleLinks(context.coordinator)
@@ -467,6 +469,7 @@ struct BoardViewport: NSViewRepresentable {
             // Plates/galaxy: each module plate is its own foundation, so suppress the global ground under
             // them (it reads as a redundant "strange base"). Single board keeps its gridded baseplate.
             coord.baseplate?.hidden = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+            coord.plateGlow?.setGlows(board.plateGlows, device: dev)   // anchor the floating plates (empty off-plates)
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
         coord.edgePass?.brightness = Self.ambientLinkBrightness
@@ -509,6 +512,7 @@ struct BoardViewport: NSViewRepresentable {
         var cycleHighlight: EdgePass?
         var appliedCycles: Set<String> = []
         var decalPass: DecalPass?
+        var plateGlow: PlateGlowPass?
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
         var packageDecals: [DecalPass.Decal] = []

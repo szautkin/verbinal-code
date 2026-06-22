@@ -72,6 +72,7 @@ enum BoardScene {
         var plateBounds: [String: Rect] = [:]            // module → bounding rect of its laid-out files (plate slab)
         var moduleElevation: [String: Float] = [:]       // module → Y lift, so its plate slab floats with its files
         var plateCenters: [String: SIMD3<Float>] = [:]   // module → plate world centre (camera re-frames here on select)
+        var plateGlows: [PlateGlow] = []                 // soft light-pool under each plate (anchors floating plates)
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
@@ -204,6 +205,10 @@ enum BoardScene {
                     addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
                             SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), .file(rep), 1)
                 }
+                // A soft light-pool hugging the plate base, tinted by its district — anchors it in the void.
+                let gc = Glossary.districtColor(mod) * (focused ? 0.85 : 0.5)
+                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, diag * 0.62),
+                                            color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
             }
         }
 
@@ -449,7 +454,8 @@ enum BoardScene {
                           linksBySelectable: linksBySelectable,
                           fileFaces: fileFaces,
                           packageLabels: packageLabels,
-                          plateCenters: plateCenters)
+                          plateCenters: plateCenters,
+                          plateGlows: plateGlows)
     }
 
     // MARK: surface helpers

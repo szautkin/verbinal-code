@@ -70,6 +70,10 @@ struct PackageLabel {
 
 // The renderable board: instances grouped by shape class (one draw call each), the pick
 // table, the file/dir region outlines, and the strata connector segments.
+/// A soft additive light-pool hugging a floating plate's base — anchors it in the void (the "grounded"
+/// cue) without a real ground plane. `posRadius` = world centre (xyz) + radius (w); `color` = rgb glow.
+struct PlateGlow { var posRadius: SIMD4<Float>; var color: SIMD4<Float> }
+
 struct BuiltBoard {
     var instancesByClass: [ShapeClass: [GPUInstance]]
     var picks: [PickEntry]
@@ -81,6 +85,7 @@ struct BuiltBoard {
     var fileFaces: [String: FileFace] = [:]            // file path → top-face placement (spray decal)
     var packageLabels: [PackageLabel] = []             // default name decals under package resistors
     var plateCenters: [String: SIMD3<Float>] = [:]     // module → plate world centre (camera re-frames here on select)
+    var plateGlows: [PlateGlow] = []                   // a soft glow-pool under each plate (anchors floating plates)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

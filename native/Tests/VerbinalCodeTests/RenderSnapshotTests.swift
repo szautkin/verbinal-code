@@ -740,7 +740,9 @@ final class RenderSnapshotTests: XCTestCase {
         let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat, softGlow: true)
         links.halfWidth = 0.03
         links.setSegments(board.segments, device: device)   // import risers, sky beams, glowing call-flow arcs
-        renderer.setOverlays([baseplate, links])
+        let plateGlow = try PlateGlowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        plateGlow.setGlows(board.plateGlows, device: device)
+        renderer.setOverlays([baseplate, plateGlow, links])
         renderer.setScene(board)
         renderer.spawnTestPerson(at: SIMD3<Float>(-9, 0, 2.5), yaw: 2.4, now: 0)
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
