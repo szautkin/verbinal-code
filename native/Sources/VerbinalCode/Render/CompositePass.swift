@@ -8,7 +8,7 @@ final class CompositePass {
 
     private let pipeline: MTLRenderPipelineState
     var exposure: Float = 0.90         // a touch under 1 to protect the hottest box highlights from clipping flat
-    var bloomIntensity: Float = 0.56   // wide dual-filter bloom accumulates 6 mips → pulled down so beacons don't blow out
+    var bloomIntensity: Float = 0.38   // restrained: in close single-plate views a hot beacon must glow, not blob
 
     init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
         let library = try device.makeLibrary(source: postFXShaderSource, options: nil)

@@ -205,9 +205,10 @@ enum BoardScene {
                     addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
                             SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), .file(rep), 1)
                 }
-                // A soft light-pool hugging the plate base, tinted by its district — anchors it in the void.
-                let gc = Glossary.districtColor(mod) * (focused ? 0.85 : 0.5)
-                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, diag * 0.62),
+                // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the
+                // void, NOT a glow blob (kept dim + tight so close single-plate views aren't washed out).
+                let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)
+                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, diag * 0.42),
                                             color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
             }
         }
@@ -287,7 +288,7 @@ enum BoardScene {
                     var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
                                                * scaleMatrix(SIMD3<Float>(1.0, 1.7, 1.0)),
                                            color: SIMD4<Float>(c.x, c.y, c.z, 1))
-                    inst.emissive = 3.6   // channel beacon glows → blooms (the "energy" cue)
+                    inst.emissive = 2.0   // channel beacon glows → blooms (the "energy" cue)
                     emit(.capsule, inst,
                          SIMD3<Float>(p.x - 0.6, p.y - 1.1, p.z - 0.6),
                          SIMD3<Float>(p.x + 0.6, p.y + 1.1, p.z + 0.6),
@@ -320,7 +321,7 @@ enum BoardScene {
                 var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
                                            * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
                                        color: SIMD4<Float>(c.x, c.y, c.z, 1))
-                inst.emissive = 3.6   // channel beacon glows → blooms (the "energy" cue)
+                inst.emissive = 2.0   // channel beacon glows → blooms (the "energy" cue)
                 emit(.capsule, inst,
                      SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7),
                      SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),

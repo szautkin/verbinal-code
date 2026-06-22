@@ -690,6 +690,48 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// A CLOSE single-plate view (one module filling the frame, a prominent nearby beacon) — the real-app
+    /// scenario where over-tuned bloom/glow read as "light blobs". Judge the restrained glow here.
+    @MainActor
+    func testSinglePlateCloseOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        var files: [FileEntry] = []
+        var fbf: [String: [FunctionSymbol]] = [:]
+        var imports: [String: [ImportSpec]] = [:]
+        var ext: [ExternalRef] = []
+        for j in 1...8 {
+            let path = "app/f\(j).swift"
+            files.append(FileEntry(path: path, loc: 50 + j * 25, bytes: 1800))
+            let fn = FunctionSymbol(name: "run\(j)", filePath: path, startLine: 1, endLine: 30, kind: .entry, isAsync: false, isExported: true)
+            fbf[path] = [fn]
+            imports[path] = [ImportSpec(module: "Foundation", isExternal: true)]
+            if j == 1 { ext.append(ExternalRef(functionID: fn.id, channel: .network, outbound: true)) }
+        }
+        let repo = RepoModel(root: "/r", files: files)
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: [],
+                                     externalRefs: ext, platesActive: true, plateShape: .octagon, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false; camera.fov = 42 * .pi / 180
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat, softGlow: true)
+        links.halfWidth = 0.03; links.setSegments(board.segments, device: device)
+        let plateGlow = try PlateGlowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        plateGlow.setGlows(board.plateGlows, device: device)
+        renderer.setOverlays([baseplate, plateGlow, links]); renderer.setScene(board)
+        camera.target = SIMD3<Float>(0, 4.5, 0); camera.distance = 24; camera.elevation = 0.32; camera.azimuth = 0.7
+
+        let w = 1300, h = 850
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 2.0)
+        let light = savePNG(tex, to: "/tmp/verbinal-plate-close.png")
+        print("[snapshot] wrote /tmp/verbinal-plate-close.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// A recurring cinematic "hero" frame (perspective, low angle) to eyeball render polish across the
     /// art-direction batches — rich surface boxes, packages, channels, a devnion, sky + fog + studio light.
     @MainActor
