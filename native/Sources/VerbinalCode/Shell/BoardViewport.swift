@@ -129,6 +129,11 @@ struct BoardViewport: NSViewRepresentable {
                 }
                 if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
             }
+            // Rotate-drag (⌥ in move mode): spin the active plate on release (the coalesced rebuild shows it).
+            view.onRotateDrag = { dTheta, committed in
+                guard committed, let mod = AppModel.shared.activePlateModule else { return }
+                AppModel.shared.rotatePlate(mod, by: dTheta)
+            }
             view.moveMode = moveMode
             view.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
 
@@ -310,6 +315,7 @@ struct BoardViewport: NSViewRepresentable {
                              elevations: AppModel.shared.memberFileElevations(),
                              plateShape: AppModel.shared.plateShape,
                              focusedModule: (AppModel.shared.platesEnabled || AppModel.shared.galaxyMode) ? AppModel.shared.activePlateModule : nil,
+                             rotations: AppModel.shared.plateRotations,
                              mode: viewMode)
         } ?? .empty
         // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the

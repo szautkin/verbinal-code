@@ -13,11 +13,14 @@ final class BoardMTKView: MTKView {
     var moveMode = false              // drag relocates the active group instead of orbiting the camera
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
+    var onRotateDrag: ((Float, Bool) -> Void)?        // total spin (radians) for the active plate, committed-on-release
     var onMarquee: ((CGRect, Bool) -> Void)?          // rect (top-left origin), committed-on-release
 
     private var didDrag = false
     private var moveStartGround: SIMD3<Float>?
+    private var rotateStartX: CGFloat?               // ⌥-drag in move mode spins the active plate (set on mouseDown)
     private var marqueeStart: NSPoint?
+    private static let rotateRadiansPerPoint: Float = 0.012   // ~full-window horizontal drag ≈ a half-turn
 
     init(frame: CGRect, device: MTLDevice, camera: Camera) {
         self.camera = camera
@@ -65,14 +68,23 @@ final class BoardMTKView: MTKView {
         didDrag = false
         let p = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
-        if moveMode && hasActiveGroup { moveStartGround = groundPoint(at: p); marqueeStart = nil }
-        else if shift { marqueeStart = p; moveStartGround = nil }      // shift/⌘-drag → marquee area-select
-        else { moveStartGround = nil; marqueeStart = nil }
+        if moveMode && hasActiveGroup {
+            // ⌥-drag spins the active plate; a plain drag relocates it.
+            if event.modifierFlags.contains(.option) { rotateStartX = p.x; moveStartGround = nil }
+            else { moveStartGround = groundPoint(at: p); rotateStartX = nil }
+            marqueeStart = nil
+        }
+        else if shift { marqueeStart = p; moveStartGround = nil; rotateStartX = nil }   // shift/⌘-drag → marquee area-select
+        else { moveStartGround = nil; rotateStartX = nil; marqueeStart = nil }
     }
 
     override func mouseDragged(with event: NSEvent) {
         didDrag = true
         let p = convert(event.locationInWindow, from: nil)
+        // Move mode + active plate, ⌥ held: spin it (committed on release; no per-frame rebuild while dragging).
+        if moveMode, hasActiveGroup, let sx = rotateStartX {
+            onRotateDrag?(Float(p.x - sx) * Self.rotateRadiansPerPoint, false); return
+        }
         // Move mode + active group: relocate it (live preview) instead of orbiting.
         if moveMode, hasActiveGroup, let start = moveStartGround, let now = groundPoint(at: p) {
             onMoveDrag?(now.x - start.x, now.z - start.z, false); return
@@ -85,9 +97,13 @@ final class BoardMTKView: MTKView {
 
     override func mouseUp(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        if moveMode, hasActiveGroup, didDrag, let sx = rotateStartX {
+            onRotateDrag?(Float(p.x - sx) * Self.rotateRadiansPerPoint, true)   // commit the spin
+            rotateStartX = nil; moveStartGround = nil; marqueeStart = nil; return
+        }
         if moveMode, hasActiveGroup, didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
             onMoveDrag?(now.x - start.x, now.z - start.z, true)        // commit the move
-            moveStartGround = nil; marqueeStart = nil; return
+            moveStartGround = nil; rotateStartX = nil; marqueeStart = nil; return
         }
         if let start = marqueeStart {
             marqueeStart = nil

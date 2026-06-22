@@ -312,7 +312,7 @@ struct ContentView: View {
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.moveMode ? .accentColor : nil)
-                    .help("Move mode: drag the active group/plate to relocate it (files stay on disk)")
+                    .help("Move mode: drag the active group/plate to relocate it; ⌥-drag spins the active plate (files stay on disk)")
 
                     if model.activeGroupID != nil {
                         // Split-button: click to spread the active group a bit more (repeatable); the menu

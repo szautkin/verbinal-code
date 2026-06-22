@@ -41,7 +41,7 @@ final class MCPToolsTests: XCTestCase {
             "find_cycles", "highlight_cycles", "classify_node", "set_construct", "list_paradigms",
             // spatial layout (plates / galaxy / paradigm hue / noise / plate shape + move)
             "set_plates", "set_galaxy", "set_paradigm_hue", "set_noise_display",
-            "set_plate_shape", "move_plate", "reset_plates", "focus_plate",
+            "set_plate_shape", "move_plate", "reset_plates", "focus_plate", "rotate_plate",
             // projects (metarepo)
             "list_projects", "get_current_project", "open_project",
         ]

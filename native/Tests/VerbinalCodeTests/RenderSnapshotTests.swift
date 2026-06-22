@@ -537,6 +537,52 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Plate rotation: spinning a plate rotates its whole column (boxes + slab + tiers) about its centre.
+    @MainActor
+    func testPlateRotationOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["app", "core"]
+        var files: [FileEntry] = []
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { files.append(FileEntry(path: "\(mod)/f\(j).swift", loc: 70 + j * 20 + mi * 10, bytes: 1800)) } }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi * 2 - 1) * 9, 0) } }
+
+        func boxCentroid(_ b: BuiltBoard, _ module: String) -> SIMD3<Float> {
+            var sum = SIMD3<Float>(0, 0, 0), n: Float = 0
+            for p in b.picks where p.shape == .prism { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+                sum += (p.mn + p.mx) * 0.5; n += 1
+            } }
+            return n > 0 ? sum / n : .zero
+        }
+        let plain = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        let spun = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                    externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon,
+                                    rotations: ["core": .pi / 4], mode: .file)
+        // The spun plate's box AABBs move (rotated about the plate centre); the OTHER plate is untouched.
+        XCTAssertGreaterThan(simd_distance(boxCentroid(plain, "core"), boxCentroid(spun, "core")), 0.3, "core boxes rotated")
+        XCTAssertLessThan(simd_distance(boxCentroid(plain, "app"), boxCentroid(spun, "app")), 0.001, "app plate unaffected")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        renderer.setOverlays([baseplate]); renderer.setScene(spun)
+        baseplate.setExtent(BoardViewport.sceneHalfExtent(spun), device: device)
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 34; camera.elevation = 0.5; camera.azimuth = 0.7
+
+        let w = 1100, h = 700
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-rotate.png")
+        print("[snapshot] wrote /tmp/verbinal-rotate.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// The per-plate three-tier foundation: surface boxes on each plate, its imported packages hanging
     /// below it, its channels floating above it, and cross-plate call-flow dropping to a common floor.
     @MainActor

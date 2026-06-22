@@ -280,9 +280,16 @@ final class AppModel: ObservableObject {
         overlayChanged()
     }
     func resetPlateOffsets() {
-        guard !overlay.plateOffsets.isEmpty else { return }
-        overlay.plateOffsets = [:]; overlayChanged()
+        guard !overlay.plateOffsets.isEmpty || !overlay.plateRotations.isEmpty else { return }
+        overlay.plateOffsets = [:]; overlay.plateRotations = [:]; overlayChanged()
     }
+    /// Spin a plate about its vertical axis (radians), layered on the auto layout. Persisted.
+    func rotatePlate(_ module: String, by dTheta: Float) {
+        overlay.plateRotations[module, default: 0] += dTheta
+        overlayChanged()
+    }
+    /// Per-module plate spin (radians) the board build consumes. Only meaningful while a plate layout shows.
+    var plateRotations: [String: Float] { (platesEnabled || galaxyMode) ? overlay.plateRotations : [:] }
     private var displayRepoCache: (version: Int, repo: RepoModel?)?
     /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
     /// (BoardScene's treemap + plate / galaxy / onion offsets) reads this, so positions stay consistent; the

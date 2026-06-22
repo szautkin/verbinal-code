@@ -30,6 +30,7 @@ enum BoardScene {
                       elevations: [String: Float] = [:],   // file path → Y lift, so plates float in 3D (galaxy)
                       plateShape: PlateShape = .rect,       // plate base shape: rect / circle / octagon
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
+                      rotations: [String: Float] = [:],     // module → spin (radians) about its plate's vertical axis
                       mode: ViewMode) -> BuiltBoard {
 
         // A non-focused module's geometry mutes (desaturate toward grey + darken) so the selected plate
@@ -401,6 +402,41 @@ enum BoardScene {
             }
         }
 
+        // ── Plate rotation: spin each rotated plate's geometry about its centre. Done as ONE post-build
+        //    pass — a point-in-footprint test maps instances / picks / link endpoints to their plate (valid
+        //    because plates are spatially separated), so no rotation has to thread through every emit site. ──
+        if platesActive {
+            for (mod, theta) in rotations where theta != 0 {
+                guard let center = plateCenters[mod], let b = plateBounds[mod] else { continue }
+                let R = Self.rotationAbout(center, theta)
+                let margin: Float = 3   // catch the padded slab + the channel anchors that fan out past the cluster
+                let minX = b.x - margin, maxX = b.x + b.w + margin, minZ = b.z - margin, maxZ = b.z + b.d + margin
+                func inFoot(_ x: Float, _ z: Float) -> Bool { x >= minX && x <= maxX && z >= minZ && z <= maxZ }
+                for (shape, insts) in byClass {           // instances (boxes, slab, packages, channels)
+                    var arr = insts
+                    for i in arr.indices where inFoot(arr[i].model.columns.3.x, arr[i].model.columns.3.z) {
+                        arr[i].model = R * arr[i].model
+                    }
+                    byClass[shape] = arr
+                }
+                for i in picks.indices {                  // pick AABBs (so rotated boxes/slab stay clickable)
+                    let p = picks[i]
+                    let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
+                    if inFoot(cx, cz) {
+                        let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, R)
+                        picks[i] = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target)
+                    }
+                }
+                func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
+                    let a = inFoot(s.a.x, s.a.z) ? Self.xform(R, s.a) : s.a
+                    let b = inFoot(s.b.x, s.b.z) ? Self.xform(R, s.b) : s.b
+                    return LineSeg(a: a, b: b, color: s.color)
+                }
+                for i in segments.indices { segments[i] = rotSeg(segments[i]) }
+                for key in linksBySelectable.keys { linksBySelectable[key] = linksBySelectable[key]?.map(rotSeg) }
+            }
+        }
+
         // Tag segments by kind (range-based — avoids threading a kind through every emit site).
         let segmentsByKind: [LinkKind: [LineSeg]] = [
             .imports:  Array(segments[0..<afterImports]),
@@ -427,6 +463,26 @@ enum BoardScene {
 
     private static func funcHeight(_ loc: Int) -> Float {
         min(max(Float(loc) * Glossary.heightPerLOC, Glossary.minFuncHeight), Glossary.maxFuncHeight)
+    }
+
+    /// A rotation of `theta` (radians) about the vertical axis through `center` — T(c)·Ry(θ)·T(-c).
+    private static func rotationAbout(_ center: SIMD3<Float>, _ theta: Float) -> simd_float4x4 {
+        let c = cos(theta), s = sin(theta)
+        let ry = simd_float4x4(SIMD4<Float>( c, 0, -s, 0), SIMD4<Float>(0, 1, 0, 0),
+                               SIMD4<Float>( s, 0,  c, 0), SIMD4<Float>(0, 0, 0, 1))   // column-major Ry
+        return translationMatrix(center) * ry * translationMatrix(-center)
+    }
+    private static func xform(_ m: simd_float4x4, _ p: SIMD3<Float>) -> SIMD3<Float> {
+        let v = m * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
+    }
+    /// Axis-aligned bounds of an AABB after transform `m` (transform all 8 corners, take min/max — a looser
+    /// box, fine for ray-picking a rotated plate's elements).
+    private static func rotatedBounds(_ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ m: simd_float4x4) -> (SIMD3<Float>, SIMD3<Float>) {
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        for xi in [mn.x, mx.x] { for yi in [mn.y, mx.y] { for zi in [mn.z, mx.z] {
+            let p = xform(m, SIMD3<Float>(xi, yi, zi)); lo = simd_min(lo, p); hi = simd_max(hi, p)
+        }}}
+        return (lo, hi)
     }
 
     /// Axis-aligned union (bounding rect) of two rects — accumulates a module's plate footprint.
