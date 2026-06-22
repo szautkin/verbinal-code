@@ -63,7 +63,7 @@ struct BoardViewport: NSViewRepresentable {
             AppModel.shared.boardRenderProxy = renderer   // MCP capture_scene/camera_frame + File ▸ Export
             let baseplate = try BaseplatePass(device: device, colorFormat: hdr, depthFormat: depth)
             let regions = try RegionLinePass(device: device, colorFormat: hdr, depthFormat: depth)
-            let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth, softGlow: true)   // links = energy beams
             let selectionEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             let groupEdges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             groupEdges.halfWidth = 0.04; groupEdges.brightness = 1.3   // tinted group footprint outlines

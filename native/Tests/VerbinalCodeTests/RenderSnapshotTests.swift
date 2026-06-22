@@ -737,7 +737,8 @@ final class RenderSnapshotTests: XCTestCase {
         baseplate.shadowMap = renderer.targets.shadowMap
         baseplate.reflectionTex = renderer.targets.reflection
         baseplate.hidden = true   // plates-active scene → no global ground (matches the live plates/galaxy behavior)
-        let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat, softGlow: true)
+        links.halfWidth = 0.03
         links.setSegments(board.segments, device: device)   // import risers, sky beams, glowing call-flow arcs
         renderer.setOverlays([baseplate, links])
         renderer.setScene(board)

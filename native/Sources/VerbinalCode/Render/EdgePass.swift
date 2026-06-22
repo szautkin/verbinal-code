@@ -34,8 +34,11 @@ final class EdgePass: ScenePass {
     var halfWidth: Float = 0.035   // ribbon width (bolder for the focused pass)
     var brightness: Float = 1.0    // color multiplier (dim the non-focused links on selection)
 
-    init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
+    let softGlow: Bool   // links read as volumetric energy (additive hot-core glow); cages stay crisp
+
+    init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, softGlow: Bool = false) throws {
         self.device = device
+        self.softGlow = softGlow
 
         // Inline MSL. `U` mirrors the shared uniform struct; we bind the whole buffer and
         // read only `viewProj` and `cameraPos`. The ribbon is widened in the vertex stage.
@@ -45,12 +48,13 @@ final class EdgePass: ScenePass {
 
         struct U { float4x4 viewProj; float4 lightDir; float4 cameraPos; };
         struct VIn { float4 position; float4 dirSide; float4 color; };
-        struct VOut { float4 position [[position]]; float3 color; };
+        struct VOut { float4 position [[position]]; float3 color; float side; };
 
         vertex VOut edge_vertex(uint vid [[vertex_id]],
                                 device const VIn* v [[buffer(0)]],
                                 constant U& u [[buffer(1)]],
-                                constant float& halfWidth [[buffer(2)]]) {
+                                constant float& halfWidth [[buffer(2)]],
+                                constant float& softGlow [[buffer(3)]]) {
             VIn in = v[vid];
             float3 P = in.position.xyz;
             float3 dir = normalize(in.dirSide.xyz);
@@ -68,15 +72,24 @@ final class EdgePass: ScenePass {
                 float3 up = abs(dir.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
                 side = normalize(cross(dir, up));              // ribbon seen edge-on; any perp will do
             }
-            float3 world = P + side * (halfWidth * in.dirSide.w);
+            // Soft-glow beams widen so the radial falloff has room to read as a volumetric energy conduit.
+            float w = halfWidth * (1.0 + softGlow * 3.0);
+            float3 world = P + side * (w * in.dirSide.w);
             VOut o;
             o.position = u.viewProj * float4(world, 1.0);
             o.color = in.color.xyz;
+            o.side = in.dirSide.w;        // ±1 across the ribbon → cross-width coordinate for the falloff
             return o;
         }
 
-        fragment float4 edge_fragment(VOut in [[stage_in]], constant float& brightness [[buffer(0)]]) {
-            return float4(in.color * brightness, 1.0);
+        // params: x = brightness, y = softGlow. Crisp (cages): solid. Soft (links): a hot thin core + a
+        // wide soft glow across the ribbon, additively blended → the beams read as energy, not wires.
+        fragment float4 edge_fragment(VOut in [[stage_in]], constant float2& params [[buffer(0)]]) {
+            if (params.y < 0.5) return float4(in.color * params.x, 1.0);
+            float core = 1.0 - abs(in.side);                       // 1 at centreline → 0 at the edge
+            float glow = core * core;                              // soft wide falloff
+            float hot = pow(core, 8.0);                            // a tight bright core (blooms)
+            return float4(in.color * params.x * (glow * 0.7 + hot * 1.8), 1.0);
         }
         """
 
@@ -90,6 +103,12 @@ final class EdgePass: ScenePass {
         desc.vertexFunction = vfn
         desc.fragmentFunction = ffn
         desc.colorAttachments[0].pixelFormat = colorFormat
+        if softGlow {   // beams add their light into the scene rather than replacing it
+            desc.colorAttachments[0].isBlendingEnabled = true
+            desc.colorAttachments[0].rgbBlendOperation = .add
+            desc.colorAttachments[0].sourceRGBBlendFactor = .one
+            desc.colorAttachments[0].destinationRGBBlendFactor = .one
+        }
         desc.depthAttachmentPixelFormat = depthFormat
         desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
@@ -165,8 +184,10 @@ final class EdgePass: ScenePass {
         encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
         var hw = halfWidth
         encoder.setVertexBytes(&hw, length: MemoryLayout<Float>.stride, index: 2)
-        var b = brightness
-        encoder.setFragmentBytes(&b, length: MemoryLayout<Float>.stride, index: 0)
+        var sg: Float = softGlow ? 1 : 0
+        encoder.setVertexBytes(&sg, length: MemoryLayout<Float>.stride, index: 3)
+        var params = SIMD2<Float>(brightness, sg)
+        encoder.setFragmentBytes(&params, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
         encoder.drawIndexedPrimitives(type: .triangle,
                                       indexCount: indexCount,
                                       indexType: .uint32,
