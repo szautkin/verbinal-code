@@ -645,12 +645,14 @@ enum BoardScene {
                                      segments: inout [LineSeg],
                                      linksByFile: inout [String: [LineSeg]],
                                      packageLabels: inout [PackageLabel]) {
-        // Dedupe: module → (external?, importing files).
+        // Dedupe: module → (external?, importing files). Underground = THIRD-PARTY / foundational-library
+        // dependencies ONLY — the project's own modules/files/constants (relative & in-project imports) are
+        // NOT buried here; their relationships live on the surface (links/flows).
         var external: [String: Bool] = [:]
         var importers: [String: [String]] = [:]
         for (file, imps) in importsByFile {
-            for imp in imps {
-                external[imp.module] = imp.isExternal
+            for imp in imps where imp.isExternal {
+                external[imp.module] = true
                 importers[imp.module, default: []].append(file)
             }
         }
@@ -719,12 +721,14 @@ enum BoardScene {
                                              segments: inout [LineSeg],
                                              linksByFile: inout [String: [LineSeg]],
                                              packageLabels: inout [PackageLabel]) {
+        // Underground = THIRD-PARTY / foundational-library dependencies ONLY (a per-plate basement of the
+        // libraries that module pulls in). The project's OWN modules/files/constants are not buried here.
         var external: [String: Bool] = [:]
         var byModule: [String: [String: [String]]] = [:]   // importing module → package → its importing files
         for (file, imps) in importsByFile {
             let mod = ParadigmClassifier.module(of: file)
-            for imp in imps {
-                external[imp.module] = imp.isExternal
+            for imp in imps where imp.isExternal {
+                external[imp.module] = true
                 byModule[mod, default: [:]][imp.module, default: []].append(file)
             }
         }

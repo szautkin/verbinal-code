@@ -80,6 +80,24 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(board.packageLabels.first?.text, "FOUND")
     }
 
+    // Underground = THIRD-PARTY libraries ONLY. The project's own modules/files/constants (relative &
+    // in-project imports, isExternal == false) are NOT buried as packages — only foundational libs are.
+    func testUndergroundBuriesOnlyExternalImports() {
+        let repo = RepoModel(root: "/tmp/x", files: [FileEntry(path: "app/a.ts", loc: 30, bytes: 300)])
+        let imports: [String: [ImportSpec]] = ["app/a.ts": [
+            ImportSpec(module: "react", isExternal: true),       // third-party lib → buried
+            ImportSpec(module: "lodash", isExternal: true),      // third-party lib → buried
+            ImportSpec(module: "./content", isExternal: false),  // project file → NOT buried
+            ImportSpec(module: "../util/constants", isExternal: false),  // in-project → NOT buried
+        ]]
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: imports,
+                                     callEdges: [], externalRefs: [], mode: .file)
+        var buried = Set<String>()
+        for p in board.picks { if case .package(let mod, _, _) = p.target { buried.insert(mod) } }
+        XCTAssertEqual(buried, ["react", "lodash"], "only third-party libs are buried; project imports are not")
+        XCTAssertEqual(board.packageLabels.count, 2, "two package labels — react + lodash, no relative imports")
+    }
+
     // File mode: each function is one stripe prism but a SINGLE pick owns all n stripes; an empty
     // file is one solid box (count 1). This count-aggregation drives whole-box glow on select.
     func testFileModeStripePickAggregation() {
