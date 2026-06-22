@@ -204,6 +204,12 @@ fragment float4 fmain(VOut in [[stage_in]],
     albedo *= 1.0 + (mottle - 0.5) * 0.10;
     albedo *= mix(0.93, 1.06, N.y * 0.5 + 0.5);
 
+    // Geometric specular AA (Kaplanyan): widen roughness by the screen-space normal variance so the tight
+    // clearcoat / GGX lobes don't shimmer or crawl on the hard cube edges — the aliasing 4× MSAA can't fix.
+    float3 dNx = dfdx(N), dNy = dfdy(N);
+    float specAA = min(0.20, max(dot(dNx, dNx), dot(dNy, dNy)) * 0.5);
+    roughness = clamp(sqrt(roughness * roughness + specAA), 0.045, 1.0);
+
     float3 V = normalize(u.cameraPos.xyz - in.worldPos);
     float3 L = normalize(-u.lightDir.xyz);
     float3 H = normalize(L + V);
@@ -222,11 +228,15 @@ fragment float4 fmain(VOut in [[stage_in]],
     float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
     float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
     float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+    // Multiscatter energy compensation (Fdez-Agüera): single-scatter GGX loses energy to masking at high
+    // roughness, so rough metals/dielectrics render too dark. Add back the multi-bounce lobe.
+    float Ess = 1.0 - 0.33 * roughness;
+    spec *= 1.0 + F0 * (1.0 / max(Ess, 0.25) - 1.0);
     // Clearcoat: a thin smooth dielectric layer over the base → a wet specular hotspot (the "premium
     // product" cue). Kelemen-Szirmay-Kalos visibility BOUNDS the lobe — a raw NDF spikes to thousands of
     // radiance (firefly + MSAA aliasing + bloom blowout); a ~0.13 roughness widens it so the hotspot is a
-    // visible streak across a face, not a sub-pixel glint. A min() cap kills any residual grazing spike.
-    float ccA = 0.13 * 0.13;
+    // visible streak across a face, not a sub-pixel glint. specAA widens it further so it never aliases.
+    float ccA = 0.13 * 0.13 + specAA;
     float ccA2 = ccA * ccA;
     float ccDen = ndh * ndh * (ccA2 - 1.0) + 1.0;
     float ccD = ccA2 / (PI * ccDen * ccDen);
@@ -250,7 +260,10 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 ambColor = mix(ground, sky, N.y * 0.5 + 0.5);
     float3 ambDiffuse = albedo * ambColor * (1.0 - metalness) * ao;
     float3 R = reflect(-V, N);
-    float3 skyRefl = mix(ground, sky, R.y * 0.5 + 0.5) * (1.3 - 0.8 * roughness);
+    // Horizon occlusion (Frostbite): a grazing reflection that points into the surface shouldn't pick up
+    // sky — kills the fake skylight on under-edges / cavity faces that flattens the key's shaping.
+    float horizon = saturate(1.0 + dot(R, N)); horizon *= horizon;
+    float3 skyRefl = mix(ground, sky, R.y * 0.5 + 0.5) * (1.3 - 0.8 * roughness) * horizon;
     float3 Fr = F0 + (max(float3(1.0 - roughness), F0) - F0) * pow(1.0 - ndv, 5.0);
     float3 ambient = ambDiffuse + skyRefl * Fr * ao;
 
