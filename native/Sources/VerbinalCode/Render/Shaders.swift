@@ -39,6 +39,7 @@ struct Uniforms {
     float4 fillLightColor; // rgb + intensity(w) — shadowless diffuse fill
     float4 rimParams;      // rgb + w = rim (fresnel back-glow) intensity
     float4 focusRect;      // selected plate footprint (minX,minZ,maxX,maxZ); params0.w = focusDim
+    float4 appearance;     // user appearance: x = clearcoat sheen, y = ambient scale, z/w spare
 };
 
 // Plate focus: fragments OUTSIDE the selected plate's footprint desaturate + darken by focusDim (animated
@@ -252,7 +253,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float ccD = ccA2 / (PI * ccDen * ccDen);
     float ccVis = 0.25 / max(vdh * vdh, 1e-3);                  // Kelemen visibility (replaces G/(4·ndv·ndl))
     float ccF = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-    spec += min(ccD * ccVis * ccF, 10.0) * 0.10;               // a whisper of sheen — matte/clean, no "wet" glints
+    spec += min(ccD * ccVis * ccF, 10.0) * u.appearance.x;     // clearcoat sheen — user "Material finish" (matte→glossy)
     float3 kd = (1.0 - F) * (1.0 - metalness);
     float3 diffuse = kd * albedo / PI;
 
@@ -277,7 +278,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float horizon = saturate(1.0 + dot(R, N)); horizon *= horizon;
     float3 skyRefl = mix(ground, sky, R.y * 0.5 + 0.5) * (1.3 - 0.8 * roughness) * horizon;
     float3 Fr = F0 + (max(float3(1.0 - roughness), F0) - F0) * pow(1.0 - ndv, 5.0);
-    float3 ambient = ambDiffuse + skyRefl * Fr * ao;
+    float3 ambient = (ambDiffuse + skyRefl * Fr * ao) * u.appearance.y;   // user ambient trim
 
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
     rgb += mix(albedo, float3(1.0), 0.32) * in.emissive;   // beacon: white-hot core + colored bloom halo

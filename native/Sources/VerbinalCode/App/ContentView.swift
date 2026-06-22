@@ -383,6 +383,13 @@ struct ContentView: View {
                         Text("Circle").tag(PlateShape.circle)
                         Text("Octagon").tag(PlateShape.octagon)
                     }.pickerStyle(.menu)
+                    Divider()
+                    Picker("Background", selection: Binding(get: { model.backgroundStyle }, set: { model.setBackgroundStyle($0) })) {
+                        ForEach(BackgroundStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.pickerStyle(.menu)
+                    Picker("Material finish", selection: Binding(get: { model.materialFinish }, set: { model.setMaterialFinish($0) })) {
+                        ForEach(MaterialFinish.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.pickerStyle(.menu)
                 } label: {
                     Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))

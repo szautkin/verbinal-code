@@ -894,6 +894,50 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// User appearance controls: the same board under different BACKGROUND styles must differ (light is
+    /// brighter than dark) and each writes a PNG to eyeball. Locks the user-settable environment plumbing.
+    @MainActor
+    func testAppearanceBackgrounds() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        var files: [FileEntry] = []
+        let kinds: [FunctionKind] = [.entry, .pure, .event, .component, .factory]
+        var fbf: [String: [FunctionSymbol]] = [:]
+        for (mi, mod) in ["ui", "core"].enumerated() {
+            for j in 1...6 {
+                let path = "\(mod)/f\(j).swift"
+                files.append(FileEntry(path: path, loc: 50 + j * 20, bytes: 1800))
+                fbf[path] = [FunctionSymbol(name: "\(mod)\(j)", filePath: path, startLine: 1, endLine: 20, kind: kinds[(mi + j) % kinds.count], isAsync: false, isExported: j == 1)]
+            }
+        }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in ["ui", "core"].enumerated() { for j in 1...6 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi * 2 - 1) * 11, 0) } }
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false; camera.fov = 44 * .pi / 180
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        renderer.setOverlays([baseplate]); renderer.setScene(board)
+        camera.target = SIMD3<Float>(0, 0.3, 0); camera.distance = 40; camera.elevation = 0.4; camera.azimuth = 0.6
+
+        let w = 900, h = 600
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        var lit: [BackgroundStyle: Int] = [:]
+        for style in BackgroundStyle.allCases {
+            renderer.backgroundStyle = style
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 1.0)
+            lit[style] = savePNG(tex, to: "/tmp/verbinal-bg-\(style.rawValue).png")
+        }
+        print("[snapshot] backgrounds lit: \(lit.mapValues { $0 })")
+        // The bright "light" showroom lights far more of the frame than the near-black "dark" space.
+        XCTAssertGreaterThan(lit[.light] ?? 0, lit[.dark] ?? 0, "light background is brighter than dark")
+        XCTAssertGreaterThan(lit[.studio] ?? 0, lit[.dark] ?? 0, "studio background is brighter than dark space")
+    }
+
     /// A recurring cinematic "hero" frame (perspective, low angle) to eyeball render polish across the
     /// art-direction batches — rich surface boxes, packages, channels, a devnion, sky + fog + studio light.
     @MainActor

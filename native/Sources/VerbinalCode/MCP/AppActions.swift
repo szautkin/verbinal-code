@@ -276,6 +276,16 @@ enum AppActions {
         case .hidden: return "hiding \(n) low-signal file\(n == 1 ? "" : "s") from the board"
         }
     }
+    static func setBackground(_ s: String) -> String {
+        guard let style = BackgroundStyle(rawValue: s) else { return "unknown background: \(s) — use studio | light | dark | neutral" }
+        m.setBackgroundStyle(style)
+        return "background = \(style.rawValue) (\(style.label))"
+    }
+    static func setMaterial(_ s: String) -> String {
+        guard let finish = MaterialFinish(rawValue: s) else { return "unknown finish: \(s) — use matte | satin | glossy" }
+        m.setMaterialFinish(finish)
+        return "material finish = \(finish.rawValue)"
+    }
     static func setPlateShape(_ s: String, module: String? = nil) -> String {
         guard let shape = PlateShape(rawValue: s) else { return "unknown shape: \(s) — use rect | circle | octagon" }
         let mod = (module?.isEmpty == false) ? module : nil

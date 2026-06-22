@@ -285,6 +285,23 @@ final class AppModel: ObservableObject {
     var plateShapes: [String: PlateShape] { (platesEnabled || galaxyMode) ? overlay.plateShapes : [:] }
     /// The effective foundation shape for a module: its override, else the global default.
     func plateShape(for module: String) -> PlateShape { overlay.plateShapes[module] ?? plateShape }
+    // CodeWorld appearance — the backdrop the board floats in + how glossy surfaces are. User-settable
+    // (View menu + MCP), persisted; the board viewport pushes them to the renderer each update.
+    @Published private(set) var backgroundStyle: BackgroundStyle =
+        BackgroundStyle(rawValue: UserDefaults.standard.string(forKey: "VerbinalBackground") ?? "") ?? .studio
+    func setBackgroundStyle(_ s: BackgroundStyle) {
+        backgroundStyle = s
+        UserDefaults.standard.set(s.rawValue, forKey: "VerbinalBackground")
+        sceneVersion += 1   // re-push to the renderer + redraw
+    }
+    @Published private(set) var materialFinish: MaterialFinish =
+        MaterialFinish(rawValue: UserDefaults.standard.string(forKey: "VerbinalMaterial") ?? "") ?? .matte
+    func setMaterialFinish(_ f: MaterialFinish) {
+        materialFinish = f
+        UserDefaults.standard.set(f.rawValue, forKey: "VerbinalMaterial")
+        sceneVersion += 1
+    }
+
     /// Make EVERY plate this shape: set the default and clear all per-module overrides (so none differ).
     func setAllPlateShapes(_ s: PlateShape) {
         overlay.plateShapes.removeAll()

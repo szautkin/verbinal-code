@@ -69,4 +69,7 @@ struct GPUUniforms {
     // Plate focus (appended): fragments OUTSIDE focusRect dim by focusDim (animated) — a smooth dim-fade
     // of the unselected plates. params0.w carries focusDim; focusRect is the selected plate's XZ footprint.
     var focusRect: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // minX, minZ, maxX, maxZ (world XZ)
+    // User appearance (appended): material finish + ambient trim the scene shader reads. Background style is
+    // baked into the sky/fog/light values above, so it needs no field here.
+    var appearance: SIMD4<Float> = SIMD4<Float>(0.10, 1.0, 0, 0) // x = clearcoat sheen, y = ambient scale, z/w spare
 }
