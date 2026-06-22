@@ -476,10 +476,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // into the fore/background. Runs BEFORE bloom so out-of-focus emissives bloom into soft bokeh.
         var scene = hdrColor
         if let dofTex = targets.hdrDof, let sceneDepth = targets.sceneDepth {
+            // Focus slightly IN FRONT of the orbit target (on the near face of what you're looking at, not
+            // its centre) and keep a wide sharp band, so the hero subject is tack-sharp and only the far/
+            // extreme-near falls off — tilt-shift, not a soft-on-the-hero over-blur.
             let f = camera.distance
             dof.encode(commandBuffer: cmd, hdr: hdrColor, depth: sceneDepth, out: dofTex,
                        invProj: camera.projection(aspect: aspect).inverse,
-                       focusDist: f, focusRange: max(8, f * 0.40), maxCoC: 11, size: targets.size)
+                       focusDist: f * 0.90, focusRange: max(11, f * 0.52), maxCoC: 10, size: targets.size)
             scene = dofTex
         }
 
