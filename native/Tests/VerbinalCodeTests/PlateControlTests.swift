@@ -94,6 +94,25 @@ final class PlateControlTests: XCTestCase {
         XCTAssertTrue(m.pendingPlateRecenter)
     }
 
+    func testCameraTargetGlide() {
+        let cam = Camera()
+        cam.target = .zero
+        let goal = SIMD3<Float>(10, 2, -4)
+        cam.glideTarget(to: goal, now: 100)
+        cam.advanceAnimations(now: 100.2)               // mid-glide
+        let mid = cam.target
+        XCTAssertGreaterThan(simd_distance(mid, .zero), 0.1, "moved toward the goal")
+        XCTAssertGreaterThan(simd_distance(mid, goal), 0.01, "not arrived yet")
+        cam.advanceAnimations(now: 100.5)               // past the 0.4s duration → arrived
+        XCTAssertEqual(simd_distance(cam.target, goal), 0, accuracy: 0.001)
+        // Manual input cancels an in-progress glide so the user is never fought.
+        cam.glideTarget(to: SIMD3<Float>(-5, 0, 0), now: 200)
+        cam.orbit(dx: 1, dy: 0)
+        let afterCancel = cam.target
+        cam.advanceAnimations(now: 200.3)
+        XCTAssertEqual(simd_distance(cam.target, afterCancel), 0, accuracy: 0.001, "glide cancelled by manual input")
+    }
+
     func testContextMenuForPlate() {
         let m = AppModel.shared
         let saved = (m.repo, m.platesEnabled, m.galaxyMode)

@@ -375,11 +375,12 @@ struct BoardViewport: NSViewRepresentable {
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
         if AppModel.shared.pendingPlateRecenter {
             AppModel.shared.pendingPlateRecenter = false
+            let nowT = CACurrentMediaTime()
             if let f = AppModel.shared.activePlateModule, let c = board.plateCenters[f] {
-                coord.camera?.target = c
+                coord.camera?.glideTarget(to: c, now: nowT)
             } else if !board.plateCenters.isEmpty {
                 let vals = Array(board.plateCenters.values)
-                coord.camera?.target = vals.reduce(SIMD3<Float>(0, 0, 0), +) / Float(vals.count)
+                coord.camera?.glideTarget(to: vals.reduce(SIMD3<Float>(0, 0, 0), +) / Float(vals.count), now: nowT)
             }
             onCameraMove()   // dismiss hover cards + reset the idle clock, like any camera move
         }

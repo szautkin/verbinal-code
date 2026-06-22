@@ -41,7 +41,31 @@ final class Camera {
 
     // MARK: input
 
+    // MARK: target glide — a short eased re-centre of the orbit on plate select (the AAA "snap to unit"
+    // feel). Cancelled by any manual camera input so the user is never fought.
+    private var glideTo: SIMD3<Float>?
+    private var glideFrom = SIMD3<Float>(repeating: 0)
+    private var glideStart: Double = 0
+    private let glideDuration: Double = 0.40
+
+    /// Begin an eased glide of the orbit target to `goal` (a no-op if already there).
+    func glideTarget(to goal: SIMD3<Float>, now: Double) {
+        guard simd_distance(target, goal) > 0.01 else { return }
+        glideFrom = target; glideTo = goal; glideStart = now
+    }
+    /// Advance an in-progress target glide; call once per rendered frame. Returns true while animating.
+    @discardableResult func advanceAnimations(now: Double) -> Bool {
+        guard let goal = glideTo else { return false }
+        let t = Float(min(1, max(0, (now - glideStart) / glideDuration)))
+        let e = t * t * (3 - 2 * t)            // smoothstep
+        target = glideFrom + (goal - glideFrom) * e
+        if t >= 1 { glideTo = nil }
+        return true
+    }
+    private func cancelGlide() { glideTo = nil }
+
     func orbit(dx: Float, dy: Float) {
+        cancelGlide()
         azimuth -= dx * 0.01
         elevation += dy * 0.01
         let lim: Float = .pi / 2 - 0.05
@@ -51,6 +75,7 @@ final class Camera {
     /// Orbit by explicit radians — the programmatic (MCP `camera_orbit`) path, decoupled from the
     /// pixel-drag scaling in `orbit(dx:dy:)`. Positive `daz` turns the view one way; `del` tilts up.
     func orbitRadians(daz: Float, del: Float) {
+        cancelGlide()
         azimuth += daz
         let lim: Float = .pi / 2 - 0.05
         elevation = min(max(elevation + del, -lim), lim)
@@ -62,6 +87,7 @@ final class Camera {
     }
 
     func pan(dx: Float, dy: Float) {
+        cancelGlide()
         let v = view()
         let right = SIMD3<Float>(v.columns.0.x, v.columns.1.x, v.columns.2.x)
         let up = SIMD3<Float>(v.columns.0.y, v.columns.1.y, v.columns.2.y)
@@ -83,6 +109,7 @@ final class Camera {
     }
 
     func goHome() {
+        cancelGlide()
         target = homeTarget; distance = homeDistance
         azimuth = homeAzimuth; elevation = homeElevation
     }

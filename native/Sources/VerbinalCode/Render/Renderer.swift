@@ -296,6 +296,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         targets.ensure(size: size)
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
+        camera.advanceAnimations(now: now)   // smooth orbit-target glide on plate select
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
         // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
