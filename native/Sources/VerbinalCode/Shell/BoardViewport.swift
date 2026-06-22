@@ -134,6 +134,11 @@ struct BoardViewport: NSViewRepresentable {
                 guard committed, let mod = AppModel.shared.activePlateModule else { return }
                 AppModel.shared.rotatePlate(mod, by: dTheta)
             }
+            // Right-click contextual menu: actions for the plate/element under the cursor (select, move/
+            // rotate, foundation shape) + selection (group) + layout — the RTS "right-click to command" feel.
+            view.buildContextMenu = { [weak renderer] origin, dir in
+                Self.contextMenu(target: renderer?.pick(origin: origin, dir: dir))
+            }
             view.moveMode = moveMode
             view.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
 
@@ -248,6 +253,54 @@ struct BoardViewport: NSViewRepresentable {
             }
         }
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
+    }
+
+    /// The right-click contextual menu for the element under the cursor — RTS "right-click to command".
+    @MainActor static func contextMenu(target: HoverTarget?) -> NSMenu? {
+        let m = AppModel.shared
+        let platesActive = m.platesEnabled || m.galaxyMode
+        let menu = NSMenu()
+
+        // The plate (module) under the cursor → plate actions.
+        var module: String?
+        if platesActive, let t = target {
+            switch t {
+            case .file(let p):           module = ParadigmClassifier.module(of: p)
+            case .function(let f):       module = ParadigmClassifier.module(of: f.filePath)
+            case .package(let mod, _, _): module = mod
+            case .channel:               break
+            }
+        }
+        if let mod = module {
+            let header = menu.addItem(withTitle: "Plate “\(mod)”", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.activePlateModule = mod })
+            menu.addItem(ClosureMenuItem("Move / rotate (drag moves · ⌥-drag spins)") { m.activePlateModule = mod; m.moveMode = true })
+            let shape = NSMenuItem(title: "Foundation shape", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for s in PlateShape.allCases { sub.addItem(ClosureMenuItem(s.rawValue.capitalized, checked: m.plateShape == s) { m.setPlateShape(s) }) }
+            shape.submenu = sub
+            menu.addItem(shape)
+            menu.addItem(.separator())
+        } else if let t = target, case .file(let p) = t {
+            menu.addItem(ClosureMenuItem("Open in Code") { m.openInCode(.file(p)) })
+            menu.addItem(.separator())
+        }
+
+        // Selection-based.
+        if !m.selection.isEmpty {
+            menu.addItem(ClosureMenuItem("Group selection (\(m.selection.count))") { _ = m.createGroupFromSelection(name: "Group") })
+            menu.addItem(ClosureMenuItem("Clear selection") { m.selectPicked(nil, additive: false) })
+            menu.addItem(.separator())
+        }
+
+        // Plate moves reset + layout toggles.
+        if platesActive, !(m.overlay.plateOffsets.isEmpty && m.overlay.plateRotations.isEmpty) {
+            menu.addItem(ClosureMenuItem("Reset plate moves + spins") { m.resetPlateOffsets() })
+        }
+        menu.addItem(ClosureMenuItem("Plates", checked: m.platesEnabled) { m.setPlatesEnabled(!m.platesEnabled) })
+        menu.addItem(ClosureMenuItem("Galaxy", checked: m.galaxyMode) { m.setGalaxyMode(!m.galaxyMode) })
+        return menu.items.isEmpty ? nil : menu
     }
 
     /// All 12 edges of an AABB (slightly inflated) — a glowing wireframe "cage" around a selected shape,

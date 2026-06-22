@@ -94,6 +94,26 @@ final class PlateControlTests: XCTestCase {
         XCTAssertTrue(m.pendingPlateRecenter)
     }
 
+    func testContextMenuForPlate() {
+        let m = AppModel.shared
+        let saved = (m.repo, m.platesEnabled, m.galaxyMode)
+        defer { m.repo = saved.0; m.setPlatesEnabled(saved.1); m.setGalaxyMode(saved.2) }
+        m.repo = repo(); m.setGalaxyMode(false); m.setPlatesEnabled(true)
+
+        // Right-clicking a plate element offers select / move-rotate / foundation-shape.
+        let titles = (BoardViewport.contextMenu(target: .file("alpha/a.swift"))?.items ?? []).map(\.title)
+        XCTAssertTrue(titles.contains { $0.contains("Plate") }, "plate header")
+        XCTAssertTrue(titles.contains("Select / focus"))
+        XCTAssertTrue(titles.contains { $0.contains("Move / rotate") })
+        XCTAssertTrue(titles.contains { $0.contains("Foundation shape") })
+
+        // With no plate layout, the plate actions are absent (just selection/layout).
+        m.setPlatesEnabled(false)
+        let plain = (BoardViewport.contextMenu(target: .file("alpha/a.swift"))?.items ?? []).map(\.title)
+        XCTAssertFalse(plain.contains("Select / focus"))
+        XCTAssertTrue(plain.contains("Plates"), "layout toggle always present")
+    }
+
     func testPlateSlabUsesChosenShape() {
         let r = repo()
         let offs = AppModel.plateFileOffsets(repo: r) ?? [:]

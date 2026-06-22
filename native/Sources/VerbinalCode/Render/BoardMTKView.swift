@@ -142,11 +142,21 @@ final class BoardMTKView: MTKView {
         onCameraMove?()
     }
 
-    // Right-button drag pans the scene (rightMouseDown is a no-op stub so AppKit delivers the drag).
-    override func rightMouseDown(with event: NSEvent) {}
+    // Right button: a click pops the contextual menu; a drag pans (so both gestures coexist).
+    var buildContextMenu: ((SIMD3<Float>, SIMD3<Float>) -> NSMenu?)?   // world ray → menu (built by the viewport)
+    private var didRightDrag = false
+    override func rightMouseDown(with event: NSEvent) { didRightDrag = false }
     override func rightMouseDragged(with event: NSEvent) {
+        didRightDrag = true
         camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))
         onCameraMove?()
+    }
+    override func rightMouseUp(with event: NSEvent) {
+        guard !didRightDrag else { return }                       // a drag was a pan, not a click
+        let p = convert(event.locationInWindow, from: nil)
+        if let (o, d) = worldRay(at: p), let menu = buildContextMenu?(o, d) {
+            menu.popUp(positioning: nil, at: p, in: self)
+        }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -156,4 +166,18 @@ final class BoardMTKView: MTKView {
         default:  super.keyDown(with: event)
         }
     }
+}
+
+/// An NSMenuItem that runs a Swift closure when chosen (NSMenuItem's target/action is selector-based, so
+/// the contextual-menu builder uses this to attach AppModel actions inline).
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+    init(_ title: String, checked: Bool = false, _ handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        self.target = self
+        self.state = checked ? .on : .off
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    @objc private func fire() { handler() }
 }
