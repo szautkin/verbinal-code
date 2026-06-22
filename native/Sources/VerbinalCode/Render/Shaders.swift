@@ -257,6 +257,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 diffuse = kd * albedo / PI;
 
     float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
+    shadow = mix(0.45, 1.0, shadow);   // soft shadows: shadowed faces keep ~45% of the key (clean, nothing crushes black)
     float3 lightRad = pow(u.lightColor.rgb, 2.2) * u.lightColor.w;
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
 
@@ -265,6 +266,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     // skip AO there (the reflection is heavily blurred/dimmed anyway — neutral ambient is correct).
     constexpr sampler aoSamp(filter::linear, address::clamp_to_edge);
     float ao = reflPass ? 1.0 : aoTex.sample(aoSamp, in.position.xy / max(u.params1.xy, float2(1.0))).r;
+    ao = mix(1.0, ao, 0.6);   // ease the AO so crevices stay visible (clean, not grimy)
     float3 sky = pow(u.skyColor.rgb, 2.2);
     float3 ground = pow(u.groundColor.rgb, 2.2);
     float3 ambColor = mix(ground, sky, N.y * 0.5 + 0.5);
@@ -419,6 +421,7 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
     float3 diffuse = (1.0 - F) * (1.0 - metalness) * albedo / PI;
 
     float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
+    shadow = mix(0.45, 1.0, shadow);   // soft shadows: shadowed faces keep ~45% of the key (clean, nothing crushes black)
     float3 lightRad = pow(u.lightColor.rgb, 2.2) * u.lightColor.w;
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
 

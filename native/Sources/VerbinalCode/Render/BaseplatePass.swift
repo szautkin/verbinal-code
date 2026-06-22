@@ -124,7 +124,7 @@ final class BaseplatePass: ScenePass {
             color *= mix(1.0, 0.6, smoothstep(0.45, 1.0, rn));    // darken toward the edge (a seated "pad")
 
             float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
-            color *= mix(0.16, 1.0, sh);                          // deep contact shadow = crisp ground anchor
+            color *= mix(0.45, 1.0, sh);                          // soft ground shadow (clean look — anchors without a black blob)
 
             // Glassy sheen: reflect the sky gradient, stronger at grazing angles (fresnel) — a dark wet
             // floor that lifts the near-black base with sky light instead of muddy grey.

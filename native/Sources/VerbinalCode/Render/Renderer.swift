@@ -625,11 +625,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                             lightDir: SIMD4<Float>(lightDir.x, lightDir.y, lightDir.z, 0),
                             cameraPos: SIMD4<Float>(camera.eye, 1))
         u.lightViewProj = lightViewProj
-        // Key-DOMINANT studio lighting: a strong warm key with deep, shaped shadow; the cool hemispheric
-        // ambient + fill are kept low (~15% of key) so they no longer flatten the form (the art-review fix).
-        u.skyColor = SIMD4<Float>(0.17, 0.22, 0.31, 1)               // cool sky ambient (lowered for more chiaroscuro)
-        u.groundColor = SIMD4<Float>(0.035, 0.035, 0.045, 1)        // dim ground bounce
-        u.lightColor = SIMD4<Float>(1.0, 0.93, 0.80, 4.0)           // dominant warm key sun (stronger), rgb + intensity(w)
+        // CLEAN STUDIO lighting (per user: "everything should be visible, ambient clean and clear, less
+        // shadows"): a soft warm key over a strong, bright hemispheric ambient + lifted ground bounce, so no
+        // face crushes to black. Lower key/ambient ratio = softer shadows while the key still shapes form.
+        u.skyColor = SIMD4<Float>(0.40, 0.45, 0.55, 1)               // bright, lightly-cool sky ambient (clean fill)
+        u.groundColor = SIMD4<Float>(0.16, 0.16, 0.18, 1)           // lifted ground bounce → undersides stay readable
+        u.lightColor = SIMD4<Float>(1.0, 0.95, 0.86, 3.0)           // softer warm key (ambient carries more), rgb + intensity(w)
         u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, focusDim)    // time, shadowBias, reflFlag(set per-pass), focusDim
         u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
@@ -641,8 +642,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.fogParams  = SIMD4<Float>(2.5, 0.05, 0, 0)               // x = haze-top height, y = density/unit below
         // 3-point: a cool shadowless fill at ~15% of the key (lifts the dark side without flattening) + rim.
         u.fillLightDir   = SIMD4<Float>(0.55, -0.35, 0.50, 0)       // comes from the key's opposite/lower side
-        u.fillLightColor = SIMD4<Float>(0.40, 0.52, 0.78, 0.34)     // cool sky fill, gentler (~8% of key — deeper shadows)
-        u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.32)     // cool rim glow lifting silhouettes
+        u.fillLightColor = SIMD4<Float>(0.50, 0.58, 0.74, 0.55)     // brighter, cleaner fill → lifts the shadow side
+        u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.26)     // gentle rim (less needed when ambient is bright)
         return u
     }
 }
