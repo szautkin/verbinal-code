@@ -29,6 +29,7 @@ final class BaseplatePass: ScenePass {
         struct VIn { float3 position; };
         // Reads a prefix of the shared uniform buffer — through the atmosphere block (fog).
         \(sharedUniformsMSL)
+        \(sharedHelpersMSL)   // pcfShadow (shared rotated-Poisson core) + fog/noise/fill (unused here, dead-stripped)
         struct VOut {
             float4 position [[position]];
             float2 world;
@@ -44,33 +45,6 @@ final class BaseplatePass: ScenePass {
             out.world = p.xz;
             out.worldPos = p;
             return out;
-        }
-
-        // Soft rotated-disk PCF shadow on the ground — the boxes casting onto the gridded plane is what
-        // sells "on a table"; a wider penumbra reads softer/more natural than a hard 3×3.
-        constant float2 PD12[12] = {
-            float2(-0.326, -0.406), float2(-0.840, -0.074), float2(-0.696,  0.457),
-            float2(-0.203,  0.621), float2( 0.962, -0.195), float2( 0.473, -0.480),
-            float2( 0.519,  0.767), float2( 0.185, -0.893), float2( 0.507,  0.064),
-            float2( 0.896,  0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)
-        };
-        static inline float plate_shadow(float3 worldPos, constant Uniforms& u, depth2d<float> shadowMap) {
-            float4 lp = u.lightViewProj * float4(worldPos + float3(0.0, 0.02, 0.0), 1.0);
-            float3 ndc = lp.xyz / lp.w;
-            float2 uv = float2(ndc.x * 0.5 + 0.5, ndc.y * -0.5 + 0.5);
-            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) return 1.0;
-            constexpr sampler ss(filter::linear, address::clamp_to_edge, compare_func::less_equal);
-            float bias = u.params0.y;
-            float texel = 1.0 / \(Float(RenderConfig.shadowSize));   // SSOT: RenderConfig.shadowSize (was magic 2048)
-            float ang = fract(sin(dot(worldPos.xz, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
-            float2 rc = float2(cos(ang), sin(ang));
-            float sum = 0.0;
-            for (int i = 0; i < 12; i++) {
-                float2 p = PD12[i];
-                float2 o = float2(p.x * rc.x - p.y * rc.y, p.x * rc.y + p.y * rc.x) * (texel * 2.2);
-                sum += shadowMap.sample_compare(ss, uv + o, ndc.z - bias);
-            }
-            return sum / 12.0;
         }
 
         // Anti-aliased coverage for a set of grid lines with the given period.
@@ -108,7 +82,9 @@ final class BaseplatePass: ScenePass {
             color = mix(color, major, majorCov);
             color *= mix(1.0, 0.6, smoothstep(0.45, 1.0, rn));    // darken toward the edge (a seated "pad")
 
-            float sh = plate_shadow(in.worldPos, u, shadowMap);   // 1 lit → 0 shadowed
+            // Shared rotated-Poisson PCF core with the ground's +y offset (0.02) and a wider disk (radius 2.2)
+            // → a softer ground penumbra than the solids. Same taps/texel/bias as before, byte-for-byte.
+            float sh = pcfShadow(in.worldPos, float3(0.0, 0.02, 0.0), u, shadowMap, 2.2);   // 1 lit → 0 shadowed
             color *= mix(0.45, 1.0, sh);                          // soft ground shadow (clean look — anchors without a black blob)
 
             // Glassy sheen: reflect the sky gradient, stronger at grazing angles (fresnel) — a dark wet
