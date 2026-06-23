@@ -254,6 +254,42 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertEqual(s["f"], 1...5, "braces inside strings/templates/comments don't end the body")
     }
 
+    // How is a React component categorized: function vs. function-as-a-component? A PascalCase function in a
+    // .tsx file is a COMPONENT (.component → panel glyph); a lowercase render helper that ALSO returns JSX is
+    // not (it stays a plain function). The discriminator is the React PascalCase convention + the JSX file.
+    func testShowcaseIsCategorizedAsAComponent() {
+        let src = """
+        function Showcase() {
+          return (
+            <section className="showcase">
+              <div className="container">
+                <SectionHeading
+                  eyebrow="The CodeWorld"
+                  title="Your repository, rendered in three strata"
+                  subtitle="Imported packages underground, files on the surface, the world overhead."
+                />
+                <Shot {...shots.board} label="Surface stratum · files & functions, sized by LOC" />
+                <TierLegend />
+                <SectionMore href="/board" label="Explore the CodeWorld" />
+              </div>
+            </section>
+          )
+        }
+        """
+        let f = FunctionExtractor.extract(path: "app/components/Showcase.tsx", content: src).first { $0.name == "Showcase" }
+        XCTAssertEqual(f?.kind, .component, "PascalCase function returning JSX in .tsx → component")
+        XCTAssertEqual(f.map { $0.startLine...$0.endLine }, 1...16, "spans the whole component, JSX and all")
+
+        // The SAME source as a non-JSX `.ts` module: just a function — there's no component context.
+        let asTS = FunctionExtractor.extract(path: "app/lib/Showcase.ts", content: src).first { $0.name == "Showcase" }
+        XCTAssertEqual(asTS?.kind, .impure, "no JSX file → an uppercase function is a plain function")
+
+        // And a lowercase render helper that returns JSX is NOT a component (PascalCase is the signal).
+        let helper = FunctionExtractor.extract(path: "x.tsx", content: "function renderRow() { return <li /> }")
+            .first { $0.name == "renderRow" }
+        XCTAssertEqual(helper?.kind, .impure, "lowercase render helper → plain function, not a component")
+    }
+
     // MARK: - Imports
 
     func testImports() {
