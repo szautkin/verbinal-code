@@ -274,102 +274,10 @@ enum BoardScene {
         // ── Sky: channel anchors + beams to the outside world. In plate mode each plate gets its OWN
         //    anchors for the channels it touches, floating directly above it (a per-plate heaven); on the
         //    single board the channels share fixed global anchors. ─────────────────────────────────────
-        // An energy beam: split into a few segments that brighten from dim at the box to a hot (HDR,
-        // slightly-whitened) tip at the beacon, so it reads as light flowing up the channel and blooms
-        // where it meets the glowing anchor (the art-review "instrument, not decoration" cue).
-        func addBeam(file: String, key: String, channel: ExternalChannel, from: SIMD3<Float>, to: SIMD3<Float>) {
-            let end = to - SIMD3<Float>(0, 1.1, 0)
-            let c = Glossary.channelColor(channel)
-            let dim = c * 0.5
-            let hot = (c * 0.72 + SIMD3<Float>(1, 1, 1) * 0.28) * 1.5   // HDR whitened tip — bright but won't bloom into a sun
-            let n = 10                                                  // smoother beam (was 5 — faceted)
-            for i in 0..<n {
-                let t0 = Float(i) / Float(n), t1 = Float(i + 1) / Float(n)
-                let a = from + (end - from) * t0
-                let b = from + (end - from) * t1
-                let seg = LineSeg(a: a, b: b, color: dim + (hot - dim) * ((t0 + t1) * 0.5))
-                segments.append(seg)
-                // A beam belongs to BOTH ends: it glows when its channel OR its file/function is selected.
-                linksBySelectable["ch:\(channel.rawValue)", default: []].append(seg)
-                linksBySelectable[key, default: []].append(seg)
-            }
-        }
-        if showSky && platesActive {
-            // Per-(module, channel) anchor: above the plate, fanned out so multiple channels stay legible.
-            var chByModule: [String: Set<ExternalChannel>] = [:]
-            for ref in externalRefs {
-                let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                chByModule[ParadigmClassifier.module(of: file), default: []].insert(ref.channel)
-            }
-            var anchorAt: [String: SIMD3<Float>] = [:]   // "module|channel" → anchor
-            for (mod, chs) in chByModule {
-                guard let plate = plateBounds[mod] else { continue }
-                let elev = moduleElevation[mod] ?? 0
-                let ordered = chs.sorted { $0.rawValue < $1.rawValue }
-                let n = max(ordered.count, 1)
-                let ring = max(min(plate.w, plate.d) * 0.35, 1.2)
-                for (i, ch) in ordered.enumerated() {
-                    let ang = Float(i) / Float(n) * 2 * Float.pi
-                    let p = SIMD3<Float>(plate.centerX + cos(ang) * ring, elev + Glossary.skyHeight, plate.centerZ + sin(ang) * ring)
-                    anchorAt["\(mod)|\(ch.rawValue)"] = p
-                    let c = Glossary.channelColor(ch)
-                    var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
-                                               * scaleMatrix(SIMD3<Float>(1.0, 1.7, 1.0)),
-                                           color: SIMD4<Float>(c.x, c.y, c.z, 1))
-                    inst.emissive = 1.3   // channel beacon glows → blooms (the "energy" cue)
-                    emit(.capsule, inst,
-                         SIMD3<Float>(p.x - 0.6, p.y - 1.1, p.z - 0.6),
-                         SIMD3<Float>(p.x + 0.6, p.y + 1.1, p.z + 0.6),
-                         .channel(ch))
-                }
-            }
-            if mode == .file {
-                var seen = Set<String>()
-                for ref in externalRefs {
-                    let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                    let mod = ParadigmClassifier.module(of: file)
-                    guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
-                          let from = filePos[file], let to = anchorAt["\(mod)|\(ref.channel.rawValue)"] else { continue }
-                    addBeam(file: file, key: file, channel: ref.channel, from: from, to: to)
-                }
-            } else {
-                for ref in externalRefs {
-                    let mod = ParadigmClassifier.module(of: String(ref.functionID.prefix(while: { $0 != "#" })))
-                    guard let from = positions[ref.functionID], let to = anchorAt["\(mod)|\(ref.channel.rawValue)"] else { continue }
-                    addBeam(file: ref.functionID, key: ref.functionID, channel: ref.channel, from: from, to: to)
-                }
-            }
-        } else {
-            let usedChannels = showSky ? Set(externalRefs.map { $0.channel }) : []
-            var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
-            for ch in usedChannels {
-                let p = Glossary.skyAnchorPosition(ch)
-                anchorPos[ch] = p
-                let c = Glossary.channelColor(ch)
-                var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0))
-                                           * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
-                                       color: SIMD4<Float>(c.x, c.y, c.z, 1))
-                inst.emissive = 1.3   // channel beacon glows → blooms (the "energy" cue)
-                emit(.capsule, inst,
-                     SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7),
-                     SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7),
-                     .channel(ch))
-            }
-            if mode == .file {
-                var seen = Set<String>()
-                for ref in externalRefs {
-                    let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                    guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
-                          let from = filePos[file], let to = anchorPos[ref.channel] else { continue }
-                    addBeam(file: file, key: file, channel: ref.channel, from: from, to: to)
-                }
-            } else {
-                for ref in externalRefs {
-                    guard let from = positions[ref.functionID], let to = anchorPos[ref.channel] else { continue }
-                    addBeam(file: ref.functionID, key: ref.functionID, channel: ref.channel, from: from, to: to)
-                }
-            }
-        }
+        emitSkyChannels(externalRefs: externalRefs, mode: mode, platesActive: platesActive, showSky: showSky,
+                        plateBounds: plateBounds, moduleElevation: moduleElevation, filePos: filePos, positions: positions,
+                        emitCapsule: { emit(.capsule, $0, $1, $2, $3) },
+                        segments: &segments, linksBySelectable: &linksBySelectable)
 
         let afterExternal = segments.count   // [afterImports..<afterExternal] = sky beams; rest = call arcs
 
@@ -707,6 +615,96 @@ enum BoardScene {
     // MARK: arcs
 
     // Lifted bézier arc with a per-segment color gradient from `from` (at a) to `to` (at b).
+    /// Sky tier: a glowing channel beacon per outside-world I/O channel (per-plate above its plate, or fixed
+    /// global anchors on the single board) + an energy beam from each touching file/function up to it.
+    /// Extracted from `build()` (golden-test-locked); the file/function beam dispatch is shared by an
+    /// anchor-resolver closure (was two near-duplicate branches).
+    private static func emitSkyChannels(externalRefs: [ExternalRef], mode: ViewMode, platesActive: Bool, showSky: Bool,
+                                        plateBounds: [String: Rect], moduleElevation: [String: Float],
+                                        filePos: [String: SIMD3<Float>], positions: [String: SIMD3<Float>],
+                                        emitCapsule: (GPUInstance, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
+                                        segments: inout [LineSeg], linksBySelectable: inout [String: [LineSeg]]) {
+        // An energy beam: a few segments brightening from dim at the box to a hot (HDR, whitened) tip at the
+        // beacon, so it reads as light flowing up the channel and blooms where it meets the anchor.
+        func addBeam(file: String, key: String, channel: ExternalChannel, from: SIMD3<Float>, to: SIMD3<Float>) {
+            let end = to - SIMD3<Float>(0, 1.1, 0)
+            let c = Glossary.channelColor(channel)
+            let dim = c * 0.5
+            let hot = (c * 0.72 + SIMD3<Float>(1, 1, 1) * 0.28) * 1.5   // HDR whitened tip — bright but won't bloom into a sun
+            let n = 10                                                  // smoother beam
+            for i in 0..<n {
+                let t0 = Float(i) / Float(n), t1 = Float(i + 1) / Float(n)
+                let a = from + (end - from) * t0
+                let b = from + (end - from) * t1
+                let seg = LineSeg(a: a, b: b, color: dim + (hot - dim) * ((t0 + t1) * 0.5))
+                segments.append(seg)
+                // A beam belongs to BOTH ends: it glows when its channel OR its file/function is selected.
+                linksBySelectable["ch:\(channel.rawValue)", default: []].append(seg)
+                linksBySelectable[key, default: []].append(seg)
+            }
+        }
+        // Shared file/function beam dispatch — the only difference between the per-plate + global branches is
+        // where a (module, channel) pair's anchor lives, resolved by `anchorFor`.
+        func dispatchBeams(anchorFor: (_ mod: String, _ ch: ExternalChannel) -> SIMD3<Float>?) {
+            if mode == .file {
+                var seen = Set<String>()
+                for ref in externalRefs {
+                    let file = String(ref.functionID.prefix(while: { $0 != "#" }))
+                    let mod = ParadigmClassifier.module(of: file)
+                    guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
+                          let from = filePos[file], let to = anchorFor(mod, ref.channel) else { continue }
+                    addBeam(file: file, key: file, channel: ref.channel, from: from, to: to)
+                }
+            } else {
+                for ref in externalRefs {
+                    let mod = ParadigmClassifier.module(of: String(ref.functionID.prefix(while: { $0 != "#" })))
+                    guard let from = positions[ref.functionID], let to = anchorFor(mod, ref.channel) else { continue }
+                    addBeam(file: ref.functionID, key: ref.functionID, channel: ref.channel, from: from, to: to)
+                }
+            }
+        }
+        if showSky && platesActive {
+            // Per-(module, channel) anchor: above the plate, fanned out so multiple channels stay legible.
+            var chByModule: [String: Set<ExternalChannel>] = [:]
+            for ref in externalRefs {
+                let file = String(ref.functionID.prefix(while: { $0 != "#" }))
+                chByModule[ParadigmClassifier.module(of: file), default: []].insert(ref.channel)
+            }
+            var anchorAt: [String: SIMD3<Float>] = [:]   // "module|channel" → anchor
+            for (mod, chs) in chByModule {
+                guard let plate = plateBounds[mod] else { continue }
+                let elev = moduleElevation[mod] ?? 0
+                let ordered = chs.sorted { $0.rawValue < $1.rawValue }
+                let n = max(ordered.count, 1)
+                let ring = max(min(plate.w, plate.d) * 0.35, 1.2)
+                for (i, ch) in ordered.enumerated() {
+                    let ang = Float(i) / Float(n) * 2 * Float.pi
+                    let p = SIMD3<Float>(plate.centerX + cos(ang) * ring, elev + Glossary.skyHeight, plate.centerZ + sin(ang) * ring)
+                    anchorAt["\(mod)|\(ch.rawValue)"] = p
+                    let c = Glossary.channelColor(ch)
+                    var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0)) * scaleMatrix(SIMD3<Float>(1.0, 1.7, 1.0)),
+                                           color: SIMD4<Float>(c.x, c.y, c.z, 1))
+                    inst.emissive = 1.3   // channel beacon glows → blooms (the "energy" cue)
+                    emitCapsule(inst, SIMD3<Float>(p.x - 0.6, p.y - 1.1, p.z - 0.6), SIMD3<Float>(p.x + 0.6, p.y + 1.1, p.z + 0.6), .channel(ch))
+                }
+            }
+            dispatchBeams { mod, ch in anchorAt["\(mod)|\(ch.rawValue)"] }
+        } else {
+            let usedChannels = showSky ? Set(externalRefs.map { $0.channel }) : []
+            var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
+            for ch in usedChannels {
+                let p = Glossary.skyAnchorPosition(ch)
+                anchorPos[ch] = p
+                let c = Glossary.channelColor(ch)
+                var inst = GPUInstance(model: translationMatrix(p - SIMD3<Float>(0, 1.1, 0)) * scaleMatrix(SIMD3<Float>(1.3, 2.2, 1.3)),
+                                       color: SIMD4<Float>(c.x, c.y, c.z, 1))
+                inst.emissive = 1.3   // channel beacon glows → blooms (the "energy" cue)
+                emitCapsule(inst, SIMD3<Float>(p.x - 0.7, p.y - 1.1, p.z - 0.7), SIMD3<Float>(p.x + 0.7, p.y + 1.1, p.z + 0.7), .channel(ch))
+            }
+            dispatchBeams { _, ch in anchorPos[ch] }
+        }
+    }
+
     /// Surface call-flow tier: cross-file arcs by default (deduped + capped), per-function arcs cached for
     /// selection. Cross-PLATE flows route along a common floor; intra-plate keep the direct lifted arc.
     /// Extracted from `build()` as a self-contained phase (golden-test-locked).
