@@ -106,7 +106,7 @@ final class DustPass: ScenePass {
         self.depthState = ds
     }
 
-    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer, slot: Int) {
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setVertexBuffer(instances, offset: 0, index: 0)

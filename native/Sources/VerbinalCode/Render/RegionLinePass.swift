@@ -97,7 +97,7 @@ final class RegionLinePass: ScenePass {
         count = verts.count
     }
 
-    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer, slot: Int) {
         guard let lineBuffer = lineBuffer, count > 0 else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)

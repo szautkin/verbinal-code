@@ -123,7 +123,7 @@ final class DecalPass: ScenePass {
 
     func setDecals(_ d: [Decal]) { decals = d }
 
-    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer, slot: Int) {
         guard !decals.isEmpty else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setCullMode(.none)

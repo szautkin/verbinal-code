@@ -131,8 +131,8 @@ final class EdgePass: ScenePass {
     /// two triangles. `dirSide.xyz` is `b - a` for all four vertices. Empty input clears.
     func setSegments(_ segments: [LineSeg], device: MTLDevice) {
         guard !segments.isEmpty else {
-            vertexBuf.upload([EdgeVertex](), device: device)
-            indexBuf.upload([UInt32](), device: device)
+            vertexBuf.set([EdgeVertex]())
+            indexBuf.set([UInt32]())
             indexCount = 0
             return
         }
@@ -165,14 +165,14 @@ final class EdgePass: ScenePass {
             indices.append(base + 3)
         }
 
-        vertexBuf.upload(verts, device: device)
-        indexBuf.upload(indices, device: device)
+        vertexBuf.set(verts)
+        indexBuf.set(indices)
         indexCount = indices.count
     }
 
-    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
-        guard let vertexBuffer = vertexBuf.buffer,
-              let indexBuffer = indexBuf.buffer,
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer, slot: Int) {
+        guard let vertexBuffer = vertexBuf.buffer(slot: slot, device: device),
+              let indexBuffer = indexBuf.buffer(slot: slot, device: device),
               indexCount > 0 else { return }
 
         encoder.setRenderPipelineState(pipeline)

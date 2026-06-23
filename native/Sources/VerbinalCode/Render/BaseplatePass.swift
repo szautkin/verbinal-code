@@ -190,7 +190,7 @@ final class BaseplatePass: ScenePass {
         }
     }
 
-    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer, slot: Int) {
         if hidden { return }   // module plates are the foundations → no global ground under them
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)

@@ -494,7 +494,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let renderAux = auxDirty || poseChanged || revealing || people.hasPeople
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex],
-                    renderAux: renderAux)
+                    slot: frameIndex, renderAux: renderAux)
         auxDirty = false
         cmd.present(drawable)
         cmd.commit()
@@ -507,7 +507,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// persistent textures are reused — the Metal best-practice idle-state saving. The snapshot harness
     /// always renders them (default true).
     func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer,
-                     mirrorUniformBuffer mbuf: MTLBuffer, renderAux: Bool = true) {
+                     mirrorUniformBuffer mbuf: MTLBuffer, slot: Int, renderAux: Bool = true) {
         guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
               let depthMS = targets.depthMS else { return }
 
@@ -576,12 +576,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         main.depthAttachment.clearDepth = 1.0
         main.depthAttachment.storeAction = .dontCare
         if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
-            sky.encode(into: enc, uniformBuffer: ubuf)   // atmosphere behind everything (no depth write)
+            sky.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // atmosphere behind everything (no depth write)
             encodeSolids(into: enc, uniformBuffer: ubuf)
             people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
                               depth: context.depthState, shadowMap: targets.shadowMap)
-            dust.encode(into: enc, uniformBuffer: ubuf)   // floating motes (additive, depth-tested) — atmosphere
-            for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf) }
+            dust.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // floating motes (additive, depth-tested) — atmosphere
+            for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf, slot: slot) }
             enc.endEncoding()
         }
 
@@ -631,7 +631,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         people.writeInstances(slot: 0, now: peopleNow)
         guard let cmd = context.queue.makeCommandBuffer() else { return }
         renderFrame(into: RenderDestination(colorTexture: colorTexture),
-                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[0])
+                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[0], slot: 0)
         cmd.commit()
         cmd.waitUntilCompleted()
     }

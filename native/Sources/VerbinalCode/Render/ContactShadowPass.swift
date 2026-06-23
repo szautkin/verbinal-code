@@ -11,7 +11,8 @@ final class ContactShadowPass: ScenePass {
     enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
-    private var discBuf = GrowBuffer()   // grow-only: no per-drag-frame allocation
+    private let device: MTLDevice
+    private var discBuf = GrowBuffer()   // grow-only ring: no per-drag-frame allocation, no torn GPU read
     private var count = 0
     private(set) var shadows: [PlateGlow] = []   // last-set discs (so a live plate drag can rubber-band them)
 
@@ -20,6 +21,7 @@ final class ContactShadowPass: ScenePass {
     var strength: Float = 0.55   // darkening at the centre (1 = black, 0 = none)
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat) throws {
+        self.device = device
         let source = """
         #include <metal_stdlib>
         using namespace metal;
@@ -69,7 +71,7 @@ final class ContactShadowPass: ScenePass {
 
     func setShadows(_ discs: [PlateGlow], device: MTLDevice) {
         shadows = discs
-        guard !discs.isEmpty else { discBuf.upload([SIMD4<Float>](), device: device); count = 0; return }
+        guard !discs.isEmpty else { discBuf.set([SIMD4<Float>]()); count = 0; return }
         // Pack centre+radius and the shared params into the Disc layout (two float4s).
         var packed: [SIMD4<Float>] = []
         packed.reserveCapacity(discs.count * 2)
@@ -77,12 +79,12 @@ final class ContactShadowPass: ScenePass {
             packed.append(g.posRadius)
             packed.append(SIMD4<Float>(drop, radiusScale, strength, 0))
         }
-        discBuf.upload(packed, device: device)
+        discBuf.set(packed)
         count = discs.count
     }
 
-    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
-        guard let buffer = discBuf.buffer, count > 0 else { return }
+    func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer, slot: Int) {
+        guard let buffer = discBuf.buffer(slot: slot, device: device), count > 0 else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setVertexBuffer(buffer, offset: 0, index: 0)
