@@ -205,40 +205,9 @@ enum BoardScene {
         //    The slab is PICKABLE (targets a representative file of the module) so clicking the bare platform
         //    selects the plate, not just the boxes on it. ──────────────────────────────────────────────────
         if platesActive {
-            var moduleRepFile: [String: String] = [:]   // module → a file in it (the slab's pick target)
-            for f in repo.files { let mm = ParadigmClassifier.module(of: f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
-            for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
-                let pad: Float = 0.7
-                let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
-                let focused = focusedModule == mod
-                // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district
-                // hue lifted toward a soft light grey, so plates read as bright surfaces. Selected pops brighter.
-                let lightened = mix(Glossary.districtColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: 0.45)
-                let tint = focused ? lightened * 1.12 : lightened * 0.90
-                let cls = shapeOf(mod).shapeClass
-                // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that
-                // disc — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate
-                // (shouldn't happen) falls back to circumscribing the bounding diagonal.
-                let scale: SIMD3<Float>   // thick enough (0.32, was 0.12) that a plate doesn't vanish edge-on when rotating
-                if cls == .prism { scale = SIMD3<Float>(rect.w, 0.32, rect.d) }
-                else if let R = plateRadius[mod] { let d = 2 * R + 2 * pad; scale = SIMD3<Float>(d, 0.32, d) }
-                else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, 0.32, diag) }
-                let elev = moduleElevation[mod] ?? 0
-                let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
-                var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
-                                           roughness: 0.85, metalness: 0)
-                if focused { slabInst.emissive = 0.5 }   // a soft glow marks the selected plate
-                let local = addInstance(cls, slabInst)
-                if let rep = moduleRepFile[mod] {        // pick the slab → select this plate (boxes on top win first)
-                    addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
-                            SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), .file(rep), 1)
-                }
-                // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the
-                // void, NOT a glow blob (kept dim + tight so close single-plate views aren't washed out).
-                let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)
-                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
-                                            color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
-            }
+            emitPlateSlabs(repo: repo, plateBounds: plateBounds, plateRadius: plateRadius, moduleElevation: moduleElevation,
+                           focusedModule: focusedModule, shapeOf: shapeOf,
+                           addInstance: addInstance, addPick: addPick, plateGlows: &plateGlows)
         }
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
@@ -615,6 +584,49 @@ enum BoardScene {
     // MARK: arcs
 
     // Lifted bézier arc with a per-segment color gradient from `from` (at a) to `to` (at b).
+    /// Plate-base tier: one thick, light, pickable foundation slab under each module's cluster + its faint
+    /// anchor light-pool. Round plates size the slab to their disc; rect plates to their footprint. Extracted
+    /// from `build()` (golden-test-locked).
+    private static func emitPlateSlabs(repo: RepoModel, plateBounds: [String: Rect], plateRadius: [String: Float],
+                                       moduleElevation: [String: Float], focusedModule: String?,
+                                       shapeOf: (String) -> PlateShape,
+                                       addInstance: (ShapeClass, GPUInstance) -> Int,
+                                       addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
+                                       plateGlows: inout [PlateGlow]) {
+        var moduleRepFile: [String: String] = [:]   // module → a file in it (the slab's pick target)
+        for f in repo.files { let mm = ParadigmClassifier.module(of: f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
+        for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
+            let pad: Float = 0.7
+            let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
+            let focused = focusedModule == mod
+            // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district hue
+            // lifted toward a soft light grey, so plates read as bright surfaces. Selected pops brighter.
+            let lightened = mix(Glossary.districtColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: 0.45)
+            let tint = focused ? lightened * 1.12 : lightened * 0.90
+            let cls = shapeOf(mod).shapeClass
+            // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
+            // — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate falls back.
+            let scale: SIMD3<Float>   // thick enough (0.32) that a plate doesn't vanish edge-on when rotating
+            if cls == .prism { scale = SIMD3<Float>(rect.w, 0.32, rect.d) }
+            else if let R = plateRadius[mod] { let d = 2 * R + 2 * pad; scale = SIMD3<Float>(d, 0.32, d) }
+            else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, 0.32, diag) }
+            let elev = moduleElevation[mod] ?? 0
+            let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
+            var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
+                                       roughness: 0.85, metalness: 0)
+            if focused { slabInst.emissive = 0.5 }   // a soft glow marks the selected plate
+            let local = addInstance(cls, slabInst)
+            if let rep = moduleRepFile[mod] {        // pick the slab → select this plate (boxes on top win first)
+                addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
+                        SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), .file(rep), 1)
+            }
+            // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the void.
+            let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)
+            plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
+                                        color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
+        }
+    }
+
     /// Sky tier: a glowing channel beacon per outside-world I/O channel (per-plate above its plate, or fixed
     /// global anchors on the single board) + an energy beam from each touching file/function up to it.
     /// Extracted from `build()` (golden-test-locked); the file/function beam dispatch is shared by an
