@@ -322,20 +322,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // matching the build's rotation pass. `previewBounds`/`previewCenter` are exposed so the viewport can
     // rubber-band the links to the same transform.
     private var platePreview: [(shape: ShapeClass, index: Int, base: simd_float4x4)] = []
-    private(set) var previewBounds: (minX: Float, maxX: Float, minZ: Float, maxZ: Float)?
+    private var previewFoot: PlateFootprint?   // the dragged plate's padded footprint (SSOT membership)
+    /// The dragged plate's footprint as the 4-field tuple the viewport rubber-bands against (and
+    /// RenderSnapshotTests.testPlateDragFootprintMatchesBuild locks). Backed by `previewFoot`.
+    var previewBounds: (minX: Float, maxX: Float, minZ: Float, maxZ: Float)? { previewFoot?.bounds }
     private(set) var previewCenter = SIMD3<Float>(repeating: 0)
     private var plateCenters: [String: SIMD3<Float>] = [:]   // module → build's 3-D plate centre (incl. elevation)
     private var plateBoundsByModule: [String: Rect] = [:]    // module → build's plate footprint (live-drag selection territory)
 
     func beginPlatePreview(module: String) {
-        platePreview = []; previewBounds = nil
-        let margin: Float = 3
-        var mnX: Float, mxX: Float, mnZ: Float, mxZ: Float
+        platePreview = []; previewFoot = nil
+        let foot: PlateFootprint
         if let b = plateBoundsByModule[module] {
-            // The plate's FULL territory — the same footprint the build rotates/moves, so underground
-            // packages + sky beacons (which sit in the disc's outer region, beyond the packed file boxes)
-            // ride the drag live instead of freezing and snapping into place on release.
-            mnX = b.x - margin; mxX = b.x + b.w + margin; mnZ = b.z - margin; mxZ = b.z + b.d + margin
+            // The plate's FULL territory — the same footprint the build rotates/moves (PlateFootprint is the
+            // SSOT for the pad), so underground packages + sky beacons (which sit in the disc's outer region,
+            // beyond the packed file boxes) ride the drag live instead of freezing and snapping on release.
+            foot = PlateFootprint(rect: b)
         } else {   // fallback: bound the module's file picks (only if the build supplied no plate bounds)
             var aX = Float.greatestFiniteMagnitude, bX = -Float.greatestFiniteMagnitude
             var aZ = Float.greatestFiniteMagnitude, bZ = -Float.greatestFiniteMagnitude
@@ -346,20 +348,21 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 }
             }
             guard any else { return }
-            mnX = aX - margin; mxX = bX + margin; mnZ = aZ - margin; mxZ = bZ + margin
+            let m = PlateFootprint.margin
+            foot = PlateFootprint(minX: aX - m, maxX: bX + m, minZ: aZ - m, maxZ: bZ + m)
         }
         focusRectBase = focusRect   // the lit (un-dimmed) zone follows the drag, so the plate keeps its light
         // Tumble about the build's true 3-D plate centre (incl. elevation), NOT y=0 — for a pitch/roll a
         // y=0 pivot would swing the plate through an arc and pop on commit; the build uses plateCenters too.
-        previewCenter = plateCenters[module] ?? SIMD3<Float>((mnX + mxX) * 0.5, 0, (mnZ + mxZ) * 0.5)
-        previewBounds = (mnX, mxX, mnZ, mxZ)
+        previewCenter = plateCenters[module] ?? SIMD3<Float>((foot.minX + foot.maxX) * 0.5, 0, (foot.minZ + foot.maxZ) * 0.5)
+        previewFoot = foot
         for (shape, g) in groups {
             guard let buf = g.buffer, g.count > 0 else { continue }
             let base = buf.contents()
             for i in 0..<g.count {
                 let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * i).load(as: simd_float4x4.self)
                 let t = model.columns.3
-                if t.x >= mnX, t.x <= mxX, t.z >= mnZ, t.z <= mxZ { platePreview.append((shape, i, model)) }
+                if foot.contains(t.x, t.z) { platePreview.append((shape, i, model)) }
             }
         }
     }
@@ -378,7 +381,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if focusTarget > 0 { focusRect = focusRectBase + SIMD4<Float>(dx, dz, dx, dz) }
         auxDirty = true   // the in-buffer poke moved geometry → shadow/SSAO must follow
     }
-    func endPlatePreview() { platePreview = []; previewBounds = nil; auxDirty = true }   // commit rebuild replaces geometry
+    func endPlatePreview() { platePreview = []; previewFoot = nil; auxDirty = true }   // commit rebuild replaces geometry
     var focusRectForTest: SIMD4<Float> { focusRect }                    // test seam: the lit-zone AABB (minX,minZ,maxX,maxZ)
 
     // Plate focus dim — fragments outside the selected plate's footprint dim by `focusDim`, eased toward
