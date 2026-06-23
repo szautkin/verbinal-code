@@ -35,6 +35,7 @@ final class DecalPass: ScenePass {
         using namespace metal;
 
         \(sharedUniformsMSL)
+        \(sharedHelpersMSL)   // billboardCorner (+ unused PCF/fog/noise/fill, dead-stripped)
         struct VIn { float2 pos; float2 uv; };
         struct VOut { float4 position [[position]]; float2 uv; };
 
@@ -50,10 +51,8 @@ final class DecalPass: ScenePass {
                 // readable + centred from ANY view (top-down galaxy, basement, side) — no parallax/mirroring.
                 float3 c  = model.columns[3].xyz;
                 float sx = length(model.columns[0].xyz), sz = length(model.columns[2].xyz);
-                float3 fwd = normalize(u.cameraPos.xyz - c);
-                float3 up0 = abs(fwd.y) < 0.99 ? float3(0,1,0) : float3(0,0,1);
-                float3 right = normalize(cross(up0, fwd));
-                float3 up = cross(fwd, right);
+                float3 right, up;
+                billboardCorner(c, u.cameraPos.xyz, right, up);
                 world = c + in.pos.x * sx * right + in.pos.y * sz * up;
             } else {
                 world = (model * float4(in.pos.x, 0.0, in.pos.y, 1.0)).xyz;   // flat on XZ (spray tags)

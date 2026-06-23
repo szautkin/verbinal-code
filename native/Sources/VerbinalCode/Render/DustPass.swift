@@ -44,6 +44,7 @@ final class DustPass: ScenePass {
         using namespace metal;
         // Read a prefix of the shared uniforms through params0 (params0.x = time).
         \(sharedUniformsMSL)
+        \(sharedHelpersMSL)   // billboardCorner (+ unused PCF/fog/noise/fill, dead-stripped)
         struct Mote { float4 base; float4 seed; };
         struct VOut { float4 position [[position]]; float2 uv; float bright; };
 
@@ -57,15 +58,12 @@ final class DustPass: ScenePass {
             p.y = fract((m.base.y / 16.0) + t) * 16.0;                         // wrap height 0..16 (low/mid void)
             p.x += sin(time * 0.15 + m.seed.y * 6.283) * (0.4 + m.seed.z);
             p.z += cos(time * 0.12 + m.seed.w * 6.283) * (0.4 + m.seed.z);
-            // Camera-facing quad.
+            // Camera-facing quad. `toCam` is kept for the distance fade below; billboardCorner builds the
+            // screen-aligned basis (incl. the overhead-camera NaN-guard) from the mote's world position.
             float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
             float3 toCam = u.cameraPos.xyz - p;
-            float3 fwd = normalize(toCam);
-            // NaN-guard: camera directly above a mote (fwd ≈ vertical — the default top-down orbit) makes
-            // cross((0,1,0), fwd) collapse to 0 → normalize NaN → a screen-spanning shard. Fall back to +Z.
-            float3 up0 = abs(fwd.y) < 0.99 ? float3(0,1,0) : float3(0,0,1);
-            float3 right = normalize(cross(up0, fwd));
-            float3 up = cross(fwd, right);
+            float3 right, up;
+            billboardCorner(p, u.cameraPos.xyz, right, up);
             float3 world = p + (right * corner.x + up * corner.y) * m.base.w;
             VOut o;
             o.position = u.viewProj * float4(world, 1.0);

@@ -19,6 +19,7 @@ final class PlateGlowPass: ScenePass {
         #include <metal_stdlib>
         using namespace metal;
         \(sharedUniformsMSL)
+        \(sharedHelpersMSL)   // billboardCorner (+ unused PCF/fog/noise/fill, dead-stripped)
         struct Glow { float4 posRadius; float4 color; };
         struct VOut { float4 position [[position]]; float2 uv; float3 color; };
         vertex VOut glow_vtx(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -26,10 +27,8 @@ final class PlateGlowPass: ScenePass {
             Glow g = glows[iid];
             float3 c = g.posRadius.xyz; float r = g.posRadius.w;
             float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
-            float3 fwd = normalize(u.cameraPos.xyz - c);
-            float3 up0 = abs(fwd.y) < 0.99 ? float3(0,1,0) : float3(0,0,1);   // NaN-guard for an overhead camera
-            float3 right = normalize(cross(up0, fwd));
-            float3 up = cross(fwd, right);
+            float3 right, up;
+            billboardCorner(c, u.cameraPos.xyz, right, up);   // camera-facing basis (incl. overhead NaN-guard)
             float3 world = c + (right * corner.x + up * corner.y) * r;
             VOut o; o.position = u.viewProj * float4(world, 1.0); o.uv = corner; o.color = g.color.rgb;
             return o;

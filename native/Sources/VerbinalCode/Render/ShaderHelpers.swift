@@ -77,4 +77,18 @@ static inline float3 fillAndRim(float3 albedo, float3 N, float ndv, float metaln
     float3 rim = pow(max(u.rimParams.rgb, 0.0), 2.2) * (pow(1.0 - ndv, 3.5) * u.rimParams.w * (1.0 - metalness));
     return fill + rim;
 }
+
+// Camera-facing billboard basis: the screen-aligned right/up for a quad anchored at `center`, returned via
+// out-params. `camPos` = u.cameraPos.xyz. Includes the abs(fwd.y)<0.99 degenerate guard — an overhead
+// camera makes cross((0,1,0), fwd) collapse to 0 → a normalize NaN → a screen-spanning shard; fall back to
+// +Z there. Shared by DecalPass / PlateGlowPass / DustPass.
+// NOTE: EdgePass is deliberately NOT routed through this — it builds a RIBBON basis from the segment
+// direction (cross(dir, toCam), degenerate fallback (1,0,0) pivoting on `dir`), which is different math;
+// unifying it here would change its output. Leave it be.
+static inline void billboardCorner(float3 center, float3 camPos, thread float3& right, thread float3& up) {
+    float3 fwd = normalize(camPos - center);
+    float3 up0 = abs(fwd.y) < 0.99 ? float3(0,1,0) : float3(0,0,1);
+    right = normalize(cross(up0, fwd));
+    up = cross(fwd, right);
+}
 """
