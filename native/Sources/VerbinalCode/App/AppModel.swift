@@ -134,15 +134,14 @@ final class AppModel: ObservableObject {
     }
 
     // 3D ⇄ top-down (flat) view — snaps the camera straight down when off, back to the angled view when on.
-    @Published var is3D = UserDefaults.standard.object(forKey: "Verbinal3D") as? Bool ?? true
-    func setThreeD(_ on: Bool) {
-        is3D = on
-        UserDefaults.standard.set(on, forKey: "Verbinal3D")   // persist like the sibling View toggles
-        guard let cam = boardCamera else { return }
-        cam.elevation = on ? 0.5 : (.pi / 2 - 0.05)
-        cam.isOrthographic = !on   // 3D ⇒ perspective, top-down ⇒ ortho. Was `if !on { …= true }` with no
-                                   // reset, so toggling to top-down then back left the camera stuck ortho.
-    }
+    // onSet reapplies the camera elevation/projection (3D ⇒ perspective, top-down ⇒ ortho — with the ortho
+    // RESET so toggling to top-down then back doesn't leave the camera stuck ortho).
+    @Persisted("Verbinal3D", onSet: { m in
+        guard let cam = m.boardCamera else { return }
+        cam.elevation = m.is3D ? 0.5 : (.pi / 2 - 0.05)
+        cam.isOrthographic = !m.is3D
+    }) var is3D: Bool = true   // explicit type: the onSet reads `m.is3D`, so inferring Value from this decl would be circular
+    func setThreeD(_ on: Bool) { is3D = on }
 
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
     // the group a drag relocates — set when a group is created or selected.
@@ -217,7 +216,8 @@ final class AppModel: ObservableObject {
 
     // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
     // Settings UI + AppDelegate can start/stop it.
-    @Published var mcpEnabled = UserDefaults.standard.bool(forKey: "VerbinalMCPEnabled")
+    @Persisted("VerbinalMCPEnabled", onSet: { m in if m.mcpEnabled { m.ensureMCP() } else { m.mcpService?.stop() } })
+    var mcpEnabled: Bool = false   // explicit type: onSet reads `m.mcpEnabled` (would be circular if inferred here)
     private(set) var mcpService: MCPServerService?
     var mcpRunning: Bool { mcpService?.isRunning ?? false }
     var mcpSocketPath: String? { mcpService?.socketPath }
@@ -227,12 +227,7 @@ final class AppModel: ObservableObject {
         // Persisted opt-in, or VERBINAL_MCP=1 for headless/automation (no Settings UI needed).
         if mcpEnabled || ProcessInfo.processInfo.environment["VERBINAL_MCP"] != nil { ensureMCP() }
     }
-    func setMCPEnabled(_ on: Bool) {
-        mcpEnabled = on
-        UserDefaults.standard.set(on, forKey: "VerbinalMCPEnabled")
-        if on { ensureMCP() } else { mcpService?.stop() }
-        objectWillChange.send()
-    }
+    func setMCPEnabled(_ on: Bool) { mcpEnabled = on }
     private func ensureMCP() {
         if mcpService == nil { mcpService = MCPServerService(tools: VerbinalTools.all()) }
         mcpService?.start()
@@ -241,7 +236,8 @@ final class AppModel: ObservableObject {
     // Live repo watcher (FSEvents) — rebuilds the board when files change on disk from ANY app (the
     // user's editor, git, a formatter), not just our own writes. On by default, toggleable + persisted.
     // The incremental apply patches only the changed files, so cost scales with the change, not the repo.
-    @Published var watchEnabled = (UserDefaults.standard.object(forKey: "VerbinalWatchEnabled") as? Bool) ?? true
+    @Persisted("VerbinalWatchEnabled", onSet: { m in if m.watchEnabled { m.startWatching() } else { m.stopWatching() } })
+    var watchEnabled: Bool = true   // explicit type: onSet reads `m.watchEnabled` (would be circular if inferred here)
     private var repoWatcher: RepoWatcher?
     private let watchQueue = DispatchQueue(label: "com.codebg.verbinal.watch")
     /// Gated off for watch-triggered rebuilds so the board doesn't replay its "assemble-in" rise on every
@@ -252,61 +248,42 @@ final class AppModel: ObservableObject {
     // "Little developer" minifigs that pop in at the changed files on a watcher rebuild. On by default,
     // toggleable + persisted. `lastChangedFiles` is set on each watch rebuild and consumed once by
     // BoardViewport to spawn the figures (empty on the initial load → no figures).
-    @Published var showPeople = (UserDefaults.standard.object(forKey: "VerbinalShowPeople") as? Bool) ?? true
+    // No onSet: the wrapper's set already fires objectWillChange (exactly what setShowPeople did) and
+    // persists — no sceneVersion bump (a watcher-rebuild detail, consumed on the next rebuild).
+    @Persisted("VerbinalShowPeople") var showPeople = true
     var lastChangedFiles: [String] = []
-    func setShowPeople(_ on: Bool) {
-        showPeople = on
-        UserDefaults.standard.set(on, forKey: "VerbinalShowPeople")
-        objectWillChange.send()
-    }
+    func setShowPeople(_ on: Bool) { showPeople = on }
 
     // Spatial plates: when on, files are grouped into per-module "plates" placed in a packed grid — the 3D
     // scene becomes many separated regions instead of one board. Layout-only (the offsets seam) — no files
     // are touched. Persisted (a view pref) so it survives reopen.
-    @Published private(set) var platesEnabled = (UserDefaults.standard.object(forKey: "VerbinalPlates") as? Bool) ?? false
-    func setPlatesEnabled(_ on: Bool) {
-        platesEnabled = on
-        UserDefaults.standard.set(on, forKey: "VerbinalPlates")
-        sceneVersion += 1   // re-layout (memberFileOffsets memoizes by sceneVersion)
-    }
+    @Persisted("VerbinalPlates", onSet: { $0.sceneVersion += 1 })   // re-layout (memberFileOffsets memoizes by sceneVersion)
+    private(set) var platesEnabled = false
+    func setPlatesEnabled(_ on: Bool) { platesEnabled = on }
 
     // Paradigm hue: when on, each function is tinted by its MODULE's detected paradigm (onion/mvu/otp/
     // realtime/dataflow/neutral) — the grammar's "hue = paradigm" channel — instead of its kind color.
-    @Published private(set) var paradigmHue = (UserDefaults.standard.object(forKey: "VerbinalParadigmHue") as? Bool) ?? false
-    func setParadigmHue(_ on: Bool) {
-        paradigmHue = on
-        UserDefaults.standard.set(on, forKey: "VerbinalParadigmHue")
-        sceneVersion += 1   // recolor
-    }
+    @Persisted("VerbinalParadigmHue", onSet: { $0.sceneVersion += 1 })   // recolor
+    private(set) var paradigmHue = false
+    func setParadigmHue(_ on: Bool) { paradigmHue = on }
 
     // Volatility Galaxy: arrange the per-module plates on concentric rings by volatility band (pure/stable
     // core inner → I/O-heavy edge outer) instead of the packed grid. Its own layout mode (wins over plates).
-    @Published private(set) var galaxyMode = (UserDefaults.standard.object(forKey: "VerbinalGalaxy") as? Bool) ?? false
-    func setGalaxyMode(_ on: Bool) {
-        galaxyMode = on
-        UserDefaults.standard.set(on, forKey: "VerbinalGalaxy")
-        sceneVersion += 1
-    }
+    @Persisted("VerbinalGalaxy", onSet: { $0.sceneVersion += 1 })
+    private(set) var galaxyMode = false
+    func setGalaxyMode(_ on: Bool) { galaxyMode = on }
 
     // How low-signal files (lockfiles / generated / minified / sourcemaps) are sized in CodeWorld: shrunk by
     // default so a 20k-line package-lock.json doesn't dwarf real code, with options for real size or hidden.
-    @Published private(set) var noiseDisplay: NoiseDisplay =
-        NoiseDisplay(rawValue: UserDefaults.standard.string(forKey: "VerbinalNoiseDisplay") ?? "") ?? .shrunk
-    func setNoiseDisplay(_ mode: NoiseDisplay) {
-        noiseDisplay = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: "VerbinalNoiseDisplay")
-        sceneVersion += 1
-    }
+    @Persisted("VerbinalNoiseDisplay", onSet: { $0.sceneVersion += 1 })
+    private(set) var noiseDisplay: NoiseDisplay = .shrunk
+    func setNoiseDisplay(_ mode: NoiseDisplay) { noiseDisplay = mode }
 
     // Plate base shape (rect / circle / octagon) — the foundation slab under each module's cluster. This is
     // the DEFAULT for plates without an explicit per-module override (see `overlay.plateShapes`).
-    @Published private(set) var plateShape: PlateShape =
-        PlateShape(rawValue: UserDefaults.standard.string(forKey: "VerbinalPlateShape") ?? "") ?? .rect
-    func setPlateShape(_ s: PlateShape) {
-        plateShape = s
-        UserDefaults.standard.set(s.rawValue, forKey: "VerbinalPlateShape")
-        sceneVersion += 1
-    }
+    @Persisted("VerbinalPlateShape", onSet: { $0.sceneVersion += 1 })
+    private(set) var plateShape: PlateShape = .rect
+    func setPlateShape(_ s: PlateShape) { plateShape = s }
     /// Set ONE plate's foundation shape (right-click a plate → Foundation shape). `module == nil` sets the
     /// global default instead. Picking the shape that equals the current default drops the override, so the
     /// plate tracks the default again — the natural "back to default" path (PlateShape has no `.default`).
@@ -321,47 +298,37 @@ final class AppModel: ObservableObject {
     func plateShape(for module: String) -> PlateShape { overlay.plateShapes[module] ?? plateShape }
     // CodeWorld appearance — the backdrop the board floats in + how glossy surfaces are. User-settable
     // (View menu + MCP), persisted; the board viewport pushes them to the renderer each update.
-    @Published private(set) var backgroundStyle: BackgroundStyle =
-        BackgroundStyle(rawValue: UserDefaults.standard.string(forKey: "VerbinalBackground") ?? "") ?? .studio
-    func setBackgroundStyle(_ s: BackgroundStyle) {
-        backgroundStyle = s
-        UserDefaults.standard.set(s.rawValue, forKey: "VerbinalBackground")
-        sceneVersion += 1   // re-push to the renderer + redraw
-    }
-    @Published private(set) var materialFinish: MaterialFinish =
-        MaterialFinish(rawValue: UserDefaults.standard.string(forKey: "VerbinalMaterial") ?? "") ?? .matte
-    func setMaterialFinish(_ f: MaterialFinish) {
-        materialFinish = f
-        UserDefaults.standard.set(f.rawValue, forKey: "VerbinalMaterial")
-        sceneVersion += 1
-    }
+    @Persisted("VerbinalBackground", onSet: { $0.sceneVersion += 1 })   // re-push to the renderer + redraw
+    private(set) var backgroundStyle: BackgroundStyle = .studio
+    func setBackgroundStyle(_ s: BackgroundStyle) { backgroundStyle = s }
+    @Persisted("VerbinalMaterial", onSet: { $0.sceneVersion += 1 })
+    private(set) var materialFinish: MaterialFinish = .matte
+    func setMaterialFinish(_ f: MaterialFinish) { materialFinish = f }
     // Scene lighting: headlight (follows the camera — the lit face is always toward you), studio (fixed key),
     // or flat (directional light OFF — even, shadowless, everything visible).
-    @Published private(set) var lightMode: LightMode =
-        LightMode(rawValue: UserDefaults.standard.string(forKey: "VerbinalLight") ?? "") ?? .headlight
-    func setLightMode(_ m: LightMode) {
-        lightMode = m
-        UserDefaults.standard.set(m.rawValue, forKey: "VerbinalLight")
-        sceneVersion += 1
-    }
-    // User light controls (Lighting panel) — live + persisted. `glowLevel` 0 kills all emissive bloom.
-    private static func f(_ k: String, _ d: Float) -> Float { UserDefaults.standard.object(forKey: k) != nil ? UserDefaults.standard.float(forKey: k) : d }
-    @Published private(set) var keyIntensity: Float = AppModel.f("VerbinalKeyI", 3.4)
-    @Published private(set) var ambientLevel: Float = AppModel.f("VerbinalAmbI", 1.0)
-    @Published private(set) var glowLevel: Float = AppModel.f("VerbinalGlow", 0.5)
-    @Published private(set) var keyAzimuthDeg: Float = AppModel.f("VerbinalKeyAz", 215)
-    @Published private(set) var keyElevationDeg: Float = AppModel.f("VerbinalKeyEl", 42)
-    func setKeyIntensity(_ v: Float)  { keyIntensity = v;  UserDefaults.standard.set(v, forKey: "VerbinalKeyI");  sceneVersion += 1 }
-    func setAmbientLevel(_ v: Float)  { ambientLevel = v;  UserDefaults.standard.set(v, forKey: "VerbinalAmbI");  sceneVersion += 1 }
-    func setGlowLevel(_ v: Float)     { glowLevel = v;     UserDefaults.standard.set(v, forKey: "VerbinalGlow");  sceneVersion += 1 }
-    func setKeyAzimuth(_ v: Float)    { keyAzimuthDeg = v; UserDefaults.standard.set(v, forKey: "VerbinalKeyAz"); sceneVersion += 1 }
-    func setKeyElevation(_ v: Float)  { keyElevationDeg = v; UserDefaults.standard.set(v, forKey: "VerbinalKeyEl"); sceneVersion += 1 }
+    @Persisted("VerbinalLight", onSet: { $0.sceneVersion += 1 })
+    private(set) var lightMode: LightMode = .headlight
+    func setLightMode(_ m: LightMode) { lightMode = m }
+    // User light controls (Lighting panel) — live + persisted. `glowLevel` 0 kills all emissive bloom. The
+    // Float wrapper init encodes the old `f()` helper's "unset key keeps the coded default" read.
+    @Persisted("VerbinalKeyI", onSet: { $0.sceneVersion += 1 }) private(set) var keyIntensity: Float = 3.4
+    @Persisted("VerbinalAmbI", onSet: { $0.sceneVersion += 1 }) private(set) var ambientLevel: Float = 1.0
+    @Persisted("VerbinalGlow", onSet: { $0.sceneVersion += 1 }) private(set) var glowLevel: Float = 0.5
+    @Persisted("VerbinalKeyAz", onSet: { $0.sceneVersion += 1 }) private(set) var keyAzimuthDeg: Float = 215
+    @Persisted("VerbinalKeyEl", onSet: { $0.sceneVersion += 1 }) private(set) var keyElevationDeg: Float = 42
+    func setKeyIntensity(_ v: Float)  { keyIntensity = v }
+    func setAmbientLevel(_ v: Float)  { ambientLevel = v }
+    func setGlowLevel(_ v: Float)     { glowLevel = v }
+    func setKeyAzimuth(_ v: Float)    { keyAzimuthDeg = v }
+    func setKeyElevation(_ v: Float)  { keyElevationDeg = v }
     // Library-label font size (multiplier on the fixed base size). Persisted; a rebuild re-sizes the decals.
-    @Published private(set) var labelScale: Float = AppModel.f("VerbinalLabel", 1.0)
-    func setLabelScale(_ v: Float) { labelScale = v; UserDefaults.standard.set(v, forKey: "VerbinalLabel"); sceneVersion += 1 }
+    @Persisted("VerbinalLabel", onSet: { $0.sceneVersion += 1 }) private(set) var labelScale: Float = 1.0
+    func setLabelScale(_ v: Float) { labelScale = v }
     func resetLights() {
-        for k in ["VerbinalKeyI","VerbinalAmbI","VerbinalGlow","VerbinalKeyAz","VerbinalKeyEl"] { UserDefaults.standard.removeObject(forKey: k) }
-        keyIntensity = 3.4; ambientLevel = 1.0; glowLevel = 0.5; keyAzimuthDeg = 215; keyElevationDeg = 42; sceneVersion += 1
+        // Forget the keys so the next read returns the coded default (UD-as-truth); fire the same signals
+        // the old reset did (objectWillChange for the @Published role + a board rebuild via sceneVersion).
+        for k in ["VerbinalKeyI","VerbinalAmbI","VerbinalGlow","VerbinalKeyAz","VerbinalKeyEl"] { defaults.removeObject(forKey: k) }
+        objectWillChange.send(); sceneVersion += 1
     }
     /// All renderer-bound look settings as one value — pushed to the renderer via `apply(_:)` (no per-field mirror).
     var appearance: Appearance {
@@ -373,8 +340,7 @@ final class AppModel: ObservableObject {
     /// Make EVERY plate this shape: set the default and clear all per-module overrides (so none differ).
     func setAllPlateShapes(_ s: PlateShape) {
         overlay.plateShapes.removeAll()
-        plateShape = s
-        UserDefaults.standard.set(s.rawValue, forKey: "VerbinalPlateShape")
+        plateShape = s                 // wrapper persists "VerbinalPlateShape" (+ bumps sceneVersion)
         overlayChanged()   // persists the cleared overrides + rebuilds the board
     }
 
@@ -555,6 +521,11 @@ final class AppModel: ObservableObject {
     // overlay / legend / sprays live there too (migrated once from the legacy per-repo UserDefaults keys).
     let projectStore = ProjectStore.makeDefault()
 
+    /// The UserDefaults the persisted prefs read/write through (the `@Persisted` wrapper resolves it via
+    /// this). `.standard` in production; Step 2 promotes it to an init parameter so tests can inject an
+    /// isolated suite.
+    let defaults: UserDefaults
+
     private let lastRepoKey = "VerbinalLastRepo"
     private var loadGen = 0                       // bumps per load; discriminates analysis results
     var analysisTask: Task<Void, Never>?          // in-flight analysis/apply; awaited in tests, cancelled on a new load
@@ -564,6 +535,7 @@ final class AppModel: ObservableObject {
     static let isRunningTests = NSClassFromString("XCTestCase") != nil
 
     private init() {
+        self.defaults = .standard
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
         if Self.isRunningTests { return }

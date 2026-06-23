@@ -1,0 +1,73 @@
+import Foundation
+import Combine
+
+/// A UserDefaults-backed stored property on an `@MainActor ObservableObject` (`AppModel`) that, on write:
+///  1) persists the new value under `key` to the model's injected `UserDefaults`,
+///  2) fires the enclosing object's `objectWillChange` (so SwiftUI re-renders — the role `@Published`
+///     played for these props), and
+///  3) runs an optional `onSet` hook on the enclosing instance (the old setters' `sceneVersion += 1`
+///     or camera/MCP/watch side-effects).
+///
+/// Centralizes the key string (previously duplicated between the init default-read and the setter) and
+/// the read-with-default. Implemented with the `static subscript(_enclosingInstance:...)` pattern — the
+/// supported way for a wrapper to reach the enclosing ObservableObject's `objectWillChange`.
+///
+/// Source of truth is UserDefaults: the wrapper holds no cached value, so a get always reads the live
+/// store (seeded with the coded default when the key is absent). This is behaviour-identical to the old
+/// `@Published … = UserDefaults…` mirror — those props were seeded once at init and mutated only through
+/// their setter, and nothing external mutates these keys — while removing the seed-from-init duplication.
+@propertyWrapper
+struct Persisted<Value> {
+    let key: String
+    let defaultValue: Value
+    /// Read the raw stored value (typed). Defaults follow the existing reads: `object(forKey:) as? Bool`
+    /// for Bool, the `object(forKey:) != nil ? float(forKey:) : default` shape for Float (so an unset key
+    /// keeps the coded default rather than collapsing to 0), and `Value(rawValue:)` for String enums.
+    private let get: (UserDefaults) -> Value
+    private let set: (UserDefaults, Value) -> Void
+    /// Optional post-write hook run on the enclosing model (after persist + objectWillChange).
+    private let onSet: ((AppModel) -> Void)?
+
+    // The wrapper is only ever read/written through the enclosing-instance subscript below; these are
+    // required by the language but must not be used directly on an instance-stored wrapper.
+    @available(*, unavailable, message: "@Persisted is only usable on AppModel")
+    var wrappedValue: Value { get { fatalError() } set { fatalError() } }
+
+    static subscript(
+        _enclosingInstance instance: AppModel,
+        wrapped wrappedKeyPath: ReferenceWritableKeyPath<AppModel, Value>,
+        storage storageKeyPath: ReferenceWritableKeyPath<AppModel, Persisted<Value>>
+    ) -> Value {
+        get {
+            let w = instance[keyPath: storageKeyPath]
+            return w.get(instance.defaults)
+        }
+        set {
+            let w = instance[keyPath: storageKeyPath]
+            instance.objectWillChange.send()          // was: @Published's implicit will-change
+            w.set(instance.defaults, newValue)         // persist under the single canonical key
+            w.onSet?(instance)                         // sceneVersion bump / camera / MCP / watch
+        }
+    }
+
+    // Convenience initializers per stored type so call sites read cleanly.
+    init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
+        where Value == Bool {
+        self.key = key; self.defaultValue = wrappedValue; self.onSet = onSet
+        self.get = { ($0.object(forKey: key) as? Bool) ?? wrappedValue }
+        self.set = { $0.set($1, forKey: key) }
+    }
+    init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
+        where Value == Float {
+        self.key = key; self.defaultValue = wrappedValue; self.onSet = onSet
+        self.get = { $0.object(forKey: key) != nil ? $0.float(forKey: key) : wrappedValue }
+        self.set = { $0.set($1, forKey: key) }
+    }
+    /// RawRepresentable<String> enums (NoiseDisplay / PlateShape / BackgroundStyle / MaterialFinish / LightMode).
+    init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
+        where Value: RawRepresentable, Value.RawValue == String {
+        self.key = key; self.defaultValue = wrappedValue; self.onSet = onSet
+        self.get = { Value(rawValue: $0.string(forKey: key) ?? "") ?? wrappedValue }
+        self.set = { $0.set($1.rawValue, forKey: key) }
+    }
+}
