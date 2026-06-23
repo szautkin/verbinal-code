@@ -118,6 +118,44 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertEqual(compute?.isExported, false)
     }
 
+    // MARK: - JS/TS: a nested arrow callback is NOT a function
+
+    // The reported bug: a `const NAME = <call>(… => …)` whose RHS only CONTAINS an arrow (a map/filter
+    // callback, a useMemo value) was mis-read as a function NAME, and the brace counter then engulfed the
+    // following JSX — tagging a JSX sub-block as a bogus "function". Only DIRECT function literals count.
+    func testJSTSAssignmentNeedsDirectFunctionLiteral() {
+        let src = """
+        export default function Page() {
+          const sized = items.map((item) => (
+            <div className="card">
+              <span>{item.label}</span>
+            </div>
+          ))
+          const memo = useMemo(() => computeBig(items), [items])
+          const total = data.reduce((a, b) => a + b, 0)
+          const onClick = useCallback(() => doThing(), [])
+
+          const render = (item) => <Row key={item.id} {...item} />
+          const load = async () => { await fetch('/x') }
+          const tap = e => e.preventDefault()
+          const make = function () { return {} }
+          return <main>{sized}</main>
+        }
+        """
+        let names = Set(FunctionExtractor.extract(path: "app/page.tsx", content: src).map { $0.name })
+        // Nested arrow callbacks → the assigned value is an array/value, NOT a function.
+        XCTAssertFalse(names.contains("sized"), "a .map(...) result is an array, not a function")
+        XCTAssertFalse(names.contains("memo"),  "a useMemo(...) result is a value, not a function")
+        XCTAssertFalse(names.contains("total"), "a .reduce(...) result is a value, not a function")
+        XCTAssertFalse(names.contains("onClick"), "a useCallback(...) wrapper is not parsed as a direct function")
+        // Direct function literals are still extracted.
+        XCTAssertTrue(names.contains("Page"),   "the component declaration is a function")
+        XCTAssertTrue(names.contains("render"), "`(item) => …` is a direct arrow function")
+        XCTAssertTrue(names.contains("load"),   "`async () => …` is a function")
+        XCTAssertTrue(names.contains("tap"),    "`e => …` (bare-param arrow) is a function")
+        XCTAssertTrue(names.contains("make"),   "`function …` expression is a function")
+    }
+
     // MARK: - Imports
 
     func testImports() {

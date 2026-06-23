@@ -298,7 +298,7 @@ enum FunctionExtractor {
         return symbols
     }
 
-    /// Matches `const NAME = (…) =>`, `= async (…) =>`, or `= function`. Returns NAME.
+    /// Matches `const NAME = (…) =>`, `= x =>`, `= async (…) =>`, or `= function`. Returns NAME.
     private static func jstsAssignedFunctionName(_ line: String) -> String? {
         var keyword: String? = nil
         for kw in ["const ", "let ", "var "] where line.range(of: kw).map({ isWordBoundaryBefore(line, $0.lowerBound) }) == true {
@@ -308,9 +308,45 @@ enum FunctionExtractor {
         guard let kw = keyword else { return nil }
         guard let eq = line.range(of: "=") else { return nil }
         let rhs = line[eq.upperBound...]
-        let rhsHasFunc = rhs.contains("=>") || rhs.contains("function")
-        guard rhsHasFunc else { return nil }
+        // The RHS must be a DIRECT function literal. A bare `=>`/`function` ANYWHERE in the RHS is too
+        // loose: `const list = items.map(x => …)` assigns an ARRAY and `const memo = useMemo(() => …, [])`
+        // assigns a value — the arrow is a nested CALLBACK, not the assigned value. Reading those as
+        // functions is what tagged a JSX sub-block (a `.map(...)` over markup) as a bogus "function".
+        guard Self.rhsIsDirectFunction(rhs) else { return nil }
         return identifier(in: line, after: String(kw.dropLast()), terminator: "=")
+    }
+
+    /// True when the assignment RHS is itself a function literal — an arrow (`(…) =>` / `x =>`), an
+    /// `async` arrow, or a `function` expression — rather than an expression that merely contains a nested
+    /// arrow callback. Single-line heuristic, matching the rest of the JS/TS extractor.
+    private static func rhsIsDirectFunction(_ rhs: Substring) -> Bool {
+        let s = rhs.drop(while: { $0 == " " || $0 == "\t" })
+        if hasKeywordPrefix(s, "function") { return true }
+        if hasKeywordPrefix(s, "async") {
+            let after = s.dropFirst("async".count).drop(while: { $0 == " " || $0 == "\t" })
+            return after.hasPrefix("(") || hasKeywordPrefix(after, "function") || startsWithBareParamArrow(after)
+        }
+        if s.hasPrefix("(") { return rhs.contains("=>") }   // `(params) => …` — require the arrow on this line
+        return startsWithBareParamArrow(s)                  // `x => …`
+    }
+
+    /// `IDENT =>` — a single-parameter arrow with no parens (e.g. `x => x * 2`).
+    private static func startsWithBareParamArrow(_ s: Substring) -> Bool {
+        var ident = String()
+        for ch in s {
+            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { ident.append(ch) } else { break }
+        }
+        guard !ident.isEmpty else { return false }
+        let after = s.dropFirst(ident.count).drop(while: { $0 == " " || $0 == "\t" })
+        return after.hasPrefix("=>")
+    }
+
+    /// `s` begins with `kw` as a whole word (the next char isn't an identifier char) — so `function`
+    /// matches the keyword but `functionName(` (a call) does not.
+    private static func hasKeywordPrefix(_ s: Substring, _ kw: String) -> Bool {
+        guard s.hasPrefix(kw) else { return false }
+        guard let after = s.dropFirst(kw.count).first else { return true }   // keyword is the whole RHS
+        return !(after.isLetter || after.isNumber || after == "_" || after == "$")
     }
 
     /// Best-effort class-method detection: an indented line of the form
