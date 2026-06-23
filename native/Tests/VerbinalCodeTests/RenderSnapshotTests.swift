@@ -938,6 +938,57 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(lit[.studio] ?? 0, lit[.dark] ?? 0, "studio background is brighter than dark space")
     }
 
+    /// The FAITHFUL live working view (what the user actually sees): several plates from a normal/far,
+    /// slightly-low angle on the default studio background, DoF OFF, with channels (beacons + sky beams),
+    /// underground library packages, the link web, and a devnion. This is the judge for the "make it AAA"
+    /// polish run — NOT a cinematic close-up. Writes /tmp/verbinal-live.png.
+    @MainActor
+    func testLiveFarViewOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let mods = ["ui", "core", "data", "api"]
+        let kinds: [FunctionKind] = [.entry, .pure, .event, .component, .factory, .generator]
+        var files: [FileEntry] = []
+        var fbf: [String: [FunctionSymbol]] = [:]
+        var imports: [String: [ImportSpec]] = [:]
+        var ext: [ExternalRef] = []
+        var firstFn: [String: FunctionSymbol] = [:]
+        for (mi, mod) in mods.enumerated() {
+            for j in 1...5 {
+                let path = "\(mod)/f\(j).swift"
+                files.append(FileEntry(path: path, loc: 40 + (j % 5) * 35, bytes: 1700))
+                let fn = FunctionSymbol(name: "\(mod)\(j)", filePath: path, startLine: 1, endLine: 18, kind: kinds[(mi + j) % kinds.count], isAsync: false, isExported: j == 1)
+                fbf[path] = [fn]
+                if j == 1 { firstFn[mod] = fn }
+                imports[path] = [ImportSpec(module: "react", isExternal: true), ImportSpec(module: "lodash", isExternal: true)]
+                if j == 1 { ext.append(ExternalRef(functionID: fn.id, channel: [.network, .storage, .console][mi % 3], outbound: true)) }
+            }
+        }
+        let repo = RepoModel(root: "/r", files: files)
+        var offs: [String: SIMD2<Float>] = [:]
+        for (mi, mod) in mods.enumerated() { for j in 1...5 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi % 2) * 26 - 13, Float(mi / 2) * 24 - 12) } }
+        let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: [],
+                                     externalRefs: ext, offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera(); camera.isOrthographic = false; camera.fov = 50 * .pi / 180
+        let renderer = try Renderer(context: ctx, camera: camera)   // cinematicDoF stays OFF (live working view)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
+        let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat, softGlow: true)
+        links.halfWidth = 0.03; links.setSegments(board.segments, device: device)
+        renderer.setOverlays([baseplate, links]); renderer.setScene(board)   // NB: no plate glow-pools (matches live)
+        renderer.spawnTestPerson(at: SIMD3<Float>(-13, 0, -12), yaw: 2.0, now: 0)
+        camera.target = SIMD3<Float>(0, 0.5, 0); camera.distance = 64; camera.elevation = 0.22; camera.azimuth = 0.62
+
+        let w = 1400, h = 900
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: 2.0)
+        let light = savePNG(tex, to: "/tmp/verbinal-live.png")
+        print("[snapshot] wrote /tmp/verbinal-live.png  lightPixels=\(light)")
+        XCTAssertGreaterThan(light, 0)
+    }
+
     /// A recurring cinematic "hero" frame (perspective, low angle) to eyeball render polish across the
     /// art-direction batches — rich surface boxes, packages, channels, a devnion, sky + fog + studio light.
     @MainActor
