@@ -96,7 +96,7 @@ final class AppModel: ObservableObject {
     private var progressFloor: CFTimeInterval = 0
     /// Clear `buildProgress`, but not before `progressFloor` (held just long enough to be legible).
     private func hideBuildProgress(gen: Int) {
-        let remaining = progressFloor - CACurrentMediaTime()
+        let remaining = progressFloor - now()
         guard remaining > 0 else { if gen == loadGen { buildProgress = nil }; return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
@@ -229,7 +229,7 @@ final class AppModel: ObservableObject {
     }
     func setMCPEnabled(_ on: Bool) { mcpEnabled = on }
     private func ensureMCP() {
-        if mcpService == nil { mcpService = MCPServerService(tools: VerbinalTools.all()) }
+        if mcpService == nil { mcpService = makeMCPService(VerbinalTools.all()) }
         mcpService?.start()
     }
 
@@ -462,20 +462,15 @@ final class AppModel: ObservableObject {
         if let d = historyTempDir { try? FileManager.default.removeItem(at: d); historyTempDir = nil }
     }
 
-    func setWatchEnabled(_ on: Bool) {
-        watchEnabled = on
-        UserDefaults.standard.set(on, forKey: "VerbinalWatchEnabled")
-        if on { startWatching() } else { stopWatching() }
-        objectWillChange.send()
-    }
+    func setWatchEnabled(_ on: Bool) { watchEnabled = on }   // wrapper persists + onSet starts/stops the watcher
 
     /// (Re)start the FSEvents watcher for the current repo. A `ChangeBatcher` debounces raw events on
     /// `watchQueue`; each flushed batch hops to the main actor and applies incrementally.
     func startWatching() {
         guard watchEnabled, let root = repo?.root else { return }
         // Never run a live FSEvents stream under tests — the build churn in .build/ would trigger
-        // constant spurious activity. Tests drive `applyRepoChanges` directly instead.
-        if Self.isRunningTests { return }
+        // constant spurious activity. Tests drive `applyRepoChanges` directly instead (liveWatcher = false).
+        guard liveWatcher else { return }
         stopWatching()
         let q = watchQueue
         let batcher = ChangeBatcher(
@@ -485,7 +480,7 @@ final class AppModel: ObservableObject {
             onBatch: { [weak self] batch in
                 Task { @MainActor in self?.applyRepoChanges(batch.paths, structural: batch.structural) }
             })
-        let watcher = RepoWatcher()
+        let watcher = makeWatcher()
         // bookmark: nil — AppModel already holds the repo's security scope process-wide (see holdRepoScope),
         // so FSEvents can reach the folder without the watcher taking a second, separate scope hold.
         let ok = watcher.start(root: root, bookmark: nil) { paths in
@@ -519,26 +514,57 @@ final class AppModel: ObservableObject {
     // The per-repo MetaRepo: opening a folder creates/activates a project under the app's managed
     // container, the analyzed representation persists there (instant warm reopen), and the authored
     // overlay / legend / sprays live there too (migrated once from the legacy per-repo UserDefaults keys).
-    let projectStore = ProjectStore.makeDefault()
+    let projectStore: ProjectStore
 
     /// The UserDefaults the persisted prefs read/write through (the `@Persisted` wrapper resolves it via
-    /// this). `.standard` in production; Step 2 promotes it to an init parameter so tests can inject an
-    /// isolated suite.
+    /// this). Injected — `.standard` in production; a test can pass an isolated suite.
     let defaults: UserDefaults
+    /// The monotonic clock the progress-floor logic samples (was `CACurrentMediaTime()` inline). Injected so
+    /// a test can pin time; production default reads the real media clock.
+    let now: () -> CFTimeInterval
+
+    // Injected collaborator factories — production defaults build the real services; a test can substitute
+    // spies so toggling MCP / watch (or constructing the model) never starts a real socket / FSEvents stream.
+    typealias MCPServiceFactory = @MainActor ([VerbinalTool]) -> MCPServerService
+    typealias WatcherFactory = @MainActor () -> RepoWatcher
+    private let makeMCPService: MCPServiceFactory
+    private let makeWatcher: WatcherFactory
+    /// Whether to auto-load a repo at construction (was gated on `isRunningTests`). Default = not-under-tests.
+    private let autoLoadOnInit: Bool
+    /// Whether `startWatching` opens a real FSEvents stream (was gated on `isRunningTests`). Default = not-under-tests.
+    private let liveWatcher: Bool
 
     private let lastRepoKey = "VerbinalLastRepo"
     private var loadGen = 0                       // bumps per load; discriminates analysis results
     var analysisTask: Task<Void, Never>?          // in-flight analysis/apply; awaited in tests, cancelled on a new load
 
     /// True when the XCTest framework is linked — reliable under both Xcode and SwiftPM `swift test`
-    /// (unlike the `XCTestConfigurationFilePath` env var, which SwiftPM doesn't set).
-    static let isRunningTests = NSClassFromString("XCTestCase") != nil
+    /// (unlike the `XCTestConfigurationFilePath` env var, which SwiftPM doesn't set). Used only to DEFAULT
+    /// the injected `autoLoadOnInit` / `liveWatcher` seams so `shared` behaves identically under tests.
+    /// `nonisolated` (a pure class-presence check, no actor state) so it's legal in default-argument position.
+    nonisolated static let isRunningTests = NSClassFromString("XCTestCase") != nil
 
-    private init() {
-        self.defaults = .standard
+    /// Designated init. Every parameter has a production default, so `static let shared = AppModel()` is
+    /// unchanged; the `isRunningTests`-equivalent defaults on `autoLoadOnInit` / `liveWatcher` keep the
+    /// singleton's behaviour identical under tests (no launch auto-load, no live FSEvents).
+    init(defaults: UserDefaults = .standard,
+         projectStore: ProjectStore? = nil,   // nil → `.makeDefault()` (resolved in this @MainActor body,
+                                              //        where the main-actor-isolated factory is callable)
+         now: @escaping () -> CFTimeInterval = { CACurrentMediaTime() },
+         makeMCPService: @escaping MCPServiceFactory = { MCPServerService(tools: $0) },
+         makeWatcher: @escaping WatcherFactory = { RepoWatcher() },
+         autoLoadOnInit: Bool = !AppModel.isRunningTests,
+         liveWatcher: Bool = !AppModel.isRunningTests) {
+        self.defaults = defaults
+        self.projectStore = projectStore ?? .makeDefault()
+        self.now = now
+        self.makeMCPService = makeMCPService
+        self.makeWatcher = makeWatcher
+        self.autoLoadOnInit = autoLoadOnInit
+        self.liveWatcher = liveWatcher
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
-        if Self.isRunningTests { return }
+        guard autoLoadOnInit else { return }
         if let root = RepoLoader.resolveRepoRoot() ?? lastSavedRoot() {
             load(root: root)
         }
@@ -556,7 +582,7 @@ final class AppModel: ObservableObject {
     func reanalyze() {
         guard let root = repo?.root else { return }
         forceFreshAnalysis = true
-        progressFloor = CACurrentMediaTime() + 0.7   // keep the progress bar on screen long enough to read
+        progressFloor = now() + 0.7   // keep the progress bar on screen long enough to read
         load(root: root)
     }
 

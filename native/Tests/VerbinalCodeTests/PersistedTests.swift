@@ -107,4 +107,56 @@ final class PersistedTests: XCTestCase {
         XCTAssertFalse(UserDefaults.standard.bool(forKey: "VerbinalShowPeople"), "persisted under the legacy key")
         XCTAssertFalse(m.showPeople)
     }
+
+    // MARK: - injected dependencies (Step 2 DI seams)
+
+    /// A freshly-constructed `AppModel` routes its persisted prefs through the INJECTED `UserDefaults`
+    /// (not `.standard`), and `autoLoadOnInit: false` means it doesn't auto-load a repo at construction.
+    /// This is the end-to-end proof that the `defaults` seam reaches the `@Persisted` wrapper.
+    func testInjectedDefaultsReachTheWrapper() {
+        let suite = "VerbinalPersistedTests-\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suite)!
+        defer { ud.removePersistentDomain(forName: suite) }
+
+        let model = AppModel(defaults: ud, autoLoadOnInit: false, liveWatcher: false)
+        XCTAssertNil(model.repo, "autoLoadOnInit: false → no launch-time auto-load")
+        XCTAssertFalse(ud.bool(forKey: "VerbinalPlates"), "precondition: isolated suite is empty")
+
+        model.setPlatesEnabled(true)
+        XCTAssertTrue(ud.bool(forKey: "VerbinalPlates"), "the wrapper wrote to the INJECTED suite")
+        XCTAssertTrue(model.platesEnabled, "and reads it back from there")
+        // The injected suite is genuinely isolated from .standard (no leak into the shared model's store).
+        XCTAssertNil(UserDefaults(suiteName: suite)!.object(forKey: "VerbinalGalaxy"),
+                     "untouched keys stay absent in the isolated suite")
+    }
+
+    /// The watcher-factory seam: toggling `watchEnabled` on (with a repo + `liveWatcher: true`) goes through
+    /// the INJECTED `makeWatcher` instead of constructing a real `RepoWatcher` directly. Stops immediately so
+    /// no FSEvents stream lingers.
+    func testWatchEnabledUsesInjectedWatcherFactory() {
+        let suite = "VerbinalPersistedTests-\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suite)!
+        defer { ud.removePersistentDomain(forName: suite) }
+
+        // A unique, empty temp dir for the repo root → the real FSEvents stream the watcher opens sees no
+        // churn (nothing to fire) and is torn down immediately.
+        let repoRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VerbinalWatchSeam-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: repoRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repoRoot) }
+
+        var watcherFactoryCalls = 0
+        let model = AppModel(defaults: ud,
+                             makeWatcher: { watcherFactoryCalls += 1; return RepoWatcher() },
+                             autoLoadOnInit: false,
+                             liveWatcher: true)
+        defer { model.stopWatching() }
+        // A repo is required for startWatching to reach the factory (it guards on repo?.root).
+        model.repo = RepoModel(root: repoRoot.path, files: [])
+
+        model.setWatchEnabled(false)               // known starting point
+        XCTAssertEqual(watcherFactoryCalls, 0, "off → factory not invoked")
+        model.setWatchEnabled(true)                // onSet → startWatching → makeWatcher()
+        XCTAssertEqual(watcherFactoryCalls, 1, "the injected watcher factory built the watcher")
+    }
 }

@@ -19,10 +19,12 @@ final class ProjectStore: ObservableObject {
         self.projects = store.listProjects()
     }
 
-    /// The production store under the app's managed container — or a per-process temp dir under tests, so
-    /// nothing ever writes to the real container during a test run.
-    static func makeDefault() -> ProjectStore {
-        let base: URL = AppModel.isRunningTests
+    /// The production store under the app's managed container — or a per-process temp dir when `isTest`, so
+    /// nothing ever writes to the real container during a test run. `isTest` is a parameter (not a read of
+    /// `AppModel.isRunningTests` inside the body) so the test/prod choice is injected, not a layering crack;
+    /// it merely DEFAULTS to the test-detection flag so the no-arg production call is unchanged.
+    static func makeDefault(isTest: Bool = AppModel.isRunningTests) -> ProjectStore {
+        let base: URL = isTest
             ? FileManager.default.temporaryDirectory
                 .appendingPathComponent("VerbinalTestProjects-\(getpid())", isDirectory: true)
             : AppContainer.managedBase()

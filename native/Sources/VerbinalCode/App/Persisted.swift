@@ -33,6 +33,10 @@ struct Persisted<Value> {
     @available(*, unavailable, message: "@Persisted is only usable on AppModel")
     var wrappedValue: Value { get { fatalError() } set { fatalError() } }
 
+    // @MainActor: the wrapper is only ever used on the @MainActor `AppModel`, and every read/write happens
+    // on the main actor (SwiftUI body + the model's setters). Isolating the subscript lets it touch the
+    // model's main-actor-isolated `defaults` without a concurrency warning.
+    @MainActor
     static subscript(
         _enclosingInstance instance: AppModel,
         wrapped wrappedKeyPath: ReferenceWritableKeyPath<AppModel, Value>,
