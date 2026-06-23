@@ -637,6 +637,38 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertEqual(hf.id, fn.id, "the ray resolves to the function on the tilted plate, not the plate itself")
     }
 
+    // A SMALL function beside a BIG one on a ROTATED plate stays pickable: the big function's loose AABB
+    // balloons over the small one under a tilt, but the exact ray-OBB tests each function's true box, so a
+    // ray through the small function resolves to IT, not the big neighbour. (The "can't select small
+    // functions" report — they were shadowed by a large component's loose box.)
+    @MainActor
+    func testRotatedPlateSmallFunctionStaysPickable() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let repo = RepoModel(root: "/r", files: [FileEntry(path: "app/page.tsx", loc: 90, bytes: 2000)])
+        let big = FunctionSymbol(name: "ProblemPage", filePath: "app/page.tsx", startLine: 1, endLine: 80,
+                                 kind: .component, isAsync: false, isExported: true)
+        let small = FunctionSymbol(name: "tiny", filePath: "app/page.tsx", startLine: 82, endLine: 84,
+                                   kind: .pure, isAsync: false, isExported: false)
+        let q = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(1, 0, 0))   // hard tilt
+        let board = BoardScene.build(repo: repo, functionsByFile: ["app/page.tsx": [big, small]], importsByFile: [:],
+                                     callEdges: [], externalRefs: [], platesActive: true,
+                                     rotations: ["app": q], mode: .function)
+        let smallPick = try XCTUnwrap(board.picks.first {
+            if case .function(let f) = $0.target { return f.name == "tiny" }; return false })
+        XCTAssertNotNil(smallPick.obb, "a rotated pick carries an exact oriented box")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        renderer.setScene(board)
+        let c = (smallPick.mn + smallPick.mx) * 0.5   // the small function's rotated centre
+        // Aim perpendicular to the TILTED plate (where the small function is actually visible) — a realistic
+        // eye ray, not a straight-down one (which the tall tilted neighbour genuinely occludes).
+        let n = simd_normalize(q.act(SIMD3<Float>(0, 1, 0)))
+        let hit = renderer.pick(origin: c + n * 100, dir: -n)
+        guard case .function(let hf)? = hit else { return XCTFail("expected a function, got \(String(describing: hit))") }
+        XCTAssertEqual(hf.name, "tiny", "a ray through the small function picks IT, not the big component beside it")
+    }
+
     /// Plate rotation: spinning a plate rotates its whole column (boxes + slab + tiers) about its centre.
     @MainActor
     func testPlateRotationOffscreen() throws {

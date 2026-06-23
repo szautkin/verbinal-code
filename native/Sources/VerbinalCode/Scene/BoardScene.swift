@@ -271,7 +271,9 @@ enum BoardScene {
                     let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
                     if let pr = plate(cx, cz) {
                         let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, pr.R)
-                        picks[i] = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target, backdrop: p.backdrop)
+                        var np = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target, backdrop: p.backdrop)
+                        np.obb = PickOBB(inv: pr.R.inverse, mn: p.mn, mx: p.mx)   // EXACT oriented box for the hit test
+                        picks[i] = np
                     }
                 }
                 func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)

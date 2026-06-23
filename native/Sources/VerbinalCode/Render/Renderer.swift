@@ -255,7 +255,17 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         var bestT = Float.greatestFiniteMagnitude, best: Int?
         var backT = Float.greatestFiniteMagnitude, back: Int?   // backdrop (plate slab) — only if nothing on it
         for i in 0..<aabbs.count {
-            guard let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1) else { continue }
+            let t: Float?
+            if i < picks.count, let obb = picks[i].obb {
+                // EXACT ray-OBB for a rotated pick: push the ray into the plate's local (un-rotated) frame
+                // and test the pick's TRUE box, so a tilted big shape's loose AABB can't shadow the small
+                // shapes beside it. The transform is rigid, so `t` stays comparable across picks.
+                let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
+                t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn, mx: obb.mx)
+            } else {
+                t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
+            }
+            guard let t else { continue }
             if i < picks.count, picks[i].backdrop {
                 if t < backT { backT = t; back = i }
             } else if t < bestT { bestT = t; best = i }

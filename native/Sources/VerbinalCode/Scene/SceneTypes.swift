@@ -24,11 +24,21 @@ struct PickEntry {
     let shape: ShapeClass
     let local: Int           // first instance in its class buffer
     let count: Int           // contiguous instances this pick owns (file stripes / resistor bands)
-    let mn: SIMD3<Float>
+    let mn: SIMD3<Float>     // world AABB (LOOSE for a rotated pick — used by the cage/marquee, not the hit test)
     let mx: SIMD3<Float>
     let target: HoverTarget
     var backdrop: Bool = false   // the module plate slab: a fallback pick, yielded to ANY surface element
                                  // (file/function/package) on it — its loose rotated AABB must not shadow them
+    /// For a pick on a ROTATED plate: the EXACT oriented box (the pick's original axis-aligned box + the
+    /// inverse of the plate's world rotation). The ray test transforms the ray by `inv` and tests this box,
+    /// so a tilted big shape's loose AABB can't swallow the small shapes beside it. nil ⇒ axis-aligned.
+    var obb: PickOBB? = nil
+}
+
+struct PickOBB {
+    let inv: simd_float4x4          // inverse of the plate's world rotation (about its centre)
+    let mn: SIMD3<Float>            // the pick's ORIGINAL (un-rotated) box, in that local frame
+    let mx: SIMD3<Float>
 }
 
 // A 3D line segment with an RGB color — the unit the EdgePass renders as a camera-facing
