@@ -212,27 +212,15 @@ enum PythonHighlighter {
 
     // MARK: predicates
 
-    private static func isIdentStart(_ c: UInt16) -> Bool {
-        (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127
-    }
-    private static func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) }
-    private static func isNumberChar(_ c: UInt16) -> Bool {
-        (c >= 48 && c <= 57) || c == 46 || c == 95 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 43 || c == 45
-    }
+    // Lexer char predicates: SyntaxCore.LexChars. Python numbers admit `_` separators AND a `+`/`-`
+    // exponent sign (1e+5), so isNumberChar opts into exponentSign.
+    private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+    private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
+    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c, exponentSign: true) }
     private static func isPrefixLetter(_ c: UInt16) -> Bool {   // r R b B u U f F t T
         c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85
             || c == 102 || c == 70 || c == 116 || c == 84
     }
-    private static func firstIsUpper(_ w: String) -> Bool {
-        w.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true
-    }
-    private static func isScreamingCase(_ w: String) -> Bool {
-        guard w.count >= 2 else { return false }
-        var hasUpper = false
-        for ch in w.unicodeScalars {
-            if CharacterSet.lowercaseLetters.contains(ch) { return false }
-            if CharacterSet.uppercaseLetters.contains(ch) { hasUpper = true }
-        }
-        return hasUpper
-    }
+    private static func firstIsUpper(_ w: String) -> Bool { LexChars.firstIsUpper(w) }
+    private static func isScreamingCase(_ w: String) -> Bool { LexChars.isScreamingCase(w) }
 }

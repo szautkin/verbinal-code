@@ -272,28 +272,15 @@ struct LexerHighlighter {
         return nil   // unterminated → treat the `/` as division
     }
 
-    private func isIdentStart(_ c: UInt16) -> Bool {
-        (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 || c > 127
-    }
+    // Lexer char predicates: SyntaxCore.LexChars. This (JS/TS/Java/Go) backend additionally allows `$` in
+    // identifiers, so isIdentStart OR's it in and isIdentCont builds on the local (dollar-aware) start.
+    private func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) || c == 36 }
     private func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) }
-    private func isNumberChar(_ c: UInt16) -> Bool {
-        (c >= 48 && c <= 57) || c == 46 || c == 95 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
-    }
+    private func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c) }
     // Python string-literal prefix letters: r R b B u U f F.
     private func isPrefixLetter(_ c: UInt16) -> Bool {
         c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85 || c == 102 || c == 70
     }
-    private func firstIsUpper(_ w: String) -> Bool {
-        w.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true
-    }
-    // SCREAMING_SNAKE_CASE: ≥2 chars, at least one uppercase letter, no lowercase letters.
-    private func isScreamingCase(_ w: String) -> Bool {
-        guard w.count >= 2 else { return false }
-        var hasUpper = false
-        for ch in w.unicodeScalars {
-            if CharacterSet.lowercaseLetters.contains(ch) { return false }
-            if CharacterSet.uppercaseLetters.contains(ch) { hasUpper = true }
-        }
-        return hasUpper
-    }
+    private func firstIsUpper(_ w: String) -> Bool { LexChars.firstIsUpper(w) }
+    private func isScreamingCase(_ w: String) -> Bool { LexChars.isScreamingCase(w) }
 }

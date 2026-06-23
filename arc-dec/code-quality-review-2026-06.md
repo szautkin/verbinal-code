@@ -231,4 +231,11 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   malformed request carrying an `id` but no `method` now gets `-32600` instead of silence. The
   *missing-required* half is deferred — it needs a per-tool `required` schema annotation (several tools
   intentionally default omitted params, so it can't be inferred safely from the descriptions).
-- **All T-items — open** (recommended follow-ups above).
+- **T3 — in progress.** Shared lexer char-predicates (`isIdentStart`/`isIdentCont`/`isNumberChar`/
+  `firstIsUpper`/`isScreamingCase` — the last duplicated 9× across the package) extracted to
+  `SyntaxCore.LexChars` as the single source of truth; the 6 hand-written highlighters forward to it, with
+  the genuine per-language divergences (C's no-`_`, Python's exponent signs, JS's `$`) as parameters.
+  Behaviour-preserving — ParserKit conformance + fuzz + oracle suite green (82 tests). Remaining T3: the
+  `add`/`lineOf`/`diag` token/diag sink (duplicated 5×), the identifier-classification cascade, the
+  script/markup/config predicate variants, and the full `LexCore`/`LanguageProfile` table.
+- **T1, T2, T4, T5 — open** (recommended follow-ups above).

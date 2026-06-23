@@ -234,23 +234,11 @@ enum CHighlighter {
         (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
     }
     private static func isExponent(_ c: UInt16) -> Bool { c == 101 || c == 69 || c == 112 || c == 80 }  // e E p P
-    private static func isIdentStart(_ c: UInt16) -> Bool {
-        (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127
-    }
-    private static func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) }
-    private static func isNumberChar(_ c: UInt16) -> Bool {
-        (c >= 48 && c <= 57) || c == 46 || (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
-    }
-    private static func firstIsUpper(_ w: String) -> Bool {
-        w.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true
-    }
-    private static func isScreamingCase(_ w: String) -> Bool {
-        guard w.count >= 2 else { return false }
-        var hasUpper = false
-        for ch in w.unicodeScalars {
-            if CharacterSet.lowercaseLetters.contains(ch) { return false }
-            if CharacterSet.uppercaseLetters.contains(ch) { hasUpper = true }
-        }
-        return hasUpper
-    }
+    // Lexer char predicates live in SyntaxCore.LexChars (single source of truth). C number literals do NOT
+    // use `_` digit separators, so isNumberChar opts out — the one place C legitimately differs.
+    private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+    private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
+    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c, underscore: false) }
+    private static func firstIsUpper(_ w: String) -> Bool { LexChars.firstIsUpper(w) }
+    private static func isScreamingCase(_ w: String) -> Bool { LexChars.isScreamingCase(w) }
 }
