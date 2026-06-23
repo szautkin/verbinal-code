@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor @objc private func exportBoardImage() { AppModel.shared.exportBoardImage() }
+    @MainActor @objc private func reanalyzeRepo() { AppModel.shared.reanalyze() }
 
     // Enable Save only when there are unsaved edits; Export only when a repo is loaded (the standard
     // Edit items validate themselves through the responder chain on the text view).
@@ -112,6 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         export.keyEquivalentModifierMask = [.command, .shift]
         export.target = self
         fileMenu.addItem(export)
+        fileMenu.addItem(.separator())
+        // Re-analyze: re-extract from source, ignoring the cached snapshot — the fix when the board shows
+        // stale/wrong functions after a source change or an analyzer update.
+        let reanalyze = NSMenuItem(title: "Re-analyze Repo", action: #selector(reanalyzeRepo), keyEquivalent: "r")
+        reanalyze.target = self
+        fileMenu.addItem(reanalyze)
 
         // Edit menu — standard responder-chain editing actions reach the focused text view; ⌘Z/⌘⇧Z
         // drive NSTextView's native undo (the editor sets allowsUndo = true).

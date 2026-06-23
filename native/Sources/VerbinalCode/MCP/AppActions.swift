@@ -200,6 +200,7 @@ enum AppActions {
     static func pan(_ dx: Double, _ dy: Double) -> String { m.boardCamera?.pan(dx: Float(dx), dy: Float(dy)); return "ok" }
     static func zoom(_ d: Double) -> String { m.boardCamera?.zoom(Float(d)); return "ok" }
     static func resetCamera() -> String { m.boardCamera?.goHome(); return "ok" }
+    static func reanalyze() -> String { m.reanalyze(); return "re-analyzing the repo from source (ignoring the cached snapshot)" }
     static func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
     static func cameraFrame(_ id: String) -> String {
         guard let p = m.boardRenderProxy?.focusPoint(forID: id) else { return "no board element with id \(id)" }

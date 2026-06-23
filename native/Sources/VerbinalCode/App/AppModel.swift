@@ -553,6 +553,19 @@ final class AppModel: ObservableObject {
 
     /// Load a repo off-main (so the progress bar paints), then analyze. Drives `buildProgress`
     /// through reading → analyzing → composing.
+    /// One-shot: the next `analyze` skips the warm snapshot cache and re-extracts from source. Set by
+    /// `reanalyze()`; consumed (reset) at the start of `analyze`.
+    private var forceFreshAnalysis = false
+
+    /// Force a fresh analysis of the current repo — re-extract functions/imports/edges from source, ignoring
+    /// the persisted snapshot. The escape hatch when the cache is stale (e.g. the analyzer logic changed but
+    /// a still-"valid" snapshot kept serving old results). Wired to the ↻ Re-analyze action + MCP.
+    func reanalyze() {
+        guard let root = repo?.root else { return }
+        forceFreshAnalysis = true
+        load(root: root)
+    }
+
     func load(root: String) {
         let switchingRepo = (repo?.root != root)
         stopWatching()            // a new load supersedes the old repo entirely — stop watching it first
@@ -1115,13 +1128,14 @@ final class AppModel: ObservableObject {
     private func analyze(_ r: RepoModel, gen: Int, contentRoot: String? = nil) {
         let readRoot = contentRoot ?? r.root   // History time-travel reads contents from the extracted tree
         let live = (contentRoot == nil)        // only a live working-tree load reads/writes the snapshot cache
+        let freshOnly = forceFreshAnalysis; forceFreshAnalysis = false   // reanalyze() one-shot: skip the warm cache
         let projID = projectStore.current?.id
         let store = projectStore.fileStore
         analysisTask = Task.detached(priority: .userInitiated) {
             // Warm fast-path: a valid persisted snapshot paints the board instantly, skipping the heavy
             // parse + call-graph + I/O scan. The source-line cache the live watcher needs is then refilled by
             // a plain read (no re-parse) — far cheaper than a full analyze.
-            if live, let projID, let snap = store.load(RepoSnapshot.self, .snapshot, project: projID),
+            if live, !freshOnly, let projID, let snap = store.load(RepoSnapshot.self, .snapshot, project: projID),
                snap.isValid(for: r) {
                 await MainActor.run {
                     guard gen == self.loadGen else { return }
