@@ -120,7 +120,7 @@ struct BoardViewport: NSViewRepresentable {
             // rebuild); an authored GROUP previews with member cages. Commit relocates.
             view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in
                 guard let renderer, let coord else { return }
-                if Self.livePlateDrag(coord, renderer, dx: dx, dz: dz, dTheta: 0, committed: committed) { return }
+                if Self.livePlateDrag(coord, renderer, dx: dx, dz: dz, rotation: .identityRotation, committed: committed) { return }
                 let m = AppModel.shared
                 if committed { if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }; return }
                 let memberIDs: [String] = m.activeGroupID.map { Array(m.groupMembers($0)) } ?? []
@@ -134,9 +134,9 @@ struct BoardViewport: NSViewRepresentable {
                 if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
             }
             // Rotate-drag (⌥ in move mode): the plate spins LIVE under the cursor (same in-buffer path).
-            view.onRotateDrag = { [weak renderer, weak coord = context.coordinator] dTheta, committed in
+            view.onRotateDrag = { [weak renderer, weak coord = context.coordinator] q, committed in
                 guard let renderer, let coord else { return }
-                _ = Self.livePlateDrag(coord, renderer, dx: 0, dz: 0, dTheta: dTheta, committed: committed)
+                _ = Self.livePlateDrag(coord, renderer, dx: 0, dz: 0, rotation: q, committed: committed)
             }
             // Right-click contextual menu: actions for the plate/element under the cursor (select, move/
             // rotate, foundation shape) + selection (group) + layout — the RTS "right-click to command" feel.
@@ -263,18 +263,18 @@ struct BoardViewport: NSViewRepresentable {
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
     }
 
-    /// Drive a live plate drag (move when dTheta==0, spin when dx==dz==0) entirely in-buffer — the plate's
-    /// instances AND its links transform under the cursor each frame with no board rebuild. On commit it
-    /// ends the preview and applies the delta to the overlay (the now-instant rebuild lands at the same
-    /// spot). Returns true if a plate handled the drag (so the caller skips the group-cage path).
+    /// Drive a live plate drag (move when `rotation` is identity, tumble when dx==dz==0) entirely in-buffer —
+    /// the plate's instances AND its links transform under the cursor each frame with no board rebuild. On
+    /// commit it ends the preview and applies the delta to the overlay (the now-instant rebuild lands at the
+    /// same spot). Returns true if a plate handled the drag (so the caller skips the group-cage path).
     @MainActor static func livePlateDrag(_ coord: Coordinator, _ renderer: Renderer,
-                                         dx: Float, dz: Float, dTheta: Float, committed: Bool) -> Bool {
+                                         dx: Float, dz: Float, rotation: simd_quatf, committed: Bool) -> Bool {
         let m = AppModel.shared
         guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
         if committed {
             renderer.endPlatePreview(); coord.platePreviewActive = false
             coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil
-            if dTheta != 0 { m.rotatePlate(mod, by: dTheta) }
+            if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
             return true
         }
@@ -286,9 +286,9 @@ struct BoardViewport: NSViewRepresentable {
             coord.previewBaseGlows = coord.plateGlow?.glows
             if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
         }
-        renderer.updatePlatePreview(dx: dx, dz: dz, dTheta: dTheta)
+        renderer.updatePlatePreview(dx: dx, dz: dz, rotation: rotation)
         guard let b = renderer.previewBounds else { return true }
-        let xf = plateTransform(dx: dx, dz: dz, theta: dTheta, center: renderer.previewCenter)
+        let xf = plateTransform(dx: dx, dz: dz, rotation: rotation, center: renderer.previewCenter)
         func inFoot(_ x: Float, _ z: Float) -> Bool { x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ }
         func t(_ p: SIMD3<Float>) -> SIMD3<Float> {
             guard inFoot(p.x, p.z) else { return p }

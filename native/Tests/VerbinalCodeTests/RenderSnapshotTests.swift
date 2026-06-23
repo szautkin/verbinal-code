@@ -566,9 +566,11 @@ final class RenderSnapshotTests: XCTestCase {
         baseplate.setExtent(BoardViewport.sceneHalfExtent(board), device: device)
         camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 40; camera.elevation = 0.35; camera.azimuth = 0.7
 
-        // Live-drag the "core" plate to the side AND spin it (no rebuild) — begin/update must not crash.
+        // Live-drag the "core" plate to the side AND tumble it on multiple axes (no rebuild) — begin/update
+        // must not crash, and the quaternion preview path must handle a combined yaw+pitch.
         renderer.beginPlatePreview(module: "core")
-        renderer.updatePlatePreview(dx: 6, dz: -5, dTheta: .pi / 6)
+        renderer.updatePlatePreview(dx: 6, dz: -5, rotation: simd_normalize(
+            simd_quatf(angle: .pi / 6, axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: .pi / 8, axis: SIMD3<Float>(1, 0, 0))))
 
         let w = 1100, h = 700
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
@@ -603,7 +605,7 @@ final class RenderSnapshotTests: XCTestCase {
                                      externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
         let spun = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon,
-                                    rotations: ["core": .pi / 4], mode: .file)
+                                    rotations: ["core": simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 1, 0))], mode: .file)
         // The spun plate's box AABBs move (rotated about the plate centre); the OTHER plate is untouched.
         XCTAssertGreaterThan(simd_distance(boxCentroid(plain, "core"), boxCentroid(spun, "core")), 0.3, "core boxes rotated")
         XCTAssertLessThan(simd_distance(boxCentroid(plain, "app"), boxCentroid(spun, "app")), 0.001, "app plate unaffected")
@@ -793,9 +795,9 @@ final class RenderSnapshotTests: XCTestCase {
         // Drag "app" by +24 in x (toward and past core) — exactly what livePlateDrag drives each frame.
         renderer.beginPlatePreview(module: "app")
         let (dx, dz): (Float, Float) = (24, 3)
-        renderer.updatePlatePreview(dx: dx, dz: dz, dTheta: 0)
+        renderer.updatePlatePreview(dx: dx, dz: dz, rotation: .identityRotation)
         guard let pb = renderer.previewBounds else { return XCTFail("no preview bounds") }
-        let xf = plateTransform(dx: dx, dz: dz, theta: 0, center: renderer.previewCenter)
+        let xf = plateTransform(dx: dx, dz: dz, rotation: .identityRotation, center: renderer.previewCenter)
         func inFoot(_ x: Float, _ z: Float) -> Bool { x >= pb.minX && x <= pb.maxX && z >= pb.minZ && z <= pb.maxZ }
         plateGlow.setGlows(board.plateGlows.map { g in   // replicate the viewport's glow rubber-band
             guard inFoot(g.posRadius.x, g.posRadius.z) else { return g }

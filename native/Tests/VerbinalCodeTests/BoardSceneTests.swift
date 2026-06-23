@@ -120,6 +120,70 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(board.packageLabels.count, 2, "two package labels — react + lodash, no relative imports")
     }
 
+    // A plate tumble reaches ALL THREE axes, not just yaw. A yaw about world-up leaves every box at its
+    // original height (Ry never touches Y); a pitch about world-X tips the plate so boxes visibly change
+    // height — exactly what the old single-axis (Ry-only) rotation could never do.
+    func testPlateTumbleReachesAllAxes() {
+        let repo = RepoModel(root: "/tmp/x", files: [
+            FileEntry(path: "core/a.ts", loc: 40, bytes: 400),
+            FileEntry(path: "core/b.ts", loc: 25, bytes: 250),
+            FileEntry(path: "core/c.ts", loc: 60, bytes: 600),
+            FileEntry(path: "core/d.ts", loc: 15, bytes: 150),
+        ])
+        func boxYs(_ q: simd_quatf) -> [Float] {
+            let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:],
+                                         callEdges: [], externalRefs: [], platesActive: true,
+                                         rotations: ["core": q], mode: .file)
+            return (board.instancesByClass[.prism] ?? []).map { $0.model.columns.3.y }
+        }
+        let base  = boxYs(.identityRotation)
+        let yaw   = boxYs(simd_quatf(angle: .pi / 3, axis: SIMD3<Float>(0, 1, 0)))
+        let pitch = boxYs(simd_quatf(angle: .pi / 3, axis: SIMD3<Float>(1, 0, 0)))
+        XCTAssertFalse(base.isEmpty, "the plate emitted box instances")
+        XCTAssertEqual(base.count, yaw.count); XCTAssertEqual(base.count, pitch.count)
+        let yawDY   = zip(base, yaw).map { abs($0 - $1) }.max() ?? 0
+        let pitchDY = zip(base, pitch).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertLessThan(yawDY, 0.02, "yaw about vertical keeps box heights")
+        XCTAssertGreaterThan(pitchDY, 0.3, "a pitch tips the plate, moving boxes in Y (all-axis tumble)")
+    }
+
+    // The no-pop guarantee: a live drag previews R(delta)·(baked = R(old)·orig) and the commit bakes
+    // R(delta·old)·orig. They're equal iff R(delta)·R(old) == R(delta·old) — asserted directly for a
+    // non-trivial multi-axis pair so a regression in rotationMatrix can't reintroduce a commit pop.
+    func testRotationComposeNoPop() {
+        let old   = simd_normalize(simd_quatf(angle: 0.6, axis: simd_normalize(SIMD3<Float>(0.2, 1, 0.4))))
+        let delta = simd_normalize(simd_quatf(angle: -0.9, axis: simd_normalize(SIMD3<Float>(1, 0.3, -0.7))))
+        let a = rotationMatrix(simd_normalize(delta * old))
+        let b = rotationMatrix(delta) * rotationMatrix(old)
+        var maxErr: Float = 0
+        for c in 0..<4 { for r in 0..<4 { maxErr = max(maxErr, abs(a[c][r] - b[c][r])) } }
+        XCTAssertLessThan(maxErr, 1e-5, "R(delta·old) == R(delta)·R(old): the live tumble commits with no pop")
+    }
+
+    // A persisted overlay from before the 3-axis change stored plateRotations as [module: yawRadians];
+    // decoding must migrate each to the equivalent yaw quaternion so old plate spins survive the change.
+    func testPlateRotationLegacyMigration() throws {
+        let legacyJSON = #"{"plateRotations":{"core":0.7853981633974483},"version":1}"#
+        let overlay = try JSONDecoder().decode(SceneOverlay.self, from: Data(legacyJSON.utf8))
+        let stored = try XCTUnwrap(overlay.plateRotations["core"])
+        let mq = rotationMatrix(simd_quatf(stored: stored))
+        let me = rotationMatrix(simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 1, 0)))
+        var maxErr: Float = 0
+        for c in 0..<4 { for r in 0..<4 { maxErr = max(maxErr, abs(mq[c][r] - me[c][r])) } }
+        XCTAssertLessThan(maxErr, 1e-5, "legacy yaw radians migrate to the matching yaw quaternion")
+    }
+
+    // The current quaternion form round-trips through Codable (decodes via the SIMD4 branch, not the
+    // legacy-Float fallback) so a tumbled plate persists across launches.
+    func testPlateRotationQuatRoundTrips() throws {
+        var overlay = SceneOverlay()
+        let q = simd_normalize(simd_quatf(angle: 0.7, axis: simd_normalize(SIMD3<Float>(0.3, 1, 0.2))))
+        overlay.plateRotations["core"] = q.stored
+        let back = try JSONDecoder().decode(SceneOverlay.self, from: JSONEncoder().encode(overlay))
+        let stored = try XCTUnwrap(back.plateRotations["core"])
+        XCTAssertEqual(simd_length(stored - q.stored), Float(0), accuracy: 1e-6, "quaternion plate rotation round-trips")
+    }
+
     // File mode: each function is one stripe prism but a SINGLE pick owns all n stripes; an empty
     // file is one solid box (count 1). This count-aggregation drives whole-box glow on select.
     func testFileModeStripePickAggregation() {

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import simd
 
 // Shared app state both the board and the tree read. A singleton so the menu (⌘O) and
 // the empty-state button can reach the same instance the views observe.
@@ -355,13 +356,25 @@ final class AppModel: ObservableObject {
         guard !overlay.plateOffsets.isEmpty || !overlay.plateRotations.isEmpty else { return }
         overlay.plateOffsets = [:]; overlay.plateRotations = [:]; overlayChanged()
     }
-    /// Spin a plate about its vertical axis (radians), layered on the auto layout. Persisted.
-    func rotatePlate(_ module: String, by dTheta: Float) {
-        overlay.plateRotations[module, default: 0] += dTheta
+    /// Tumble a plate by a world-space quaternion `delta`, composed onto its existing rotation (`delta·old`)
+    /// — full 3-axis, layered on the auto layout. Persisted. Matches the live-drag preview exactly, so the
+    /// rebuild on commit lands where the drag previewed.
+    func rotatePlate(_ module: String, byQuat delta: simd_quatf) {
+        guard delta.isMeaningfulRotation else { return }
+        let current = simd_quatf(stored: overlay.plateRotations[module] ?? simd_quatf.identityRotation.stored)
+        overlay.plateRotations[module] = simd_normalize(delta * current).stored
         overlayChanged()
     }
-    /// Per-module plate spin (radians) the board build consumes. Only meaningful while a plate layout shows.
-    var plateRotations: [String: Float] { (platesEnabled || galaxyMode) ? overlay.plateRotations : [:] }
+    /// Convenience: spin a plate about its vertical (yaw) axis by `dTheta` radians — used by the MCP
+    /// `rotate_plate` tool and any yaw-only caller.
+    func rotatePlate(_ module: String, by dTheta: Float) {
+        rotatePlate(module, byQuat: simd_quatf(angle: dTheta, axis: SIMD3<Float>(0, 1, 0)))
+    }
+    /// Per-module plate rotation (world-space quaternion) the board build consumes. Only meaningful while a
+    /// plate layout shows.
+    var plateRotations: [String: simd_quatf] {
+        (platesEnabled || galaxyMode) ? overlay.plateRotations.mapValues { simd_quatf(stored: $0) } : [:]
+    }
     private var displayRepoCache: (version: Int, repo: RepoModel?)?
     /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
     /// (BoardScene's treemap + plate / galaxy / onion offsets) reads this, so positions stay consistent; the

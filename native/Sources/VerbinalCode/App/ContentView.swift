@@ -317,7 +317,7 @@ struct ContentView: View {
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.moveMode ? .accentColor : nil)
-                    .help("Move mode: drag the active group/plate to relocate it; ⌥-drag spins the active plate (files stay on disk)")
+                    .help("Move mode: drag the active group/plate to relocate it; ⌥-drag tumbles the active plate (files stay on disk)")
                     Button {
                         model.rotateMode.toggle()
                     } label: {
@@ -326,7 +326,7 @@ struct ContentView: View {
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.rotateMode ? .accentColor : nil)
-                    .help("Rotate mode: drag to spin the selected plate about its centre — its files, sky beacons, and underground packages all turn with it")
+                    .help("Rotate mode: drag to tumble the selected plate about its centre on all 3 axes — horizontal = spin (yaw), vertical = tip (pitch), ⇧-drag = roll. Its files, sky beacons, and underground packages all turn with it")
 
                     if model.activeGroupID != nil {
                         // Split-button: click to spread the active group a bit more (repeatable); the menu

@@ -169,6 +169,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
         }
         picks = board.picks
+        plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
         aabbs = picks.map { ($0.mn, $0.mx) }
         pickIndexByID = [:]
         for (i, p) in picks.enumerated() { pickIndexByID[NodeID.of(p.target)] = i }
@@ -347,6 +348,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var platePreview: [(shape: ShapeClass, index: Int, base: simd_float4x4)] = []
     private(set) var previewBounds: (minX: Float, maxX: Float, minZ: Float, maxZ: Float)?
     private(set) var previewCenter = SIMD3<Float>(repeating: 0)
+    private var plateCenters: [String: SIMD3<Float>] = [:]   // module → build's 3-D plate centre (incl. elevation)
 
     func beginPlatePreview(module: String) {
         platePreview = []; previewBounds = nil
@@ -360,7 +362,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         guard any else { return }
         focusRectBase = focusRect   // the lit (un-dimmed) zone follows the drag, so the plate keeps its light
-        previewCenter = SIMD3<Float>((mnX + mxX) * 0.5, 0, (mnZ + mxZ) * 0.5)
+        // Tumble about the build's true 3-D plate centre (incl. elevation), NOT y=0 — for a pitch/roll a
+        // y=0 pivot would swing the plate through an arc and pop on commit; the build uses plateCenters too.
+        previewCenter = plateCenters[module] ?? SIMD3<Float>((mnX + mxX) * 0.5, 0, (mnZ + mxZ) * 0.5)
         let margin: Float = 3
         mnX -= margin; mxX += margin; mnZ -= margin; mxZ += margin
         previewBounds = (mnX, mxX, mnZ, mxZ)
@@ -375,9 +379,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
 
-    /// Transform the previewed plate's instances by a total move (dx,dz) + spin (dTheta) from drag-start.
-    func updatePlatePreview(dx: Float, dz: Float, dTheta: Float) {
-        let xform = plateTransform(dx: dx, dz: dz, theta: dTheta, center: previewCenter)
+    /// Transform the previewed plate's instances by a total move (dx,dz) + tumble quaternion from drag-start.
+    func updatePlatePreview(dx: Float, dz: Float, rotation q: simd_quatf) {
+        let xform = plateTransform(dx: dx, dz: dz, rotation: q, center: previewCenter)
         for e in platePreview {
             guard let buf = groups[e.shape]?.buffer else { continue }
             var model = xform * e.base

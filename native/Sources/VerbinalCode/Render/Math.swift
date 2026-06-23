@@ -12,18 +12,33 @@ func scaleMatrix(_ s: SIMD3<Float>) -> simd_float4x4 {
     simd_float4x4(diagonal: SIMD4<Float>(s.x, s.y, s.z, 1))
 }
 
-/// Column-major rotation about the vertical (Y) axis. One SSOT — the build's plate-rotation pass and the
-/// live-drag preview MUST agree, so they share this rather than hand-copying the same matrix.
-func rotationYMatrix(_ theta: Float) -> simd_float4x4 {
-    let c = cos(theta), s = sin(theta)
-    return simd_float4x4(SIMD4<Float>(c, 0, -s, 0), SIMD4<Float>(0, 1, 0, 0),
-                         SIMD4<Float>(s, 0,  c, 0), SIMD4<Float>(0, 0, 0, 1))
+// MARK: plate rotation — full 3-axis tumble (quaternion)
+
+extension simd_quatf {
+    /// Persisted / wire form: `(imag.x, imag.y, imag.z, real)` (simd's own `.vector` order). Identity = (0,0,0,1).
+    var stored: SIMD4<Float> { vector }
+    /// Rebuild from `stored`; an all-zero vector (absent / legacy default) reads back as identity, and the
+    /// result is renormalized so accumulated drift never denormalizes the rotation.
+    init(stored v: SIMD4<Float>) {
+        self = simd_length(v) < 1e-6 ? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1) : simd_normalize(simd_quatf(vector: v))
+    }
+    static let identityRotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+    /// True for a non-trivial rotation — lets the build skip identity plates (the imag part is 0 at identity).
+    var isMeaningfulRotation: Bool { simd_length(imag) > 1e-6 }
 }
 
-/// The live plate transform: rotate by `theta` about the vertical axis through `center`, then translate by
-/// (dx,0,dz). Shared by the live-drag instance/link preview so move + spin compose into one matrix.
-func plateTransform(dx: Float, dz: Float, theta: Float, center: SIMD3<Float>) -> simd_float4x4 {
-    return translationMatrix(SIMD3<Float>(dx, 0, dz)) * translationMatrix(center) * rotationYMatrix(theta) * translationMatrix(-center)
+/// Column-major rotation matrix from a unit quaternion — the ONE rotation SSOT. The build's plate-rotation
+/// pass and the live-drag preview share it, and `R(a)·R(b) == R(a·b)` is exactly what lets a live tumble
+/// commit into the persisted quaternion (`delta · old`) with no visible pop, on any axis.
+func rotationMatrix(_ q: simd_quatf) -> simd_float4x4 {
+    simd_float4x4(q)
+}
+
+/// The live plate transform: rotate by quaternion `q` about `center` (the plate's true 3-D centre, so a
+/// tilt tips it in place rather than swinging it), then translate by (dx,0,dz). Shared by the live-drag
+/// instance/link preview so a move + a 3-axis tumble compose into one matrix.
+func plateTransform(dx: Float, dz: Float, rotation q: simd_quatf, center: SIMD3<Float>) -> simd_float4x4 {
+    translationMatrix(SIMD3<Float>(dx, 0, dz)) * translationMatrix(center) * rotationMatrix(q) * translationMatrix(-center)
 }
 
 func lookAtRH(eye: SIMD3<Float>, center: SIMD3<Float>, up: SIMD3<Float>) -> simd_float4x4 {

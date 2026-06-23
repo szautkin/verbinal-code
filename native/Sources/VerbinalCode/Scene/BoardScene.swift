@@ -31,7 +31,7 @@ enum BoardScene {
                       plateShape: PlateShape = .rect,       // DEFAULT plate base shape: rect / circle / octagon
                       plateShapes: [String: PlateShape] = [:],  // per-module shape override (one plate ≠ the rest)
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
-                      rotations: [String: Float] = [:],     // module → spin (radians) about its plate's vertical axis
+                      rotations: [String: simd_quatf] = [:], // module → world-space tumble quaternion (yaw/pitch/roll)
                       mode: ViewMode) -> BuiltBoard {
 
         // The selected plate's slab is highlighted (below); the UNSELECTED plates dim via a smooth shader
@@ -234,34 +234,42 @@ enum BoardScene {
                      filePos: filePos, positions: positions,
                      segments: &segments, linksBySelectable: &linksBySelectable)
 
-        // ── Plate rotation: spin each rotated plate's geometry about its centre. Done as ONE post-build
-        //    pass — a point-in-footprint test maps instances / picks / link endpoints to their plate (valid
-        //    because plates are spatially separated), so no rotation has to thread through every emit site. ──
+        // ── Plate rotation: tumble each rotated plate's geometry about its 3-D centre (full yaw/pitch/roll).
+        //    Done as ONE post-build pass — a point-in-footprint test maps instances / picks / link endpoints
+        //    to AT MOST ONE plate by their ORIGINAL XZ, so no rotation threads through every emit site, and a
+        //    steep tilt that sweeps a plate's tall geometry into a neighbour's column can't double-rotate it
+        //    (membership is decided once, before any matrix is applied). Plates are spatially separated. ──
         if platesActive {
-            for (mod, theta) in rotations where theta != 0 {
-                guard let center = plateCenters[mod], let b = plateBounds[mod] else { continue }
-                let R = Self.rotationAbout(center, theta)
-                let margin: Float = 3   // catch the padded slab + the channel anchors that fan out past the cluster
-                let minX = b.x - margin, maxX = b.x + b.w + margin, minZ = b.z - margin, maxZ = b.z + b.d + margin
-                func inFoot(_ x: Float, _ z: Float) -> Bool { x >= minX && x <= maxX && z >= minZ && z <= maxZ }
+            let margin: Float = 3   // catch the padded slab + the channel anchors that fan out past the cluster
+            let rotated: [(R: simd_float4x4, minX: Float, maxX: Float, minZ: Float, maxZ: Float)] =
+                rotations.compactMap { (mod, q) in
+                    guard q.isMeaningfulRotation, let center = plateCenters[mod], let b = plateBounds[mod] else { return nil }
+                    return (Self.rotationAbout(center, q), b.x - margin, b.x + b.w + margin, b.z - margin, b.z + b.d + margin)
+                }
+            if !rotated.isEmpty {
+                func plateR(_ x: Float, _ z: Float) -> simd_float4x4? {   // first plate whose footprint holds (x,z)
+                    for p in rotated where x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ { return p.R }
+                    return nil
+                }
                 for (shape, insts) in byClass {           // instances (boxes, slab, packages, channels)
                     var arr = insts
-                    for i in arr.indices where inFoot(arr[i].model.columns.3.x, arr[i].model.columns.3.z) {
-                        arr[i].model = R * arr[i].model
+                    for i in arr.indices {
+                        let t = arr[i].model.columns.3
+                        if let R = plateR(t.x, t.z) { arr[i].model = R * arr[i].model }
                     }
                     byClass[shape] = arr
                 }
                 for i in picks.indices {                  // pick AABBs (so rotated boxes/slab stay clickable)
                     let p = picks[i]
                     let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
-                    if inFoot(cx, cz) {
+                    if let R = plateR(cx, cz) {
                         let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, R)
                         picks[i] = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target)
                     }
                 }
                 func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
-                    let a = inFoot(s.a.x, s.a.z) ? Self.xform(R, s.a) : s.a
-                    let b = inFoot(s.b.x, s.b.z) ? Self.xform(R, s.b) : s.b
+                    let a = plateR(s.a.x, s.a.z).map { Self.xform($0, s.a) } ?? s.a
+                    let b = plateR(s.b.x, s.b.z).map { Self.xform($0, s.b) } ?? s.b
                     return LineSeg(a: a, b: b, color: s.color)
                 }
                 for i in segments.indices { segments[i] = rotSeg(segments[i]) }
@@ -298,9 +306,10 @@ enum BoardScene {
         min(max(Float(loc) * Glossary.heightPerLOC, Glossary.minFuncHeight), Glossary.maxFuncHeight)
     }
 
-    /// A rotation of `theta` (radians) about the vertical axis through `center` — T(c)·Ry(θ)·T(-c).
-    private static func rotationAbout(_ center: SIMD3<Float>, _ theta: Float) -> simd_float4x4 {
-        translationMatrix(center) * rotationYMatrix(theta) * translationMatrix(-center)   // shared Ry (Math.swift)
+    /// A rotation by quaternion `q` about `center` — T(c)·R(q)·T(-c). `q` is world-space, so this tilts a
+    /// plate's whole column (boxes, slab, packages, channels) about its true centre. Shared SSOT (Math.swift).
+    private static func rotationAbout(_ center: SIMD3<Float>, _ q: simd_quatf) -> simd_float4x4 {
+        translationMatrix(center) * rotationMatrix(q) * translationMatrix(-center)
     }
     private static func xform(_ m: simd_float4x4, _ p: SIMD3<Float>) -> SIMD3<Float> {
         let v = m * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)

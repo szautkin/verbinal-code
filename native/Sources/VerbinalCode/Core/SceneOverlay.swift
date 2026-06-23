@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// The editable *logical overlay* layered on top of the (immutable, disk-derived) structure graph — the
 /// half of the scene that the user / AI agents shape and that is persisted per-repo, **never touching the
@@ -12,9 +13,12 @@ struct SceneOverlay: Codable, Equatable {
     /// Manual per-module plate nudges (module → world offset, x/z on the ground + y elevation), layered on
     /// top of the auto plate / galaxy layout so the user can reposition a plate. Authored & persisted.
     var plateOffsets: [String: SIMD3<Float>] = [:]
-    /// Manual per-module plate rotation (module → radians about the plate's vertical axis), layered on the
-    /// auto layout so the user can spin a plate. Authored & persisted.
-    var plateRotations: [String: Float] = [:]
+    /// Manual per-module plate rotation (module → a world-space unit quaternion in `.stored` form —
+    /// `(ix,iy,iz,r)`, identity = (0,0,0,1)), layered on the auto layout so the user can tumble a plate on
+    /// ALL THREE axes (yaw/pitch/roll), not just spin it about vertical. Authored & persisted. A quaternion
+    /// (not Euler angles) so the live-drag delta composes into storage with no commit-pop. Legacy persisted
+    /// overlays stored a single yaw `Float`; `init(from:)` migrates those to a yaw quaternion.
+    var plateRotations: [String: SIMD4<Float>] = [:]
     /// Per-module foundation-shape override (module → rect / circle / octagon), layered on the global default
     /// `AppModel.plateShape` so one plate can differ from the rest. Authored & persisted.
     var plateShapes: [String: PlateShape] = [:]
@@ -30,7 +34,15 @@ struct SceneOverlay: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
         plateOffsets = try c.decodeIfPresent([String: SIMD3<Float>].self, forKey: .plateOffsets) ?? [:]
-        plateRotations = try c.decodeIfPresent([String: Float].self, forKey: .plateRotations) ?? [:]
+        // Quaternion form (current) decodes as [String: SIMD4]; a legacy overlay stored [String: Float] yaw
+        // radians — migrate each to a yaw quaternion so old plate spins survive the format change.
+        if let q = try? c.decode([String: SIMD4<Float>].self, forKey: .plateRotations) {
+            plateRotations = q
+        } else if let legacyYaw = try? c.decode([String: Float].self, forKey: .plateRotations) {
+            plateRotations = legacyYaw.mapValues { simd_quatf(angle: $0, axis: SIMD3<Float>(0, 1, 0)).stored }
+        } else {
+            plateRotations = [:]
+        }
         plateShapes = try c.decodeIfPresent([String: PlateShape].self, forKey: .plateShapes) ?? [:]
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }

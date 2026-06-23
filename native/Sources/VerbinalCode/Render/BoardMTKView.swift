@@ -14,12 +14,12 @@ final class BoardMTKView: MTKView {
     var rotateMode = false            // drag SPINS the active plate instead of orbiting (the Rotate button)
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
-    var onRotateDrag: ((Float, Bool) -> Void)?        // total spin (radians) for the active plate, committed-on-release
+    var onRotateDrag: ((simd_quatf, Bool) -> Void)?   // total tumble (world quaternion) for the active plate, committed-on-release
     var onMarquee: ((CGRect, Bool) -> Void)?          // rect (top-left origin), committed-on-release
 
     private var didDrag = false
     private var moveStartGround: SIMD3<Float>?
-    private var rotateStartX: CGFloat?               // ⌥-drag in move mode spins the active plate (set on mouseDown)
+    private var rotateStart: NSPoint?                // drag origin for a plate tumble (rotate mode, or ⌥ in move mode); vertical drag drives pitch
     private var marqueeStart: NSPoint?
     private static let rotateRadiansPerPoint: Float = 0.012   // ~full-window horizontal drag ≈ a half-turn
 
@@ -65,18 +65,36 @@ final class BoardMTKView: MTKView {
         return o + d * t
     }
 
+    // Total tumble (world-space quaternion) for a drag from `start` to `p`. Horizontal → yaw about world up
+    // (turntable); vertical → pitch about the CAMERA's right axis (tip toward/away, intuitive at any orbit);
+    // ⇧ switches horizontal to roll about the view axis — together they reach any orientation (full 360, all
+    // axes). It's a TOTAL from drag-start (not incremental), so re-evaluating each event is idempotent and
+    // the commit composes `delta·old` exactly (quaternion), with no pop.
+    private func rotationDelta(from start: NSPoint, to p: NSPoint, roll: Bool) -> simd_quatf {
+        let k = Self.rotateRadiansPerPoint
+        let worldUp = SIMD3<Float>(0, 1, 0)
+        let fwd = simd_normalize(camera.target - camera.eye)
+        let cross = simd_cross(fwd, worldUp)
+        let right = simd_length(cross) > 1e-4 ? simd_normalize(cross) : SIMD3<Float>(1, 0, 0)   // looking straight down → fall back
+        if roll { return simd_quatf(angle: Float(p.x - start.x) * k, axis: fwd) }
+        let yaw   = simd_quatf(angle: Float(p.x - start.x) * k, axis: worldUp)
+        let pitch = simd_quatf(angle: Float(p.y - start.y) * k, axis: right)
+        return simd_normalize(yaw * pitch)
+    }
+
     override func mouseDown(with event: NSEvent) {
         didDrag = false
         let p = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         if (moveMode || rotateMode) && hasActiveGroup {
-            // Rotate mode (or ⌥ in move mode) spins the active plate; a plain drag in move mode relocates it.
-            if rotateMode || event.modifierFlags.contains(.option) { rotateStartX = p.x; moveStartGround = nil }
-            else { moveStartGround = groundPoint(at: p); rotateStartX = nil }
+            // Rotate mode (or ⌥ in move mode) TUMBLES the active plate (yaw+pitch, ⇧ rolls); a plain drag in
+            // move mode relocates it. Capture the whole start point — vertical drag drives pitch.
+            if rotateMode || event.modifierFlags.contains(.option) { rotateStart = p; moveStartGround = nil }
+            else { moveStartGround = groundPoint(at: p); rotateStart = nil }
             marqueeStart = nil
         }
-        else if shift { marqueeStart = p; moveStartGround = nil; rotateStartX = nil }   // shift/⌘-drag → marquee area-select
-        else { moveStartGround = nil; rotateStartX = nil; marqueeStart = nil }
+        else if shift { marqueeStart = p; moveStartGround = nil; rotateStart = nil }   // shift/⌘-drag → marquee area-select
+        else { moveStartGround = nil; rotateStart = nil; marqueeStart = nil }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -84,9 +102,10 @@ final class BoardMTKView: MTKView {
         onCameraMove?()   // ANY drag (orbit/pan/plate-move/spin/marquee) hides hover popovers — the early
                           // returns below otherwise leave a card pinned to a now-moving box.
         let p = convert(event.locationInWindow, from: nil)
-        // Move mode + active plate, ⌥ held: spin it (committed on release; no per-frame rebuild while dragging).
-        if (moveMode || rotateMode), hasActiveGroup, let sx = rotateStartX {
-            onRotateDrag?(Float(p.x - sx) * Self.rotateRadiansPerPoint, false); return
+        // Rotate mode, or move mode + ⌥: TUMBLE the active plate live — horizontal=yaw, vertical=pitch, ⇧=roll
+        // (committed on release; no per-frame board rebuild while dragging).
+        if (moveMode || rotateMode), hasActiveGroup, let start = rotateStart {
+            onRotateDrag?(rotationDelta(from: start, to: p, roll: event.modifierFlags.contains(.shift)), false); return
         }
         // Move mode + active group: relocate it (live preview) instead of orbiting.
         if moveMode, hasActiveGroup, let start = moveStartGround, let now = groundPoint(at: p) {
@@ -99,13 +118,13 @@ final class BoardMTKView: MTKView {
 
     override func mouseUp(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if moveMode, hasActiveGroup, didDrag, let sx = rotateStartX {
-            onRotateDrag?(Float(p.x - sx) * Self.rotateRadiansPerPoint, true)   // commit the spin
-            rotateStartX = nil; moveStartGround = nil; marqueeStart = nil; return
+        if (moveMode || rotateMode), hasActiveGroup, didDrag, let start = rotateStart {
+            onRotateDrag?(rotationDelta(from: start, to: p, roll: event.modifierFlags.contains(.shift)), true)   // commit the tumble
+            rotateStart = nil; moveStartGround = nil; marqueeStart = nil; return
         }
         if moveMode, hasActiveGroup, didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
             onMoveDrag?(now.x - start.x, now.z - start.z, true)        // commit the move
-            moveStartGround = nil; rotateStartX = nil; marqueeStart = nil; return
+            moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
         }
         if let start = marqueeStart {
             marqueeStart = nil
