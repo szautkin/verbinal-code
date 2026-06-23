@@ -151,7 +151,7 @@ enum VerbinalTools {
 
     private static func capture() -> [VerbinalTool] {
         [
-            imageTool("capture_scene", "Render the current 3D board (current camera pose, selection, and legend) to a PNG and return it inline as an image. Optionally also saves the PNG to disk.", obj(["width": num("pixels, 16–4096 (default 1600)"), "height": num("pixels, 16–4096 (default 1100)"), "path": str("optional absolute path to also save the PNG")])) { a in AppActions.captureScene(int(a["width"]) ?? 1600, int(a["height"]) ?? 1100, a["path"] as? String) },
+            imageTool("capture_scene", "Render the current 3D board (current camera pose, selection, and legend) to a PNG and return it inline as an image. Optionally also saves the PNG to disk.", obj(["width": num("pixels, 16–4096 (default 1600)"), "height": num("pixels, 16–4096 (default 1100)"), "path": str("optional repo-relative path to also save the PNG inside the open repo")])) { a in AppActions.captureScene(int(a["width"]) ?? 1600, int(a["height"]) ?? 1100, a["path"] as? String) },
         ]
     }
 

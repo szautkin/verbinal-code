@@ -498,9 +498,15 @@ enum AppActions {
         let w = max(16, min(width, 4096)), h = max(16, min(height, 4096))
         var note = "Captured the board at \(w)×\(h) px (\(png.count) bytes)."
         if let path, !path.isEmpty {
-            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-            do { try png.write(to: url, options: .atomic); note += " Saved to \(url.path)." }
-            catch { note += " Could not save to \(url.path): \(error.localizedDescription)." }
+            // Saving to disk is a WRITE driven by a prompt-injectable agent, so confine it to the open
+            // repo (the same boundary as apply_edit) — otherwise capture_scene is an arbitrary-write
+            // primitive (e.g. clobbering ~/.zshrc). The PNG is still returned inline regardless.
+            if let root = m.repo?.root, let url = confinedURL(root: root, path: path) {
+                do { try png.write(to: url, options: .atomic); note += " Saved to \(url.path)." }
+                catch { note += " Could not save to \(url.path): \(error.localizedDescription)." }
+            } else {
+                note += " (Not saved: the path must be relative to and inside the open repository.)"
+            }
         }
         let image: [String: Any] = ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]
         return ([image, ["type": "text", "text": note]], false)
