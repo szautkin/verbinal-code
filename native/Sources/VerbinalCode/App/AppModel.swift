@@ -130,7 +130,8 @@ final class AppModel: ObservableObject {
 
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
     // the group a drag relocates — set when a group is created or selected.
-    @Published var moveMode = false
+    @Published var moveMode = false { didSet { if moveMode { rotateMode = false } } }   // drag relocates the active plate
+    @Published var rotateMode = false { didSet { if rotateMode { moveMode = false } } }  // drag SPINS the active plate
     @Published var activeGroupID: String?
     /// Add a finished drag's total delta to the active group's offset (one rebuild + persist on release).
     func nudgeActiveGroup(dx: Float, dz: Float) {

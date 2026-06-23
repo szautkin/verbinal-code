@@ -20,6 +20,7 @@ struct BoardViewport: NSViewRepresentable {
     let showLinks: Bool                    // global link on/off (declutter)
     let hiddenLinkKinds: Set<LinkKind>     // per-kind declutter (imports / calls / external)
     let moveMode: Bool                     // drag relocates the active group/plate instead of orbiting
+    let rotateMode: Bool                   // drag spins the active plate instead of orbiting
     let activeGroupID: String?             // the authored group a Move-drag relocates
     let activePlateModule: String?         // the plate (module) a Move-drag relocates when no group is active
     let visibleTiers: Set<Tier>            // sky / surface / underground on-off
@@ -143,6 +144,7 @@ struct BoardViewport: NSViewRepresentable {
                 Self.contextMenu(target: renderer?.pick(origin: origin, dir: dir))
             }
             view.moveMode = moveMode
+            view.rotateMode = rotateMode
             view.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
 
             context.coordinator.device = device
@@ -171,6 +173,7 @@ struct BoardViewport: NSViewRepresentable {
     func updateNSView(_ nsView: MTKView, context: Context) {
         if let bv = nsView as? BoardMTKView {
             bv.moveMode = moveMode
+        bv.rotateMode = rotateMode
             bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
         }
         applyScene(to: context.coordinator)

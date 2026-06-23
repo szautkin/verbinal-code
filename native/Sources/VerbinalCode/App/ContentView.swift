@@ -48,6 +48,7 @@ struct ContentView: View {
                               showLinks: model.showLinks,
                               hiddenLinkKinds: model.hiddenLinkKinds,
                               moveMode: model.moveMode,
+                              rotateMode: model.rotateMode,
                               activeGroupID: model.activeGroupID,
                               activePlateModule: model.activePlateModule,
                               visibleTiers: model.visibleTiers,
@@ -317,6 +318,15 @@ struct ContentView: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.moveMode ? .accentColor : nil)
                     .help("Move mode: drag the active group/plate to relocate it; ⌥-drag spins the active plate (files stay on disk)")
+                    Button {
+                        model.rotateMode.toggle()
+                    } label: {
+                        Label("Rotate", systemImage: "rotate.3d")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .tint(model.rotateMode ? .accentColor : nil)
+                    .help("Rotate mode: drag to spin the selected plate about its centre — its files, sky beacons, and underground packages all turn with it")
 
                     if model.activeGroupID != nil {
                         // Split-button: click to spread the active group a bit more (repeatable); the menu

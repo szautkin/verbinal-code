@@ -11,6 +11,7 @@ final class BoardMTKView: MTKView {
     var onHoverExit: (() -> Void)?
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
     var moveMode = false              // drag relocates the active group instead of orbiting the camera
+    var rotateMode = false            // drag SPINS the active plate instead of orbiting (the Rotate button)
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
     var onRotateDrag: ((Float, Bool) -> Void)?        // total spin (radians) for the active plate, committed-on-release
@@ -68,9 +69,9 @@ final class BoardMTKView: MTKView {
         didDrag = false
         let p = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
-        if moveMode && hasActiveGroup {
-            // ⌥-drag spins the active plate; a plain drag relocates it.
-            if event.modifierFlags.contains(.option) { rotateStartX = p.x; moveStartGround = nil }
+        if (moveMode || rotateMode) && hasActiveGroup {
+            // Rotate mode (or ⌥ in move mode) spins the active plate; a plain drag in move mode relocates it.
+            if rotateMode || event.modifierFlags.contains(.option) { rotateStartX = p.x; moveStartGround = nil }
             else { moveStartGround = groundPoint(at: p); rotateStartX = nil }
             marqueeStart = nil
         }
@@ -84,7 +85,7 @@ final class BoardMTKView: MTKView {
                           // returns below otherwise leave a card pinned to a now-moving box.
         let p = convert(event.locationInWindow, from: nil)
         // Move mode + active plate, ⌥ held: spin it (committed on release; no per-frame rebuild while dragging).
-        if moveMode, hasActiveGroup, let sx = rotateStartX {
+        if (moveMode || rotateMode), hasActiveGroup, let sx = rotateStartX {
             onRotateDrag?(Float(p.x - sx) * Self.rotateRadiansPerPoint, false); return
         }
         // Move mode + active group: relocate it (live preview) instead of orbiting.
