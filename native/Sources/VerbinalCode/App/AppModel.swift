@@ -134,12 +134,14 @@ final class AppModel: ObservableObject {
     }
 
     // 3D ⇄ top-down (flat) view — snaps the camera straight down when off, back to the angled view when on.
-    @Published var is3D = true
+    @Published var is3D = UserDefaults.standard.object(forKey: "Verbinal3D") as? Bool ?? true
     func setThreeD(_ on: Bool) {
         is3D = on
+        UserDefaults.standard.set(on, forKey: "Verbinal3D")   // persist like the sibling View toggles
         guard let cam = boardCamera else { return }
         cam.elevation = on ? 0.5 : (.pi / 2 - 0.05)
-        if !on { cam.isOrthographic = true }
+        cam.isOrthographic = !on   // 3D ⇒ perspective, top-down ⇒ ortho. Was `if !on { …= true }` with no
+                                   // reset, so toggling to top-down then back left the camera stuck ortho.
     }
 
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
@@ -191,7 +193,13 @@ final class AppModel: ObservableObject {
     // camera is picked up next frame; no explicit redraw needed).
     enum RightTab: String { case files, code, legend, selection, history }
     @Published var rightTab: RightTab = .files
-    weak var boardCamera: Camera?          // set by BoardViewport; MCP camera tools drive it
+    weak var boardCamera: Camera? {        // set by BoardViewport; MCP camera tools drive it
+        didSet {   // on (re)attach, apply the persisted 3D/top-down mode so `is3D` survives relaunch
+            guard let cam = boardCamera, cam !== oldValue else { return }
+            cam.elevation = is3D ? 0.5 : (.pi / 2 - 0.05)
+            cam.isOrthographic = !is3D
+        }
+    }
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
     @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
 
