@@ -477,10 +477,11 @@ struct BoardViewport: NSViewRepresentable {
         coord.packageDecals = board.packageLabels.compactMap { label in
             guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
             let side = max(label.half * 2 * Glossary.packageLabelScale, 0.08)
-            // Negative X mirrors the quad: the labels sit on the resistor BOTTOM and are read from
-            // below the board, so they must be flipped to come out upright (not mirrored).
-            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(-side, 1, side)),
-                                   texture: tex)
+            // Package labels BILLBOARD (face the camera, drawn on top): centred + readable from any view —
+            // top-down galaxy, side, or the basement — no parallax offset or mirroring, never occluded by the
+            // resistor body. (Spray tags on box tops stay flat; only these set billboard.)
+            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(side, 1, side)),
+                                   texture: tex, billboard: true)
         }
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
         coord.segmentsByKind = board.segmentsByKind   // edgePass is fed by rebuildVisibleLinks (declutter)
