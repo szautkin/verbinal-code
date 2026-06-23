@@ -611,6 +611,32 @@ final class RenderSnapshotTests: XCTestCase {
         renderer.endPlatePreview()
     }
 
+    // A function ON a ROTATED plate must still pick as the function: the tilt balloons the plate slab's
+    // loose pick AABB so it's hit first, but the plate is a BACKDROP pick and yields to the function — so a
+    // double-click opens the function's code, not the plate's representative file.
+    @MainActor
+    func testRotatedPlateFunctionPickBeatsPlate() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let repo = RepoModel(root: "/r", files: [FileEntry(path: "core/a.ts", loc: 40, bytes: 400)])
+        let fn = FunctionSymbol(name: "go", filePath: "core/a.ts", startLine: 1, endLine: 8,
+                                kind: .pure, isAsync: false, isExported: true)
+        let q = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(1, 0, 0))   // a hard tilt
+        let board = BoardScene.build(repo: repo, functionsByFile: ["core/a.ts": [fn]], importsByFile: [:],
+                                     callEdges: [], externalRefs: [], platesActive: true,
+                                     rotations: ["core": q], mode: .function)
+        XCTAssertTrue(board.picks.contains { $0.backdrop }, "the plate slab registers a backdrop pick")
+        let fpick = try XCTUnwrap(board.picks.first { if case .function = $0.target { return true }; return false })
+        XCTAssertFalse(fpick.backdrop, "the function is a normal (non-backdrop) pick")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        renderer.setScene(board)
+        let c = (fpick.mn + fpick.mx) * 0.5
+        let hit = renderer.pick(origin: SIMD3<Float>(c.x, 100, c.z), dir: SIMD3<Float>(0, -1, 0))
+        guard case .function(let hf)? = hit else { return XCTFail("expected the function, got \(String(describing: hit))") }
+        XCTAssertEqual(hf.id, fn.id, "the ray resolves to the function on the tilted plate, not the plate itself")
+    }
+
     /// Plate rotation: spinning a plate rotates its whole column (boxes + slab + tiers) about its centre.
     @MainActor
     func testPlateRotationOffscreen() throws {

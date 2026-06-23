@@ -252,15 +252,17 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // MARK: picking
 
     private func pickIndex(origin: SIMD3<Float>, dir: SIMD3<Float>) -> Int? {
-        var bestT = Float.greatestFiniteMagnitude
-        var best: Int?
+        var bestT = Float.greatestFiniteMagnitude, best: Int?
+        var backT = Float.greatestFiniteMagnitude, back: Int?   // backdrop (plate slab) — only if nothing on it
         for i in 0..<aabbs.count {
-            if let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1), t < bestT {
-                bestT = t
-                best = i
-            }
+            guard let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1) else { continue }
+            if i < picks.count, picks[i].backdrop {
+                if t < backT { backT = t; back = i }
+            } else if t < bestT { bestT = t; best = i }
         }
-        return best
+        // A surface element (file/function/package) wins over the module plate it rides — so a rotated
+        // plate's loose pick box can't swallow a double-click meant for a function. Plate is the fallback.
+        return best ?? back
     }
 
     /// Pick the function/file/package/channel under a ray (no side effects). The glow is driven

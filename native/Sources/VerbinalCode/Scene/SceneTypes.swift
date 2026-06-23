@@ -27,6 +27,8 @@ struct PickEntry {
     let mn: SIMD3<Float>
     let mx: SIMD3<Float>
     let target: HoverTarget
+    var backdrop: Bool = false   // the module plate slab: a fallback pick, yielded to ANY surface element
+                                 // (file/function/package) on it — its loose rotated AABB must not shadow them
 }
 
 // A 3D line segment with an RGB color — the unit the EdgePass renders as a camera-facing

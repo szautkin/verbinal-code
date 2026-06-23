@@ -83,6 +83,12 @@ enum BoardScene {
         func addPick(_ shape: ShapeClass, _ local: Int, _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget, _ count: Int = 1) {
             picks.append(PickEntry(shape: shape, local: local, count: count, mn: mn, mx: mx, target: target))
         }
+        // The module plate slab registers as a BACKDROP pick: it yields to any surface element on it, so a
+        // rotated plate's loose pick AABB can't shadow the functions/files/packages riding it (double-click
+        // a function still resolves to the function, not the plate's representative file).
+        func addBackdropPick(_ shape: ShapeClass, _ local: Int, _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget, _ count: Int = 1) {
+            picks.append(PickEntry(shape: shape, local: local, count: count, mn: mn, mx: mx, target: target, backdrop: true))
+        }
         func emit(_ shape: ShapeClass, _ inst: GPUInstance,
                   _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget) {
             addPick(shape, addInstance(shape, inst), mn, mx, target)
@@ -187,7 +193,7 @@ enum BoardScene {
         if platesActive {
             emitPlateSlabs(repo: repo, plateBounds: plateBounds, plateRadius: plateRadius, moduleElevation: moduleElevation,
                            focusedModule: focusedModule, shapeOf: shapeOf,
-                           addInstance: addInstance, addPick: addPick, plateGlows: &plateGlows)
+                           addInstance: addInstance, addPick: addBackdropPick, plateGlows: &plateGlows)
         }
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
@@ -265,7 +271,7 @@ enum BoardScene {
                     let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
                     if let pr = plate(cx, cz) {
                         let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, pr.R)
-                        picks[i] = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target)
+                        picks[i] = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target, backdrop: p.backdrop)
                     }
                 }
                 func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
