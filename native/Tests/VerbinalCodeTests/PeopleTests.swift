@@ -78,6 +78,20 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(people.spawnedCount, 0, "removed after their linger")
     }
 
+    // Devnions stand ON the plate, not the y=0 void: a box lifted to elevation 5 (its plate floats up
+    // there) must place the developer's feet at ~5, not 0 (the bug where they floated under the board).
+    @MainActor
+    func testDevnionStandsOnElevatedPlate() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let people = try XCTUnwrap(PeopleSystem(device: device, ringSize: 3))
+        let picks = [PickEntry(shape: .prism, local: 0, count: 1,
+                               mn: SIMD3<Float>(-1, 5, -1), mx: SIMD3<Float>(1, 6.5, 1), target: .file("core/a.swift"))]
+        let board = BuiltBoard(instancesByClass: [.prism: []], picks: picks, fileRegions: [], dirRegions: [])
+        people.spawn(forFiles: ["core/a.swift"], in: board, mode: .file, now: 0)
+        XCTAssertGreaterThanOrEqual(people.spawnedCount, 1, "a developer popped in")
+        XCTAssertEqual(people.spawnedPosition(0).y, 5, accuracy: 0.001, "feet on the plate surface (y=5), not the void")
+    }
+
     // MARK: walkers (idle roam + agent pointer)
 
     @MainActor
@@ -106,7 +120,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(people.walkerCountForTest, 0, "not idle → wanderers wound down")
 
         // An agent-read visit with no walkers present spawns one heading to that box.
-        people.walkerVisit(boxCenter: SIMD2(6, 0), half: 1, now: 2.0)
+        people.walkerVisit(boxCenter: SIMD2(6, 0), half: 1, y: 0, module: "·root", now: 2.0)
         XCTAssertEqual(people.walkerCountForTest, 1)
     }
 

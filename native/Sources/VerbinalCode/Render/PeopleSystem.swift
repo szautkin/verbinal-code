@@ -15,6 +15,7 @@ final class PeopleSystem {
     private struct Person {
         var kind: Kind
         var pos: SIMD2<Float>          // ground XZ
+        var groundY: Float = 0         // feet height = the plate/slab surface it stands ON (never the y=0 void)
         var yaw: Float
         var skin: SIMD4<Float>
         var cloth: SIMD4<Float>
@@ -26,6 +27,8 @@ final class PeopleSystem {
         // walker-only motion state:
         var target: SIMD2<Float> = .zero      // ground spot it's walking to
         var lookAt: SIMD2<Float> = .zero       // box centre it faces while inspecting
+        var targetY: Float = 0                 // plate surface of the destination box (eased onto while walking)
+        var module: String = ""                // the plate it roams — walkers stay WITHIN one plate, not the void
         var state: WalkState = .inspecting
         var dwellUntil: CFTimeInterval = 0
         var walkPhase: Float = 0
@@ -44,6 +47,8 @@ final class PeopleSystem {
 
     private var boardTargets: [SIMD2<Float>] = []   // file/function box centres walkers roam between
     private var boardHalf: [Float] = []             // footprint half-extent per target (stand-off distance)
+    private var boardY: [Float] = []                // plate-surface Y per target → devnions stand ON the plate
+    private var boardModule: [String] = []          // module per target → a walker roams WITHIN its plate
 
     private let exitFade: Float = 0.8
     private let figureHeight: Float = 0.45
@@ -74,13 +79,18 @@ final class PeopleSystem {
     /// Cache the file/function box footprints from the freshly-built board so walkers know where to roam.
     func setBoardTargets(_ board: BuiltBoard) {
         boardTargets.removeAll(keepingCapacity: true); boardHalf.removeAll(keepingCapacity: true)
+        boardY.removeAll(keepingCapacity: true); boardModule.removeAll(keepingCapacity: true)
         for p in board.picks {
+            let mod: String
             switch p.target {
-            case .file, .function:
-                boardTargets.append(SIMD2((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
-                boardHalf.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
-            default: break
+            case .file(let path):   mod = ParadigmClassifier.module(of: path)
+            case .function(let fn): mod = ParadigmClassifier.module(of: fn.filePath)
+            default: continue
             }
+            boardTargets.append(SIMD2((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
+            boardHalf.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
+            boardY.append(p.mn.y)     // the box's base = the slab top it sits on → where a devnion's feet go
+            boardModule.append(mod)
         }
     }
 
@@ -94,22 +104,22 @@ final class PeopleSystem {
         people.removeAll { $0.kind == .popIn }
         guard n > 0 else { return }
 
-        var pos: [String: (c: SIMD2<Float>, half: Float)] = [:]
+        var pos: [String: (c: SIMD2<Float>, half: Float, y: Float)] = [:]
         for p in board.picks {
             if case .file(let path) = p.target {
                 pos[path] = (SIMD2((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5),
-                             max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
+                             max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5, p.mn.y)   // p.mn.y = the slab top
             }
         }
         for (path, face) in board.fileFaces where pos[path] == nil {
-            pos[path] = (SIMD2(face.center.x, face.center.z), 0.5)
+            pos[path] = (SIMD2(face.center.x, face.center.z), 0.5, face.center.y)
         }
         for i in 0..<n {
             let path = files[i * files.count / n]
             guard let target = pos[path] else { continue }
             let seed = Self.hash01(path)
             let (standXZ, yaw) = standSpot(beside: target.c, half: target.half, seed: seed)
-            people.append(Person(kind: .popIn, pos: standXZ, yaw: yaw,
+            people.append(Person(kind: .popIn, pos: standXZ, groundY: target.y, yaw: yaw,
                                  skin: Self.skins[Int(seed * 997) % Self.skins.count],
                                  cloth: Self.cloths[(i + Int(seed * 31)) % Self.cloths.count],
                                  glow: Self.glows[(i + Int(seed * 17)) % Self.glows.count],
@@ -137,40 +147,49 @@ final class PeopleSystem {
 
     /// Send a walker to inspect the file/function box nearest `boxCenter` (the MCP "agent is reading X"
     /// pointer): reuse the closest idle walker, or add one. It dwells longer there.
-    func walkerVisit(boxCenter: SIMD2<Float>, half: Float, now: CFTimeInterval) {
+    func walkerVisit(boxCenter: SIMD2<Float>, half: Float, y: Float, module: String, now: CFTimeInterval) {
         if let i = people.indices.filter({ people[$0].kind == .walker })
             .min(by: { simd_distance(people[$0].pos, boxCenter) < simd_distance(people[$1].pos, boxCenter) }) {
-            retarget(&people[i], to: boxCenter, half: half, now: now, dwell: 6)
+            retarget(&people[i], to: boxCenter, half: half, y: y, module: module, now: now, dwell: 6)
         } else if people.count < maxPeople {
-            addWalker(now: now, target: (boxCenter, half))
+            addWalker(now: now, target: (boxCenter, half, y, module))
         }
     }
 
-    private func addWalker(now: CFTimeInterval, target: (SIMD2<Float>, Float)?) {
+    private func addWalker(now: CFTimeInterval, target: (c: SIMD2<Float>, half: Float, y: Float, module: String)?) {
         let seed = Float.random(in: 0..<1)
-        // start near a random box so it doesn't pop in at the origin
-        let startIdx = Int.random(in: 0..<max(1, boardTargets.count))
-        let start = boardTargets.isEmpty ? SIMD2<Float>(0, 0) : boardTargets[min(startIdx, boardTargets.count - 1)]
-        var w = Person(kind: .walker, pos: start, yaw: Float.random(in: 0..<(2 * .pi)),
+        // start STANDING ON a random box (on its plate, at its elevation) — never popping in at the y=0 origin
+        let si = boardTargets.isEmpty ? 0 : Int.random(in: 0..<boardTargets.count)
+        let start = boardTargets.isEmpty ? SIMD2<Float>(0, 0) : boardTargets[si]
+        var w = Person(kind: .walker, pos: start, groundY: boardY.isEmpty ? 0 : boardY[si],
+                       yaw: Float.random(in: 0..<(2 * .pi)),
                        skin: Self.skins[Int(seed * 997) % Self.skins.count],
                        cloth: Self.cloths[Int(seed * 131) % Self.cloths.count],
                        glow: Self.glows[Int(seed * 17) % Self.glows.count],
-                       birth: now, phase: seed * 6.0, lifetime: 1e7, seed: seed, lastTick: now)
-        if let t = target { retarget(&w, to: t.0, half: t.1, now: now, dwell: 6) }
+                       birth: now, phase: seed * 6.0, lifetime: 1e7, seed: seed,
+                       module: boardModule.isEmpty ? "" : boardModule[si], lastTick: now)
+        if let t = target { retarget(&w, to: t.c, half: t.half, y: t.y, module: t.module, now: now, dwell: 6) }
         else { pickNextTarget(&w, now: now) }
         people.append(w)
     }
 
     private func pickNextTarget(_ w: inout Person, now: CFTimeInterval) {
         guard !boardTargets.isEmpty else { return }
-        let i = Int.random(in: 0..<boardTargets.count)
-        retarget(&w, to: boardTargets[i], half: boardHalf[i], now: now, dwell: Double.random(in: 2.0...4.0))
+        // Roam WITHIN the walker's own plate (same module) so it never strolls across the empty void
+        // between floating plates. Fall back to any box only if that plate has no targets.
+        let same = boardModule.indices.filter { boardModule[$0] == w.module }
+        let pool = same.isEmpty ? Array(boardTargets.indices) : same
+        let i = pool[Int.random(in: 0..<pool.count)]
+        retarget(&w, to: boardTargets[i], half: boardHalf[i], y: boardY[i], module: boardModule[i],
+                 now: now, dwell: Double.random(in: 2.0...4.0))
     }
 
-    private func retarget(_ w: inout Person, to boxCenter: SIMD2<Float>, half: Float, now: CFTimeInterval, dwell: Double) {
+    private func retarget(_ w: inout Person, to boxCenter: SIMD2<Float>, half: Float, y: Float, module: String,
+                          now: CFTimeInterval, dwell: Double) {
         let seed = Float.random(in: 0..<1)
         let (stand, _) = standSpot(beside: boxCenter, half: half, seed: seed)
-        w.target = stand; w.lookAt = boxCenter; w.state = .walking; w.dwellUntil = now + dwell
+        w.target = stand; w.lookAt = boxCenter; w.targetY = y; w.module = module
+        w.state = .walking; w.dwellUntil = now + dwell
     }
 
     // MARK: per-frame tick + cull
@@ -187,10 +206,12 @@ final class PeopleSystem {
         switch w.state {
         case .walking:
             w.gait += (1.0 - w.gait) * min(1, dt * 6)
+            w.groundY += (w.targetY - w.groundY) * min(1, dt * 2.5)   // ease feet onto the target plate's surface
             let to = w.target - w.pos
             let dist = simd_length(to)
             if dist < arriveRadius {
                 w.state = .inspecting
+                w.groundY = w.targetY                                 // settle exactly on the plate
                 w.dwellUntil = max(w.dwellUntil, now + 2.0)
                 let look = w.lookAt - w.pos
                 if simd_length(look) > 0.001 { w.yaw = atan2(look.x, look.y) }   // face the box
@@ -217,7 +238,7 @@ final class PeopleSystem {
         let scale = scaleMatrix(SIMD3(repeating: figureHeight))
         for i in 0..<n {
             let p = people[i]
-            let t = translationMatrix(SIMD3(p.pos.x, 0, p.pos.y))
+            let t = translationMatrix(SIMD3(p.pos.x, p.groundY, p.pos.y))   // stand ON the plate, not the y=0 void
             let r = Self.rotationY(p.yaw)
             dst[i] = PersonInstance(model: t * r * scale, skin: p.skin, cloth: p.cloth, glow: p.glow,
                                     age: Float(now - p.birth), phase: p.phase, lifetime: p.lifetime, seed: p.seed,
@@ -254,7 +275,7 @@ final class PeopleSystem {
 
     // MARK: test seams
     var spawnedCount: Int { people.count }
-    func spawnedPosition(_ i: Int) -> SIMD3<Float> { SIMD3(people[i].pos.x, 0, people[i].pos.y) }
+    func spawnedPosition(_ i: Int) -> SIMD3<Float> { SIMD3(people[i].pos.x, people[i].groundY, people[i].pos.y) }
     func spawnedFacing(_ i: Int) -> SIMD3<Float> {
         let m = Self.rotationY(people[i].yaw) * SIMD4<Float>(0, 0, 1, 0); return simd_normalize(SIMD3(m.x, m.y, m.z))
     }
@@ -263,7 +284,7 @@ final class PeopleSystem {
     func walkerGait(_ i: Int) -> Float { people[i].gait }
     /// Place exactly one figure at a known position + facing for the offscreen art-review.
     func spawnOne(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0) {
-        var p = Person(kind: .popIn, pos: SIMD2(pos.x, pos.z), yaw: yaw,
+        var p = Person(kind: .popIn, pos: SIMD2(pos.x, pos.z), groundY: pos.y, yaw: yaw,
                        skin: Self.skins[0], cloth: Self.cloths[0], glow: Self.glows[0],
                        birth: now, phase: 0.3, lifetime: 5.0, seed: 0.5)
         p.gait = gait; p.walkPhase = walkPhase

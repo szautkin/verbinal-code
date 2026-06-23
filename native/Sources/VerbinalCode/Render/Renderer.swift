@@ -136,7 +136,17 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let half = max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5
         let now = CACurrentMediaTime()
         keepWalkersUntil = now + 10
-        people.walkerVisit(boxCenter: center, half: half, now: now)
+        people.walkerVisit(boxCenter: center, half: half, y: box.min.y, module: moduleForPick(id), now: now)
+    }
+
+    /// The module (plate) a pick id belongs to — so an MCP-summoned walker roams that plate, not the void.
+    private func moduleForPick(_ id: String) -> String {
+        guard let i = pickIndexByID[id] else { return "" }
+        switch picks[i].target {
+        case .file(let p):      return ParadigmClassifier.module(of: p)
+        case .function(let fn): return ParadigmClassifier.module(of: fn.filePath)
+        default:                return ""
+        }
     }
 
     /// Test seam for the offscreen art-review: one figure at a known open spot (gait>0 = walking pose).
