@@ -389,7 +389,8 @@ enum FunctionExtractor {
             let isGenerator = d.isGenerator || body.contains("yield ")
             let isAsync = line.contains("async")
             let isExported = line.contains("export")
-            let kind = jstsKind(name: d.name, jsx: jsx, isGenerator: isGenerator)
+            let returnsJSX = jsx && bodyReturnsJSX(mask: mask, from: idx, toLine1Based: end)
+            let kind = jstsKind(name: d.name, jsx: jsx, isGenerator: isGenerator, returnsJSX: returnsJSX)
             symbols.append(FunctionSymbol(name: d.name, filePath: path, startLine: idx + 1,
                                           endLine: end, kind: kind, isAsync: isAsync, isExported: isExported))
         }
@@ -480,17 +481,37 @@ enum FunctionExtractor {
         return name
     }
 
-    private static func jstsKind(name: String, jsx: Bool, isGenerator: Bool) -> FunctionKind {
+    private static func jstsKind(name: String, jsx: Bool, isGenerator: Bool, returnsJSX: Bool) -> FunctionKind {
         if name == "main" { return .entry }
         if isGenerator { return .generator }
-        // React component heuristic: uppercase-initial name in a JSX/TSX file.
-        if jsx, let first = name.first, first.isUppercase { return .component }
+        // React component: a PascalCase function in a JSX/TSX file that ACTUALLY returns JSX. The added
+        // returns-JSX check stops a PascalCase utility/factory that returns a value/object (e.g. a
+        // `function HttpClient()`) from being mis-tagged a component.
+        if jsx, returnsJSX, let first = name.first, first.isUppercase { return .component }
         if matchesPrefixPattern(name, prefixes: ["on", "handle"], requireUppercaseAfter: true) { return .event }
         // `use*` intentionally stays impure (hooks are not factories).
         if matchesPrefixPattern(name, prefixes: ["make", "create", "build", "new"], requireUppercaseAfter: true) {
             return .factory
         }
         return .impure
+    }
+
+    /// Does the function body (mask lines `[from, end)`) contain JSX? A closing `</…>` or self-closing `… />`
+    /// tag is the reliable signal (and the mask has already blanked strings/comments so `"</"` in a string or
+    /// a `a < b` comparison can't false-positive). Distinguishes a real component from a same-named utility.
+    private static func bodyReturnsJSX(mask: [[Character]], from: Int, toLine1Based end: Int) -> Bool {
+        let hi = min(mask.count, end)
+        var i = from
+        while i < hi {
+            let row = mask[i]
+            var c = 0
+            while c + 1 < row.count {
+                if (row[c] == "<" && row[c + 1] == "/") || (row[c] == "/" && row[c + 1] == ">") { return true }
+                c += 1
+            }
+            i += 1
+        }
+        return false
     }
 
     // MARK: - Python

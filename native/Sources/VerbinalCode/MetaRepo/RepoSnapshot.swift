@@ -17,7 +17,9 @@ struct RepoSnapshot: Codable, Equatable, Sendable {
     ///   2: JS/TS — a nested arrow callback (`const x = a.map(i => …)`) is no longer mis-read as a function.
     ///   3: JS/TS — function END line found by matching the body's own delimiter ({…} / (…) / bare arrow),
     ///      so JSX paren-bodies and destructured params no longer truncate the span.
-    static let analyzerVersion = 3
+    ///   4: JS/TS — a function is a `.component` only if it's PascalCase AND actually returns JSX (a
+    ///      PascalCase utility that returns a value is no longer mis-tagged a component).
+    static let analyzerVersion = 4
 
     var schema: Int = MetaSchema.current
     var analyzer: Int = RepoSnapshot.analyzerVersion

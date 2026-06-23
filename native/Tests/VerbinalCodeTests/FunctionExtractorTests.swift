@@ -290,6 +290,74 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertEqual(helper?.kind, .impure, "lowercase render helper → plain function, not a component")
     }
 
+    // The reported app/layout.tsx: ONLY RootLayout is a function — `metadata`/`viewport` are const OBJECTS,
+    // not functions. RootLayout is a component, and its span is its own body (25…35), NOT the metadata
+    // strings above it. A "function" reported on a string line (e.g. `s` at line 10) is STALE analysis from
+    // an older file — ⌘R / a rebuild recomputes it.
+    func testLayoutTsxExtractsOnlyRootLayoutComponent() {
+        let src = """
+        import type { Metadata, Viewport } from 'next'
+        import type { ReactNode } from 'react'
+        import './globals.css'
+        import { SiteHeader } from '@/components/SiteHeader'
+        import { SiteFooter } from '@/components/SiteFooter'
+
+        export const metadata: Metadata = {
+          title: 'Verbinal Code',
+          description:
+            'Verbinal Code is a native macOS app for exploring repos.',
+          authors: [{ name: 'Serhii' }],
+          openGraph: {
+            type: 'website',
+            title: 'Verbinal Code',
+            description:
+              'A native macOS app.',
+            siteName: 'Verbinal',
+          },
+        }
+
+        export const viewport: Viewport = {
+          themeColor: '#060a14',
+        }
+
+        export default function RootLayout({ children }: { children: ReactNode }) {
+          return (
+            <html lang="en">
+              <body>
+                <SiteHeader />
+                <main>{children}</main>
+                <SiteFooter />
+              </body>
+            </html>
+          )
+        }
+        """
+        let fns = FunctionExtractor.extract(path: "app/layout.tsx", content: src)
+        XCTAssertEqual(fns.map { $0.name }, ["RootLayout"],
+                       "only RootLayout is a function — metadata/viewport are const objects")
+        XCTAssertEqual(fns.first?.kind, .component, "RootLayout returns JSX → component")
+        XCTAssertEqual(fns.first.map { $0.startLine...$0.endLine }, 25...35,
+                       "spans the function body (25–35), not the metadata strings above it")
+    }
+
+    // Classification improvement: a PascalCase function that does NOT return JSX is a plain function — only a
+    // real JSX-returning component gets the component glyph.
+    func testPascalCaseNeedsJSXToBeAComponent() {
+        let src = """
+        function HttpClient(base: string) {
+          return { get: (p: string) => fetch(base + p) }
+        }
+        function Card(props: Props) {
+          return <article>{props.title}</article>
+        }
+        """
+        let k = FunctionExtractor.extract(path: "x.tsx", content: src)
+        XCTAssertEqual(k.first { $0.name == "HttpClient" }?.kind, .impure,
+                       "PascalCase but returns an object → not a component")
+        XCTAssertEqual(k.first { $0.name == "Card" }?.kind, .component,
+                       "PascalCase and returns JSX → component")
+    }
+
     // MARK: - Imports
 
     func testImports() {
