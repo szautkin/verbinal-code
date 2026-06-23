@@ -439,15 +439,24 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? 3 : 0, now: now)
         people.update(now: now)
         people.writeInstances(slot: frameIndex, now: now)
-        // Skip the shadow map + SSAO + planar reflection when nothing affecting them moved — the idle-state
-        // GPU saving. Render them when the camera moved, the scene/drag changed geometry, the assemble-in
-        // reveal is animating, or any devnion is present (it casts a shadow + occludes). Correct-by-
-        // construction: when all are false the aux inputs are unchanged, so last frame's textures still match.
+        // Skip the auxiliary passes when nothing affecting them moved — the idle-state GPU saving.
+        // Correct-by-construction: when a gate is false the inputs that pass reads are unchanged since last
+        // frame, so its persistent texture still matches. Two separate gates because the shadow map and the
+        // view-space passes depend on DIFFERENT things:
+        //   • SSAO + planar reflection are ALWAYS view-dependent (camera-space depth / a mirrored camera VP),
+        //     so a camera move alone must re-render them.
+        //   • The shadow map is view-INDEPENDENT in .studio/.flat (the key is fixed from keyAzimuth/Elevation
+        //     and computeShadowMatrix re-fits the frustum to the fixed surface bounds), so a pure orbit must
+        //     NOT re-render it. It IS view-dependent in .headlight (updateLighting recomputes keyDir from the
+        //     camera each frame), so there a camera move MUST re-render it. Geometry/scene/light/people/reveal/
+        //     drag/resize all fold into auxDirty (set in setScene / updatePlatePreview / resize) — those
+        //     re-render the shadow in every mode.
         let revealing = frameTime < riseDuration + 0.6
-        let renderAux = auxDirty || poseChanged || revealing || people.hasPeople
+        let viewMoved = auxDirty || poseChanged || revealing || people.hasPeople              // SSAO + reflection
+        let shadowDirty = auxDirty || revealing || people.hasPeople || (lightMode == .headlight && poseChanged)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex],
-                    slot: frameIndex, renderAux: renderAux)
+                    slot: frameIndex, renderAux: viewMoved, renderShadow: shadowDirty)
         auxDirty = false
         cmd.present(drawable)
         cmd.commit()
@@ -455,17 +464,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the
     /// offscreen snapshot harness. Builds the per-pass encoders into `cmd`; does not commit/present.
-    /// `renderAux` gates the auxiliary passes (shadow map / SSAO / planar reflection): when nothing that
-    /// affects them changed (static camera + scene, no animation), they're SKIPPED and last frame's
-    /// persistent textures are reused — the Metal best-practice idle-state saving. The snapshot harness
-    /// always renders them (default true).
+    /// `renderAux` gates the view-dependent SSAO + planar-reflection passes; `renderShadow` gates the
+    /// shadow-map pass separately (it's view-INDEPENDENT in fixed-light modes, so a pure orbit skips it
+    /// there — see `draw`). When a gate is false that pass is SKIPPED and last frame's persistent texture
+    /// is reused — the Metal best-practice idle-state saving. The snapshot harness passes neither (both
+    /// default true) so snapshots always render every pass.
     func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer,
-                     mirrorUniformBuffer mbuf: MTLBuffer, slot: Int, renderAux: Bool = true) {
+                     mirrorUniformBuffer mbuf: MTLBuffer, slot: Int, renderAux: Bool = true, renderShadow: Bool = true) {
         guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
               let depthMS = targets.depthMS else { return }
 
         // P0 — shadow map: solids only, depth-only, from the light's POV. (Skipped when static — reused.)
-        if renderAux, let shadowMap = targets.shadowMap {
+        if renderShadow, let shadowMap = targets.shadowMap {
             let sp = MTLRenderPassDescriptor()
             sp.depthAttachment.texture = shadowMap
             sp.depthAttachment.loadAction = .clear
