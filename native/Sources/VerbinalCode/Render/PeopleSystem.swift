@@ -298,6 +298,7 @@ final class PeopleSystem {
     static let cloths: [SIMD4<Float>] = [SIMD4(0.30, 0.42, 0.78, 1), SIMD4(0.78, 0.34, 0.40, 1),
                                          SIMD4(0.34, 0.60, 0.44, 1), SIMD4(0.55, 0.45, 0.70, 1),
                                          SIMD4(0.85, 0.62, 0.28, 1), SIMD4(0.36, 0.39, 0.45, 1)]
-    static let glows: [SIMD4<Float>] = [SIMD4(0.45, 1.70, 2.00, 1), SIMD4(0.50, 1.90, 0.90, 1),
-                                        SIMD4(2.00, 1.35, 0.50, 1), SIMD4(1.40, 0.85, 2.00, 1)]
+    // Laptop-screen tint — kept BELOW 1 (was 1.7–2.0 HDR, which bloomed a roaming devnion into a sun-blob).
+    static let glows: [SIMD4<Float>] = [SIMD4(0.20, 0.62, 0.78, 1), SIMD4(0.22, 0.72, 0.38, 1),
+                                        SIMD4(0.78, 0.52, 0.22, 1), SIMD4(0.55, 0.34, 0.78, 1)]
 }

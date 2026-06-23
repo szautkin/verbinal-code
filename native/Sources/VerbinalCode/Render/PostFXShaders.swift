@@ -83,6 +83,9 @@ fragment float4 bloom_threshold_frag(FSOut in [[stage_in]],
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = hdr.sample(s, in.uv).rgb;
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+    // Firefly CLAMP: cap the bloom source so a single very-bright pixel can't balloon through the mip chain
+    // into a "sun blob". Structural — bounds the bloom regardless of what emits (devnion / beacon / beam).
+    c = min(c, float3(1.6));
     return float4(c * smoothstep(params.x, params.x + params.y, luma), 1.0);  // x=threshold, y=knee
 }
 
