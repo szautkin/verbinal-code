@@ -981,7 +981,7 @@ final class RenderSnapshotTests: XCTestCase {
         renderer.spawnTestPerson(at: SIMD3<Float>(-13, 0, -12), yaw: 2.0, now: 0)
         // A 3/4 top-down RTS overlook (both reviewers: an RTS world is seen from ABOVE, not eye-level) — this
         // is also where grounding/contact-shadows read and where the plate decks show.
-        camera.target = SIMD3<Float>(0, 0.0, 0); camera.distance = 60; camera.elevation = 0.62; camera.azimuth = 0.62
+        camera.target = SIMD3<Float>(0, 0.0, 0); camera.distance = 60; camera.elevation = 0.42; camera.azimuth = 0.62
 
         let w = 1400, h = 900
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)

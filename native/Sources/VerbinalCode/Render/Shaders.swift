@@ -281,7 +281,8 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 ambient = (ambDiffuse + skyRefl * Fr * ao) * u.appearance.y;   // user ambient trim
 
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
-    rgb += mix(albedo, float3(1.0), 0.32) * in.emissive;   // beacon: white-hot core + colored bloom halo
+    float e = in.emissive / (1.0 + in.emissive * 0.45);    // soft knee: a beacon glows but never runs away into a sun-blob
+    rgb += mix(albedo, float3(1.0), 0.28) * e;             // beacon: hot core + colored halo (bounded)
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     if ((in.flags & 1u) != 0u) {
         rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue

@@ -220,10 +220,10 @@ enum BoardScene {
                 // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that
                 // disc — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate
                 // (shouldn't happen) falls back to circumscribing the bounding diagonal.
-                let scale: SIMD3<Float>
-                if cls == .prism { scale = SIMD3<Float>(rect.w, 0.12, rect.d) }
-                else if let R = plateRadius[mod] { let d = 2 * R + 2 * pad; scale = SIMD3<Float>(d, 0.12, d) }
-                else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, 0.12, diag) }
+                let scale: SIMD3<Float>   // thick enough (0.32, was 0.12) that a plate doesn't vanish edge-on when rotating
+                if cls == .prism { scale = SIMD3<Float>(rect.w, 0.32, rect.d) }
+                else if let R = plateRadius[mod] { let d = 2 * R + 2 * pad; scale = SIMD3<Float>(d, 0.32, d) }
+                else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, 0.32, diag) }
                 let elev = moduleElevation[mod] ?? 0
                 let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
                 var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
@@ -282,8 +282,8 @@ enum BoardScene {
             let end = to - SIMD3<Float>(0, 1.1, 0)
             let c = Glossary.channelColor(channel)
             let dim = c * 0.5
-            let hot = (c * 0.72 + SIMD3<Float>(1, 1, 1) * 0.28) * 2.8   // HDR whitened tip → blooms at the beacon
-            let n = 5
+            let hot = (c * 0.72 + SIMD3<Float>(1, 1, 1) * 0.28) * 1.5   // HDR whitened tip — bright but won't bloom into a sun
+            let n = 10                                                  // smoother beam (was 5 — faceted)
             for i in 0..<n {
                 let t0 = Float(i) / Float(n), t1 = Float(i + 1) / Float(n)
                 let a = from + (end - from) * t0

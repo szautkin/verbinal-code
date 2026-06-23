@@ -12,7 +12,7 @@ final class BloomPass {
     private let downPipeline: MTLRenderPipelineState
     private let upPipeline: MTLRenderPipelineState
 
-    var threshold: Float = 1.15   // only true emissives (beacons/arcs/glints) bloom — not the lit box tops
+    var threshold: Float = 1.3   // only true emissives (beacons/arcs) bloom — higher so nothing balloons into a sun
     var knee: Float = 0.7
 
     init(device: MTLDevice) throws {
