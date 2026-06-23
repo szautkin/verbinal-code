@@ -43,6 +43,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
     private var keepWalkersUntil: CFTimeInterval = 0    // an MCP read keeps walkers around briefly
     private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement
+    private var auxDirty = true                  // shadow/SSAO/reflection need a re-render (scene/drag/resize changed geometry)
+    private var lastDrawSize = CGSize.zero       // detect drawable resize (→ aux targets reallocated)
 
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
@@ -173,6 +175,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         computeShadowMatrix()
         people.setBoardTargets(board)        // where the ambient walkers may roam
         lastActivity = CACurrentMediaTime()  // a rebuild is activity → defer idle wandering
+        auxDirty = true                      // new geometry → shadow/SSAO/reflection must re-render
     }
 
     /// Cache the SURFACE-stratum bounds (boxes above the ground) once per scene — the shadow frustum is then
@@ -384,8 +387,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // Slide the lit zone with the plate (translation only — the AABB dim is soft, in-place spin barely
         // shifts its centre), so the dragged plate stays bright instead of gliding into the dimmed region.
         if focusTarget > 0 { focusRect = focusRectBase + SIMD4<Float>(dx, dz, dx, dz) }
+        auxDirty = true   // the in-buffer poke moved geometry → shadow/SSAO must follow
     }
-    func endPlatePreview() { platePreview = []; previewBounds = nil }   // the commit rebuild replaces the geometry
+    func endPlatePreview() { platePreview = []; previewBounds = nil; auxDirty = true }   // commit rebuild replaces geometry
     var focusRectForTest: SIMD4<Float> { focusRect }                    // test seam: the lit-zone AABB (minX,minZ,maxX,maxZ)
 
     // Plate focus dim — fragments outside the selected plate's footprint dim by `focusDim`, eased toward
@@ -439,26 +443,40 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
         let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance,
                                 camera.target.x + camera.target.y + camera.target.z)
-        if pose != lastCamPose { lastCamPose = pose; lastActivity = now }
+        let poseChanged = pose != lastCamPose
+        if poseChanged { lastCamPose = pose; lastActivity = now }
+        if size != lastDrawSize { lastDrawSize = size; auxDirty = true }   // resize reallocated the aux targets
         let idle = now - lastActivity > 6.0
         people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? 3 : 0, now: now)
         people.update(now: now)
         people.writeInstances(slot: frameIndex, now: now)
+        // Skip the shadow map + SSAO + planar reflection when nothing affecting them moved — the idle-state
+        // GPU saving. Render them when the camera moved, the scene/drag changed geometry, the assemble-in
+        // reveal is animating, or any devnion is present (it casts a shadow + occludes). Correct-by-
+        // construction: when all are false the aux inputs are unchanged, so last frame's textures still match.
+        let revealing = frameTime < riseDuration + 0.6
+        let renderAux = auxDirty || poseChanged || revealing || people.hasPeople
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),
-                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex])
+                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex],
+                    renderAux: renderAux)
+        auxDirty = false
         cmd.present(drawable)
         cmd.commit()
     }
 
     /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the
     /// offscreen snapshot harness. Builds the per-pass encoders into `cmd`; does not commit/present.
+    /// `renderAux` gates the auxiliary passes (shadow map / SSAO / planar reflection): when nothing that
+    /// affects them changed (static camera + scene, no animation), they're SKIPPED and last frame's
+    /// persistent textures are reused — the Metal best-practice idle-state saving. The snapshot harness
+    /// always renders them (default true).
     func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer,
-                     mirrorUniformBuffer mbuf: MTLBuffer) {
+                     mirrorUniformBuffer mbuf: MTLBuffer, renderAux: Bool = true) {
         guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
               let depthMS = targets.depthMS else { return }
 
-        // P0 — shadow map: solids only, depth-only, from the light's POV.
-        if let shadowMap = targets.shadowMap {
+        // P0 — shadow map: solids only, depth-only, from the light's POV. (Skipped when static — reused.)
+        if renderAux, let shadowMap = targets.shadowMap {
             let sp = MTLRenderPassDescriptor()
             sp.depthAttachment.texture = shadowMap
             sp.depthAttachment.loadAction = .clear
@@ -473,7 +491,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
 
         // P1 — depth prepass (single-sample) → P2/P3 SSAO → aoBlur (modulates ambient in the main pass).
-        if let sceneDepth = targets.sceneDepth, let aoRaw = targets.aoRaw, let aoBlur = targets.aoBlur {
+        if renderAux, let sceneDepth = targets.sceneDepth, let aoRaw = targets.aoRaw, let aoBlur = targets.aoBlur {
             let pp = MTLRenderPassDescriptor()
             pp.depthAttachment.texture = sceneDepth
             pp.depthAttachment.loadAction = .clear
@@ -490,7 +508,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // P3.5 — planar reflection: solids mirrored about y=0 into a low-res target the glassy baseplate
         // samples in the main pass. The low resolution heavily blurs it on upscale (the art-review demand
         // that the reflection stay soft/dim so it reads premium, not like a cheap mirror).
-        if let rMS = targets.reflectionMS, let rTex = targets.reflection, let rDepth = targets.reflectionDepthMS {
+        if renderAux, let rMS = targets.reflectionMS, let rTex = targets.reflection, let rDepth = targets.reflectionDepthMS {
             let rp = MTLRenderPassDescriptor()
             rp.colorAttachments[0].texture = rMS
             rp.colorAttachments[0].resolveTexture = rTex
