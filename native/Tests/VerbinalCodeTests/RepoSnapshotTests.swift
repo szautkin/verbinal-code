@@ -41,4 +41,24 @@ final class RepoSnapshotTests: XCTestCase {
         XCTAssertFalse(snap.isValid(for: RepoModel(root: "/r", files: [FileEntry(path: "renamed.swift", loc: 9, bytes: 80)])),
             "a rename invalidates (path differs)")
     }
+
+    // Same files, but the ANALYSIS LOGIC changed (extractor/classifier) → the cached snapshot must be
+    // rejected so a fresh analyze recomputes the derived data (the stale-`i`-function bug).
+    func testInvalidWhenAnalyzerVersionDiffers() {
+        let files = [FileEntry(path: "a.swift", loc: 9, bytes: 80)]
+        var snap = snapshot(files: files)
+        XCTAssertTrue(snap.isValid(for: RepoModel(root: "/r", files: files)), "current analyzer + matching files → valid")
+        snap.analyzer = RepoSnapshot.analyzerVersion - 1
+        XCTAssertFalse(snap.isValid(for: RepoModel(root: "/r", files: files)),
+                       "an older analyzer version → recompute, never serve stale derived data")
+    }
+
+    // A snapshot written before the `analyzer` field existed must NOT decode silently as the current
+    // analyzer (which would serve stale functions); the missing key fails the decode → store.load returns
+    // nil → a fresh analyze runs.
+    func testLegacySnapshotWithoutAnalyzerFieldIsRejected() {
+        let legacy = #"{"schema":1,"files":[],"functionsByFile":{},"importsByFile":{},"callEdges":[],"externalRefs":[]}"#
+        XCTAssertNil(try? JSONDecoder().decode(RepoSnapshot.self, from: Data(legacy.utf8)),
+                     "a pre-analyzer snapshot fails to decode → fresh analyze, not a stale warm paint")
+    }
 }

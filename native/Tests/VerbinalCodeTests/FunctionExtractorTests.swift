@@ -133,6 +133,8 @@ final class FunctionExtractorTests: XCTestCase {
           ))
           const memo = useMemo(() => computeBig(items), [items])
           const total = data.reduce((a, b) => a + b, 0)
+          const i = subpages.find((p) => p.slug === current)
+          const j = subpages.findIndex(p => p.id === id)
           const onClick = useCallback(() => doThing(), [])
 
           const render = (item) => <Row key={item.id} {...item} />
@@ -147,6 +149,8 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertFalse(names.contains("sized"), "a .map(...) result is an array, not a function")
         XCTAssertFalse(names.contains("memo"),  "a useMemo(...) result is a value, not a function")
         XCTAssertFalse(names.contains("total"), "a .reduce(...) result is a value, not a function")
+        XCTAssertFalse(names.contains("i"), "`const i = subpages.find((p) => …)` is an element, not a function")
+        XCTAssertFalse(names.contains("j"), "`const j = subpages.findIndex(p => …)` is an index, not a function")
         XCTAssertFalse(names.contains("onClick"), "a useCallback(...) wrapper is not parsed as a direct function")
         // Direct function literals are still extracted.
         XCTAssertTrue(names.contains("Page"),   "the component declaration is a function")

@@ -9,7 +9,16 @@ import Foundation
 /// re-readable, so persisting it would bloat the snapshot for no gain. On a warm reopen the line cache is
 /// refilled by a cheap read pass (no re-parse) — see `AppModel.analyze`.
 struct RepoSnapshot: Codable, Equatable, Sendable {
+    /// Bumped whenever the ANALYSIS LOGIC changes (function/import extractor, construct/kind classifier,
+    /// call-graph, I/O scan) so derived data a PRIOR build computed is recomputed instead of served stale
+    /// from this cache. Distinct from the MetaRepo storage `schema` (which governs decode tolerance, not
+    /// freshness). A snapshot from an older analyzer fails `isValid` → a fresh analyze runs. BUMP THIS in the
+    /// same commit as any change to how functions/imports/edges are derived.
+    ///   2: JS/TS — a nested arrow callback (`const x = a.map(i => …)`) is no longer mis-read as a function.
+    static let analyzerVersion = 2
+
     var schema: Int = MetaSchema.current
+    var analyzer: Int = RepoSnapshot.analyzerVersion
     var files: [FileEntry]
     var functionsByFile: [String: [FunctionSymbol]]
     var importsByFile: [String: [ImportSpec]]
@@ -21,6 +30,7 @@ struct RepoSnapshot: Codable, Equatable, Sendable {
     /// line- and byte-count — is healed by the live watcher on the next save, so this only governs whether
     /// the *instant* paint is trustworthy enough to show before the source-line cache is rebuilt.
     func isValid(for repo: RepoModel) -> Bool {
+        guard analyzer == RepoSnapshot.analyzerVersion else { return false }   // computed by an older analyzer → recompute
         guard files.count == repo.files.count else { return false }
         func fingerprint(_ fs: [FileEntry]) -> Set<String> {
             Set(fs.map { "\($0.path)|\($0.loc)|\($0.bytes)" })
