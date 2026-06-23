@@ -58,6 +58,7 @@ struct FileFace {
     var center: SIMD3<Float>   // var: the plate-rotation pass moves it so the caption rides a tumbled plate
     let halfX: Float
     let halfZ: Float
+    var rotation: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)   // the plate's tumble (stored quat) → caption stays rigid on its box
 }
 
 // A default name decal sprayed under each underground package resistor (so you can tell the
@@ -66,6 +67,7 @@ struct PackageLabel {
     var center: SIMD3<Float>   // world point just below the resistor (var: rides a tumbled plate)
     let half: Float            // square half-extent
     let text: String
+    var rotation: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)   // the plate's tumble (stored quat) → label stays rigid on its package
 }
 
 // The renderable board: instances grouped by shape class (one draw call each), the pick

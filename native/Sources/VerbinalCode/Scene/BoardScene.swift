@@ -241,57 +241,59 @@ enum BoardScene {
         //    (membership is decided once, before any matrix is applied). Plates are spatially separated. ──
         if platesActive {
             let margin: Float = 3   // catch the padded slab + the channel anchors that fan out past the cluster
-            let rotated: [(R: simd_float4x4, minX: Float, maxX: Float, minZ: Float, maxZ: Float)] =
+            let rotated: [(R: simd_float4x4, q: simd_quatf, minX: Float, maxX: Float, minZ: Float, maxZ: Float)] =
                 rotations.compactMap { (mod, q) in
                     guard q.isMeaningfulRotation, let center = plateCenters[mod], let b = plateBounds[mod] else { return nil }
-                    return (Self.rotationAbout(center, q), b.x - margin, b.x + b.w + margin, b.z - margin, b.z + b.d + margin)
+                    return (Self.rotationAbout(center, q), q, b.x - margin, b.x + b.w + margin, b.z - margin, b.z + b.d + margin)
                 }
             if !rotated.isEmpty {
-                func plateR(_ x: Float, _ z: Float) -> simd_float4x4? {   // first plate whose footprint holds (x,z)
-                    for p in rotated where x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ { return p.R }
+                func plate(_ x: Float, _ z: Float) -> (R: simd_float4x4, q: simd_quatf)? {   // first plate whose footprint holds (x,z)
+                    for p in rotated where x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ { return (p.R, p.q) }
                     return nil
                 }
                 for (shape, insts) in byClass {           // instances (boxes, slab, packages, channels)
                     var arr = insts
                     for i in arr.indices {
                         let t = arr[i].model.columns.3
-                        if let R = plateR(t.x, t.z) { arr[i].model = R * arr[i].model }
+                        if let pr = plate(t.x, t.z) { arr[i].model = pr.R * arr[i].model }
                     }
                     byClass[shape] = arr
                 }
                 for i in picks.indices {                  // pick AABBs (so rotated boxes/slab stay clickable)
                     let p = picks[i]
                     let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
-                    if let R = plateR(cx, cz) {
-                        let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, R)
+                    if let pr = plate(cx, cz) {
+                        let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, pr.R)
                         picks[i] = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target)
                     }
                 }
                 func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
-                    let a = plateR(s.a.x, s.a.z).map { Self.xform($0, s.a) } ?? s.a
-                    let b = plateR(s.b.x, s.b.z).map { Self.xform($0, s.b) } ?? s.b
+                    let a = plate(s.a.x, s.a.z).map { Self.xform($0.R, s.a) } ?? s.a
+                    let b = plate(s.b.x, s.b.z).map { Self.xform($0.R, s.b) } ?? s.b
                     return LineSeg(a: a, b: b, color: s.color)
                 }
                 for i in segments.indices { segments[i] = rotSeg(segments[i]) }
                 for key in linksBySelectable.keys { linksBySelectable[key] = linksBySelectable[key]?.map(rotSeg) }
-                // Decals (package + file captions) and glow-pools ride the plate too — without this the
-                // captions stay at their un-rotated underground spots while the packages turn, so they detach
-                // and float off (the "caption lost during rotation" bug). Rotate the ANCHOR only; the caption
-                // quad stays flat so it remains readable when a plate is tilted.
+                // Decals (package + file captions) ride the plate RIGIDLY: both their anchor AND their
+                // orientation tumble with it (we store the plate's quaternion, applied when the decal is
+                // built), so a caption stays stuck to its package face — not detaching (frozen) nor keeping a
+                // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
                 for i in packageLabels.indices {
-                    if let R = plateR(packageLabels[i].center.x, packageLabels[i].center.z) {
-                        packageLabels[i].center = Self.xform(R, packageLabels[i].center)
+                    if let pr = plate(packageLabels[i].center.x, packageLabels[i].center.z) {
+                        packageLabels[i].center = Self.xform(pr.R, packageLabels[i].center)
+                        packageLabels[i].rotation = pr.q.stored
                     }
                 }
                 for key in fileFaces.keys {
-                    if let c = fileFaces[key]?.center, let R = plateR(c.x, c.z) {
-                        fileFaces[key]?.center = Self.xform(R, c)
+                    if let c = fileFaces[key]?.center, let pr = plate(c.x, c.z) {
+                        fileFaces[key]?.center = Self.xform(pr.R, c)
+                        fileFaces[key]?.rotation = pr.q.stored
                     }
                 }
-                for i in plateGlows.indices {
+                for i in plateGlows.indices {             // glows are flat ground discs → rotate position only
                     let pr = plateGlows[i].posRadius
-                    if let R = plateR(pr.x, pr.z) {
-                        let p = Self.xform(R, SIMD3<Float>(pr.x, pr.y, pr.z))
+                    if let m = plate(pr.x, pr.z) {
+                        let p = Self.xform(m.R, SIMD3<Float>(pr.x, pr.y, pr.z))
                         plateGlows[i].posRadius = SIMD4<Float>(p.x, p.y, p.z, pr.w)
                     }
                 }

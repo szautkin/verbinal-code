@@ -184,24 +184,33 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(simd_length(stored - q.stored), Float(0), accuracy: 1e-6, "quaternion plate rotation round-trips")
     }
 
-    // A buried library's caption must RIDE its plate when the plate rotates — else the label stays at its
-    // un-rotated underground spot while the package turns, detaches, and floats off ("caption lost during
-    // rotation"). Build the same plate plain vs tilted and assert the label anchor moved with the package.
+    // A buried library's caption must ride its plate RIGIDLY when the plate rotates: its anchor moves with
+    // the package AND the plate's rotation is baked into the label orientation, so it stays stuck to the
+    // package face — not stranded at its old spot (detached) nor keeping a world-fixed heading while the
+    // package spins under it ("labels rotate independently").
     func testPlateRotationCarriesPackageLabels() throws {
         let repo = RepoModel(root: "/tmp/x", files: [
             FileEntry(path: "core/a.ts", loc: 30, bytes: 300),
             FileEntry(path: "core/b.ts", loc: 80, bytes: 800),
         ])
         let imports: [String: [ImportSpec]] = ["core/a.ts": [ImportSpec(module: "react", isExternal: true)]]
-        func labelCenter(_ q: simd_quatf) throws -> SIMD3<Float> {
+        func label(_ q: simd_quatf) throws -> PackageLabel {
             let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: imports,
                                          callEdges: [], externalRefs: [], platesActive: true,
                                          rotations: ["core": q], mode: .file)
-            return try XCTUnwrap(board.packageLabels.first?.center, "the buried package emits a label")
+            return try XCTUnwrap(board.packageLabels.first, "the buried package emits a label")
         }
-        let plain = try labelCenter(.identityRotation)
-        let tilted = try labelCenter(simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0)))   // 90° pitch
-        XCTAssertGreaterThan(simd_distance(plain, tilted), 0.5, "the package caption rides the tilted plate")
+        let tilt = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))   // pitch swings the underground package
+        let plain = try label(.identityRotation)
+        let spun = try label(tilt)
+        // the anchor rides the rotated plate…
+        XCTAssertGreaterThan(simd_distance(plain.center, spun.center), 0.5, "the caption anchor rides the rotated plate")
+        // …AND the plate's rotation is baked into the label orientation (rigid on the package face).
+        let baked = rotationMatrix(simd_quatf(stored: spun.rotation)), want = rotationMatrix(tilt)
+        var maxErr: Float = 0
+        for c in 0..<4 { for r in 0..<4 { maxErr = max(maxErr, abs(baked[c][r] - want[c][r])) } }
+        XCTAssertLessThan(maxErr, 1e-5, "the plate's rotation is baked into the label (rigid, not independent)")
+        XCTAssertEqual(simd_length(plain.rotation - SIMD4<Float>(0, 0, 0, 1)), Float(0), accuracy: 1e-6, "no rotation → identity")
     }
 
     // File mode: each function is one stripe prism but a SINGLE pick owns all n stripes; an empty

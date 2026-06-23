@@ -306,11 +306,9 @@ struct BoardViewport: NSViewRepresentable {
         if let base = coord.previewBaseDecals {
             coord.decalPass?.setDecals(base.map { d in
                 let c = d.model.columns.3
-                guard inFoot(c.x, c.z) else { return d }
-                // Move the caption to its rotated anchor but keep the quad FLAT + same size (don't `xf * model`,
-                // which would tilt it unreadable) — matches the flat rebuild on commit, so there's no snap.
-                let c3 = SIMD3<Float>(c.x, c.y, c.z)
-                return DecalPass.Decal(model: translationMatrix(t(c3) - c3) * d.model, texture: d.texture)
+                // Transform the caption RIGIDLY with the plate (anchor + orientation), so it stays stuck to its
+                // package/box face — matches the rebuild, which bakes the same plate quaternion into the decal.
+                return inFoot(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
             })
         }
         // The plate's light-pool rides too (it's a separate additive overlay, not an instance), so the glow
@@ -415,8 +413,8 @@ struct BoardViewport: NSViewRepresentable {
             guard let face = coord.fileFaces[path],
                   let tex = coord.textureCache?.texture(text: tag.text, colorIndex: tag.colorIndex) else { continue }
             let side = max(min(face.halfX, face.halfZ) * 2 * Glossary.sprayDecalScale, 0.08)
-            let model = translationMatrix(SIMD3<Float>(face.center.x, face.center.y + Glossary.decalLift, face.center.z))
-                      * scaleMatrix(SIMD3<Float>(side, 1, side))
+            let model = translationMatrix(face.center) * rotationMatrix(simd_quatf(stored: face.rotation))
+                      * translationMatrix(SIMD3<Float>(0, Glossary.decalLift, 0)) * scaleMatrix(SIMD3<Float>(side, 1, side))
             decals.append(DecalPass.Decal(model: model, texture: tex))
         }
         coord.decalPass?.setDecals(decals)
@@ -484,7 +482,10 @@ struct BoardViewport: NSViewRepresentable {
             // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
             // radius, so all labels read the same). Negative X reads upright from below the board.
             let side = Glossary.packageLabelSize * AppModel.shared.labelScale   // user font-size setting
-            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(-side, 1, side)),
+            // The plate's tumble is baked into the label's orientation (rotationMatrix) so it stays RIGID on
+            // its package face — not keeping a world-fixed heading while the package spins under it.
+            return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
+                                          * scaleMatrix(SIMD3<Float>(-side, 1, side)),
                                    texture: tex)
         }
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
