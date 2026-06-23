@@ -5,7 +5,7 @@ let shaderSource = """
 #include <metal_stdlib>
 using namespace metal;
 
-constant float SHADOW_SIZE = 2048.0;
+constant float SHADOW_SIZE = \(Float(RenderConfig.shadowSize));   // SSOT: RenderConfig.shadowSize (no magic 2048)
 constant float PI = 3.14159265358979;
 
 // 12-tap Poisson disk — rotated per fragment for soft, dither-free shadow penumbrae.
@@ -41,6 +41,10 @@ struct Uniforms {
     float4 focusRect;      // selected plate footprint (minX,minZ,maxX,maxZ); params0.w = focusDim
     float4 appearance;     // user appearance: x = clearcoat sheen, y = ambient scale, z/w spare
 };
+// SSOT enforcement: these MSL structs are hand-mirrors of the Swift types; if either drifts, the shader
+// fails to COMPILE (a hard build error) instead of silently rendering wrong. Sizes interpolated from Swift.
+static_assert(sizeof(Instance) == \(MemoryLayout<GPUInstance>.stride), "Instance vs GPUInstance layout drift");
+static_assert(sizeof(Uniforms) == \(MemoryLayout<GPUUniforms>.stride), "Uniforms vs GPUUniforms layout drift");
 
 // Plate focus: fragments OUTSIDE the selected plate's footprint desaturate + darken by focusDim (animated
 // 0→1 on select, →0 on deselect) — a smooth dim-fade of the unselected plates. No-op when focusDim≈0.
@@ -301,6 +305,8 @@ struct PersonInstance {
     float age; float phase; float lifetime; float seed;
     float gait; float walkPhase; float pad0; float pad1;
 };
+static_assert(sizeof(PersonInstance) == \(MemoryLayout<PersonInstance>.stride), "PersonInstance layout drift");
+static_assert(sizeof(PersonVertexIn) == \(MemoryLayout<PersonVertex>.stride), "PersonVertex layout drift");
 struct PVOut {
     float4 position [[position]];
     float3 worldPos;

@@ -76,7 +76,7 @@ final class BaseplatePass: ScenePass {
             if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) return 1.0;
             constexpr sampler ss(filter::linear, address::clamp_to_edge, compare_func::less_equal);
             float bias = u.params0.y;
-            float texel = 1.0 / 2048.0;
+            float texel = 1.0 / \(Float(RenderConfig.shadowSize));   // SSOT: RenderConfig.shadowSize (was magic 2048)
             float ang = fract(sin(dot(worldPos.xz, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
             float2 rc = float2(cos(ang), sin(ang));
             float sum = 0.0;
