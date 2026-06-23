@@ -101,32 +101,11 @@ enum BoardScene {
         var discRects: [String: Rect] = [:]     // file path → disc-packed cell (round plates only)
         var plateRadius: [String: Float] = [:]  // module → disc radius (round slab is sized to this)
         if platesActive {
-            var moduleFiles: [String: [(path: String, loc: Int)]] = [:]
-            for (file, rawRect) in fileCells {
-                let r = offsets[file.path].map {
-                    Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
-                } ?? rawRect
-                let mod = ParadigmClassifier.module(of: file.path)
-                plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, r) } ?? r
-                moduleElevation[mod] = elevations[file.path] ?? 0
-                moduleFiles[mod, default: []].append((file.path, file.loc))
-            }
-            // Re-lay each ROUND module's files as a sunflower disc at its plate centre; square plates keep
-            // their treemap. Only round modules get a plateRadius (→ the slab is sized to the disc below).
-            for (mod, b) in plateBounds where shapeOf(mod) != .rect {
-                let R = sqrt(max(b.w * b.d, 0.01) / .pi) * 1.12   // disc with ~the plate's area (a little breathing room)
-                plateRadius[mod] = R
-                for (p, rr) in Self.discPack(moduleFiles[mod] ?? [], center: SIMD2<Float>(b.centerX, b.centerZ), radius: R) {
-                    discRects[p] = rr
-                }
-            }
-            for (mod, R) in plateRadius {   // a disc-packed module's footprint is now the disc — re-derive it.
-                let c = plateBounds[mod].map { SIMD2<Float>($0.centerX, $0.centerZ) } ?? .zero
-                plateBounds[mod] = Rect(x: c.x - R, z: c.y - R, w: 2 * R, d: 2 * R)
-            }
-            for (mod, b) in plateBounds {   // plate centre (for the camera to re-frame on select)
-                plateCenters[mod] = SIMD3<Float>(b.centerX, (moduleElevation[mod] ?? 0) + 1.5, b.centerZ)
-            }
+            // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
+            // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
+            computePlateDatum(fileCells: fileCells, offsets: offsets, elevations: elevations, shapeOf: shapeOf,
+                              plateBounds: &plateBounds, moduleElevation: &moduleElevation,
+                              plateCenters: &plateCenters, discRects: &discRects, plateRadius: &plateRadius)
         }
 
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
@@ -583,7 +562,45 @@ enum BoardScene {
 
     // MARK: arcs
 
-    // Lifted bézier arc with a per-segment color gradient from `from` (at a) to `to` (at b).
+    /// Per-module plate datum: union each module's file cells into a footprint, lift it to the files'
+    /// elevation, re-pack ROUND modules as a sunflower disc (sizing `plateRadius`), then re-derive the
+    /// disc footprint + plate centre. Pure layout — emits no instances — so every tier built afterward
+    /// anchors to the same per-plate origin. Extracted from `build()` (golden-test-locked).
+    private static func computePlateDatum(
+        fileCells: [(FileEntry, Rect)], offsets: [String: SIMD2<Float>], elevations: [String: Float],
+        shapeOf: (String) -> PlateShape,
+        plateBounds: inout [String: Rect], moduleElevation: inout [String: Float],
+        plateCenters: inout [String: SIMD3<Float>],
+        discRects: inout [String: Rect], plateRadius: inout [String: Float]
+    ) {
+        var moduleFiles: [String: [(path: String, loc: Int)]] = [:]
+        for (file, rawRect) in fileCells {
+            let r = offsets[file.path].map {
+                Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
+            } ?? rawRect
+            let mod = ParadigmClassifier.module(of: file.path)
+            plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, r) } ?? r
+            moduleElevation[mod] = elevations[file.path] ?? 0
+            moduleFiles[mod, default: []].append((file.path, file.loc))
+        }
+        // Re-lay each ROUND module's files as a sunflower disc at its plate centre; square plates keep
+        // their treemap. Only round modules get a plateRadius (→ the slab is sized to the disc below).
+        for (mod, b) in plateBounds where shapeOf(mod) != .rect {
+            let R = sqrt(max(b.w * b.d, 0.01) / .pi) * 1.12   // disc with ~the plate's area (a little breathing room)
+            plateRadius[mod] = R
+            for (p, rr) in Self.discPack(moduleFiles[mod] ?? [], center: SIMD2<Float>(b.centerX, b.centerZ), radius: R) {
+                discRects[p] = rr
+            }
+        }
+        for (mod, R) in plateRadius {   // a disc-packed module's footprint is now the disc — re-derive it.
+            let c = plateBounds[mod].map { SIMD2<Float>($0.centerX, $0.centerZ) } ?? .zero
+            plateBounds[mod] = Rect(x: c.x - R, z: c.y - R, w: 2 * R, d: 2 * R)
+        }
+        for (mod, b) in plateBounds {   // plate centre (for the camera to re-frame on select)
+            plateCenters[mod] = SIMD3<Float>(b.centerX, (moduleElevation[mod] ?? 0) + 1.5, b.centerZ)
+        }
+    }
+
     /// Plate-base tier: one thick, light, pickable foundation slab under each module's cluster + its faint
     /// anchor light-pool. Round plates size the slab to their disc; rect plates to their footprint. Extracted
     /// from `build()` (golden-test-locked).
