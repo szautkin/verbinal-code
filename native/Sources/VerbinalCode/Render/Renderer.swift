@@ -51,8 +51,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var aabbs: [(SIMD3<Float>, SIMD3<Float>)] = []
+    private var picker = ScenePicker.empty         // pure pick/marquee/hover/bbox queries (rebuilt in setScene)
     private var selectedGlobals: Set<Int> = []      // pick indices currently glowed (multi-selection)
-    private var pickIndexByID: [String: Int] = [:]  // canonical NodeID → pick index (drives setSelection)
     private let highlight = SIMD4<Float>(1.0, 0.92, 0.45, 1)
 
     // The KEY light direction (the direction photons travel). In `studio`/`flat` it's a fixed world key; in
@@ -141,8 +141,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// The module (plate) a pick id belongs to — so an MCP-summoned walker roams that plate, not the void.
     private func moduleForPick(_ id: String) -> String {
-        guard let i = pickIndexByID[id] else { return "" }
-        switch picks[i].target {
+        guard let i = picker.index(forID: id) else { return "" }
+        switch picker.entry(i).target {
         case .file(let p):      return ParadigmClassifier.module(of: p)
         case .function(let fn): return ParadigmClassifier.module(of: fn.filePath)
         default:                return ""
@@ -182,8 +182,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
         plateBoundsByModule = board.plateBounds   // …and over the SAME footprint, so underground packages + sky beacons ride along
         aabbs = picks.map { ($0.mn, $0.mx) }
-        pickIndexByID = [:]
-        for (i, p) in picks.enumerated() { pickIndexByID[NodeID.of(p.target)] = i }
+        picker = ScenePicker(picks: board.picks)   // rebuild the pure pick table (aabbs + id index) in lockstep
         computeShadowMatrix()
         people.setBoardTargets(board)        // where the ambient walkers may roam
         lastActivity = CACurrentMediaTime()  // a rebuild is activity → defer idle wandering
@@ -250,36 +249,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     // MARK: picking
-
-    private func pickIndex(origin: SIMD3<Float>, dir: SIMD3<Float>) -> Int? {
-        var bestT = Float.greatestFiniteMagnitude, best: Int?
-        var backT = Float.greatestFiniteMagnitude, back: Int?   // backdrop (plate slab) — only if nothing on it
-        for i in 0..<aabbs.count {
-            let t: Float?
-            if i < picks.count, let obb = picks[i].obb {
-                // EXACT ray-OBB for a rotated pick: push the ray into the plate's local (un-rotated) frame
-                // and test the pick's TRUE box, so a tilted big shape's loose AABB can't shadow the small
-                // shapes beside it. The transform is rigid, so `t` stays comparable across picks.
-                let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
-                t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn, mx: obb.mx)
-            } else {
-                t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
-            }
-            guard let t else { continue }
-            if i < picks.count, picks[i].backdrop {
-                if t < backT { backT = t; back = i }
-            } else if t < bestT { bestT = t; best = i }
-        }
-        // A surface element (file/function/package) wins over the module plate it rides — so a rotated
-        // plate's loose pick box can't swallow a double-click meant for a function. Plate is the fallback.
-        return best ?? back
-    }
+    // The pure ray-OBB / marquee / hover / bbox math lives in `ScenePicker` (GPU-free, unit-tested);
+    // these are thin forwarders preserving the EXACT external API that BoardViewport/AppActions call.
+    // `setSelection`/`writeFlag` stay here because they poke the GPU instance buffers.
 
     /// Pick the function/file/package/channel under a ray (no side effects). The glow is driven
     /// separately by `setSelection`, off the selection set — so click, marquee, and MCP all share it.
     func pick(origin: SIMD3<Float>, dir: SIMD3<Float>) -> HoverTarget? {
-        guard let gi = pickIndex(origin: origin, dir: dir) else { return nil }
-        return picks[gi].target
+        picker.pick(origin: origin, dir: dir)
     }
 
     /// Glow exactly the instances named by `ids` (canonical NodeIDs), clearing any others — the single
@@ -287,7 +264,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// diffing against the current set keeps it to only what changed.
     func setSelection(_ ids: Set<String>) {
         var indices = Set<Int>()
-        for id in ids { if let i = pickIndexByID[id] { indices.insert(i) } }
+        for id in ids { if let i = picker.index(forID: id) { indices.insert(i) } }
         for i in selectedGlobals.subtracting(indices) { writeFlag(0, at: i) }
         for i in indices.subtracting(selectedGlobals) { writeFlag(1, at: i) }
         selectedGlobals = indices
@@ -298,49 +275,25 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func idsInScreenRect(_ rect: CGRect, viewSize: CGSize) -> Set<String> {
         guard viewSize.width > 0, viewSize.height > 0 else { return [] }
         let vp = camera.viewProjection(aspect: Float(viewSize.width / viewSize.height))
-        var ids = Set<String>()
-        for p in picks {
-            let c = (p.mn + p.mx) * 0.5
-            let clip = vp * SIMD4<Float>(c, 1)
-            guard clip.w > 0 else { continue }
-            let sx = (CGFloat(clip.x / clip.w) * 0.5 + 0.5) * viewSize.width
-            let sy = (1 - (CGFloat(clip.y / clip.w) * 0.5 + 0.5)) * viewSize.height
-            if rect.contains(CGPoint(x: sx, y: sy)) { ids.insert(NodeID.of(p.target)) }
-        }
-        return ids
+        return picker.idsInScreenRect(rect, viewProjection: vp, viewSize: viewSize)
     }
 
     /// World AABB of a single pick (canonical NodeID) — for an RTS-style per-shape selection marker.
     func pickAABB(forID id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-        guard let i = pickIndexByID[id] else { return nil }
-        return (picks[i].mn, picks[i].mx)
+        picker.pickAABB(forID: id)
     }
 
     /// Union world AABB of the picks named by `ids` (canonical NodeIDs) — used to draw a group's bounding
     /// region outline. nil if none of the ids resolve to a current pick (e.g. functions in file view).
     func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
-        var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
-        var any = false
-        for id in ids where pickIndexByID[id] != nil {
-            let p = picks[pickIndexByID[id]!]
-            mn = simd_min(mn, p.mn); mx = simd_max(mx, p.mx); any = true
-        }
-        return any ? (mn, mx) : nil
+        picker.boundingBox(ofIDs: ids)
     }
 
     /// Hover: pick + project the target's top-center to a view-space point for a card.
     func hoverInfo(origin: SIMD3<Float>, dir: SIMD3<Float>, viewSize: CGSize) -> (target: HoverTarget, point: CGPoint)? {
-        guard let i = pickIndex(origin: origin, dir: dir) else { return nil }
-        let e = picks[i]
-        let top = SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, e.mx.y, (e.mn.z + e.mx.z) * 0.5)
         let asp = viewSize.height > 0 ? Float(viewSize.width / viewSize.height) : 1
-        let clip = camera.viewProjection(aspect: asp) * SIMD4<Float>(top, 1)
-        guard clip.w != 0 else { return nil }
-        let nx = clip.x / clip.w, ny = clip.y / clip.w
-        let px = (CGFloat(nx) * 0.5 + 0.5) * viewSize.width
-        let py = (1 - (CGFloat(ny) * 0.5 + 0.5)) * viewSize.height
-        return (e.target, CGPoint(x: px, y: py))
+        return picker.hoverInfo(origin: origin, dir: dir,
+                                viewProjection: camera.viewProjection(aspect: asp), viewSize: viewSize)
     }
 
     // Writes the glow flag into the shared instance buffer. This buffer is single-buffered and may
@@ -658,17 +611,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// World-space center of the pick whose target matches `id` (function id / file path / "pkg:…" /
     /// "ch:…"), so the camera can frame it. nil when no current pick matches.
     func focusPoint(forID id: String) -> SIMD3<Float>? {
-        for e in picks {
-            let match: Bool
-            switch e.target {
-            case .function(let f):      match = f.id == id
-            case .file(let p):          match = p == id
-            case .package(let m, _, _): match = "pkg:\(m)" == id
-            case .channel(let c):       match = "ch:\(c.rawValue)" == id
-            }
-            if match { return SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, (e.mn.y + e.mx.y) * 0.5, (e.mn.z + e.mx.z) * 0.5) }
-        }
-        return nil
+        picker.focusPoint(forID: id)
     }
 
     private func encodeSolids(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
