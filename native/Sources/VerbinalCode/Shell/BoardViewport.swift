@@ -502,6 +502,7 @@ struct BoardViewport: NSViewRepresentable {
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
         coord.edgePass?.brightness = Self.ambientLinkBrightness
+        coord.edgePass?.glowScale = AppModel.shared.glowLevel   // user Glow slider also tames the beam bloom
         coord.selectionEdges?.halfWidth = 0.06    // bolder focus ribbons
         coord.selectionEdges?.brightness = 1.5
         coord.appliedSelectionID = nil   // re-apply link focus against the rebuilt board

@@ -33,6 +33,7 @@ final class EdgePass: ScenePass {
     private var indexCount: Int = 0
     var halfWidth: Float = 0.035   // ribbon width (bolder for the focused pass)
     var brightness: Float = 1.0    // color multiplier (dim the non-focused links on selection)
+    var glowScale: Float = 1.0     // user Glow slider — scales the blooming hot core of soft-glow beams
 
     let softGlow: Bool   // links read as volumetric energy (additive hot-core glow); cages stay crisp
 
@@ -82,14 +83,15 @@ final class EdgePass: ScenePass {
             return o;
         }
 
-        // params: x = brightness, y = softGlow. Crisp (cages): solid. Soft (links): a hot thin core + a
-        // wide soft glow across the ribbon, additively blended → the beams read as energy, not wires.
-        fragment float4 edge_fragment(VOut in [[stage_in]], constant float2& params [[buffer(0)]]) {
+        // params: x = brightness, y = softGlow, z = glow scale (user Glow slider). Crisp (cages): solid.
+        // Soft (links): a hot thin core + a wide soft glow. The HOT (blooming) core scales by the user glow
+        // level so Glow=0 leaves a plain readable line with no bloom; the dim wide glow keeps it visible.
+        fragment float4 edge_fragment(VOut in [[stage_in]], constant float3& params [[buffer(0)]]) {
             if (params.y < 0.5) return float4(in.color * params.x, 1.0);
             float core = 1.0 - abs(in.side);                       // 1 at centreline → 0 at the edge
             float glow = core * core;                              // soft wide falloff
             float hot = pow(core, 8.0);                            // a tight bright core (blooms)
-            return float4(in.color * params.x * (glow * 0.7 + hot * 1.8), 1.0);
+            return float4(in.color * params.x * (glow * 0.5 + hot * 1.8 * params.z), 1.0);
         }
         """
 
@@ -186,8 +188,8 @@ final class EdgePass: ScenePass {
         encoder.setVertexBytes(&hw, length: MemoryLayout<Float>.stride, index: 2)
         var sg: Float = softGlow ? 1 : 0
         encoder.setVertexBytes(&sg, length: MemoryLayout<Float>.stride, index: 3)
-        var params = SIMD2<Float>(brightness, sg)
-        encoder.setFragmentBytes(&params, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+        var params = SIMD3<Float>(brightness, sg, glowScale)
+        encoder.setFragmentBytes(&params, length: MemoryLayout<SIMD3<Float>>.stride, index: 0)
         encoder.drawIndexedPrimitives(type: .triangle,
                                       indexCount: indexCount,
                                       indexType: .uint32,
