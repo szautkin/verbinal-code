@@ -16,6 +16,18 @@ if ! ( cd "$REPO/native" && swift test ) >/tmp/verbinal-prepush.log 2>&1; then
 fi
 echo "✅ pre-push: tests pass"
 
+# ParserKit is a PATH DEPENDENCY, so the `swift test` above does NOT build or run its test targets —
+# and that is exactly where the FP-free soundness oracle (the headline highlighting/diagnostics quality
+# bar) lives. Run them explicitly so the gate actually exercises the bar it advertises.
+echo "🧪 pre-push: ParserKit swift test…"
+if ! ( cd "$REPO/native/ParserKit" && swift test ) >/tmp/verbinal-prepush-parserkit.log 2>&1; then
+  echo "❌ pre-push: ParserKit tests failed:"
+  grep -E 'error:|failed|XCTAssert|Test Suite .* failed' /tmp/verbinal-prepush-parserkit.log | head -30
+  echo "   (full log: /tmp/verbinal-prepush-parserkit.log)"
+  exit 1
+fi
+echo "✅ pre-push: ParserKit tests pass"
+
 # Invariant: the shipped app must link ZERO tree-sitter — it lives only in ParserKit's test
 # targets (the differential oracle). Scan the built executable's symbols.
 ( cd "$REPO/native" && swift build --product VerbinalCode ) >/tmp/verbinal-prepush.log 2>&1 || true
