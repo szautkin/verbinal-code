@@ -62,7 +62,10 @@ final class DustPass: ScenePass {
             float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
             float3 toCam = u.cameraPos.xyz - p;
             float3 fwd = normalize(toCam);
-            float3 right = normalize(cross(float3(0,1,0), fwd));
+            // NaN-guard: camera directly above a mote (fwd ≈ vertical — the default top-down orbit) makes
+            // cross((0,1,0), fwd) collapse to 0 → normalize NaN → a screen-spanning shard. Fall back to +Z.
+            float3 up0 = abs(fwd.y) < 0.99 ? float3(0,1,0) : float3(0,0,1);
+            float3 right = normalize(cross(up0, fwd));
             float3 up = cross(fwd, right);
             float3 world = p + (right * corner.x + up * corner.y) * m.base.w;
             VOut o;

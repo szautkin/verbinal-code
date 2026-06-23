@@ -444,7 +444,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? 3 : 0, now: now)
         people.update(now: now)
         people.writeInstances(slot: frameIndex, now: now)
-        renderFrame(into: RenderDestination(colorTexture: drawable.texture, size: size),
+        renderFrame(into: RenderDestination(colorTexture: drawable.texture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex])
         cmd.present(drawable)
         cmd.commit()
@@ -576,7 +576,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         people.update(now: peopleNow)
         people.writeInstances(slot: 0, now: peopleNow)
         guard let cmd = context.queue.makeCommandBuffer() else { return }
-        renderFrame(into: RenderDestination(colorTexture: colorTexture, size: size),
+        renderFrame(into: RenderDestination(colorTexture: colorTexture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[0])
         cmd.commit()
         cmd.waitUntilCompleted()

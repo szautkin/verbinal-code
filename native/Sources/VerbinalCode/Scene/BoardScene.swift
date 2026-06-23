@@ -137,7 +137,6 @@ enum BoardScene {
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
             let elevation = elevations[file.path] ?? 0
-            let fileMod = ParadigmClassifier.module(of: file.path)   // for plate-focus muting
             fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
 
             if mode == .file {
