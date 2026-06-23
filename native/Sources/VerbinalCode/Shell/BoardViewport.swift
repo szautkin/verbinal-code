@@ -273,7 +273,7 @@ struct BoardViewport: NSViewRepresentable {
         guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
         if committed {
             renderer.endPlatePreview(); coord.platePreviewActive = false
-            coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil
+            coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil; coord.previewBaseSelLinks = nil
             if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
             return true
@@ -284,6 +284,7 @@ struct BoardViewport: NSViewRepresentable {
                 .flatMap { coord.segmentsByKind[$0] ?? [] } : []
             coord.previewBaseDecals = coord.currentDecals
             coord.previewBaseGlows = coord.plateGlow?.glows
+            coord.previewBaseSelLinks = coord.appliedSelectionID.flatMap { coord.linksBySelectable[$0] } ?? []
             if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
         }
         renderer.updatePlatePreview(dx: dx, dz: dz, rotation: rotation)
@@ -298,6 +299,9 @@ struct BoardViewport: NSViewRepresentable {
         // whose anchor is inside the footprint) so they ride the plate instead of being left behind.
         if let base = coord.previewBaseLinks, let dev = coord.device {
             coord.edgePass?.setSegments(base.map { LineSeg(a: t($0.a), b: t($0.b), color: $0.color) }, device: dev)
+        }
+        if let base = coord.previewBaseSelLinks, let dev = coord.device {   // the selected node's bright beams ride the plate too
+            coord.selectionEdges?.setSegments(base.map { LineSeg(a: t($0.a), b: t($0.b), color: $0.color) }, device: dev)
         }
         if let base = coord.previewBaseDecals {
             coord.decalPass?.setDecals(base.map { d in
@@ -531,6 +535,7 @@ struct BoardViewport: NSViewRepresentable {
         var baseplate: BaseplatePass?
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
         var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
+        var previewBaseSelLinks: [LineSeg]?  // the SELECTED node's bright links (its beams to heaven) — rubber-banded too, else they freeze mid-drag and snap on release
         var previewBaseDecals: [DecalPass.Decal]?  // package captions / sprays captured at drag-start, rubber-banded
         var previewBaseGlows: [PlateGlow]?  // plate light-pools captured at drag-start, rubber-banded to the plate
         var currentDecals: [DecalPass.Decal] = []  // the decal set last pushed to decalPass (for the drag snapshot)
