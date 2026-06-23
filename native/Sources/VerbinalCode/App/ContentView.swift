@@ -168,7 +168,7 @@ struct ContentView: View {
             showWork = nil
         }
         showWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)   // dwell-to-show
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)   // longer dwell-to-show (less intrusive)
     }
     private func cancelShow() { showWork?.cancel(); showWork = nil }
 
@@ -193,7 +193,7 @@ struct ContentView: View {
     // a panel over a moving scene is noise.
     private func dismissCard() {
         cancelShow(); cancelClear()
-        suppressShowUntil = CACurrentMediaTime() + 0.3   // hold off reshow through the gesture's momentum tail
+        suppressShowUntil = CACurrentMediaTime() + 0.7   // hold off reshow well past the gesture so it never blocks a moving view
         closedID = nil   // the box moved; don't let close-suppression outlive the interaction
         if hoveredTarget != nil { hoveredTarget = nil }
     }

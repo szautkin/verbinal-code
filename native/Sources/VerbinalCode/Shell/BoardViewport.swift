@@ -469,12 +469,12 @@ struct BoardViewport: NSViewRepresentable {
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
         coord.packageDecals = board.packageLabels.compactMap { label in
             guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
-            let side = max(label.half * 2 * Glossary.packageLabelScale, 0.08)
-            // Package labels BILLBOARD (face the camera, drawn on top): centred + readable from any view —
-            // top-down galaxy, side, or the basement — no parallax offset or mirroring, never occluded by the
-            // resistor body. (Spray tags on box tops stay flat; only these set billboard.)
-            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(side, 1, side)),
-                                   texture: tex, billboard: true)
+            // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
+            // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
+            // radius, so all labels read the same). Negative X reads upright from below the board.
+            let side = Glossary.packageLabelSize
+            return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(-side, 1, side)),
+                                   texture: tex)
         }
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
         coord.segmentsByKind = board.segmentsByKind   // edgePass is fed by rebuildVisibleLinks (declutter)
