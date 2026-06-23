@@ -16,11 +16,35 @@ vertex FSOut fullscreen_vtx(uint vid [[vertex_id]]) {
     return o;
 }
 
-// ACES filmic tonemap (Narkowicz fit). Input: linear HDR. Output: linear display [0,1]; the sRGB
-// drawable encodes gamma on store, so do NOT pow here.
-inline float3 aces(float3 x) {
-    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+// AgX tonemap (Troy Sobotka's AgX, minimal fit). Replaces Narkowicz ACES, which over-saturated the
+// scene's primaries and skewed hue toward white on bright pixels. AgX desaturates gracefully INTO the
+// highlights and preserves hue under exposure — the premium/filmic look. agx() log-encodes + applies the
+// sigmoid; agxEotf() returns to LINEAR display (the matrix inverse + 2.2), so the sRGB drawable's store
+// encodes correctly and we do NOT pow again — matching the project's "composite outputs linear" rule.
+inline float3 agxDefaultContrastApprox(float3 x) {
+    float3 x2 = x * x; float3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+inline float3 agx(float3 val) {
+    const float3x3 m = float3x3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+                                0.0784335999999992, 0.878468636469772, 0.0784336,
+                                0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const float minEv = -12.47393, maxEv = 4.026069;
+    val = m * val;
+    val = clamp(log2(max(val, 1e-10)), minEv, maxEv);
+    val = (val - minEv) / (maxEv - minEv);
+    return agxDefaultContrastApprox(val);
+}
+inline float3 agxEotf(float3 val) {
+    const float3x3 mInv = float3x3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+                                   -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+                                   -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    return pow(max(mInv * val, 0.0), float3(2.2));   // → linear display; sRGB store re-encodes
+}
+// A gentle "punchy" look: a touch of saturation + slope so AgX's neutral base doesn't read flat.
+inline float3 agxLook(float3 val) {
+    float luma = dot(val, float3(0.2126, 0.7152, 0.0722));
+    return luma + (val - luma) * 1.12;   // +12% saturation in the log domain (premium, controlled)
 }
 
 // params: x = exposure, y = bloom intensity, z = aspect (w/h)
@@ -31,23 +55,13 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = hdr.sample(s, in.uv).rgb + bloom.sample(s, in.uv).rgb * params.y;
     c *= params.x;   // exposure
-    float3 m = aces(c);   // tonemapped, display-linear [0,1]
 
-    // Gentle black-point lift-removal only. The contrast/separation now comes from REAL lighting (a low
-    // shadow + full AO), not a global S-curve stacked on an already-flat image (that was double-counting and
-    // left it milky). Keep the toe tiny so the bright studio backdrop isn't crushed.
-    m = max(m - 0.010, 0.0) / (1.0 - 0.010);
-
-    // Saturation, then a split-tone that tints by DARKENING off-channels (every tint channel ≤ 1, so
-    // highlights keep their hue instead of clipping to white). Cool shadows, faintly-warm highlights.
+    // AgX tonemap: log-encode → look → sigmoid → linear display. AgX handles colour/hue/highlight-rolloff,
+    // so the old ACES-compensation hacks (the +10% sat + split-tone hue protection) are GONE — cleaner,
+    // more premium "painted resin" colour for free.
+    float3 m = agxEotf(agxLook(agx(c)));
     float l = dot(m, float3(0.2126, 0.7152, 0.0722));
-    m = max(mix(float3(l), m, 1.10), 0.0);             // +10% saturation
-    float3 shadowTint = float3(0.90, 0.96, 1.00);      // cool shadows (keep blue, darken r/g)
-    float3 highTint   = float3(1.00, 0.98, 0.92);      // warm highlights (keep red, darken g/b)
-    // Protect the hero emissives: the hottest pixels (beacon cores) keep their neutral-white tone instead
-    // of being pulled warm by the split-tone, and shrug off the vignette so edge beacons don't darken.
-    float hot = smoothstep(0.75, 1.0, l);
-    m *= mix(mix(shadowTint, highTint, smoothstep(0.0, 1.0, l)), float3(1.0), hot);
+    float hot = smoothstep(0.75, 1.0, l);   // hottest pixels (beacon cores) shrug off the vignette
 
     // Vignette — aspect-corrected (circular, not stretched), framing the diorama. Lifted at high luma.
     float2 vd = in.uv - 0.5; vd.x *= max(params.z, 1.0);
