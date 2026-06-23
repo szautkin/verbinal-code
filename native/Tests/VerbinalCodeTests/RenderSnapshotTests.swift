@@ -975,9 +975,13 @@ final class RenderSnapshotTests: XCTestCase {
         baseplate.shadowMap = renderer.targets.shadowMap; baseplate.hidden = true
         let links = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat, softGlow: true)
         links.halfWidth = 0.03; links.setSegments(board.segments, device: device)
-        renderer.setOverlays([baseplate, links]); renderer.setScene(board)   // NB: no plate glow-pools (matches live)
+        let contactShadow = try ContactShadowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        contactShadow.setShadows(board.plateGlows, device: device)
+        renderer.setOverlays([baseplate, contactShadow, links]); renderer.setScene(board)   // NB: no plate glow-pools (matches live)
         renderer.spawnTestPerson(at: SIMD3<Float>(-13, 0, -12), yaw: 2.0, now: 0)
-        camera.target = SIMD3<Float>(0, 0.5, 0); camera.distance = 64; camera.elevation = 0.22; camera.azimuth = 0.62
+        // A 3/4 top-down RTS overlook (both reviewers: an RTS world is seen from ABOVE, not eye-level) — this
+        // is also where grounding/contact-shadows read and where the plate decks show.
+        camera.target = SIMD3<Float>(0, 0.0, 0); camera.distance = 60; camera.elevation = 0.62; camera.azimuth = 0.62
 
         let w = 1400, h = 900
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)

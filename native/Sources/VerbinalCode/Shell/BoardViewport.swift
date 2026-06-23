@@ -75,15 +75,17 @@ struct BoardViewport: NSViewRepresentable {
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             let plateGlow = try PlateGlowPass(device: device, colorFormat: hdr, depthFormat: depth)
+            let contactShadow = try ContactShadowPass(device: device, colorFormat: hdr, depthFormat: depth)
             baseplate.shadowMap = renderer.targets.shadowMap   // the ground receives box shadows
             baseplate.reflectionTex = renderer.targets.reflection   // glassy floor reflects the bright elements
-            // Layer order: baseplate → region/group outlines → decals → links → focus ribbons → commit
-            // highlight → selection markers (topmost, always visible). NOTE: the additive plate glow-pools
-            // are intentionally NOT in the live view — on a real repo their radius (∝ module size) balloons
-            // into blown-out "light blobs", which the user does not want. (plateGlow is still built/wired so
-            // the drag rubber-band keeps compiling; just not rendered.)
+            // Layer order: baseplate → CONTACT SHADOWS (ground the floating plates) → region/group outlines →
+            // decals → links → focus ribbons → commit highlight → selection markers (topmost). NOTE: the
+            // additive plate glow-pools are intentionally NOT in the live view — on a real repo their radius
+            // (∝ module size) balloons into blown-out "light blobs", which the user does not want. The contact
+            // shadow is the deliberate INVERSE: a subtractive dark disc that grounds each plate. (plateGlow is
+            // still built/wired so the drag rubber-band keeps compiling; just not rendered.)
             _ = plateGlow
-            renderer.setOverlays([baseplate, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
+            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -156,6 +158,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.cycleHighlight = cycleHighlight
             context.coordinator.decalPass = decals
             context.coordinator.plateGlow = plateGlow
+            context.coordinator.contactShadow = contactShadow
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
             rebuildVisibleLinks(context.coordinator)
@@ -488,7 +491,8 @@ struct BoardViewport: NSViewRepresentable {
             // Plates/galaxy: each module plate is its own foundation, so suppress the global ground under
             // them (it reads as a redundant "strange base"). Single board keeps its gridded baseplate.
             coord.baseplate?.hidden = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
-            coord.plateGlow?.setGlows(board.plateGlows, device: dev)   // anchor the floating plates (empty off-plates)
+            coord.plateGlow?.setGlows(board.plateGlows, device: dev)   // (built but not rendered; kept for drag rubber-band)
+            coord.contactShadow?.setShadows(board.plateGlows, device: dev)   // ground the floating plates
         }
         coord.edgePass?.halfWidth = 0.016         // thin ambient wiring (was 0.035 — too heavy en masse)
         coord.edgePass?.brightness = Self.ambientLinkBrightness
@@ -533,6 +537,7 @@ struct BoardViewport: NSViewRepresentable {
         var appliedCycles: Set<String> = []
         var decalPass: DecalPass?
         var plateGlow: PlateGlowPass?
+        var contactShadow: ContactShadowPass?
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
         var packageDecals: [DecalPass.Decal] = []
