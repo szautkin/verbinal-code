@@ -67,7 +67,7 @@ final class PlateControlTests: XCTestCase {
         XCTAssertNil(m.activePlateModule)
     }
 
-    func testPlateSelectionDrivesFocusAndRecenter() {
+    func testPlateSelectionFocusesWithoutCameraJerk() {
         let m = AppModel.shared
         let saved = (m.repo, m.overlay, m.platesEnabled, m.galaxyMode, m.activePlateModule)
         defer { m.repo = saved.0; m.overlay = saved.1; m.setPlatesEnabled(saved.2); m.setGalaxyMode(saved.3); m.activePlateModule = saved.4 }
@@ -75,22 +75,38 @@ final class PlateControlTests: XCTestCase {
         m.activePlateModule = nil; m.pendingPlateRecenter = false
         let v0 = m.sceneVersion
 
-        // Selecting a plate arms focus: flags a one-shot recenter + bumps sceneVersion (→ focused rebuild).
+        // A plain board selection arms the plate + bumps sceneVersion (the focus VISUAL: selected pops,
+        // others mute) but must NOT request a camera recenter — that "jerk away" from the clicked element
+        // was the bug.
         m.selectPicked(.file("alpha/a.swift"), additive: false)
         XCTAssertEqual(m.activePlateModule, "alpha")
-        XCTAssertTrue(m.pendingPlateRecenter)
+        XCTAssertFalse(m.pendingPlateRecenter, "a plain selection does not move the camera")
         XCTAssertGreaterThan(m.sceneVersion, v0)
 
-        // Re-selecting the SAME plate (another of its files) does not re-trigger.
-        m.pendingPlateRecenter = false
+        // Re-selecting the SAME plate (another of its files) does not re-trigger a rebuild.
         let v1 = m.sceneVersion
         m.selectPicked(.file("alpha/zzz.swift"), additive: false)
-        XCTAssertFalse(m.pendingPlateRecenter, "same plate → no re-focus / no rebuild")
-        XCTAssertEqual(m.sceneVersion, v1)
+        XCTAssertEqual(m.sceneVersion, v1, "same plate → no re-focus / no rebuild")
 
-        // Deselect (empty click) clears the focus + flags a recenter (to the scene centroid).
+        // EXPLICIT focus (context-menu "Select / focus" / MCP focus_plate) DOES request the one-shot
+        // recenter — even when the plate is already selected.
+        m.pendingPlateRecenter = false
+        let v2 = m.sceneVersion
+        m.focusPlate("alpha")
+        XCTAssertTrue(m.pendingPlateRecenter, "explicit focus re-centres the camera")
+        XCTAssertGreaterThan(m.sceneVersion, v2, "explicit focus rebuilds even if the plate is unchanged")
+        m.focusPlate("beta")
+        XCTAssertEqual(m.activePlateModule, "beta")
+        XCTAssertTrue(m.pendingPlateRecenter)
+
+        // A plain deselect (empty board click) clears focus WITHOUT a recenter.
+        m.pendingPlateRecenter = false
         m.selectPicked(nil, additive: false)
         XCTAssertNil(m.activePlateModule)
+        XCTAssertFalse(m.pendingPlateRecenter, "a plain deselect does not move the camera")
+
+        // …but focusPlate(nil) (explicit) recentres on the whole scene.
+        m.focusPlate(nil)
         XCTAssertTrue(m.pendingPlateRecenter)
     }
 

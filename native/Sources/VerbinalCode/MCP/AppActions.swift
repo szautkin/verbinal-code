@@ -337,8 +337,8 @@ enum AppActions {
     /// module deselects (restores all, recentres on the whole scene). Needs a plate/galaxy layout active.
     static func focusPlate(_ module: String) -> String {
         guard m.platesEnabled || m.galaxyMode else { return "no plate layout — turn on set_plates or set_galaxy first" }
-        if module.isEmpty { m.activePlateModule = nil; return "plate selection cleared — all plates restored" }
-        m.activePlateModule = module
+        if module.isEmpty { m.focusPlate(nil); return "plate selection cleared — all plates restored" }
+        m.focusPlate(module)   // explicit focus → also re-centres the camera (a plain board click does not)
         noteReading("dir:" + module)
         return "focused plate '\(module)' — others dimmed, camera centred on it"
     }

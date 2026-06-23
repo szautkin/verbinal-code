@@ -342,7 +342,7 @@ struct BoardViewport: NSViewRepresentable {
         if let mod = module {
             let header = menu.addItem(withTitle: "Plate “\(mod)”", action: nil, keyEquivalent: "")
             header.isEnabled = false
-            menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.activePlateModule = mod })
+            menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.focusPlate(mod) })
             menu.addItem(ClosureMenuItem("Move / rotate (drag moves · ⌥-drag spins)") { m.activePlateModule = mod; m.moveMode = true })
             let shape = NSMenuItem(title: "Foundation shape", action: nil, keyEquivalent: "")
             let sub = NSMenu()

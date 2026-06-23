@@ -146,13 +146,24 @@ final class AppModel: ObservableObject {
     @Published var activePlateModule: String? {
         didSet {
             guard oldValue != activePlateModule, platesEnabled || galaxyMode else { return }
-            pendingPlateRecenter = true   // BoardViewport re-frames the camera after the rebuilt board lands
-            sceneVersion += 1             // rebuild with the new focus (mute the others / highlight this one)
+            // Rebuild for the focus VISUAL only (selected plate pops, the others mute). Do NOT move the
+            // camera: a plain board selection must leave the viewport where the user is working — yanking it
+            // to the plate centre on every click felt like a "jerk away" from the clicked element. Only an
+            // EXPLICIT focusPlate() (context-menu "focus" / MCP focus_plate) re-centres.
+            sceneVersion += 1
         }
     }
-    /// One-shot: a plate selection changed, so the next rebuild should re-centre the camera (but a watcher
-    /// rebuild while a plate stays selected must NOT yank the camera — hence "once per selection change").
+    /// One-shot: an EXPLICIT focus asked the next rebuild to re-centre the camera. A plain selection never
+    /// sets this; neither does a watcher rebuild while a plate stays selected — so the camera isn't yanked.
     var pendingPlateRecenter = false
+    /// Explicit focus: select a plate AND glide the camera to centre on it (context-menu "Select / focus",
+    /// MCP focus_plate). Distinct from a board click, which only selects/arms the plate (selectPicked) and
+    /// leaves the camera put. `nil` deselects + recentres on the whole scene.
+    func focusPlate(_ module: String?) {
+        pendingPlateRecenter = true
+        if activePlateModule == module { sceneVersion += 1 }   // already selected → still rebuild + recentre
+        else { activePlateModule = module }                     // change → didSet rebuilds; recenter flag set above
+    }
     /// File-box pick IDs in a plate, for the live drag preview (the cages that shift with the cursor).
     func plateMembers(_ module: String) -> [String] {
         (displayRepo?.files ?? []).map(\.path).filter { ParadigmClassifier.module(of: $0) == module }
