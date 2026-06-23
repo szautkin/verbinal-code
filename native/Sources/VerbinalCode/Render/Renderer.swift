@@ -97,7 +97,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                                                     options: .storageModeShared),
                   let m = context.device.makeBuffer(length: MemoryLayout<GPUUniforms>.stride,
                                                     options: .storageModeShared) else {
-                fatalError("failed to allocate uniform buffer")
+                throw MetalError.noBuffer   // a transient alloc failure should propagate, not crash the app
             }
             uniformBuffers.append(b)
             mirrorUniformBuffers.append(m)
@@ -310,15 +310,16 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     // Writes the glow flag into the shared instance buffer. This buffer is single-buffered and may
     // be read by an in-flight frame, but each write is a single 4-byte store to a 4-byte-aligned
-    // offset (stride 96 and offset 84 are both multiples of 4), which is atomic on Apple Silicon —
-    // so the GPU reads either the old or new flag, never a torn value. Worst case is one frame of
-    // stale glow on a click, which is imperceptible; no other instance field is touched.
+    // offset (stride 112 and the flags offset are both multiples of 4), which is atomic on Apple
+    // Silicon — so the GPU reads either the old or new flag, never a torn value. Worst case is one
+    // frame of stale glow on a click, which is imperceptible; no other instance field is touched.
+    private static let flagsOffset = MemoryLayout<GPUInstance>.offset(of: \.flags)!   // SSOT, not a magic 84
     private func writeFlag(_ value: UInt32, at gi: Int) {
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
         let bound = groups[e.shape]?.count ?? 0
         for k in e.local..<(e.local + e.count) where k < bound {   // whole file / resistor, not one slice
-            let byteOffset = MemoryLayout<GPUInstance>.stride * k + 84   // flags = model(64)+color(16)+id(4)
+            let byteOffset = MemoryLayout<GPUInstance>.stride * k + Self.flagsOffset
             withUnsafeBytes(of: value) { raw in
                 buf.contents().advanced(by: byteOffset).copyMemory(from: raw.baseAddress!, byteCount: 4)
             }

@@ -37,6 +37,23 @@ final class GPULayoutTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.skyGround) ?? -1, 272)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.fogColor) ?? -1, 288)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.fogParams) ?? -1, 304)
+        // 3-point lighting block — `fillAndRim` in Shaders.swift reads these; a reorder here corrupts fill/rim.
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.fillLightDir) ?? -1, 320)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.fillLightColor) ?? -1, 336)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.rimParams) ?? -1, 352)
+    }
+
+    // PersonInstance/PersonVertex mirror MSL structs in Shaders.swift; the pad fields exist only to hit
+    // these strides, so they're the most fragile and were previously untested.
+    func testPersonLayout() {
+        XCTAssertEqual(MemoryLayout<PersonInstance>.stride, 144, "PersonInstance stride must match MSL (9×16)")
+        XCTAssertEqual(MemoryLayout<PersonInstance>.offset(of: \.skin) ?? -1, 64)
+        XCTAssertEqual(MemoryLayout<PersonInstance>.offset(of: \.cloth) ?? -1, 80)
+        XCTAssertEqual(MemoryLayout<PersonInstance>.offset(of: \.glow) ?? -1, 96)
+        XCTAssertEqual(MemoryLayout<PersonInstance>.offset(of: \.gait) ?? -1, 128)
+        XCTAssertEqual(MemoryLayout<PersonInstance>.offset(of: \.walkPhase) ?? -1, 132)
+        XCTAssertEqual(MemoryLayout<PersonVertex>.stride, 48, "PersonVertex stride must match MSL (3×16)")
+        XCTAssertEqual(MemoryLayout<PersonVertex>.offset(of: \.part) ?? -1, 32)
     }
 
     // The mesh vertex buffer feeds MSL `VertexIn { float3 position; float3 normal; }` — float3 is
