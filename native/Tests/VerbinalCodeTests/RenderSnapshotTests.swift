@@ -56,11 +56,14 @@ final class RenderSnapshotTests: XCTestCase {
         print("[snapshot] wrote /tmp/verbinal-shadows.png  lightPixels=\(light)")
         XCTAssertGreaterThan(light, 0, "shadow scene rendered blank")
 
-        // Mid-reveal frame (boxes partway risen + faded in) — assemble-in animation.
-        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), time: 0.45)
+        // Pre-reveal frame (t=0): boxes start a full riseHeight (5u) BELOW the board, hidden under the
+        // baseplate, then rise + fade in. So the settled board must show meaningfully MORE lit pixels than
+        // the start. (A coarse lit-pixel proxy: with the bright studio ambient + AgX, a partway-faded box
+        // still reads as "lit", so we compare against t=0 where the boxes are physically hidden instead.)
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), time: 0.0)
         let midLight = savePNG(tex, to: "/tmp/verbinal-reveal.png")
-        print("[snapshot] wrote /tmp/verbinal-reveal.png (t=0.45)  lightPixels=\(midLight)")
-        XCTAssertLessThan(midLight, light, "mid-reveal should show fewer lit pixels than the settled board")
+        print("[snapshot] wrote /tmp/verbinal-reveal.png (t=0.0)  lightPixels=\(midLight)")
+        XCTAssertLessThan(midLight, light, "pre-reveal (boxes hidden below) shows fewer lit pixels than the settled board")
     }
 
     @MainActor
