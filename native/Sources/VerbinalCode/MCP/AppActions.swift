@@ -286,6 +286,22 @@ enum AppActions {
         m.setMaterialFinish(finish)
         return "material finish = \(finish.rawValue)"
     }
+    static func setLighting(_ s: String) -> String {
+        guard let mode = LightMode(rawValue: s) else { return "unknown lighting: \(s) — use headlight | studio | flat" }
+        m.setLightMode(mode)
+        return "lighting = \(mode.rawValue) (\(mode.label))"
+    }
+    static func setLightParam(_ name: String, _ v: Double) -> String {
+        let f = Float(v)
+        switch name {
+        case "key":      m.setKeyIntensity(f);  return "key brightness = \(f)"
+        case "ambient":  m.setAmbientLevel(f);  return "ambient level = \(f)"
+        case "glow":     m.setGlowLevel(f);     return "glow level = \(f) (0 = no bloom)"
+        case "azimuth":  m.setKeyAzimuth(f);    return "studio key azimuth = \(f)°"
+        case "elevation":m.setKeyElevation(f);  return "studio key elevation = \(f)°"
+        default: return "unknown light param: \(name) — use key | ambient | glow | azimuth | elevation"
+        }
+    }
     static func setPlateShape(_ s: String, module: String? = nil) -> String {
         guard let shape = PlateShape(rawValue: s) else { return "unknown shape: \(s) — use rect | circle | octagon" }
         let mod = (module?.isEmpty == false) ? module : nil

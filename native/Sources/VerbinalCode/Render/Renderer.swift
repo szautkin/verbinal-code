@@ -53,8 +53,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var pickIndexByID: [String: Int] = [:]  // canonical NodeID → pick index (drives setSelection)
     private let highlight = SIMD4<Float>(1.0, 0.92, 0.45, 1)
 
-    private let lightDir = SIMD3<Float>(-0.72, -0.66, -0.5)   // raking warm key (~37° elev) → strong lit/shadow face split
-    private var lightViewProj = matrix_identity_float4x4     // recomputed per scene (static per repo)
+    // The KEY light direction (the direction photons travel). In `studio`/`flat` it's a fixed world key; in
+    // `headlight` it's recomputed each frame from the camera so the lit side follows the viewer.
+    private var keyDir = SIMD3<Float>(-0.72, -0.66, -0.5)         // the CURRENT frame's key direction (resolved per mode)
+    private var fillDir = SIMD3<Float>(0.55, -0.35, 0.50)        // cool fill direction (camera-relative in headlight)
+    private var lightViewProj = matrix_identity_float4x4
+    private var shadowMN = SIMD3<Float>(-12, 0, -12), shadowMX = SIMD3<Float>(12, 8, 12)   // cached surface bounds
+    var lightMode: LightMode = .headlight   // user "Lighting" — a camera headlight is the default (always-lit face)
+    // User light controls (Lighting panel). All live-adjustable + persisted.
+    var keyIntensity: Float = 3.4      // key brightness
+    var ambientLevel: Float = 1.0      // ambient/fill brightness (× the hemisphere)
+    var glowLevel: Float = 0.5         // emissive glow (beacons + devnion screens) — 0 = no glow/bloom at all
+    var keyAzimuthDeg: Float = 215     // STUDIO key position: compass azimuth (° around) ...
+    var keyElevationDeg: Float = 42    // ... and elevation above the horizon
+    // 3/4 headlight offset from the view axis: enough tilt for FORM (bright tops, shaded undersides) while the
+    // face you look at stays lit. Larger = more dramatic but the far side darkens.
+    private let headlightUp: Float = 0.5, headlightSide: Float = 0.28
 
     // Assemble-in reveal: time since the scene was set; shapes rise + fade in, cascading by radius.
     private var sceneSetTime = CACurrentMediaTime()
@@ -153,8 +167,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         lastActivity = CACurrentMediaTime()  // a rebuild is activity → defer idle wandering
     }
 
-    /// Fit the directional-light ortho frustum to the SURFACE stratum (boxes above the ground) so the
-    /// shadow map's precision goes where the user looks. Static per scene — recomputed only on setScene.
+    /// Cache the SURFACE-stratum bounds (boxes above the ground) once per scene — the shadow frustum is then
+    /// re-fit to them every frame in `updateLighting` (cheap), so a camera-following headlight stays correct.
     private func computeShadowMatrix() {
         var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
         var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
@@ -164,12 +178,38 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         if !any { mn = SIMD3<Float>(-12, 0, -12); mx = SIMD3<Float>(12, 8, 12) }
         mn.y = min(mn.y, 0)   // include the ground plane (it receives shadows)
+        shadowMN = mn; shadowMX = mx
+        // Size the camera's clip range to the scene so off-centre plates don't cross a clip plane while
+        // orbiting (the "edge plates vanish on rotation" bug). Full diagonal + margin covers a re-centred orbit.
+        camera.sceneRadius = simd_length(mx - mn) + 20
+        updateLighting()
+    }
 
+    /// Per-frame: resolve the key direction for the current `lightMode` (a headlight rides the camera), then
+    /// re-fit the directional-shadow ortho frustum to the cached surface bounds along that direction.
+    func updateLighting() {
+        switch lightMode {
+        case .studio, .flat:
+            let az = keyAzimuthDeg * .pi / 180, el = keyElevationDeg * .pi / 180   // USER light position
+            // light comes FROM (az,el) above the horizon → travels toward the scene = the opposite direction.
+            keyDir = -simd_normalize(SIMD3<Float>(cos(el) * cos(az), sin(el), cos(el) * sin(az)))
+            fillDir = SIMD3<Float>(0.55, -0.35, 0.50)
+        case .headlight:
+            let fwd = simd_normalize(camera.target - camera.eye)        // view direction (into the scene)
+            var right = simd_cross(fwd, SIMD3<Float>(0, 1, 0))
+            right = simd_length(right) < 1e-3 ? SIMD3<Float>(1, 0, 0) : simd_normalize(right)
+            let camUp = simd_cross(right, fwd)
+            // light over the viewer's shoulder: travels forward (into screen) + down (from above) + sideways.
+            keyDir = simd_normalize(fwd - camUp * headlightUp - right * headlightSide)
+            fillDir = simd_normalize(fwd + camUp * 0.5)                 // gentle cool fill from below the viewer (lifts undersides)
+        }
+        let mn = shadowMN, mx = shadowMX
         let center = (mn + mx) * 0.5
         let radius = simd_length(mx - mn) * 0.5 + 0.5
-        let L = simd_normalize(lightDir)
+        let L = simd_normalize(keyDir)
         let eye = center - L * (radius * 2.0)
-        let lightView = lookAtRH(eye: eye, center: center, up: SIMD3<Float>(0, 0, 1))  // L ~vertical → up=z
+        let up = abs(L.y) > 0.95 ? SIMD3<Float>(0, 0, 1) : SIMD3<Float>(0, 1, 0)   // robust for any key dir
+        let lightView = lookAtRH(eye: eye, center: center, up: up)
 
         var lmn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
         var lmx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
@@ -383,6 +423,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         frameTime = Float(now - sceneSetTime)
         camera.advanceAnimations(now: now)   // smooth orbit-target glide on plate select
         focusDim += (focusTarget - focusDim) * 0.18   // ease the dim of the unselected plates (~0.3s)
+        updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
         // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
@@ -519,6 +560,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
         targets.ensure(size: size)
         focusDim = focusTarget   // settle the focus dim instantly for snapshots (no live easing here)
+        updateLighting()         // resolve the key dir (headlight follows the camera) + shadow frustum
         let ubuf = uniformBuffers[0]
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[0])
@@ -624,16 +666,23 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     private func buildUniforms() -> GPUUniforms {
         var u = GPUUniforms(viewProj: camera.viewProjection(aspect: aspect),
-                            lightDir: SIMD4<Float>(lightDir.x, lightDir.y, lightDir.z, 0),
+                            lightDir: SIMD4<Float>(keyDir.x, keyDir.y, keyDir.z, 0),
                             cameraPos: SIMD4<Float>(camera.eye, 1))
         u.lightViewProj = lightViewProj
         // CLEAN STUDIO lighting (per user: "everything should be visible, ambient clean and clear, less
         // shadows"): a soft warm key over a strong, bright hemispheric ambient + lifted ground bounce, so no
         // face crushes to black. The ambient + sky/fog come from the user's chosen BACKGROUND environment.
         let env = backgroundStyle.environment
-        u.skyColor = SIMD4<Float>(env.ambientSky.x, env.ambientSky.y, env.ambientSky.z, 1)
-        u.groundColor = SIMD4<Float>(env.ambientGround.x, env.ambientGround.y, env.ambientGround.z, 1)
-        u.lightColor = SIMD4<Float>(1.0, 0.95, 0.86, 3.7)           // strong warm key — paired with a REAL low shadow → form
+        if lightMode == .flat {   // no key → the ambient IS the light; use BRIGHT even hemisphere colours
+            u.skyColor = SIMD4<Float>(0.95, 0.96, 1.00, 1)
+            u.groundColor = SIMD4<Float>(0.74, 0.75, 0.80, 1)
+        } else {
+            u.skyColor = SIMD4<Float>(env.ambientSky.x, env.ambientSky.y, env.ambientSky.z, 1)
+            u.groundColor = SIMD4<Float>(env.ambientGround.x, env.ambientGround.y, env.ambientGround.z, 1)
+        }
+        // Flat mode = directional key OFF (no shadows), everything carried by the bright even ambient above.
+        let key: Float = (lightMode == .flat) ? 0.0 : keyIntensity
+        u.lightColor = SIMD4<Float>(1.0, 0.95, 0.86, key)          // warm key (rgb) + USER intensity(w); 0 in flat
         u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, focusDim)    // time, shadowBias, reflFlag(set per-pass), focusDim
         u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
@@ -645,10 +694,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.fogColor   = SIMD4<Float>(env.horizon.x, env.horizon.y, env.horizon.z, env.fogMax)   // rgb ≈ horizon, w = MAX fog
         u.fogParams  = SIMD4<Float>(2.5, 0.03, 0, 0)               // x = haze-top height, y = density/unit below
         // 3-point: a cool shadowless fill at ~15% of the key (lifts the dark side without flattening) + rim.
-        u.fillLightDir   = SIMD4<Float>(0.55, -0.35, 0.50, 0)       // comes from the key's opposite/lower side
-        u.fillLightColor = SIMD4<Float>(0.50, 0.58, 0.74, 0.55)     // brighter, cleaner fill → lifts the shadow side
-        u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.26)     // gentle rim (less needed when ambient is bright)
-        u.appearance     = SIMD4<Float>(materialFinish.sheen, 1.0, 0, 0)   // x = clearcoat sheen (matte→glossy)
+        u.fillLightDir   = SIMD4<Float>(fillDir.x, fillDir.y, fillDir.z, 0)   // camera-relative in headlight
+        u.fillLightColor = SIMD4<Float>(0.50, 0.58, 0.74, (lightMode == .flat) ? 0.0 : 0.55)   // off in flat
+        u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.05)     // barely-there rim — it lit up cylinder edges into a "glow"
+        // x = sheen; y = USER ambient level; z = USER glow level (emissive multiplier — 0 kills all bloom).
+        u.appearance     = SIMD4<Float>(materialFinish.sheen, ambientLevel, glowLevel, 0)
         return u
     }
 }

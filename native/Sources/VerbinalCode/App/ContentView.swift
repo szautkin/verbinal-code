@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var editTarget: EditTarget?         // shape-edit mode: the instance being edited
     @State private var showHelp = false                // controls help popover (decluttered off the board)
     @State private var marqueeRect: CGRect?            // live area-select rectangle
+    @State private var showLights = false              // the Lighting controls popover
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -390,12 +391,22 @@ struct ContentView: View {
                     Picker("Material finish", selection: Binding(get: { model.materialFinish }, set: { model.setMaterialFinish($0) })) {
                         ForEach(MaterialFinish.allCases, id: \.self) { Text($0.label).tag($0) }
                     }.pickerStyle(.menu)
+                    Picker("Lighting", selection: Binding(get: { model.lightMode }, set: { model.setLightMode($0) })) {
+                        ForEach(LightMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }.pickerStyle(.menu)
                 } label: {
                     Label("View", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                 }
                 .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
                 .help("Show / hide tiers (sky / surface / underground), links, and 3D")
+                Button { showLights.toggle() } label: {
+                    Label("Lights", systemImage: "lightbulb")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                .help("Control the scene lights: mode, key position + brightness, ambient, and glow")
+                .popover(isPresented: $showLights, arrowEdge: .bottom) { LightingPanel(model: model) }
                 Button {
                     model.shapeEditMode.toggle()
                     if !model.shapeEditMode { editTarget = nil }

@@ -20,10 +20,14 @@ final class Camera {
         lookAtRH(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
     }
 
+    var sceneRadius: Float = 60   // set by the renderer per scene — sizes the clip range (below)
+
     func projection(aspect: Float) -> simd_float4x4 {
-        // Near/far track the eye distance so the scene never crosses a clip plane on zoom
-        // (the orthographic case allows a negative near, which is what fixes the cut-off).
-        let depthHalf: Float = 60
+        // Near/far track the eye distance AND the scene extent, so geometry off to the side never crosses a
+        // clip plane as the camera orbits (a fixed range clipped wide-spread plates — "edges vanish on
+        // rotation"). depthHalf ≥ sceneRadius guarantees every point within sceneRadius of the orbit target
+        // stays in [near, far] at any angle. (Ortho allows a negative near, which fixes the cut-off there.)
+        let depthHalf: Float = max(60, sceneRadius + 25)
         let far = distance + depthHalf
         if isOrthographic {
             let h = distance * 0.5          // tie ortho size to distance for parity on toggle

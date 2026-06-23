@@ -55,6 +55,25 @@ enum BackgroundStyle: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Where the scene's key light comes from. `headlight` rides the camera (a light over the viewer's
+/// shoulder, shining from the screen into the models) so the face you're looking at is ALWAYS lit — the
+/// natural model for an inspection tool, and it cures the "the lit side rotated away and now it's dark"
+/// problem of a fixed light. `studio` is a fixed, raking world key (dramatic, cinematic). `flat` turns the
+/// directional light OFF — pure, even, bright ambient so everything is uniformly visible with no shadows.
+enum LightMode: String, CaseIterable, Codable, Sendable {
+    case headlight, studio, flat
+    var label: String {
+        switch self {
+        case .headlight: return "Headlight (follows camera)"
+        case .studio:    return "Studio (fixed key)"
+        case .flat:      return "Flat (no shadows)"
+        }
+    }
+    var short: String {   // segmented-control label (must stay narrow)
+        switch self { case .headlight: return "Headlight"; case .studio: return "Studio"; case .flat: return "Flat" }
+    }
+}
+
 /// How glossy the surfaces are — drives the clearcoat sheen lobe (`GPUUniforms.appearance.x`).
 enum MaterialFinish: String, CaseIterable, Codable, Sendable {
     case matte, satin, glossy

@@ -281,7 +281,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 ambient = (ambDiffuse + skyRefl * Fr * ao) * u.appearance.y;   // user ambient trim
 
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
-    float e = in.emissive / (1.0 + in.emissive * 0.45);    // soft knee: a beacon glows but never runs away into a sun-blob
+    float e = in.emissive / (1.0 + in.emissive * 0.45) * u.appearance.z;   // soft knee × user glow level (0 = no glow)
     rgb += mix(albedo, float3(1.0), 0.28) * e;             // beacon: hot core + colored halo (bounded)
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     if ((in.flags & 1u) != 0u) {
@@ -437,7 +437,8 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
     // The laptop throws a soft tinted glow onto whatever faces it — the dev's front (face, chest, hands)
     // catches a little screen-light, the "coder lit by their monitor" detail.
     float3 fill = in.screenGlow * 0.085 * saturate(N.z);
-    float3 rgb = ambient + direct + in.emissive + fill + fillAndRim(albedo, N, ndv, metalness, u);   // screen emits (>1 → blooms)
+    float3 pe = in.emissive / (1.0 + in.emissive * 0.6) * u.appearance.z;   // soft-knee + user glow level → no sun-blob
+    float3 rgb = ambient + direct + pe + fill + fillAndRim(albedo, N, ndv, metalness, u);
     rgb = applyFog(rgb, in.worldPos, u);                  // atmospheric perspective
     return float4(rgb, in.alpha);
 }

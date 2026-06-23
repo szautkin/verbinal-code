@@ -301,6 +301,31 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(f.rawValue, forKey: "VerbinalMaterial")
         sceneVersion += 1
     }
+    // Scene lighting: headlight (follows the camera — the lit face is always toward you), studio (fixed key),
+    // or flat (directional light OFF — even, shadowless, everything visible).
+    @Published private(set) var lightMode: LightMode =
+        LightMode(rawValue: UserDefaults.standard.string(forKey: "VerbinalLight") ?? "") ?? .headlight
+    func setLightMode(_ m: LightMode) {
+        lightMode = m
+        UserDefaults.standard.set(m.rawValue, forKey: "VerbinalLight")
+        sceneVersion += 1
+    }
+    // User light controls (Lighting panel) — live + persisted. `glowLevel` 0 kills all emissive bloom.
+    private static func f(_ k: String, _ d: Float) -> Float { UserDefaults.standard.object(forKey: k) != nil ? UserDefaults.standard.float(forKey: k) : d }
+    @Published private(set) var keyIntensity: Float = AppModel.f("VerbinalKeyI", 3.4)
+    @Published private(set) var ambientLevel: Float = AppModel.f("VerbinalAmbI", 1.0)
+    @Published private(set) var glowLevel: Float = AppModel.f("VerbinalGlow", 0.5)
+    @Published private(set) var keyAzimuthDeg: Float = AppModel.f("VerbinalKeyAz", 215)
+    @Published private(set) var keyElevationDeg: Float = AppModel.f("VerbinalKeyEl", 42)
+    func setKeyIntensity(_ v: Float)  { keyIntensity = v;  UserDefaults.standard.set(v, forKey: "VerbinalKeyI");  sceneVersion += 1 }
+    func setAmbientLevel(_ v: Float)  { ambientLevel = v;  UserDefaults.standard.set(v, forKey: "VerbinalAmbI");  sceneVersion += 1 }
+    func setGlowLevel(_ v: Float)     { glowLevel = v;     UserDefaults.standard.set(v, forKey: "VerbinalGlow");  sceneVersion += 1 }
+    func setKeyAzimuth(_ v: Float)    { keyAzimuthDeg = v; UserDefaults.standard.set(v, forKey: "VerbinalKeyAz"); sceneVersion += 1 }
+    func setKeyElevation(_ v: Float)  { keyElevationDeg = v; UserDefaults.standard.set(v, forKey: "VerbinalKeyEl"); sceneVersion += 1 }
+    func resetLights() {
+        for k in ["VerbinalKeyI","VerbinalAmbI","VerbinalGlow","VerbinalKeyAz","VerbinalKeyEl"] { UserDefaults.standard.removeObject(forKey: k) }
+        keyIntensity = 3.4; ambientLevel = 1.0; glowLevel = 0.5; keyAzimuthDeg = 215; keyElevationDeg = 42; sceneVersion += 1
+    }
 
     /// Make EVERY plate this shape: set the default and clear all per-module overrides (so none differ).
     func setAllPlateShapes(_ s: PlateShape) {
