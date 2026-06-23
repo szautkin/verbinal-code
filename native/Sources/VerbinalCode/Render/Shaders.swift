@@ -19,32 +19,9 @@ constant float2 POISSON12[12] = {
 struct VertexIn { float3 position; float3 normal; };
 struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
                   float roughness; float metalness; float appearDelay; float emissive; float pad1; };
-// Full mirror of GPUUniforms (overlays read a prefix of the same buffer).
-struct Uniforms {
-    float4x4 viewProj;
-    float4 lightDir;       // xyz = direction the key light travels
-    float4 cameraPos;
-    float4x4 lightViewProj;
-    float4 skyColor;       // hemispheric ambient — up
-    float4 groundColor;    // hemispheric ambient — down
-    float4 lightColor;     // rgb + intensity(w)
-    float4 params0;        // x=time, y=shadowBias, z=shadowTexelWorld, w=exposure
-    float4 params1;        // x=hdrW, y=hdrH, z=riseHeight, w=riseDuration
-    float4 skyZenith;      // atmosphere (appended) — sky gradient top
-    float4 skyHorizon;     // sky gradient horizon band
-    float4 skyGround;      // sky gradient bottom
-    float4 fogColor;       // rgb + w = fog density
-    float4 fogParams;      // x = start dist, y = max fog
-    float4 fillLightDir;   // 3-point lighting (appended): direction the cool fill travels
-    float4 fillLightColor; // rgb + intensity(w) — shadowless diffuse fill
-    float4 rimParams;      // rgb + w = rim (fresnel back-glow) intensity
-    float4 focusRect;      // selected plate footprint (minX,minZ,maxX,maxZ); params0.w = focusDim
-    float4 appearance;     // user appearance: x = clearcoat sheen, y = ambient scale, z/w spare
-};
-// SSOT enforcement: these MSL structs are hand-mirrors of the Swift types; if either drifts, the shader
-// fails to COMPILE (a hard build error) instead of silently rendering wrong. Sizes interpolated from Swift.
+\(sharedUniformsMSL)
+// Instance is scene-only (overlays don't read it); the shared Uniforms def above carries its own assert.
 static_assert(sizeof(Instance) == \(MemoryLayout<GPUInstance>.stride), "Instance vs GPUInstance layout drift");
-static_assert(sizeof(Uniforms) == \(MemoryLayout<GPUUniforms>.stride), "Uniforms vs GPUUniforms layout drift");
 
 // Plate focus: fragments OUTSIDE the selected plate's footprint desaturate + darken by focusDim (animated
 // 0→1 on select, →0 on deselect) — a smooth dim-fade of the unselected plates. No-op when focusDim≈0.
