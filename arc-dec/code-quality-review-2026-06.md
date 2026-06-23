@@ -235,7 +235,8 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   `firstIsUpper`/`isScreamingCase` — the last duplicated 9× across the package) extracted to
   `SyntaxCore.LexChars` as the single source of truth; the 6 hand-written highlighters forward to it, with
   the genuine per-language divergences (C's no-`_`, Python's exponent signs, JS's `$`) as parameters.
-  Behaviour-preserving — ParserKit conformance + fuzz + oracle suite green (82 tests). Remaining T3: the
-  `add`/`lineOf`/`diag` token/diag sink (duplicated 5×), the identifier-classification cascade, the
+  Behaviour-preserving — ParserKit conformance + fuzz + oracle suite green (82 tests). The
+  `add`/`lineOf`/`diag` token+diag sink (duplicated 5×, incl. the 50-diagnostic cap) is likewise extracted
+  to `SyntaxCore.TokenSink`. Remaining T3: the identifier-classification cascade (6×), the
   script/markup/config predicate variants, and the full `LexCore`/`LanguageProfile` table.
 - **T1, T2, T4, T5 — open** (recommended follow-ups above).

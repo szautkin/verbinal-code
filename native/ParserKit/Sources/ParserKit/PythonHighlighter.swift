@@ -34,16 +34,9 @@ enum PythonHighlighter {
         var lineHasColon = false
         var lineStartPos = 0
 
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) {
-            if b > a { tokens.append(TokenSpan(range: NSRange(location: a, length: b - a), kind: k)) }
-        }
-        func lineOf(_ off: Int) -> Int { var l = 1, k = 0; while k < off && k < n { if s[k] == 10 { l += 1 }; k += 1 }; return l }
-        func diag(_ pos: Int, _ msg: String) {
-            if diags.count < 50 {
-                diags.append(Diagnostic(range: NSRange(location: min(pos, n), length: pos < n ? 1 : 0),
-                                        line: lineOf(pos), message: msg, severity: .error))
-            }
-        }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
+        func lineOf(_ off: Int) -> Int { TokenSink.lineOf(off, in: s) }
+        func diag(_ pos: Int, _ msg: String) { TokenSink.diag(&diags, at: pos, msg, in: s) }
         func endLogicalLine() {
             if lineHasContent, let w = lineFirstWord, !lineHasColon {
                 let needsColon: Bool
