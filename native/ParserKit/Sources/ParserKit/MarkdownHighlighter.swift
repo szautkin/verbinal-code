@@ -14,9 +14,7 @@ enum MarkdownHighlighter {
         let s = Array(source.utf16)
         let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) {
-            if b > a { tokens.append(TokenSpan(range: NSRange(location: a, length: b - a), kind: k)) }
-        }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
 
         var inFence = false
         var fenceChar: UInt16 = 0          // ` or ~ that opened the current fence

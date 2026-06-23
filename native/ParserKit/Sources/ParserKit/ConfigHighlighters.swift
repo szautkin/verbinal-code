@@ -6,8 +6,11 @@ import SyntaxCore
 // positive-free), so they're FP-free by construction; correctness is token classification, checked
 // by unit tests + the Bench no-OOB scan. Mapped onto existing TokenKinds.
 
-private func isIdentStart(_ c: UInt16) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127 }
-private func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) || c == 45 }
+// Lexer char predicates live in SyntaxCore.LexChars (single source of truth). These config
+// formats allow a hyphen mid-identifier (TOML bare keys, Dockerfile ARG names), the one genuine
+// divergence from LexChars.isIdentCont — OR'd in here rather than forked.
+private func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+private func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) || c == 45 }
 
 /// TOML — `# comments`, `[table]`/`[[array]]` headers, `key = value`, the four string forms,
 /// numbers, and `true`/`false`.
@@ -15,7 +18,7 @@ enum TomlHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, atLineStart = true
         while i < n {
             let c = s[i]
@@ -69,7 +72,7 @@ enum IniHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0
         while i < n {
             // process per line
@@ -107,7 +110,7 @@ enum DockerfileHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, atLineStart = true
         while i < n {
             let c = s[i]

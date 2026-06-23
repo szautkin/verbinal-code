@@ -4,8 +4,11 @@ import SyntaxCore
 // Highlighting-only backends for structured config / markup / script files. No diagnostics (FP-free
 // by construction); correctness is token classification (unit tests) + the Bench no-OOB scan.
 
-private func mIsIdentStart(_ c: UInt16) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127 }
-private func mIsIdentCont(_ c: UInt16) -> Bool { mIsIdentStart(c) || (c >= 48 && c <= 57) || c == 45 }
+// Lexer char predicates live in SyntaxCore.LexChars (single source of truth). YAML/Shell/CSS/HTML
+// identifiers admit a hyphen (CSS `font-size`, HTML `data-x`, YAML keys) — the one divergence from
+// LexChars.isIdentCont, OR'd in here. mIsDigit (plain ASCII digit) has no LexChars analogue → local.
+private func mIsIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+private func mIsIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) || c == 45 }
 private func mIsDigit(_ c: UInt16) -> Bool { c >= 48 && c <= 57 }
 
 /// YAML — `# comments`, `key:` mapping keys, `- ` sequences, quoted scalars, `&anchor`/`*alias`/
@@ -16,7 +19,7 @@ enum YamlHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, atLineStart = true
         while i < n {
             let c = s[i]
@@ -65,7 +68,7 @@ enum ShellHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, cmdPos = true   // a keyword is only meaningful in command position (line start / after ; | & etc.)
         while i < n {
             let c = s[i]
@@ -108,7 +111,7 @@ enum CssHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, depth = 0
         while i < n {
             let c = s[i]
@@ -152,7 +155,7 @@ enum HtmlHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0
         while i < n {
             let c = s[i]

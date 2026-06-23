@@ -6,15 +6,11 @@ import SyntaxCore
 // highlighting-only (FP-free by construction). Correctness is token classification (unit tests) +
 // the Bench no-OOB scan on real repos.
 
-private func scIsIdentStart(_ c: UInt16) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127 }
-private func scIsIdentCont(_ c: UInt16) -> Bool { scIsIdentStart(c) || (c >= 48 && c <= 57) }
+// Lexer char predicates + casing heuristics live in SyntaxCore.LexChars (single source of truth).
+// scIsIdentStart/Cont match LexChars exactly; scIsDigit (plain ASCII digit) has no LexChars analogue.
+private func scIsIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+private func scIsIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
 private func scIsDigit(_ c: UInt16) -> Bool { c >= 48 && c <= 57 }
-private func scIsScreaming(_ w: String) -> Bool {
-    guard w.count >= 2 else { return false }
-    var up = false
-    for ch in w.unicodeScalars { if CharacterSet.lowercaseLetters.contains(ch) { return false }; if CharacterSet.uppercaseLetters.contains(ch) { up = true } }
-    return up
-}
 
 /// PHP — `<?php … ?>` islands (text outside is plain), `//`/`#`/`/* */` comments, `"…"`/`'…'` and
 /// heredoc/nowdoc strings, `$variables`, keywords.
@@ -33,7 +29,7 @@ enum PhpHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, inPhp = false, prevDot = false
         while i < n {
             if !inPhp {
@@ -62,7 +58,7 @@ enum PhpHighlighter {
             if scIsIdentStart(c) {
                 var j = i; while j < n && scIsIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                let kind: TokenKind = prevDot ? .property : (Self.keywords.contains(word.lowercased()) ? .keyword : (scIsScreaming(word) ? .constant : (firstUpper(word) ? .type : .identifier)))
+                let kind: TokenKind = prevDot ? .property : (Self.keywords.contains(word.lowercased()) ? .keyword : (LexChars.isScreamingCase(word) ? .constant : (LexChars.firstIsUpper(word) ? .type : .identifier)))
                 add(i, j, kind); i = j; prevDot = false; continue
             }
             prevDot = (c == 45 && i + 1 < n && s[i + 1] == 62)   // -> member access
@@ -86,7 +82,7 @@ enum RubyHighlighter {
     static func highlight(_ source: String) -> HighlightResult {
         let s = Array(source.utf16); let n = s.count
         var tokens: [TokenSpan] = []
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { if b > a { tokens.append(.init(range: NSRange(location: a, length: b - a), kind: k)) } }
+        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
         var i = 0, prevDot = false, atLineStart = true
         while i < n {
             let c = s[i]
@@ -126,7 +122,7 @@ enum RubyHighlighter {
             if scIsIdentStart(c) {
                 var j = i; while j < n && scIsIdentCont(s[j]) { j += 1 }; if j < n && (s[j] == 63 || s[j] == 33) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                let kind: TokenKind = prevDot ? .property : (Self.keywords.contains(word) ? .keyword : (scIsScreaming(word) ? .constant : (firstUpper(word) ? .type : .identifier)))
+                let kind: TokenKind = LexChars.classifyWord(word, prevDot: prevDot, keywords: Self.keywords)
                 add(i, j, kind); i = j; prevDot = false; continue
             }
             prevDot = (c == 46)
@@ -156,9 +152,7 @@ enum RubyHighlighter {
     }
 }
 
-// MARK: shared helpers (PHP heredoc, word match, casing)
-
-private func firstUpper(_ w: String) -> Bool { w.unicodeScalars.first.map { CharacterSet.uppercaseLetters.contains($0) } == true }
+// MARK: shared helpers (PHP heredoc, word match)
 
 private func matchWord(_ s: [UInt16], _ n: Int, _ at: Int, _ word: String) -> Bool {
     let w = Array(word.utf16)
