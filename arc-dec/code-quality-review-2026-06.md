@@ -221,4 +221,8 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   out-of-repo paths are refused with a note, image still returned inline. Tool description updated.
 - **B7 — done.** `setThreeD` sets `cam.isOrthographic = !on`; `is3D` persists to `Verbinal3D` and is applied
   on camera (re)attach via a `boardCamera` `didSet`.
-- **B4, B6 and all T-items — open** (recommended follow-ups above).
+- **B4 — done.** `FunctionExtractor.maskedLines(_:path:)` (a language-aware extension of `codeMask`: Python
+  `#`/triple-quote docstrings, Swift `"""`, JS/TS C-style; JS/TS defaults unchanged) now feeds `CallGraph`
+  and `ExternalClassifier` in both `analyze` and `IncrementalAnalysis`; imports + the retained
+  `contentsByFile` stay raw. 3 tests added (267 total green).
+- **B6 and all T-items — open** (recommended follow-ups above).

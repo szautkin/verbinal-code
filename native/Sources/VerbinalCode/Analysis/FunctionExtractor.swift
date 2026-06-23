@@ -240,8 +240,12 @@ enum FunctionExtractor {
     /// Tracks `'` `"` strings (which don't span lines), backtick templates and `/* */` blocks (which do), and
     /// `//` line comments. Template `${…}` interpolations are kept as string content — their braces are
     /// balanced, so blanking them never unbalances a body match. (Regex literals are NOT special-cased.)
-    static func codeMask(_ lines: [String]) -> [[Character]] {
+    /// Flags select the language's comment/string styles. Defaults are the JS/TS set (C-style `//` `/* */`
+    /// + `'`/`"`/backtick), so existing callers are unchanged; `maskedLines(_:path:)` picks per extension.
+    static func codeMask(_ lines: [String], slashComments: Bool = true,
+                         hashComments: Bool = false, tripleStrings: Bool = false) -> [[Character]] {
         var inStr = false, esc = false, q: Character = "\"", inBlock = false
+        var inTriple = false, tq: Character = "\""
         var out: [[Character]] = []
         out.reserveCapacity(lines.count)
         for line in lines {
@@ -250,6 +254,12 @@ enum FunctionExtractor {
             var i = 0
             while i < row.count {
                 let ch = row[i]
+                if inTriple {                                                   // """ / ''' span lines
+                    if ch == tq && i + 2 < row.count && row[i + 1] == tq && row[i + 2] == tq {
+                        row[i] = " "; row[i + 1] = " "; row[i + 2] = " "; inTriple = false; prev = "\0"; i += 3; continue
+                    }
+                    row[i] = " "; prev = ch; i += 1; continue
+                }
                 if inBlock {
                     let ended = (prev == "*" && ch == "/")
                     row[i] = " "; prev = ended ? "\0" : ch; i += 1
@@ -260,12 +270,20 @@ enum FunctionExtractor {
                     if esc { esc = false } else if ch == "\\" { esc = true } else if ch == q { inStr = false }
                     row[i] = " "; prev = ch; i += 1; continue
                 }
-                if ch == "/" && i + 1 < row.count && row[i + 1] == "/" {        // line comment → blank to EOL
+                if slashComments && ch == "/" && i + 1 < row.count && row[i + 1] == "/" {   // // line comment → EOL
                     while i < row.count { row[i] = " "; i += 1 }
                     break
                 }
-                if ch == "/" && i + 1 < row.count && row[i + 1] == "*" {        // block comment open
+                if hashComments && ch == "#" {                                  // python # line comment → EOL
+                    while i < row.count { row[i] = " "; i += 1 }
+                    break
+                }
+                if slashComments && ch == "/" && i + 1 < row.count && row[i + 1] == "*" {    // /* block comment open
                     inBlock = true; row[i] = " "; row[i + 1] = " "; prev = "\0"; i += 2; continue
+                }
+                if tripleStrings && (ch == "\"" || ch == "'") && i + 2 < row.count
+                    && row[i + 1] == ch && row[i + 2] == ch {                    // """ / ''' open
+                    inTriple = true; tq = ch; row[i] = " "; row[i + 1] = " "; row[i + 2] = " "; prev = "\0"; i += 3; continue
                 }
                 if ch == "\"" || ch == "'" || ch == "`" {                       // string / template open
                     inStr = true; q = ch; row[i] = " "; prev = ch; i += 1; continue
@@ -276,6 +294,21 @@ enum FunctionExtractor {
             out.append(row)
         }
         return out
+    }
+
+    /// Source with strings + comments blanked to spaces (line/column structure + length preserved) for the
+    /// effect/call-edge BODY scans, so a token inside a string or comment ("https://…", `runTask()`,
+    /// `# fetch(`) can't manufacture a false call edge or external effect. Comment/string styles are picked
+    /// per file extension. Imports must NOT use this — their specifiers live in quotes.
+    static func maskedLines(_ lines: [String], path: String) -> [String] {
+        switch fileExtension(path).lowercased() {
+        case "py":
+            return codeMask(lines, slashComments: false, hashComments: true, tripleStrings: true).map { String($0) }
+        case "swift":
+            return codeMask(lines, tripleStrings: true).map { String($0) }       // Swift has """ multi-line strings
+        default:
+            return codeMask(lines).map { String($0) }                            // js/ts/jsx/… → C-style + backtick
+        }
     }
 
     /// 1-based end line of the function/arrow whose header sits on `headerIndex`, found by matching the body's

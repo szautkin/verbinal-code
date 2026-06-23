@@ -63,4 +63,54 @@ final class CodeGraphTests: XCTestCase {
         XCTAssertEqual(Set(refs.map { $0.channel }), [.network, .console])
         XCTAssertEqual(refs.filter { $0.channel == .network }.count, 1, "network channel deduped")
     }
+
+    // MARK: FP-free masking — the pipeline feeds CallGraph/ExternalClassifier FunctionExtractor.maskedLines
+    // (strings + comments blanked), so a token that lives only inside a string/comment can't manufacture a
+    // false call edge or external effect.
+
+    func testCallGraphMaskedSourceDropsAStringOnlyCall() {
+        let caller = fn("caller", "a.swift", 1, 4)
+        let callee = fn("callee", "a.swift", 5, 5)
+        let raw = ["func caller() {", "    let s = \"callee()\"", "}", "", "func callee() {}"]
+
+        // Raw scan FALSELY links caller→callee via the occurrence inside the string literal.
+        let rawEdges = CallGraph.extract(functionsByFile: ["a.swift": [caller, callee]],
+                                         contentsByFile: ["a.swift": raw])
+        XCTAssertEqual(rawEdges.count, 1, "raw scan sees `callee()` in the string and links it")
+
+        // Masked: the string is blanked, so the only `callee()` left is none → no edge.
+        let masked = ["a.swift": FunctionExtractor.maskedLines(raw, path: "a.swift")]
+        let maskedEdges = CallGraph.extract(functionsByFile: ["a.swift": [caller, callee]],
+                                            contentsByFile: masked)
+        XCTAssertEqual(maskedEdges.count, 0, "masked: a string-only occurrence is not a real call")
+    }
+
+    func testExternalClassifierMaskedSourceDropsStringAndCommentEffects() {
+        let raw = ["func parse() {",
+                   "    let doc = \"see https://example.com\"   // open( the file",
+                   "    let re = \"fetch( the value\"",
+                   "}"]
+        let f = fn("parse", "a.swift", 1, 4)
+        let rawRefs = ExternalClassifier.classify(f, bodyLines: raw)
+        XCTAssertTrue(rawRefs.map { $0.channel }.contains(.network),
+                      "raw scan FALSELY reads the URL inside the string as a network effect")
+
+        let maskedRefs = ExternalClassifier.classify(f, bodyLines: FunctionExtractor.maskedLines(raw, path: "a.swift"))
+        XCTAssertTrue(maskedRefs.isEmpty, "masked: every effect token lived in a string/comment → no false effect")
+    }
+
+    func testMaskedLinesIsLanguageAwareForPython() {
+        let py = FunctionExtractor.maskedLines([
+            "def f():",
+            "    x = compute()        # fetch( in a comment",
+            "    s = 'http://x'",
+            "    \"\"\"docstring with open( and http://x\"\"\"",
+            "    return x // 2         # floor div is NOT a comment",
+        ], path: "main.py")
+        XCTAssertTrue(py[1].contains("compute()"), "real call kept")
+        XCTAssertFalse(py.joined().contains("fetch("), "# comment blanked")
+        XCTAssertFalse(py.joined().contains("http://"), "single-quote string + triple-quote docstring blanked")
+        XCTAssertFalse(py.joined().contains("open("), "docstring blanked")
+        XCTAssertTrue(py[4].contains("x // 2"), "Python // is floor division, NOT a comment — must survive")
+    }
 }

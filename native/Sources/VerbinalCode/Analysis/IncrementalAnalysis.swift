@@ -44,6 +44,17 @@ enum IncrementalAnalysis {
         let oldIDs = Set(base.functionsByFile.values.flatMap { $0.map { $0.id } })
         let newIDs = Set(fbf.values.flatMap { $0.map { $0.id } })
 
+        // Strings/comments blanked for the body scans (call edges + effects) so a token inside a string or
+        // comment can't manufacture a false edge/effect — see the FP-free note in CodeGraph. Built only for
+        // the files actually scanned, so the body-only-edit splice fast-path stays cheap. (Imports + the
+        // retained contentsByFile stay raw.)
+        func maskedMap<S: Sequence>(_ files: S) -> [String: [String]] where S.Element == String {
+            var m: [String: [String]] = [:]
+            for f in files { if let raw = cbf[f] { m[f] = FunctionExtractor.maskedLines(raw, path: f) } }
+            return m
+        }
+        let maskedTouched = maskedMap(touched)   // masked source for the touched files' body scans
+
         let callEdges: [CallEdge]
         if oldIDs == newIDs {
             // Only bodies changed → recompute just the touched files' outgoing edges; everyone else's are
@@ -51,17 +62,17 @@ enum IncrementalAnalysis {
             let index = CallGraph.buildIndex(functionsByFile: fbf)
             var kept = base.callEdges.filter { !droppedIds.contains($0.fromID) }
             for f in touched where fbf[f] != nil {
-                kept.append(contentsOf: CallGraph.edges(forFile: f, symbols: fbf[f]!, contentsByFile: cbf, index: index))
+                kept.append(contentsOf: CallGraph.edges(forFile: f, symbols: fbf[f]!, contentsByFile: maskedTouched, index: index))
             }
             callEdges = kept
         } else {
-            callEdges = CallGraph.extract(functionsByFile: fbf, contentsByFile: cbf)   // from cache, CPU-only
+            callEdges = CallGraph.extract(functionsByFile: fbf, contentsByFile: maskedMap(fbf.keys))   // from cache, CPU-only
         }
 
         // I/O refs: drop the changed files' old refs, recompute for the touched (still-present) files.
         var externalRefs = base.externalRefs.filter { !droppedIds.contains($0.functionID) }
         for f in touched {
-            guard let syms = fbf[f], let lines = cbf[f] else { continue }
+            guard let syms = fbf[f], let lines = maskedTouched[f] else { continue }
             for s in syms {
                 let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
                 guard lo < hi else { continue }

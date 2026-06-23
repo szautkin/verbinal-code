@@ -1201,6 +1201,15 @@ final class AppModel: ObservableObject {
                 contentsByFile[f.path] = content.components(separatedBy: "\n")
             }
 
+            // Strings/comments blanked, once per file with functions — the body scans below (call edges +
+            // effects) run on THIS, not raw source, so a token inside a string or comment ("https://…",
+            // `runTask()`, `# fetch(`) can't manufacture a false edge or effect. Imports stay raw (their
+            // specifiers live in quotes); contentsByFile stays raw (retained for the watcher + display).
+            var maskedByFile: [String: [String]] = [:]
+            for (key, raw) in contentsByFile where functionsByFile[key] != nil {
+                maskedByFile[key] = FunctionExtractor.maskedLines(raw, path: key)
+            }
+
             // Call graph — the heaviest step (functions×matchers regex scan). Drive it per file so the
             // bar keeps *moving* through its band instead of freezing, as it used to under one flat 0.96.
             let fileCount = functionsByFile.count
@@ -1210,7 +1219,7 @@ final class AppModel: ObservableObject {
             for (li, entry) in functionsByFile.enumerated() {
                 if Task.isCancelled { return }
                 callEdges.append(contentsOf: CallGraph.edges(forFile: entry.key, symbols: entry.value,
-                                                             contentsByFile: contentsByFile, index: index))
+                                                             contentsByFile: maskedByFile, index: index))
                 if li % 16 == 0 {
                     let done = li
                     await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .linking, done: done, total: fileCount) } }
@@ -1222,7 +1231,7 @@ final class AppModel: ObservableObject {
             var externalRefs: [ExternalRef] = []
             for (ei, entry) in functionsByFile.enumerated() {
                 if Task.isCancelled { return }
-                let lines = contentsByFile[entry.key] ?? []
+                let lines = maskedByFile[entry.key] ?? []
                 for s in entry.value {
                     let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
                     guard lo < hi else { continue }
