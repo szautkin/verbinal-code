@@ -225,4 +225,10 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   `#`/triple-quote docstrings, Swift `"""`, JS/TS C-style; JS/TS defaults unchanged) now feeds `CallGraph`
   and `ExternalClassifier` in both `analyze` and `IncrementalAnalysis`; imports + the retained
   `contentsByFile` stay raw. 3 tests added (267 total green).
-- **B6 and all T-items — open** (recommended follow-ups above).
+- **B6 — partially done.** `tools/call` now type-validates every present argument against the tool's
+  `inputSchema` and returns `-32602` on a cross-type mismatch (as lenient as the tools' own coercion — a
+  numeric string is a valid number, explicit null == omitted — so correct calls are never rejected); a
+  malformed request carrying an `id` but no `method` now gets `-32600` instead of silence. The
+  *missing-required* half is deferred — it needs a per-tool `required` schema annotation (several tools
+  intentionally default omitted params, so it can't be inferred safely from the descriptions).
+- **All T-items — open** (recommended follow-ups above).

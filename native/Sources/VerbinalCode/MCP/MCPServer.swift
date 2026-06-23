@@ -159,9 +159,13 @@ final class MCPServer {
 
     /// Pure request→response (testable). Returns nil for notifications.
     func handle(_ frame: Data) -> Data? {
-        guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
-              let method = obj["method"] as? String else { return nil }
+        guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any] else { return nil }
         let id = obj["id"]
+        guard let method = obj["method"] as? String else {
+            // A JSON object carrying an id but no string `method` is an invalid request — reply -32600 so the
+            // client fails fast instead of hanging. A bare object with no id is treated as a notification.
+            return id == nil ? nil : errorReply(id, -32600, "Invalid Request: missing 'method'")
+        }
         let params = obj["params"] as? [String: Any] ?? [:]
         switch method {
         case "initialize":
@@ -177,6 +181,9 @@ final class MCPServer {
             let name = params["name"] as? String ?? ""
             guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
             let args = params["arguments"] as? [String: Any] ?? [:]
+            if let problem = Self.invalidArgument(args, schema: tool.inputSchema) {
+                return errorReply(id, -32602, "Invalid params for \(name): \(problem)")
+            }
             if let rich = tool.rich {                       // image/binary tools (e.g. capture_scene)
                 let r = rich(args)
                 return reply(id, ["content": r.content, "isError": r.isError])
@@ -194,6 +201,36 @@ final class MCPServer {
     private func errorReply(_ id: Any?, _ code: Int, _ msg: String) -> Data? {
         var o: [String: Any] = ["jsonrpc": "2.0", "error": ["code": code, "message": msg]]; o["id"] = id ?? NSNull()
         return try? JSONSerialization.data(withJSONObject: o)
+    }
+
+    /// Validates each PRESENT argument against its declared JSON-Schema type, returning a message for the
+    /// first mismatch (→ -32602) or nil. Deliberately as lenient as the tools' own coercion (a numeric
+    /// string counts as a number; an explicit null is treated as absent), so a correct call is never
+    /// rejected — only a genuinely cross-typed arg (e.g. an array where a string is expected, which the
+    /// tools would otherwise silently drop to a sentinel). Missing required args are NOT enforced here:
+    /// several tools intentionally default them.
+    static func invalidArgument(_ args: [String: Any], schema: [String: Any]) -> String? {
+        guard let props = schema["properties"] as? [String: Any] else { return nil }
+        for (key, value) in args {
+            if value is NSNull { continue }                                  // explicit null == omitted
+            guard let spec = props[key] as? [String: Any],
+                  let type = spec["type"] as? String else { continue }       // unknown/extra key: ignore
+            if !argTypeMatches(value, type) { return "`\(key)` expects \(type)" }
+        }
+        return nil
+    }
+    private static func argTypeMatches(_ v: Any, _ type: String) -> Bool {
+        switch type {
+        case "string":            return v is String
+        case "number", "integer":
+            if v is Int || v is Double { return true }                       // JSON number
+            if let s = v as? String { return Double(s) != nil }              // tools accept numeric strings
+            return false
+        case "boolean":           return v is Bool
+        case "array":             return v is [Any]
+        case "object":            return v is [String: Any]
+        default:                  return true                                // unknown schema type: don't block
+        }
     }
 }
 

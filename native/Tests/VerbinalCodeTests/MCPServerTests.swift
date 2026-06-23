@@ -73,4 +73,31 @@ final class MCPServerTests: XCTestCase {
         let tools = (parse(got)?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
         XCTAssertGreaterThan(tools?.count ?? 0, 5, "round-tripped tools/list over the socket")
     }
+
+    func testToolCallRejectsMistypedArgument() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        // `set_view_mode` wants a string `mode`; passing an array is Invalid params (-32602), not a silent
+        // coercion to the default — the exact "array where a string is expected" case the validator guards.
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": ["name": "set_view_mode", "arguments": ["mode": ["function"]]]])))
+        XCTAssertEqual((resp?["error"] as? [String: Any])?["code"] as? Int, -32602)
+    }
+
+    func testToolCallAcceptsNumericStringForNumber() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        // The tools coerce numeric strings, so the validator must NOT reject "200" for a number param.
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": ["name": "list_files", "arguments": ["limit": "200"]]])))
+        XCTAssertNil(resp?["error"], "a numeric string is a valid number arg (matches the tools' coercion)")
+        XCTAssertNotNil(resp?["result"], "valid call returns a result")
+    }
+
+    func testMalformedRequestWithIdGetsInvalidRequest() {
+        let server = MCPServer(tools: [])
+        // Valid JSON, has an id, but no `method` → -32600 (previously: silent nil, leaving the client hung).
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 7, "params": [String: Any]()])))
+        XCTAssertEqual((resp?["error"] as? [String: Any])?["code"] as? Int, -32600)
+        // No id and no method → a notification, still no reply.
+        XCTAssertNil(server.handle(rpc(["jsonrpc": "2.0", "params": [String: Any]()])))
+    }
 }
