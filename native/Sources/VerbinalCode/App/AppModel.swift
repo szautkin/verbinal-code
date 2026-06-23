@@ -603,6 +603,14 @@ final class AppModel: ObservableObject {
     }
     func setCategoryStyle(_ category: PrimitiveCategory, _ style: PrimitiveStyle) { legend.categories[category] = style; legendChanged() }
     func clearCategoryStyle(_ category: PrimitiveCategory) { legend.categories[category] = nil; legendChanged() }
+    /// Per function-TYPE styles (a tier under the `.function` category): by kind and by construct role. A nil
+    /// or fully-inheriting style drops the entry, so the legend stays clean.
+    func setFunctionKindStyle(_ kind: FunctionKind, _ style: PrimitiveStyle?) {
+        legend.functionKindStyles[kind] = (style?.isEmpty ?? true) ? nil : style; legendChanged()
+    }
+    func setConstructStyle(_ construct: Construct, _ style: PrimitiveStyle?) {
+        legend.constructStyles[construct] = (style?.isEmpty ?? true) ? nil : style; legendChanged()
+    }
     /// Persist + rebuild after a live edit (e.g. a slider drag) mutated `legend` directly.
     func commitLegend() { legendChanged() }
     func setInstanceOverride(_ id: String, _ style: PrimitiveStyle) { legend.instanceOverrides[id] = style; legendChanged() }

@@ -1,7 +1,8 @@
 import Foundation
 
-enum FunctionKind: String, Codable, Sendable {
+enum FunctionKind: String, Codable, Sendable, CaseIterable {
     case pure, impure, event, component, generator, factory, entry
+    var label: String { rawValue }
 }
 
 // Codable/Equatable so symbols round-trip through the persisted MetaRepo snapshot (MetaRepo/RepoSnapshot).

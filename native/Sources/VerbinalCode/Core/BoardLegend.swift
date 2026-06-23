@@ -25,6 +25,9 @@ struct PrimitiveStyle: Codable, Equatable {
     var roughness: Float? = nil
     var metalness: Float? = nil
     var heightScale: Float? = nil      // multiplies the built-in height
+
+    /// All fields inherit → the entry carries no override and can be dropped from the legend dictionaries.
+    var isEmpty: Bool { shape == nil && color == nil && roughness == nil && metalness == nil && heightScale == nil }
 }
 
 /// The fully-resolved appearance handed to the scene builder.
@@ -40,8 +43,33 @@ struct BoardLegend: Codable, Equatable {
     var categories: [PrimitiveCategory: PrimitiveStyle] = [:]
     var promotedDirs: Set<String> = []              // directories shown as a 3D module container
     var instanceOverrides: [String: PrimitiveStyle] = [:]   // keyed by function id / file path / "pkg:…" / dir path
+    /// Per FUNCTION-TYPE styles — a tier between the single `.function` category and per-instance overrides:
+    /// by the function's KIND (pure/impure/event/…) and by its recovered CONSTRUCT role (handler/reducer/…).
+    var functionKindStyles: [FunctionKind: PrimitiveStyle] = [:]
+    var constructStyles: [Construct: PrimitiveStyle] = [:]
 
     static let `default` = BoardLegend()
+
+    init() {}
+    // Tolerant decode: a persisted legend missing the newer per-type maps loads with the rest intact (rather
+    // than failing the decode and resetting the user's whole legend). Mirrors SceneOverlay.
+    enum CodingKeys: String, CodingKey { case categories, promotedDirs, instanceOverrides, functionKindStyles, constructStyles }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        categories = try c.decodeIfPresent([PrimitiveCategory: PrimitiveStyle].self, forKey: .categories) ?? [:]
+        promotedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .promotedDirs) ?? []
+        instanceOverrides = try c.decodeIfPresent([String: PrimitiveStyle].self, forKey: .instanceOverrides) ?? [:]
+        functionKindStyles = try c.decodeIfPresent([FunctionKind: PrimitiveStyle].self, forKey: .functionKindStyles) ?? [:]
+        constructStyles = try c.decodeIfPresent([Construct: PrimitiveStyle].self, forKey: .constructStyles) ?? [:]
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(categories, forKey: .categories)
+        try c.encode(promotedDirs, forKey: .promotedDirs)
+        try c.encode(instanceOverrides, forKey: .instanceOverrides)
+        try c.encode(functionKindStyles, forKey: .functionKindStyles)
+        try c.encode(constructStyles, forKey: .constructStyles)
+    }
 
     /// Built-in material fallback per category (so an un-customized repo still gets nice materials).
     static func builtinMaterial(_ category: PrimitiveCategory) -> (roughness: Float, metalness: Float) {
@@ -64,5 +92,24 @@ struct BoardLegend: Codable, Equatable {
             roughness: ov?.roughness ?? cat?.roughness ?? mat.roughness,
             metalness: ov?.metalness ?? cat?.metalness ?? mat.metalness,
             heightScale: ov?.heightScale ?? cat?.heightScale ?? 1.0)
+    }
+
+    /// Functions resolve through FOUR tiers, most-specific first: per-instance override → CONSTRUCT-role
+    /// style (only when the function is classified, i.e. construct ≠ .plain) → KIND style → `.function`
+    /// category → the built-in shape/colour the scene computed. So broad "all events are spheres" (kind) can
+    /// be refined by "handlers are cones" (construct), and a single pinned element still wins over both.
+    func resolveFunction(id: String?, kind: FunctionKind, construct: Construct?,
+                         builtinShape: ShapeClass, builtinColor: SIMD3<Float>) -> ResolvedStyle {
+        let ov = id.flatMap { instanceOverrides[$0] }
+        let cs = construct.flatMap { $0 != .plain ? constructStyles[$0] : nil }
+        let ks = functionKindStyles[kind]
+        let cat = categories[.function]
+        let mat = Self.builtinMaterial(.function)
+        return ResolvedStyle(
+            shape: ov?.shape ?? cs?.shape ?? ks?.shape ?? cat?.shape ?? builtinShape,
+            color: ov?.color ?? cs?.color ?? ks?.color ?? cat?.color ?? builtinColor,
+            roughness: ov?.roughness ?? cs?.roughness ?? ks?.roughness ?? cat?.roughness ?? mat.roughness,
+            metalness: ov?.metalness ?? cs?.metalness ?? ks?.metalness ?? cat?.metalness ?? mat.metalness,
+            heightScale: ov?.heightScale ?? cs?.heightScale ?? ks?.heightScale ?? cat?.heightScale ?? 1.0)
     }
 }

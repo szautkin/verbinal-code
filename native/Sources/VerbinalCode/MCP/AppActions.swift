@@ -523,6 +523,28 @@ enum AppActions {
     }
     static func clearOverride(_ id: String) -> String { m.clearInstanceOverride(id); return "ok" }
     static func resetLegend() -> String { m.resetLegend(); return "ok" }
+    /// Restyle a function TYPE — a kind (pure/impure/…) or a construct role (handler/reducer/…). `factory`
+    /// and `component` are both; an optional `kind:` / `construct:` prefix disambiguates.
+    static func setFunctionTypeStyle(_ type: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
+        let parts = type.split(separator: ":", maxSplits: 1).map(String.init)
+        let scope = parts.count == 2 ? parts[0].lowercased() : ""
+        let name = parts.count == 2 ? parts[1] : (parts.first ?? "")
+        if scope != "construct", let kind = FunctionKind(rawValue: name) {
+            var s = m.legend.functionKindStyles[kind] ?? PrimitiveStyle()
+            applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+            m.setFunctionKindStyle(kind, s)
+            return "ok — styled function kind '\(name)'"
+        }
+        if scope != "kind", let con = Construct(rawValue: name), con != .plain {
+            var s = m.legend.constructStyles[con] ?? PrimitiveStyle()
+            applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+            m.setConstructStyle(con, s)
+            return "ok — styled construct role '\(name)'"
+        }
+        let kinds = FunctionKind.allCases.map { $0.rawValue }.joined(separator: "|")
+        let cons = Construct.allCases.filter { $0 != .plain }.map { $0.rawValue }.joined(separator: "|")
+        return "unknown function type '\(type)'. kinds: \(kinds); constructs: \(cons). Prefix kind:/construct: to disambiguate factory & component."
+    }
 
     // MARK: groups (the editable overlay — explicit + rule-based; never touches the filesystem)
     static func createGroup(_ name: String, _ members: [String], _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?) -> String {
@@ -614,13 +636,23 @@ enum AppActions {
     // MARK: parsing helpers
     private static func shapeFromName(_ name: String) -> ShapeClass? {
         switch name.lowercased() {
-        case "box", "prism":          return .prism
-        case "panel":                 return .panel
-        case "capped", "cappedprism": return .cappedPrism
-        case "cylinder":              return .cylinder
-        case "frustum":               return .frustum
-        case "capsule":               return .capsule
-        default:                      return nil
+        case "box", "prism":           return .prism
+        case "panel":                  return .panel
+        case "capped", "cappedprism":  return .cappedPrism
+        case "cylinder":               return .cylinder
+        case "frustum":                return .frustum
+        case "capsule":                return .capsule
+        case "sphere":                 return .sphere
+        case "octahedron":             return .octahedron
+        case "icosahedron", "crystal": return .icosahedron
+        case "cone":                   return .cone
+        case "pyramid":                return .pyramid
+        case "torus", "ring":          return .torus
+        case "strata":                 return .strata
+        case "spiked", "spikedsphere": return .spikedSphere
+        case "shard":                  return .shard
+        case "octagon":                return .octagon
+        default:                       return nil
         }
     }
     private static func colorFromHex(_ hex: String) -> SIMD3<Float>? {

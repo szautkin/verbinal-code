@@ -164,7 +164,8 @@ enum BoardScene {
                         // confidence desaturation. Legend color overrides still win in resolve().
                         let baseHue = paradigmHue ? (modulePara[ParadigmClassifier.module(of: fn.filePath)] ?? .neutral).hue : bi.color
                         let roleColor = Self.desaturate(baseHue, by: conf)
-                        let r = legend.resolve(.function, id: fn.id, builtinShape: roleShape, builtinColor: roleColor)
+                        let r = legend.resolveFunction(id: fn.id, kind: fn.kind, construct: cls?.construct,
+                                                       builtinShape: roleShape, builtinColor: roleColor)
                         let importance = min(Float(2.2), 0.8 + 0.2 * sqrt(Float(max(1, fanIn[fn.id] ?? 0))))
                         let h = funcHeight(fn.loc) * r.heightScale * importance
                         maxH = max(maxH, h)
