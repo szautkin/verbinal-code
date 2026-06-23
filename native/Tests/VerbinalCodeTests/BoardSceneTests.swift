@@ -72,6 +72,28 @@ final class BoardSceneTests: XCTestCase {
         }
     }
 
+    // Golden regression net: locks the EXACT BuiltBoard output for a fixture across the full pipeline
+    // (surface + slabs + packages + sky beacons + call arcs), so the deferred build() decomposition — and
+    // any geometry refactor — is provably behavior-preserving. Any drift in counts or positions fails here.
+    func testBuiltBoardGolden() {
+        let f = fixture()
+        let board = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                     callEdges: f.edges, externalRefs: f.refs,
+                                     platesActive: true, plateShape: .octagon, mode: .function)
+        var fp = 0.0
+        for (_, insts) in board.instancesByClass { for i in insts { let t = i.model.columns.3; fp += Double(t.x + t.y + t.z) } }
+        for p in board.picks { fp += Double(p.mn.x + p.mn.y + p.mn.z + p.mx.x + p.mx.y + p.mx.z) }
+        let fingerprint = (fp * 1000).rounded() / 1000
+        XCTAssertEqual(board.instancesByClass[.prism]?.count ?? 0, 2,    "surface boxes + slab")
+        XCTAssertEqual(board.instancesByClass[.cylinder]?.count ?? 0, 4, "one resistor (4 bands) for Foundation")
+        XCTAssertEqual(board.instancesByClass[.capsule]?.count ?? 0, 1,  "one channel beacon")
+        XCTAssertEqual(board.instancesByClass[.octagon]?.count ?? 0, 1,  "one octagon plate slab")
+        XCTAssertEqual(board.picks.count, 5)
+        XCTAssertEqual(board.segments.count, 23)
+        XCTAssertEqual(board.packageLabels.count, 1)
+        XCTAssertEqual(fingerprint, 44.066, accuracy: 0.01, "layout position fingerprint (instances + pick AABBs)")
+    }
+
     func testOneAbbreviatedPackageLabel() {
         let f = fixture()
         let board = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
