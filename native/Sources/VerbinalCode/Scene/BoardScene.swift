@@ -373,61 +373,10 @@ enum BoardScene {
 
         let afterExternal = segments.count   // [afterImports..<afterExternal] = sky beams; rest = call arcs
 
-        // In plate mode a cross-PLATE flow drops to a common floor and rises on the far side (so links read
-        // as travelling along the ground between elevated plates, not cutting diagonally through the air);
-        // an intra-plate flow keeps the direct lifted arc. On the single board everything is a direct arc.
-        let floorY: Float = 0.25
-        func flowArc(_ a: SIMD3<Float>, _ b: SIMD3<Float>, modA: String, modB: String,
-                     from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
-            (platesActive && modA != modB)
-                ? Self.floorRoutedArc(a, b, floorY: floorY, from: from, to: to)
-                : arc(a, b, from: from, to: to)
-        }
-
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
-        if mode == .file {
-            // File-level: aggregate cross-file call edges to one arc per file pair.
-            var seen = Set<String>()
-            for e in callEdges {
-                let fa = String(e.fromID.prefix(while: { $0 != "#" }))
-                let fb = String(e.toID.prefix(while: { $0 != "#" }))
-                if fa == fb { continue }
-                guard seen.insert(fa + "→" + fb).inserted,
-                      let a = filePos[fa], let b = filePos[fb] else { continue }
-                let segs = flowArc(a, b, modA: ParadigmClassifier.module(of: fa), modB: ParadigmClassifier.module(of: fb),
-                                   from: Glossary.flowFrom, to: Glossary.flowTo)
-                segments.append(contentsOf: segs)
-                linksBySelectable[fa, default: []].append(contentsOf: segs)
-                linksBySelectable[fb, default: []].append(contentsOf: segs)
-            }
-        } else {
-            // Function-level. A large repo can have >100k cross-file call edges; drawing a 12-seg
-            // arc for each one explodes geometry (one 853-file repo produced 2.7M segments and
-            // crawled). So: the DEFAULT overview is deduped to one arc per file-pair (like file
-            // mode) and hard-capped; per-function selection arcs (shown only on pick, not drawn by
-            // default) are built upfront but bounded by a budget.
-            var seenPairs = Set<String>()
-            var flowBudget = Self.maxFlowPairs
-            var selBudget = Self.maxSelectionArcEdges
-            for e in callEdges {
-                guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
-                let fa = String(e.fromID.prefix(while: { $0 != "#" }))
-                let fb = String(e.toID.prefix(while: { $0 != "#" }))
-                let mA = ParadigmClassifier.module(of: fa)
-                let mB = ParadigmClassifier.module(of: fb)
-                if selBudget > 0 {
-                    selBudget -= 1
-                    let sel = flowArc(a, b, modA: mA, modB: mB, from: Glossary.selFrom, to: Glossary.selTo)
-                    linksBySelectable[e.fromID, default: []].append(contentsOf: sel)
-                    linksBySelectable[e.toID, default: []].append(contentsOf: sel)
-                }
-                // Default surface shows a deduped cross-file overview (one arc per file-pair).
-                if fa != fb, flowBudget > 0, seenPairs.insert(fa + "→" + fb).inserted {
-                    flowBudget -= 1
-                    segments.append(contentsOf: flowArc(a, b, modA: mA, modB: mB, from: Glossary.flowFrom, to: Glossary.flowTo))
-                }
-            }
-        }
+        emitCallFlow(callEdges: callEdges, mode: mode, platesActive: platesActive,
+                     filePos: filePos, positions: positions,
+                     segments: &segments, linksBySelectable: &linksBySelectable)
 
         // ── Plate rotation: spin each rotated plate's geometry about its centre. Done as ONE post-build
         //    pass — a point-in-footprint test maps instances / picks / link endpoints to their plate (valid
@@ -758,6 +707,61 @@ enum BoardScene {
     // MARK: arcs
 
     // Lifted bézier arc with a per-segment color gradient from `from` (at a) to `to` (at b).
+    /// Surface call-flow tier: cross-file arcs by default (deduped + capped), per-function arcs cached for
+    /// selection. Cross-PLATE flows route along a common floor; intra-plate keep the direct lifted arc.
+    /// Extracted from `build()` as a self-contained phase (golden-test-locked).
+    private static func emitCallFlow(callEdges: [CallEdge], mode: ViewMode, platesActive: Bool,
+                                     filePos: [String: SIMD3<Float>], positions: [String: SIMD3<Float>],
+                                     segments: inout [LineSeg], linksBySelectable: inout [String: [LineSeg]]) {
+        let floorY: Float = 0.25
+        func flowArc(_ a: SIMD3<Float>, _ b: SIMD3<Float>, modA: String, modB: String,
+                     from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
+            (platesActive && modA != modB) ? floorRoutedArc(a, b, floorY: floorY, from: from, to: to)
+                                           : arc(a, b, from: from, to: to)
+        }
+        if mode == .file {
+            // File-level: aggregate cross-file call edges to one arc per file pair.
+            var seen = Set<String>()
+            for e in callEdges {
+                let fa = String(e.fromID.prefix(while: { $0 != "#" }))
+                let fb = String(e.toID.prefix(while: { $0 != "#" }))
+                if fa == fb { continue }
+                guard seen.insert(fa + "→" + fb).inserted,
+                      let a = filePos[fa], let b = filePos[fb] else { continue }
+                let segs = flowArc(a, b, modA: ParadigmClassifier.module(of: fa), modB: ParadigmClassifier.module(of: fb),
+                                   from: Glossary.flowFrom, to: Glossary.flowTo)
+                segments.append(contentsOf: segs)
+                linksBySelectable[fa, default: []].append(contentsOf: segs)
+                linksBySelectable[fb, default: []].append(contentsOf: segs)
+            }
+        } else {
+            // Function-level. A large repo can have >100k cross-file call edges; one 12-seg arc each
+            // explodes geometry (a 853-file repo produced 2.7M segments). So the DEFAULT overview is
+            // deduped to one arc per file-pair and hard-capped; per-function selection arcs (shown only on
+            // pick) are cached upfront but budget-bounded.
+            var seenPairs = Set<String>()
+            var flowBudget = maxFlowPairs
+            var selBudget = maxSelectionArcEdges
+            for e in callEdges {
+                guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
+                let fa = String(e.fromID.prefix(while: { $0 != "#" }))
+                let fb = String(e.toID.prefix(while: { $0 != "#" }))
+                let mA = ParadigmClassifier.module(of: fa)
+                let mB = ParadigmClassifier.module(of: fb)
+                if selBudget > 0 {
+                    selBudget -= 1
+                    let sel = flowArc(a, b, modA: mA, modB: mB, from: Glossary.selFrom, to: Glossary.selTo)
+                    linksBySelectable[e.fromID, default: []].append(contentsOf: sel)
+                    linksBySelectable[e.toID, default: []].append(contentsOf: sel)
+                }
+                if fa != fb, flowBudget > 0, seenPairs.insert(fa + "→" + fb).inserted {
+                    flowBudget -= 1
+                    segments.append(contentsOf: flowArc(a, b, modA: mA, modB: mB, from: Glossary.flowFrom, to: Glossary.flowTo))
+                }
+            }
+        }
+    }
+
     private static func arc(_ a: SIMD3<Float>, _ b: SIMD3<Float>,
                             from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
         let dist = simd_length(b - a)
