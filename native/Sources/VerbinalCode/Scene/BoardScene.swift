@@ -496,10 +496,7 @@ enum BoardScene {
 
     /// A rotation of `theta` (radians) about the vertical axis through `center` — T(c)·Ry(θ)·T(-c).
     private static func rotationAbout(_ center: SIMD3<Float>, _ theta: Float) -> simd_float4x4 {
-        let c = cos(theta), s = sin(theta)
-        let ry = simd_float4x4(SIMD4<Float>( c, 0, -s, 0), SIMD4<Float>(0, 1, 0, 0),
-                               SIMD4<Float>( s, 0,  c, 0), SIMD4<Float>(0, 0, 0, 1))   // column-major Ry
-        return translationMatrix(center) * ry * translationMatrix(-center)
+        translationMatrix(center) * rotationYMatrix(theta) * translationMatrix(-center)   // shared Ry (Math.swift)
     }
     private static func xform(_ m: simd_float4x4, _ p: SIMD3<Float>) -> SIMD3<Float> {
         let v = m * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
@@ -572,12 +569,18 @@ enum BoardScene {
                 SIMD3<Float>(rect.x + rect.w, originY + height, rect.z + rect.d))
     }
 
-    private static func slab(in rect: Rect, color: SIMD3<Float>, rough: Float, metal: Float, originY: Float = 0) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
-        let gap = Glossary.slabGap, h = Glossary.slabHeight
+    /// One axis-aligned box: the model (translate·scale with an XZ inset `gap`) + its world AABB. The single
+    /// place the box convention lives — `slab`/`fileBox` are thin presets over it.
+    private static func boxInstance(in rect: Rect, height: Float, gap: Float, color c: SIMD3<Float>,
+                                    rough: Float, metal: Float, originY: Float) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
         let model = translationMatrix(SIMD3<Float>(rect.centerX, originY, rect.centerZ))
-                  * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), h, rect.d * (1 - gap)))
-        return (GPUInstance(model: model, color: SIMD4<Float>(color.x, color.y, color.z, 1), roughness: rough, metalness: metal),
-                SIMD3<Float>(rect.x, originY, rect.z), SIMD3<Float>(rect.x + rect.w, originY + h, rect.z + rect.d))
+                  * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
+        return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1), roughness: rough, metalness: metal),
+                SIMD3<Float>(rect.x, originY, rect.z), SIMD3<Float>(rect.x + rect.w, originY + height, rect.z + rect.d))
+    }
+
+    private static func slab(in rect: Rect, color: SIMD3<Float>, rough: Float, metal: Float, originY: Float = 0) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
+        boxInstance(in: rect, height: Glossary.slabHeight, gap: Glossary.slabGap, color: color, rough: rough, metal: metal, originY: originY)
     }
 
     private static func fileHeight(_ loc: Int) -> Float {
@@ -590,11 +593,7 @@ enum BoardScene {
     }
 
     private static func fileBox(in rect: Rect, height: Float, color c: SIMD3<Float>, rough: Float, metal: Float, originY: Float = 0) -> (GPUInstance, SIMD3<Float>, SIMD3<Float>) {
-        let gap = Glossary.fileBoxGap
-        let model = translationMatrix(SIMD3<Float>(rect.centerX, originY, rect.centerZ))
-                  * scaleMatrix(SIMD3<Float>(rect.w * (1 - gap), height, rect.d * (1 - gap)))
-        return (GPUInstance(model: model, color: SIMD4<Float>(c.x, c.y, c.z, 1), roughness: rough, metalness: metal),
-                SIMD3<Float>(rect.x, originY, rect.z), SIMD3<Float>(rect.x + rect.w, originY + height, rect.z + rect.d))
+        boxInstance(in: rect, height: height, gap: Glossary.fileBoxGap, color: c, rough: rough, metal: metal, originY: originY)
     }
 
     // A file box striped VERTICALLY by its functions — one flush stripe per function (width ∝ LOC,
@@ -661,50 +660,59 @@ enum BoardScene {
 
         // Lay packages out underground, sized by how many files import them.
         let shelf = Rect(x: -board * 0.45, z: -board * 0.45, w: board * 0.9, d: board * 0.9)
-        let cells = TreemapLayout.squarifyRects(packages.map { Double(importers[$0]!.count) }, in: shelf)
-        let h = Glossary.packageHeight
-        let bands = 4
-        let bandH = h / Float(bands)
-
+        let cells = TreemapLayout.squarifyRects(packages.map { Double(importers[$0]?.count ?? 0) }, in: shelf)
         for (i, pkg) in packages.enumerated() {
-            let c = cells[i]
-            let isExt = external[pkg] ?? true
-            let rad = max(min(c.w, c.d) * 0.32, 0.06)
-            let colors = Glossary.resistorBands(pkg)
-            let pr = legend.resolve(.package, id: "pkg:\(pkg)", builtinShape: .cylinder, builtinColor: colors.first ?? SIMD3(0.5, 0.5, 0.5))
-            let colorOverride = legend.instanceOverrides["pkg:\(pkg)"]?.color ?? legend.categories[.package]?.color
-            var firstLocal = 0
-            for b in 0..<bands {
-                let y = -depth + Float(b) * bandH
-                let col = colorOverride ?? colors[b % colors.count]
-                let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, y, c.centerZ))
-                                           * scaleMatrix(SIMD3<Float>(rad * 2, bandH, rad * 2)),
-                                       color: SIMD4<Float>(col.x, col.y, col.z, 1), roughness: pr.roughness, metalness: pr.metalness)
-                let local = addInstance(.cylinder, inst)
-                if b == 0 { firstLocal = local }
-            }
-            addPick(.cylinder, firstLocal,
-                    SIMD3<Float>(c.centerX - rad, -depth, c.centerZ - rad),
-                    SIMD3<Float>(c.centerX + rad, -depth + h, c.centerZ + rad),
-                    .package(module: pkg, external: isExt, importers: importers[pkg]!.count),
-                    bands)
+            emitResistor(pkg: pkg, in: cells[i], files: importers[pkg] ?? [], isExternal: external[pkg] ?? true,
+                         plateElev: 0, depth: depth, fileCenter: fileCenter, legend: legend,
+                         addInstance: addInstance, addPick: addPick,
+                         segments: &segments, linksByFile: &linksByFile, packageLabels: &packageLabels)
+        }
+    }
 
-            // Default name decal on the resistor's bottom cap (abbreviated for long names),
-            // sized to the cap so it reads when inspecting the underground.
-            packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, -depth - Glossary.packageLabelDrop, c.centerZ),
-                                              half: max(rad, 0.05),
-                                              text: Glossary.abbreviatePackage(pkg)))
-
-            // One link per importing file → this single package marker.
-            let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor
-            let top = SIMD3<Float>(c.centerX, -depth + h, c.centerZ)
-            let pkgKey = "pkg:\(pkg)"   // import links belong to the PACKAGE, not the files
-            for f in importers[pkg]! {
-                guard let fc = fileCenter[f] else { continue }
-                let link = LineSeg(a: SIMD3<Float>(fc.x, -0.05, fc.z), b: top, color: linkColor)
-                segments.append(link)
-                linksByFile[pkgKey, default: []].append(link)
-            }
+    /// Emit ONE underground "resistor" for a package: its colour-band cylinder, a pick, its label, and a
+    /// riser from each importing file. Shared by the global + per-plate basements — only the plate elevation
+    /// (baseY = plateElev − depth) and the importing-file set differ.
+    private static func emitResistor(pkg: String, in c: Rect, files: [String], isExternal: Bool,
+                                     plateElev: Float, depth: Float, fileCenter: [String: SIMD3<Float>],
+                                     legend: BoardLegend,
+                                     addInstance: (ShapeClass, GPUInstance) -> Int,
+                                     addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
+                                     segments: inout [LineSeg],
+                                     linksByFile: inout [String: [LineSeg]],
+                                     packageLabels: inout [PackageLabel]) {
+        let h = Glossary.packageHeight
+        let bands = Glossary.resistorBandCount
+        let bandH = h / Float(bands)
+        let baseY = plateElev - depth
+        let rad = max(min(c.w, c.d) * Glossary.resistorRadiusFrac, Glossary.minResistorRadius)
+        let colors = Glossary.resistorBands(pkg)
+        let pr = legend.resolve(.package, id: "pkg:\(pkg)", builtinShape: .cylinder, builtinColor: colors.first ?? SIMD3(0.5, 0.5, 0.5))
+        let colorOverride = legend.instanceOverrides["pkg:\(pkg)"]?.color ?? legend.categories[.package]?.color
+        var firstLocal = 0
+        for b in 0..<bands {
+            let y = baseY + Float(b) * bandH
+            let col = colorOverride ?? colors[b % colors.count]
+            let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, y, c.centerZ))
+                                       * scaleMatrix(SIMD3<Float>(rad * 2, bandH, rad * 2)),
+                                   color: SIMD4<Float>(col.x, col.y, col.z, 1), roughness: pr.roughness, metalness: pr.metalness)
+            let local = addInstance(.cylinder, inst)
+            if b == 0 { firstLocal = local }
+        }
+        addPick(.cylinder, firstLocal,
+                SIMD3<Float>(c.centerX - rad, baseY, c.centerZ - rad),
+                SIMD3<Float>(c.centerX + rad, baseY + h, c.centerZ + rad),
+                .package(module: pkg, external: isExternal, importers: files.count), bands)
+        packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, baseY - Glossary.packageLabelDrop, c.centerZ),
+                                          half: max(rad, 0.05), text: Glossary.abbreviatePackage(pkg)))
+        // One riser per importing file → this package marker (links belong to the PACKAGE, not the files).
+        let linkColor = isExternal ? Glossary.importExternalColor : Glossary.importInternalColor
+        let top = SIMD3<Float>(c.centerX, baseY + h, c.centerZ)
+        let pkgKey = "pkg:\(pkg)"
+        for f in files {
+            guard let fc = fileCenter[f] else { continue }
+            let link = LineSeg(a: SIMD3<Float>(fc.x, plateElev - 0.05, fc.z), b: top, color: linkColor)
+            segments.append(link)
+            linksByFile[pkgKey, default: []].append(link)
         }
     }
 
@@ -733,53 +741,17 @@ enum BoardScene {
             }
         }
 
-        let h = Glossary.packageHeight
-        let bands = 4
-        let bandH = h / Float(bands)
-
         for (mod, pkgs) in byModule.sorted(by: { $0.key < $1.key }) {
             guard let plate = plateBounds[mod], !pkgs.isEmpty else { continue }
             let elev = moduleElevation[mod] ?? 0
-            let baseY = elev - depth                       // basement floor, `depth` below this plate
             let names = pkgs.keys.sorted()
             // This module's packages on a shelf the size of its plate footprint, sized by importer count.
-            let cells = TreemapLayout.squarifyRects(names.map { Double(pkgs[$0]!.count) }, in: plate)
+            let cells = TreemapLayout.squarifyRects(names.map { Double(pkgs[$0]?.count ?? 0) }, in: plate)
             for (i, pkg) in names.enumerated() {
-                let c = cells[i]
-                let files = pkgs[pkg]!
-                let isExt = external[pkg] ?? true
-                let rad = max(min(c.w, c.d) * 0.32, 0.05)
-                let colors = Glossary.resistorBands(pkg)
-                let pr = legend.resolve(.package, id: "pkg:\(pkg)", builtinShape: .cylinder, builtinColor: colors.first ?? SIMD3(0.5, 0.5, 0.5))
-                let colorOverride = legend.instanceOverrides["pkg:\(pkg)"]?.color ?? legend.categories[.package]?.color
-                var firstLocal = 0
-                for b in 0..<bands {
-                    let y = baseY + Float(b) * bandH
-                    let col = colorOverride ?? colors[b % colors.count]
-                    let inst = GPUInstance(model: translationMatrix(SIMD3<Float>(c.centerX, y, c.centerZ))
-                                               * scaleMatrix(SIMD3<Float>(rad * 2, bandH, rad * 2)),
-                                           color: SIMD4<Float>(col.x, col.y, col.z, 1), roughness: pr.roughness, metalness: pr.metalness)
-                    let local = addInstance(.cylinder, inst)
-                    if b == 0 { firstLocal = local }
-                }
-                addPick(.cylinder, firstLocal,
-                        SIMD3<Float>(c.centerX - rad, baseY, c.centerZ - rad),
-                        SIMD3<Float>(c.centerX + rad, baseY + h, c.centerZ + rad),
-                        .package(module: pkg, external: isExt, importers: files.count),
-                        bands)
-                packageLabels.append(PackageLabel(center: SIMD3<Float>(c.centerX, baseY - Glossary.packageLabelDrop, c.centerZ),
-                                                  half: max(rad, 0.05),
-                                                  text: Glossary.abbreviatePackage(pkg)))
-                // Risers: each importing file (on the plate) drops to this resistor's top — intra-column.
-                let linkColor = isExt ? Glossary.importExternalColor : Glossary.importInternalColor
-                let top = SIMD3<Float>(c.centerX, baseY + h, c.centerZ)
-                let pkgKey = "pkg:\(pkg)"
-                for f in files {
-                    guard let fc = fileCenter[f] else { continue }
-                    let link = LineSeg(a: SIMD3<Float>(fc.x, elev - 0.05, fc.z), b: top, color: linkColor)
-                    segments.append(link)
-                    linksByFile[pkgKey, default: []].append(link)
-                }
+                emitResistor(pkg: pkg, in: cells[i], files: pkgs[pkg] ?? [], isExternal: external[pkg] ?? true,
+                             plateElev: elev, depth: depth, fileCenter: fileCenter, legend: legend,
+                             addInstance: addInstance, addPick: addPick,
+                             segments: &segments, linksByFile: &linksByFile, packageLabels: &packageLabels)
             }
         }
     }

@@ -39,6 +39,9 @@ enum Glossary {
 
     // Underground packages (one resistor per package, with a color-band code)
     static let packageHeight: Float = 1.4
+    static let resistorBandCount = 4                  // color-code bands per resistor
+    static let resistorRadiusFrac: Float = 0.32       // resistor radius as a fraction of its cell
+    static let minResistorRadius: Float = 0.05        // floor so tiny-cell packages stay visible
     static let importExternalColor = SIMD3<Float>(0.85, 0.50, 0.20)   // APWA orange (external link)
     static let importInternalColor = SIMD3<Float>(0.45, 0.52, 0.60)   // internal link
 

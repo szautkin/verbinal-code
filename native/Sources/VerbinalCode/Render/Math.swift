@@ -12,13 +12,18 @@ func scaleMatrix(_ s: SIMD3<Float>) -> simd_float4x4 {
     simd_float4x4(diagonal: SIMD4<Float>(s.x, s.y, s.z, 1))
 }
 
+/// Column-major rotation about the vertical (Y) axis. One SSOT — the build's plate-rotation pass and the
+/// live-drag preview MUST agree, so they share this rather than hand-copying the same matrix.
+func rotationYMatrix(_ theta: Float) -> simd_float4x4 {
+    let c = cos(theta), s = sin(theta)
+    return simd_float4x4(SIMD4<Float>(c, 0, -s, 0), SIMD4<Float>(0, 1, 0, 0),
+                         SIMD4<Float>(s, 0,  c, 0), SIMD4<Float>(0, 0, 0, 1))
+}
+
 /// The live plate transform: rotate by `theta` about the vertical axis through `center`, then translate by
 /// (dx,0,dz). Shared by the live-drag instance/link preview so move + spin compose into one matrix.
 func plateTransform(dx: Float, dz: Float, theta: Float, center: SIMD3<Float>) -> simd_float4x4 {
-    let c = cos(theta), s = sin(theta)
-    let ry = simd_float4x4(SIMD4<Float>(c, 0, -s, 0), SIMD4<Float>(0, 1, 0, 0),
-                           SIMD4<Float>(s, 0,  c, 0), SIMD4<Float>(0, 0, 0, 1))   // column-major Ry
-    return translationMatrix(SIMD3<Float>(dx, 0, dz)) * translationMatrix(center) * ry * translationMatrix(-center)
+    return translationMatrix(SIMD3<Float>(dx, 0, dz)) * translationMatrix(center) * rotationYMatrix(theta) * translationMatrix(-center)
 }
 
 func lookAtRH(eye: SIMD3<Float>, center: SIMD3<Float>, up: SIMD3<Float>) -> simd_float4x4 {
