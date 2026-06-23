@@ -87,7 +87,7 @@ final class Camera {
 
     func zoom(_ delta: Float) {
         distance *= (1 - delta * 0.01)
-        distance = min(max(distance, 1.5), 200)
+        distance = min(max(distance, 1.5), Camera.maxDistance)
     }
 
     func pan(dx: Float, dy: Float) {
@@ -117,4 +117,14 @@ final class Camera {
         target = homeTarget; distance = homeDistance
         azimuth = homeAzimuth; elevation = homeElevation
     }
+
+    /// Orbit distance that frames a board whose content reaches `extent` units from the origin in X/Z, so the
+    /// WHOLE repo sits in the viewport on first load — a small repo isn't lost in empty space and a big one
+    /// isn't cut off. Floored so the sky/underground strata still show; capped so a huge repo stays sane.
+    /// (Tuned for the default orbit angle + roughly-landscape aspect; the user can zoom from here.)
+    static func frameDistance(forExtent extent: Float) -> Float {
+        min(maxDistance, max(18, extent * 2.6))
+    }
+
+    static let maxDistance: Float = 400   // also the zoom-out clamp — a big galaxy layout must be reachable
 }

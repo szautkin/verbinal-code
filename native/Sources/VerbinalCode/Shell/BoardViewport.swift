@@ -522,7 +522,7 @@ struct BoardViewport: NSViewRepresentable {
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
             coord.appliedRepoRoot = r.root
             cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
-            cam.distance = 46
+            cam.distance = Camera.frameDistance(forExtent: Self.sceneHalfExtent(board))   // fit the WHOLE repo
             cam.elevation = 0.5
             cam.azimuth = 0.7
             cam.saveHome()                          // F snaps back here

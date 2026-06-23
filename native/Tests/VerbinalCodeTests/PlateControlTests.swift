@@ -110,6 +110,27 @@ final class PlateControlTests: XCTestCase {
         XCTAssertTrue(m.pendingPlateRecenter)
     }
 
+    // First-load framing: the whole repo footprint must sit inside the viewport (so users aren't lost), and
+    // fill a good portion of it (not floating in empty space). Project the footprint corners and check NDC.
+    func testFrameDistanceFitsRepoInView() {
+        let cam = Camera()
+        cam.target = SIMD3<Float>(0, 1.5, 0); cam.elevation = 0.5; cam.azimuth = 0.7; cam.isOrthographic = true
+        for R: Float in [13, 25, 60, 120] {
+            cam.distance = Camera.frameDistance(forExtent: R)
+            let vp = cam.viewProjection(aspect: 1.6)   // a typical landscape window
+            var worst: Float = 0
+            for x: Float in [-R, R] {
+                for z: Float in [-R, R] {
+                    let c = vp * SIMD4<Float>(x, 0, z, 1)   // orthographic → w == 1, NDC = c.xy
+                    worst = max(worst, abs(c.x), abs(c.y))
+                }
+            }
+            XCTAssertLessThanOrEqual(worst, 1.0, "extent \(R): the whole footprint is inside the viewport")
+            XCTAssertGreaterThan(worst, 0.4, "extent \(R): the footprint fills the view (not lost in empty space)")
+        }
+        XCTAssertEqual(Camera.frameDistance(forExtent: 1000), Camera.maxDistance, "a huge repo is capped")
+    }
+
     func testCameraTargetGlide() {
         let cam = Camera()
         cam.target = .zero
