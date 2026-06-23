@@ -43,13 +43,12 @@ final class DustPass: ScenePass {
         #include <metal_stdlib>
         using namespace metal;
         // Read a prefix of the shared uniforms through params0 (params0.x = time).
-        struct U { float4x4 viewProj; float4 lightDir; float4 cameraPos; float4x4 lightViewProj;
-                   float4 skyColor; float4 groundColor; float4 lightColor; float4 params0; };
+        \(sharedUniformsMSL)
         struct Mote { float4 base; float4 seed; };
         struct VOut { float4 position [[position]]; float2 uv; float bright; };
 
         vertex VOut dust_vtx(uint vid [[vertex_id]], uint iid [[instance_id]],
-                             device const Mote* motes [[buffer(0)]], constant U& u [[buffer(1)]]) {
+                             device const Mote* motes [[buffer(0)]], constant Uniforms& u [[buffer(1)]]) {
             float time = u.params0.x;
             Mote m = motes[iid];
             // Slow drift: rise + lateral sway, wrapping in a band so the field never depletes.

@@ -47,13 +47,13 @@ final class EdgePass: ScenePass {
         #include <metal_stdlib>
         using namespace metal;
 
-        struct U { float4x4 viewProj; float4 lightDir; float4 cameraPos; };
+        \(sharedUniformsMSL)
         struct VIn { float4 position; float4 dirSide; float4 color; };
         struct VOut { float4 position [[position]]; float3 color; float side; };
 
         vertex VOut edge_vertex(uint vid [[vertex_id]],
                                 device const VIn* v [[buffer(0)]],
-                                constant U& u [[buffer(1)]],
+                                constant Uniforms& u [[buffer(1)]],
                                 constant float& halfWidth [[buffer(2)]],
                                 constant float& softGlow [[buffer(3)]]) {
             VIn in = v[vid];

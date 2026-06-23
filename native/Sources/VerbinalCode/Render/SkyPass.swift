@@ -15,11 +15,7 @@ final class SkyPass {
         using namespace metal;
         struct FSOut { float4 position [[position]]; float2 uv; };
         // Prefix of the shared uniforms, through the sky colors (appended after params1).
-        struct U {
-            float4x4 viewProj; float4 lightDir; float4 cameraPos; float4x4 lightViewProj;
-            float4 skyColor; float4 groundColor; float4 lightColor; float4 params0; float4 params1;
-            float4 skyZenith; float4 skyHorizon; float4 skyGround;
-        };
+        \(sharedUniformsMSL)
         vertex FSOut sky_vtx(uint vid [[vertex_id]]) {
             float2 p = float2(float((vid << 1) & 2), float(vid & 2));   // (0,0)(2,0)(0,2)
             FSOut o;
@@ -27,7 +23,7 @@ final class SkyPass {
             o.uv = float2(p.x, 1.0 - p.y);                  // uv.y: 0 top → 1 bottom
             return o;
         }
-        fragment float4 sky_frag(FSOut in [[stage_in]], constant U& u [[buffer(1)]]) {
+        fragment float4 sky_frag(FSOut in [[stage_in]], constant Uniforms& u [[buffer(1)]]) {
             // Authored sRGB stops → linear (the composite re-encodes sRGB after ACES).
             float3 zen = pow(max(u.skyZenith.rgb,  0.0), 2.2);
             float3 hor = pow(max(u.skyHorizon.rgb, 0.0), 2.2);

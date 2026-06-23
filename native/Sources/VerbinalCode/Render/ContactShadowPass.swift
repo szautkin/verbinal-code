@@ -23,11 +23,11 @@ final class ContactShadowPass: ScenePass {
         let source = """
         #include <metal_stdlib>
         using namespace metal;
-        struct U { float4x4 viewProj; };
+        \(sharedUniformsMSL)
         struct Disc { float4 posRadius; float4 params; };   // params: x = drop, y = radiusScale, z = strength
         struct VOut { float4 position [[position]]; float2 uv; float strength; };
         vertex VOut cshadow_vtx(uint vid [[vertex_id]], uint iid [[instance_id]],
-                                device const Disc* discs [[buffer(0)]], constant U& u [[buffer(1)]]) {
+                                device const Disc* discs [[buffer(0)]], constant Uniforms& u [[buffer(1)]]) {
             Disc d = discs[iid];
             float3 c = d.posRadius.xyz; float r = d.posRadius.w * d.params.y;
             c.y -= d.params.x;                                   // drop to the haze layer below the plate

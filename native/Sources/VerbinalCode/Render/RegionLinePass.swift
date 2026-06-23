@@ -26,11 +26,11 @@ final class RegionLinePass: ScenePass {
         using namespace metal;
 
         struct VIn { float3 position; };
-        struct U { float4x4 viewProj; }; // reads only the first 64 bytes of the bound buffer
+        \(sharedUniformsMSL)
 
         vertex float4 region_vertex(uint vid [[vertex_id]],
                                     device const VIn* verts [[buffer(0)]],
-                                    constant U& u [[buffer(1)]]) {
+                                    constant Uniforms& u [[buffer(1)]]) {
             return u.viewProj * float4(verts[vid].position, 1.0);
         }
 

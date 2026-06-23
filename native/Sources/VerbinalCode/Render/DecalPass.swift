@@ -34,13 +34,13 @@ final class DecalPass: ScenePass {
         #include <metal_stdlib>
         using namespace metal;
 
-        struct U { float4x4 viewProj; float4 lightDir; float4 cameraPos; };   // prefix → cameraPos for billboards
+        \(sharedUniformsMSL)
         struct VIn { float2 pos; float2 uv; };
         struct VOut { float4 position [[position]]; float2 uv; };
 
         vertex VOut decal_vertex(uint vid [[vertex_id]],
                                  device const VIn* v [[buffer(0)]],
-                                 constant U& u [[buffer(1)]],
+                                 constant Uniforms& u [[buffer(1)]],
                                  constant float4x4& model [[buffer(2)]],
                                  constant int& billboard [[buffer(3)]]) {
             VIn in = v[vid];

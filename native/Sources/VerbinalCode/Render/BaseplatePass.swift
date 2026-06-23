@@ -28,22 +28,7 @@ final class BaseplatePass: ScenePass {
 
         struct VIn { float3 position; };
         // Reads a prefix of the shared uniform buffer — through the atmosphere block (fog).
-        struct U {
-            float4x4 viewProj;
-            float4 lightDir;
-            float4 cameraPos;
-            float4x4 lightViewProj;
-            float4 skyColor;
-            float4 groundColor;
-            float4 lightColor;
-            float4 params0;   // y = shadowBias
-            float4 params1;
-            float4 skyZenith;
-            float4 skyHorizon;
-            float4 skyGround;
-            float4 fogColor;  // rgb + w density
-            float4 fogParams; // x start, y maxFog
-        };
+        \(sharedUniformsMSL)
         struct VOut {
             float4 position [[position]];
             float2 world;
@@ -52,7 +37,7 @@ final class BaseplatePass: ScenePass {
 
         vertex VOut plate_vertex(uint vid [[vertex_id]],
                                  device const VIn* verts [[buffer(0)]],
-                                 constant U& u [[buffer(1)]]) {
+                                 constant Uniforms& u [[buffer(1)]]) {
             VOut out;
             float3 p = verts[vid].position;
             out.position = u.viewProj * float4(p, 1.0);
@@ -69,7 +54,7 @@ final class BaseplatePass: ScenePass {
             float2( 0.519,  0.767), float2( 0.185, -0.893), float2( 0.507,  0.064),
             float2( 0.896,  0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)
         };
-        static inline float plate_shadow(float3 worldPos, constant U& u, depth2d<float> shadowMap) {
+        static inline float plate_shadow(float3 worldPos, constant Uniforms& u, depth2d<float> shadowMap) {
             float4 lp = u.lightViewProj * float4(worldPos + float3(0.0, 0.02, 0.0), 1.0);
             float3 ndc = lp.xyz / lp.w;
             float2 uv = float2(ndc.x * 0.5 + 0.5, ndc.y * -0.5 + 0.5);
@@ -102,7 +87,7 @@ final class BaseplatePass: ScenePass {
         }
 
         fragment float4 plate_fragment(VOut in [[stage_in]],
-                                       constant U& u [[buffer(1)]],
+                                       constant Uniforms& u [[buffer(1)]],
                                        constant float4& ground [[buffer(2)]],   // x = quad half-extent
                                        depth2d<float> shadowMap [[texture(0)]],
                                        texture2d<float> reflectionTex [[texture(1)]]) {

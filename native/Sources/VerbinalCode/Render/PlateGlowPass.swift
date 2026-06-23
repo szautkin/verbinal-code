@@ -18,11 +18,11 @@ final class PlateGlowPass: ScenePass {
         let source = """
         #include <metal_stdlib>
         using namespace metal;
-        struct U { float4x4 viewProj; float4 lightDir; float4 cameraPos; };
+        \(sharedUniformsMSL)
         struct Glow { float4 posRadius; float4 color; };
         struct VOut { float4 position [[position]]; float2 uv; float3 color; };
         vertex VOut glow_vtx(uint vid [[vertex_id]], uint iid [[instance_id]],
-                             device const Glow* glows [[buffer(0)]], constant U& u [[buffer(1)]]) {
+                             device const Glow* glows [[buffer(0)]], constant Uniforms& u [[buffer(1)]]) {
             Glow g = glows[iid];
             float3 c = g.posRadius.xyz; float r = g.posRadius.w;
             float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
