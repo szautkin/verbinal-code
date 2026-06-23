@@ -16,7 +16,11 @@ import SyntaxCore
 /// in valid code — macros that continue a `{` opened by another macro (`embedCommonNumericalConfig`
 /// … `} }`), and `#if`/`#else`/`#endif` branches that split a brace pair — so a flat balance check
 /// cannot be false-positive-free without preprocessing (tree-sitter-c has the same blind spot).
-/// Validated against tree-sitter-c.
+///
+/// The scan skeleton (whitespace / `#` directive with `inDirective` diag-suppression / splice-aware
+/// comments / digit-separator numbers / identifier) is the shared `LexCore.run`; the `#` directive
+/// matcher, the C++ raw-string prefix, and the splice-aware string / bounded char scanners below are
+/// C-specific. Validated against tree-sitter-c.
 enum CHighlighter {
 
     static let keywords: Set<String> = [
@@ -53,102 +57,72 @@ enum CHighlighter {
     private static let rawStringPrefixes: Set<String> = ["R", "LR", "uR", "UR", "u8R"]
 
     static func highlight(_ source: String, cpp: Bool = false) -> HighlightResult {
-        let s = Array(source.utf16)
-        let n = s.count
+        LexCore.run(source, profile: cpp ? cppProfile : cProfile)
+    }
+
+    private static let cProfile = makeProfile(cpp: false)
+    private static let cppProfile = makeProfile(cpp: true)
+
+    /// Build the driver profile for C (`cpp: false`) or C++ (`cpp: true`). `cpp` selects the keyword
+    /// set and enables the raw-string identifier prefix; everything else is identical.
+    private static func makeProfile(cpp: Bool) -> LexCore.LanguageProfile {
         let keywords = cpp ? cppKeywords : Self.keywords
-        var tokens: [TokenSpan] = []
-        var diags: [Diagnostic] = []
+        return LexCore.LanguageProfile(
+            keywords: keywords,
+            nestedBlockComments: false,
+            balanceBrackets: false,                 // C emits NO bracket diags (preprocessor)
+            lineCommentSpliceAware: true,           // `\`<NL> continues a `//`
+            numberUnderscore: false,                // C uses `'` digit separators, not `_`
+            cDigitSeparators: true,
+            directives: true,
+            directiveMatcher: cDirective,
+            preLiteralMatchers: [],
+            stringQuote: 34,
+            stringScanner: { s, n, i in let r = scanString(s, n, i); return (r.end, r.terminated) },
+            // Bounded char: a stray `'` is no token and NO diag (emit=isChar, wantDiag always false).
+            charScanner: { s, n, i in let r = scanChar(s, n, i); return (r.end, r.isChar, false) },
+            charDiagMessage: "",                    // unused (C never emits a char diag)
+            identPrefixMatcher: cpp ? cppRawStringPrefix : nil,
+            lifetimeMatcher: nil,
+            clearLineStartBeforeComments: false,    // C keeps atLineStart across leading comments
+            directiveSetsLineStartFalseAfterComments: true)
+    }
 
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
-        func lineOf(_ off: Int) -> Int { TokenSink.lineOf(off, in: s) }
-        func diag(_ pos: Int, _ msg: String) { TokenSink.diag(&diags, at: pos, msg, in: s) }
-        // End of a logical line: a newline NOT preceded by a backslash continuation.
-        func endOfLogicalLine(_ from: Int) -> Int {
-            var j = from
-            while j < n {
-                let c = s[j]
-                if c == 10 { return j }
-                if c == 92 && j + 1 < n && s[j + 1] == 10 { j += 2; continue }                      // \<NL>
-                if c == 92 && j + 2 < n && s[j + 1] == 13 && s[j + 2] == 10 { j += 3; continue }    // \<CRLF>
-                j += 1
-            }
-            return n
+    // MARK: custom matchers
+
+    /// `# preprocessor directive`. `#error`/`#warning` is free-text → the whole logical line is
+    /// `.comment` (no diag-suppressing state). Any other directive emits `#name` as `.attribute` and
+    /// enters the `inDirective` state so the driver suppresses unterminated string/comment diags on
+    /// the rest of the line (`#pragma message("x`). Replicates the original `#` branch exactly.
+    private static let cDirective: LexCore.DirectiveMatcher = { s, n, i, sink in
+        guard s[i] == 35 else { return nil }
+        var j = i + 1
+        while j < n && (s[j] == 32 || s[j] == 9) { j += 1 }
+        var d = j
+        while d < n && isAlpha(s[d]) { d += 1 }
+        let name = String(utf16CodeUnits: Array(s[j..<d]), count: d - j)
+        if name == "error" || name == "warning" {              // free-text: skip the whole line
+            let end = LexCore.endOfLogicalLine(s, n, i)
+            sink.add(i, end, .comment)
+            return LexCore.DirectiveResult(newIndex: end, entersDirective: false)
         }
+        sink.add(i, d, .attribute)
+        return LexCore.DirectiveResult(newIndex: d, entersDirective: true)
+    }
 
-        var i = 0
-        var prevDot = false
-        var atLineStart = true
-        var inDirective = false   // inside a `#…` line: the preprocessor is lenient about unterminated
-                                  // strings/comments (e.g. `#pragma message("x`), so don't flag them
-        while i < n {
-            let c = s[i]
-            if c == 10 { atLineStart = true; inDirective = false; i += 1; continue }
-            if c == 32 || c == 9 || c == 13 { i += 1; continue }
-
-            if c == 35 && atLineStart {                                 // # preprocessor directive
-                var j = i + 1
-                while j < n && (s[j] == 32 || s[j] == 9) { j += 1 }
-                var d = j
-                while d < n && isAlpha(s[d]) { d += 1 }
-                let name = String(utf16CodeUnits: Array(s[j..<d]), count: d - j)
-                if name == "error" || name == "warning" {              // free-text: skip the whole line
-                    let end = endOfLogicalLine(i)
-                    add(i, end, .comment); i = end; atLineStart = false; continue
-                }
-                add(i, d, .attribute); i = d; atLineStart = false; inDirective = true; prevDot = false; continue
-            }
-
-            if c == 47 && i + 1 < n && s[i + 1] == 47 {                 // // line comment (splice-aware)
-                let end = endOfLogicalLine(i)
-                add(i, end, .comment); i = end; prevDot = false; continue
-            }
-            if c == 47 && i + 1 < n && s[i + 1] == 42 {                 // /* block comment */
-                let (end, ok) = scanBlock(s, n, i)
-                add(i, end, .comment); if !ok && !inDirective { diag(i, "unterminated block comment") }
-                i = end; prevDot = false; continue
-            }
-            // A leading `/* */` comment is whitespace for directive purposes (`/* c */ #define X "x`),
-            // so a `#` stays a line-start directive past it — only real code below clears atLineStart.
-            atLineStart = false
-            if c == 34 {                                               // "string" (escapes incl. \<NL>)
-                let (end, ok) = scanString(s, n, i)
-                add(i, end, .string); if !ok && !inDirective { diag(i, "unterminated string literal") }
-                i = end; prevDot = false; continue
-            }
-            if c == 39 {                                               // 'char' — bounded; stray ' is harmless
-                let (end, isChar) = scanChar(s, n, i)
-                if isChar { add(i, end, .string); i = end } else { i += 1 }
-                prevDot = false; continue
-            }
-            if c >= 48 && c <= 57 {                                     // number (with ' digit separators)
-                var j = i
-                while j < n {
-                    let ch = s[j]
-                    if isNumberChar(ch) { j += 1 }
-                    else if ch == 39 && j > i && j + 1 < n && isHexDigit(s[j - 1]) && isHexDigit(s[j + 1]) { j += 1 }
-                    else if (ch == 43 || ch == 45) && j > i && isExponent(s[j - 1]) { j += 1 }
-                    else { break }
-                }
-                add(i, j, .number); i = j; prevDot = false; continue
-            }
-            if isIdentStart(c) {
-                var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
-                let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                if cpp, j < n, s[j] == 34, Self.rawStringPrefixes.contains(word) {   // C++ R"delim(...)delim"
-                    let (end, ok) = scanRawString(s, n, j)
-                    add(i, end, .string)
-                    if !ok { diag(i, "unterminated raw string literal") }
-                    i = end; prevDot = false; continue
-                }
-                let kind: TokenKind
-                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: keywords)
-                add(i, j, kind); i = j; prevDot = false; continue
-            }
-            // `()[]{}` are plain punctuation here — delimiter-balance is unsafe for C (preprocessor).
-            prevDot = (c == 46)
-            i += 1
+    /// At an identifier word (C++ only): `(L|u|U|u8)?R` immediately followed by `"` is a raw string
+    /// `R"delim(…)delim"`. Declines (nil) otherwise so the driver classifies the bare word.
+    /// Replicates the original cpp raw-string check in the identifier branch.
+    private static let cppRawStringPrefix: LexCore.LexMatcher = { s, n, i, sink in
+        var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
+        let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
+        if j < n, s[j] == 34, Self.rawStringPrefixes.contains(word) {   // C++ R"delim(...)delim"
+            let (end, ok) = scanRawString(s, n, j)
+            sink.add(i, end, .string)
+            if !ok { sink.diag(i, "unterminated raw string literal") }
+            return end
         }
-        return HighlightResult(tokens: tokens, diagnostics: diags)
+        return nil
     }
 
     // MARK: scanners
@@ -207,25 +181,10 @@ enum CHighlighter {
         return (n, false)
     }
 
-    private static func scanBlock(_ s: [UInt16], _ n: Int, _ start: Int) -> (end: Int, terminated: Bool) {
-        var i = start + 2
-        while i < n {
-            if i + 1 < n && s[i] == 42 && s[i + 1] == 47 { return (i + 2, true) }
-            i += 1
-        }
-        return (n, false)
-    }
-
     // MARK: predicates
 
     private static func isAlpha(_ c: UInt16) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
-    private static func isHexDigit(_ c: UInt16) -> Bool {
-        (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
-    }
-    private static func isExponent(_ c: UInt16) -> Bool { c == 101 || c == 69 || c == 112 || c == 80 }  // e E p P
-    // Lexer char predicates live in SyntaxCore.LexChars (single source of truth). C number literals do NOT
-    // use `_` digit separators, so isNumberChar opts out — the one place C legitimately differs.
-    private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+    // Lexer char predicates live in SyntaxCore.LexChars (single source of truth). C number literals do
+    // NOT use `_` digit separators (the profile sets `numberUnderscore:false` / `cDigitSeparators:true`).
     private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
-    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c, underscore: false) }
 }

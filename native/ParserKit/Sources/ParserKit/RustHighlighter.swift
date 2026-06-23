@@ -7,7 +7,10 @@ import SyntaxCore
 /// `'x'` / `'\n'` is a char); (2) **raw strings** `r#"…"#` / `br#"…"#` / `cr#"…"#` whose body is
 /// literal and ends only at `"` + the SAME number of `#`; (3) **nested** `/* */` comments. Strings
 /// are multiline. Because Rust has no preprocessor, it earns the FULL safe diagnostic set:
-/// delimiter-balance + unterminated string/raw-string/char/comment. Validated against tree-sitter-rust.
+/// delimiter-balance + unterminated string/raw-string/char/comment. The scan skeleton (whitespace /
+/// comments / number / identifier / brackets) is the shared `LexCore.run`; the lifetime/label,
+/// raw-string-prefix, and string/char scanners below are Rust-specific. Validated against
+/// tree-sitter-rust.
 enum RustHighlighter {
 
     static let keywords: Set<String> = [
@@ -21,90 +24,71 @@ enum RustHighlighter {
     ]
 
     static func highlight(_ source: String) -> HighlightResult {
-        let s = Array(source.utf16)
-        let n = s.count
-        var tokens: [TokenSpan] = []
-        var diags: [Diagnostic] = []
-        var brackets: [(open: UInt16, pos: Int)] = []
+        LexCore.run(source, profile: profile)
+    }
 
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
-        func lineOf(_ off: Int) -> Int { TokenSink.lineOf(off, in: s) }
-        func diag(_ pos: Int, _ msg: String) { TokenSink.diag(&diags, at: pos, msg, in: s) }
+    private static let profile = LexCore.LanguageProfile(
+        keywords: keywords,
+        nestedBlockComments: true,
+        balanceBrackets: true,
+        lineCommentSpliceAware: false,
+        numberUnderscore: true,
+        cDigitSeparators: false,
+        directives: false,
+        directiveMatcher: nil,
+        preLiteralMatchers: [],
+        stringQuote: 34,
+        stringScanner: { s, n, i in let r = scanString(s, n, i); return (r.end, r.terminated) },
+        charScanner: { s, n, i in let r = scanChar(s, n, i); return (r.end, true, !r.terminated) },
+        charDiagMessage: "unterminated character literal",
+        identPrefixMatcher: { s, n, i, sink in rustIdentPrefix(s, n, i, sink) },
+        lifetimeMatcher: { s, n, i, sink in rustLifetime(s, n, i, sink) },
+        clearLineStartBeforeComments: false,
+        directiveSetsLineStartFalseAfterComments: false)
 
-        var i = 0
-        var prevDot = false
-        while i < n {
-            let c = s[i]
-            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }
-            if c == 47 && i + 1 < n && s[i + 1] == 47 {                  // // line comment (and /// doc)
-                var j = i; while j < n && s[j] != 10 { j += 1 }
-                add(i, j, .comment); i = j; prevDot = false; continue
-            }
-            if c == 47 && i + 1 < n && s[i + 1] == 42 {                  // /* nested block comment */
-                let (end, ok) = scanBlockComment(s, n, i)
-                add(i, end, .comment); if !ok { diag(i, "unterminated block comment") }
-                i = end; prevDot = false; continue
-            }
-            if c == 34 {                                                // "multiline string"
-                let (end, ok) = scanString(s, n, i)
-                add(i, end, .string); if !ok { diag(i, "unterminated string literal") }
-                i = end; prevDot = false; continue
-            }
-            if c == 39 {                                                // ' — lifetime/label or char
-                // A lifetime starts with an ASCII letter or `_` (NOT a `>127` surrogate, so an emoji
-                // char literal like '🎈' isn't mistaken for one) and is not closed by `'` next.
-                if i + 1 < n, isLifetimeStart(s[i + 1]), !(i + 2 < n && s[i + 2] == 39) {
-                    var j = i + 1; while j < n && isIdentCont(s[j]) { j += 1 }
-                    add(i, j, .attribute); i = j; prevDot = false; continue   // lifetime/label
-                }
-                let (end, ok) = scanChar(s, n, i)
-                add(i, end, .string); if !ok { diag(i, "unterminated character literal") }
-                i = end; prevDot = false; continue
-            }
-            if c >= 48 && c <= 57 {                                     // number (with _ separators, suffixes)
-                var j = i; while j < n && isNumberChar(s[j]) { j += 1 }
-                add(i, j, .number); i = j; prevDot = false; continue
-            }
-            if isIdentStart(c) {                                        // identifier / keyword / string prefix
-                var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
-                let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                if j < n {
-                    let nx = s[j]
-                    // Raw string r/br/cr followed by (optional #s) then `"`. NOTE: `r#ident` with NO
-                    // `"` is a RAW IDENTIFIER (e.g. r#match, r#type), not a string — fall through.
-                    if word == "r" || word == "br" || word == "cr" {
-                        var p = j; while p < n && s[p] == 35 { p += 1 }
-                        if p < n && s[p] == 34 {
-                            let (end, ok) = scanRawString(s, n, j)
-                            add(i, end, .string); if !ok { diag(i, "unterminated raw string literal") }
-                            i = end; prevDot = false; continue
-                        }
-                    }
-                    if (word == "b" || word == "c") && nx == 34 {       // byte / C string
-                        let (end, ok) = scanString(s, n, j)
-                        add(i, end, .string); if !ok { diag(i, "unterminated string literal") }
-                        i = end; prevDot = false; continue
-                    }
-                    if word == "b" && nx == 39 {                        // byte char b'x'
-                        let (end, ok) = scanChar(s, n, j)
-                        add(i, end, .string); if !ok { diag(i, "unterminated character literal") }
-                        i = end; prevDot = false; continue
-                    }
-                }
-                let kind: TokenKind
-                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: Self.keywords)
-                add(i, j, kind); i = j; prevDot = false; continue
-            }
-            if c == 40 || c == 91 || c == 123 { brackets.append((c, i)) }
-            else if c == 41 || c == 93 || c == 125 {
-                let open: UInt16 = c == 41 ? 40 : (c == 93 ? 91 : 123)
-                if brackets.last?.open == open { brackets.removeLast() } else { diag(i, "unbalanced delimiter") }
-            }
-            prevDot = (c == 46)
-            i += 1
+    // MARK: custom matchers
+
+    /// At a `'`, claim a lifetime/label (`.attribute`) when the next char is an ASCII letter/`_` and
+    /// it is NOT immediately closed by `'` (which would be a char literal). Declines otherwise so the
+    /// generic char branch runs. Replicates the original `'` lifetime pre-check exactly.
+    private static func rustLifetime(_ s: [UInt16], _ n: Int, _ i: Int, _ sink: LexCore.LexSink) -> Int? {
+        if i + 1 < n, isLifetimeStart(s[i + 1]), !(i + 2 < n && s[i + 2] == 39) {
+            var j = i + 1; while j < n && isIdentCont(s[j]) { j += 1 }
+            sink.add(i, j, .attribute); return j   // lifetime/label
         }
-        for b in brackets { diag(b.pos, "unclosed delimiter") }
-        return HighlightResult(tokens: tokens, diagnostics: diags)
+        return nil
+    }
+
+    /// At an identifier word, claim a prefixed string/char literal: `r`/`br`/`cr` + (optional `#`s) +
+    /// `"` is a raw string; `b"`/`c"` is a byte/C string; `b'` is a byte char. Declines (nil)
+    /// otherwise so the driver classifies the bare word. Replicates the original ident-branch prefix
+    /// logic exactly (including requiring a next char `j < n`).
+    private static func rustIdentPrefix(_ s: [UInt16], _ n: Int, _ i: Int, _ sink: LexCore.LexSink) -> Int? {
+        var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
+        let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
+        guard j < n else { return nil }
+        let nx = s[j]
+        // Raw string r/br/cr followed by (optional #s) then `"`. NOTE: `r#ident` with NO `"` is a RAW
+        // IDENTIFIER (e.g. r#match, r#type), not a string — fall through.
+        if word == "r" || word == "br" || word == "cr" {
+            var p = j; while p < n && s[p] == 35 { p += 1 }
+            if p < n && s[p] == 34 {
+                let (end, ok) = scanRawString(s, n, j)
+                sink.add(i, end, .string); if !ok { sink.diag(i, "unterminated raw string literal") }
+                return end
+            }
+        }
+        if (word == "b" || word == "c") && nx == 34 {       // byte / C string
+            let (end, ok) = scanString(s, n, j)
+            sink.add(i, end, .string); if !ok { sink.diag(i, "unterminated string literal") }
+            return end
+        }
+        if word == "b" && nx == 39 {                        // byte char b'x'
+            let (end, ok) = scanChar(s, n, j)
+            sink.add(i, end, .string); if !ok { sink.diag(i, "unterminated character literal") }
+            return end
+        }
+        return nil
     }
 
     // MARK: scanners
@@ -150,27 +134,14 @@ enum RustHighlighter {
         return (n, false)
     }
 
-    private static func scanBlockComment(_ s: [UInt16], _ n: Int, _ start: Int) -> (end: Int, terminated: Bool) {
-        var i = start + 2
-        var depth = 1
-        while i < n {
-            if i + 1 < n && s[i] == 47 && s[i + 1] == 42 { depth += 1; i += 2; continue }
-            if i + 1 < n && s[i] == 42 && s[i + 1] == 47 { depth -= 1; i += 2; if depth == 0 { return (i, true) }; continue }
-            i += 1
-        }
-        return (n, false)
-    }
-
     // MARK: predicates
 
     // Lexer char predicates: SyntaxCore.LexChars (single source of truth). isLifetimeStart below stays
     // Rust-specific (ASCII-only, excludes >127).
-    private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
+    private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
     /// A lifetime/label name starts with an ASCII letter or `_` (Unicode lifetimes are vanishingly
     /// rare; excluding `>127` keeps emoji/multibyte char literals from being read as lifetimes).
     private static func isLifetimeStart(_ c: UInt16) -> Bool {
         (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
     }
-    private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
-    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c) }
 }

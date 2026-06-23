@@ -7,7 +7,9 @@ import SyntaxCore
 /// ≥3 quotes closes, extra leading quotes are content); (3) **nested** `/* … */` block comments;
 /// (4) backtick `` `identifiers` `` (raw, no string/bracket semantics inside). Emits the same safe,
 /// false-positive-free diagnostic subset as the other backends: delimiter-balance + unterminated
-/// strings/chars/block-comments. Validated against tree-sitter-kotlin.
+/// strings/chars/block-comments. The scan skeleton (whitespace / comments / number / identifier /
+/// brackets) is the shared `LexCore.run`; the `@`annotation, backtick, and string/char scanners
+/// below are Kotlin-specific. Validated against tree-sitter-kotlin.
 enum KotlinHighlighter {
 
     static let keywords: Set<String> = [
@@ -22,78 +24,53 @@ enum KotlinHighlighter {
     ]
 
     static func highlight(_ source: String) -> HighlightResult {
-        let s = Array(source.utf16)
-        let n = s.count
-        var tokens: [TokenSpan] = []
-        var diags: [Diagnostic] = []
-        var brackets: [(open: UInt16, pos: Int)] = []
+        LexCore.run(source, profile: profile)
+    }
 
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
-        func lineOf(_ off: Int) -> Int { TokenSink.lineOf(off, in: s) }
-        func diag(_ pos: Int, _ msg: String) { TokenSink.diag(&diags, at: pos, msg, in: s) }
+    private static let profile = LexCore.LanguageProfile(
+        keywords: keywords,
+        nestedBlockComments: true,
+        balanceBrackets: true,
+        lineCommentSpliceAware: false,
+        numberUnderscore: true,
+        cDigitSeparators: false,
+        directives: false,
+        directiveMatcher: nil,
+        preLiteralMatchers: [kotlinAnnotation, kotlinBacktick],
+        stringQuote: 34,
+        stringScanner: { s, n, i in
+            let triple = (i + 2 < n && s[i + 1] == 34 && s[i + 2] == 34)
+            let r = scanString(s, n, quoteStart: i, triple: triple)
+            return (r.end, r.terminated)
+        },
+        charScanner: { s, n, i in let r = scanChar(s, n, i); return (r.end, true, !r.terminated) },
+        charDiagMessage: "unterminated character literal",
+        identPrefixMatcher: nil,
+        lifetimeMatcher: nil,
+        clearLineStartBeforeComments: false,
+        directiveSetsLineStartFalseAfterComments: false)
 
-        var i = 0
-        var prevDot = false
-        while i < n {
-            let c = s[i]
-            if c == 32 || c == 9 || c == 10 || c == 13 { i += 1; continue }
-            if c == 47 && i + 1 < n && s[i + 1] == 47 {                  // // line comment
-                var j = i; while j < n && s[j] != 10 { j += 1 }
-                add(i, j, .comment); i = j; prevDot = false; continue
-            }
-            if c == 47 && i + 1 < n && s[i + 1] == 42 {                  // /* nested block comment */
-                let (end, ok) = scanBlockComment(s, n, i)
-                add(i, end, .comment)
-                if !ok { diag(i, "unterminated block comment") }
-                i = end; prevDot = false; continue
-            }
-            if c == 34 {                                                // " string or """ raw string
-                let triple = (i + 2 < n && s[i + 1] == 34 && s[i + 2] == 34)
-                let (end, ok) = scanString(s, n, quoteStart: i, triple: triple)
-                add(i, end, .string)
-                if !ok { diag(i, "unterminated string literal") }
-                i = end; prevDot = false; continue
-            }
-            if c == 96 {                                                // `backtick identifier`
-                let (end, ok) = scanBacktick(s, n, i)
-                add(i, end, .identifier)
-                if !ok { diag(i, "unterminated backtick identifier") }
-                i = end; prevDot = false; continue
-            }
-            if c == 39 {                                                // 'char'
-                let (end, ok) = scanChar(s, n, i)
-                add(i, end, .string)
-                if !ok { diag(i, "unterminated character literal") }
-                i = end; prevDot = false; continue
-            }
-            if c == 64 {                                                // @annotation (with optional use-site target)
-                var j = i + 1
-                while j < n && (isIdentCont(s[j]) || s[j] == 58 || s[j] == 46) { j += 1 }
-                while j > i + 1 && (s[j - 1] == 58 || s[j - 1] == 46) { j -= 1 }
-                if j > i + 1 { add(i, j, .attribute); i = j } else { i += 1 }
-                prevDot = false; continue
-            }
-            if c >= 48 && c <= 57 {                                      // number
-                var j = i; while j < n && isNumberChar(s[j]) { j += 1 }
-                add(i, j, .number); i = j; prevDot = false; continue
-            }
-            if isIdentStart(c) {                                        // identifier / keyword / type / constant
-                var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
-                let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                let kind: TokenKind
-                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: Self.keywords)
-                add(i, j, kind); i = j; prevDot = false; continue
-            }
-            if c == 40 || c == 91 || c == 123 { brackets.append((c, i)) }
-            else if c == 41 || c == 93 || c == 125 {
-                let open: UInt16 = c == 41 ? 40 : (c == 93 ? 91 : 123)
-                if brackets.last?.open == open { brackets.removeLast() } else { diag(i, "unbalanced delimiter") }
-            }
-            prevDot = (c == 46)
-            i += 1
-        }
-        for b in brackets { diag(b.pos, "unclosed delimiter") }
-        return HighlightResult(tokens: tokens, diagnostics: diags)
+    // MARK: custom matchers
+
+    /// `@annotation` (with optional use-site target like `@get:`, `@field:`). Fires only on `@`;
+    /// emits `.attribute` for the trimmed name, or just steps past a lone `@`. Always claims when the
+    /// char is `@` (returns the new index), declines otherwise. Replicates the original `@` branch.
+    private static let kotlinAnnotation: LexCore.LexMatcher = { s, n, i, sink in
+        guard s[i] == 64 else { return nil }
+        var j = i + 1
+        while j < n && (isIdentCont(s[j]) || s[j] == 58 || s[j] == 46) { j += 1 }
+        while j > i + 1 && (s[j - 1] == 58 || s[j - 1] == 46) { j -= 1 }
+        if j > i + 1 { sink.add(i, j, .attribute); return j } else { return i + 1 }
+    }
+
+    /// `` `backtick identifier` `` (raw — no string/bracket semantics inside). Fires only on a
+    /// backtick; emits `.identifier` and diags an unterminated one. Replicates the original branch.
+    private static let kotlinBacktick: LexCore.LexMatcher = { s, n, i, sink in
+        guard s[i] == 96 else { return nil }
+        let (end, ok) = scanBacktick(s, n, i)
+        sink.add(i, end, .identifier)
+        if !ok { sink.diag(i, "unterminated backtick identifier") }
+        return end
     }
 
     // MARK: scanners
@@ -173,21 +150,8 @@ enum KotlinHighlighter {
         return (n, false)
     }
 
-    private static func scanBlockComment(_ s: [UInt16], _ n: Int, _ start: Int) -> (end: Int, terminated: Bool) {
-        var i = start + 2
-        var depth = 1
-        while i < n {
-            if i + 1 < n && s[i] == 47 && s[i + 1] == 42 { depth += 1; i += 2; continue }     // /*
-            if i + 1 < n && s[i] == 42 && s[i + 1] == 47 { depth -= 1; i += 2; if depth == 0 { return (i, true) }; continue }   // */
-            i += 1
-        }
-        return (n, false)
-    }
-
     // MARK: predicates
 
     // Lexer char predicates live in SyntaxCore.LexChars (single source of truth).
-    private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
     private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
-    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c) }
 }

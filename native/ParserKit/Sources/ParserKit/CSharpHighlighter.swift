@@ -7,8 +7,10 @@ import SyntaxCore
 /// strings (`$"{dict["k"]}"`), `{{`/`}}` are literal; (3) **verbatim interpolated** `$@"…"`/`@$"…"`;
 /// (4) **raw** `"""…"""` (C# 11) — N opening quotes, body literal (lone `"`, braces), closes on N
 /// quotes. Diagnostics are **unterminated string/char/comment only** — like C, delimiter-balance is
-/// omitted (the `#if`/`#else`/`#endif` preprocessor can split brace pairs). Validated vs
-/// tree-sitter-c-sharp.
+/// omitted (the `#if`/`#else`/`#endif` preprocessor can split brace pairs). The scan skeleton
+/// (whitespace / `#` directive / comments / number / identifier) is the shared `LexCore.run`; the
+/// combined `"`/`@`/`$` string-or-identifier matcher and the string/char scanners below are
+/// C#-specific. Validated vs tree-sitter-c-sharp.
 enum CSharpHighlighter {
 
     static let keywords: Set<String> = [
@@ -26,71 +28,59 @@ enum CSharpHighlighter {
     ]
 
     static func highlight(_ source: String) -> HighlightResult {
-        let s = Array(source.utf16)
-        let n = s.count
-        var tokens: [TokenSpan] = []
-        var diags: [Diagnostic] = []
+        LexCore.run(source, profile: profile)
+    }
 
-        func add(_ a: Int, _ b: Int, _ k: TokenKind) { TokenSink.add(&tokens, a, b, k) }
-        func lineOf(_ off: Int) -> Int { TokenSink.lineOf(off, in: s) }
-        func diag(_ pos: Int, _ msg: String) { TokenSink.diag(&diags, at: pos, msg, in: s) }
+    private static let profile = LexCore.LanguageProfile(
+        keywords: keywords,
+        nestedBlockComments: false,
+        balanceBrackets: false,                 // C# emits NO bracket diags (preprocessor)
+        lineCommentSpliceAware: false,
+        numberUnderscore: true,
+        cDigitSeparators: false,
+        directives: true,
+        directiveMatcher: csharpDirective,
+        preLiteralMatchers: [csharpStringOrAt],
+        stringQuote: nil,                       // C# fully owns `"` in csharpStringOrAt
+        stringScanner: nil,
+        charScanner: { s, n, i in let r = scanChar(s, n, i); return (r.end, true, !r.terminated) },
+        charDiagMessage: "unterminated character literal",
+        identPrefixMatcher: nil,
+        lifetimeMatcher: nil,
+        clearLineStartBeforeComments: true,     // C# clears atLineStart BEFORE comments
+        directiveSetsLineStartFalseAfterComments: false)
 
-        var i = 0
-        var prevDot = false
-        var atLineStart = true
-        while i < n {
-            let c = s[i]
-            if c == 10 { atLineStart = true; i += 1; continue }
-            if c == 32 || c == 9 || c == 13 { i += 1; continue }
-            if c == 35 && atLineStart {                                  // # preprocessor directive line
-                var j = i; while j < n && s[j] != 10 { j += 1 }          // (label/expr free-text — apostrophes,
-                add(i, j, .attribute); i = j; continue                  //  braces in #region/#error aren't code)
-            }
-            atLineStart = false
-            if c == 47 && i + 1 < n && s[i + 1] == 47 {                  // // line comment
-                var j = i; while j < n && s[j] != 10 { j += 1 }
-                add(i, j, .comment); i = j; prevDot = false; continue
-            }
-            if c == 47 && i + 1 < n && s[i + 1] == 42 {                  // /* block comment */ (not nested)
-                var j = i + 2; while j + 1 < n && !(s[j] == 42 && s[j + 1] == 47) { j += 1 }
-                let ok = j + 1 < n; let end = ok ? j + 2 : n
-                add(i, end, .comment); if !ok { diag(i, "unterminated block comment") }
-                i = end; prevDot = false; continue
-            }
-            if c == 34 || c == 64 || c == 36 {                          // string (opt. @/$ prefix) or @ident
-                let pre = Self.stringPrefix(s, n, i)
-                if pre.quoteStart >= 0 {
-                    let (end, ok) = Self.scanString(s, n, pre.quoteStart, verbatim: pre.verbatim, dollars: pre.dollars)
-                    add(i, end, .string); if !ok { diag(i, "unterminated string literal") }
-                    i = end; prevDot = false; continue
-                }
-                if c == 64 && i + 1 < n && isIdentStart(s[i + 1]) {     // @verbatimIdentifier
-                    var j = i + 1; while j < n && isIdentCont(s[j]) { j += 1 }
-                    add(i, j, .identifier); i = j; prevDot = false; continue
-                }
-                i += 1; prevDot = false; continue                       // lone @ or $
-            }
-            if c == 39 {                                               // 'char'
-                let (end, ok) = Self.scanChar(s, n, i)
-                add(i, end, .string); if !ok { diag(i, "unterminated character literal") }
-                i = end; prevDot = false; continue
-            }
-            if c >= 48 && c <= 57 {                                     // number
-                var j = i; while j < n && isNumberChar(s[j]) { j += 1 }
-                add(i, j, .number); i = j; prevDot = false; continue
-            }
-            if isIdentStart(c) {
-                var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
-                let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
-                let kind: TokenKind
-                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: Self.keywords)
-                add(i, j, kind); i = j; prevDot = false; continue
-            }
-            // `()[]{}` are plain punctuation — delimiter-balance is unsafe for C# (preprocessor).
-            prevDot = (c == 46)
-            i += 1
+    // MARK: custom matchers
+
+    /// `# preprocessor directive line` — the whole line is `.attribute` (label/expr free-text:
+    /// apostrophes/braces in `#region`/`#error` aren't code). Does NOT enter a diag-suppressing
+    /// directive state (C#, unlike C, still flags unterminated strings/comments elsewhere).
+    private static let csharpDirective: LexCore.DirectiveMatcher = { s, n, i, sink in
+        guard s[i] == 35 else { return nil }
+        var j = i; while j < n && s[j] != 10 { j += 1 }
+        sink.add(i, j, .attribute)
+        return LexCore.DirectiveResult(newIndex: j, entersDirective: false)
+    }
+
+    /// At `"`/`@`/`$`: an optional `@`/`$` prefix run then a `"` is a string (verbatim/interpolated/
+    /// raw); a `@` before an identifier is a verbatim identifier; a lone `@`/`$` is skipped. Fires
+    /// only on those three first chars; always claims for them. Replicates the original combined
+    /// string-or-`@`-identifier branch exactly.
+    private static let csharpStringOrAt: LexCore.LexMatcher = { s, n, i, sink in
+        let c = s[i]
+        guard c == 34 || c == 64 || c == 36 else { return nil }
+        let pre = stringPrefix(s, n, i)
+        if pre.quoteStart >= 0 {
+            let (end, ok) = scanString(s, n, pre.quoteStart, verbatim: pre.verbatim, dollars: pre.dollars)
+            sink.add(i, end, .string); if !ok { sink.diag(i, "unterminated string literal") }
+            return end
         }
-        return HighlightResult(tokens: tokens, diagnostics: diags)
+        if c == 64 && i + 1 < n && isIdentStart(s[i + 1]) {     // @verbatimIdentifier
+            var j = i + 1; while j < n && isIdentCont(s[j]) { j += 1 }
+            sink.add(i, j, .identifier)
+            return j
+        }
+        return i + 1                                            // lone @ or $
     }
 
     // MARK: string forms
@@ -191,5 +181,4 @@ enum CSharpHighlighter {
     // Lexer char predicates live in SyntaxCore.LexChars (single source of truth).
     private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
     private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
-    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c) }
 }
