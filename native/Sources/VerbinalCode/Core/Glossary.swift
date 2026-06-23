@@ -35,7 +35,7 @@ enum Glossary {
     static let decalLift: Float = 0.03         // file spray sits this far above the box top face
     static let packageLabelDrop: Float = 0.04  // package label sits this far below the resistor cap
     static let sprayDecalScale: Float = 0.9    // file spray quad as a fraction of the face
-    static let packageLabelSize: Float = 0.62  // FIXED world size for every library label (consistent, not package-relative)
+    static let packageLabelSize: Float = 1.15  // FIXED base world size for every library label (× user labelScale)
 
     // Underground packages (one resistor per package, with a color-band code)
     static let packageHeight: Float = 1.4

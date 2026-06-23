@@ -472,7 +472,7 @@ struct BoardViewport: NSViewRepresentable {
             // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
             // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
             // radius, so all labels read the same). Negative X reads upright from below the board.
-            let side = Glossary.packageLabelSize
+            let side = Glossary.packageLabelSize * AppModel.shared.labelScale   // user font-size setting
             return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(-side, 1, side)),
                                    texture: tex)
         }

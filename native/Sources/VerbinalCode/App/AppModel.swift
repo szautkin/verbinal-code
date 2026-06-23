@@ -322,6 +322,9 @@ final class AppModel: ObservableObject {
     func setGlowLevel(_ v: Float)     { glowLevel = v;     UserDefaults.standard.set(v, forKey: "VerbinalGlow");  sceneVersion += 1 }
     func setKeyAzimuth(_ v: Float)    { keyAzimuthDeg = v; UserDefaults.standard.set(v, forKey: "VerbinalKeyAz"); sceneVersion += 1 }
     func setKeyElevation(_ v: Float)  { keyElevationDeg = v; UserDefaults.standard.set(v, forKey: "VerbinalKeyEl"); sceneVersion += 1 }
+    // Library-label font size (multiplier on the fixed base size). Persisted; a rebuild re-sizes the decals.
+    @Published private(set) var labelScale: Float = AppModel.f("VerbinalLabel", 1.0)
+    func setLabelScale(_ v: Float) { labelScale = v; UserDefaults.standard.set(v, forKey: "VerbinalLabel"); sceneVersion += 1 }
     func resetLights() {
         for k in ["VerbinalKeyI","VerbinalAmbI","VerbinalGlow","VerbinalKeyAz","VerbinalKeyEl"] { UserDefaults.standard.removeObject(forKey: k) }
         keyIntensity = 3.4; ambientLevel = 1.0; glowLevel = 0.5; keyAzimuthDeg = 215; keyElevationDeg = 42; sceneVersion += 1

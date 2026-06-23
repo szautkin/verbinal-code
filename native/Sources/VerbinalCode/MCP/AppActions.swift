@@ -299,7 +299,8 @@ enum AppActions {
         case "glow":     m.setGlowLevel(f);     return "glow level = \(f) (0 = no bloom)"
         case "azimuth":  m.setKeyAzimuth(f);    return "studio key azimuth = \(f)°"
         case "elevation":m.setKeyElevation(f);  return "studio key elevation = \(f)°"
-        default: return "unknown light param: \(name) — use key | ambient | glow | azimuth | elevation"
+        case "label":    m.setLabelScale(f);    return "library label size = \(f)×"
+        default: return "unknown light param: \(name) — use key | ambient | glow | azimuth | elevation | label"
         }
     }
     static func setPlateShape(_ s: String, module: String? = nil) -> String {

@@ -50,6 +50,9 @@ struct LightingPanel: View {
             Text("Glow = beacons + devnion screens. Set to 0 to remove all bloom / light blobs.")
                 .font(.system(size: 9)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 
+            Divider()
+            slider("Label size", model.labelScale, 0.5...3.0, "×") { model.setLabelScale($0) }
+
             HStack {
                 Spacer()
                 Button("Reset") { model.resetLights() }.controlSize(.small)
