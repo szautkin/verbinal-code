@@ -1,4 +1,12 @@
 import AppKit
+import Darwin
+
+// Ignore SIGPIPE process-wide. A write to a unix-domain socket (the MCP server's replies) or a stdout
+// pipe (the `mcp` stdio bridge) whose peer has already hung up would otherwise raise SIGPIPE, whose
+// default disposition terminates the process — so a routine client disconnect mid-reply would crash
+// the app. Ignored, the write fails with EPIPE instead, which the transports already surface as
+// MCPTransportError.io. Set before any I/O, covering BOTH the GUI and the bridge subprocess.
+_ = signal(SIGPIPE, SIG_IGN)
 
 // MCP bridge mode: an MCP client launches `VerbinalCode mcp` as a subprocess; it splices the client's
 // stdio to the already-running app's unix socket (advertised via a sidecar) and never starts the GUI.
