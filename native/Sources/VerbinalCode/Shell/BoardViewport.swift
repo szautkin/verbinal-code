@@ -302,7 +302,11 @@ struct BoardViewport: NSViewRepresentable {
         if let base = coord.previewBaseDecals {
             coord.decalPass?.setDecals(base.map { d in
                 let c = d.model.columns.3
-                return inFoot(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
+                guard inFoot(c.x, c.z) else { return d }
+                // Move the caption to its rotated anchor but keep the quad FLAT + same size (don't `xf * model`,
+                // which would tilt it unreadable) — matches the flat rebuild on commit, so there's no snap.
+                let c3 = SIMD3<Float>(c.x, c.y, c.z)
+                return DecalPass.Decal(model: translationMatrix(t(c3) - c3) * d.model, texture: d.texture)
             })
         }
         // The plate's light-pool rides too (it's a separate additive overlay, not an instance), so the glow

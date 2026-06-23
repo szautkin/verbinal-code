@@ -55,7 +55,7 @@ enum Tier: String, CaseIterable, Sendable {
 // view) — where a graffiti spray decal is painted. `center` is world-space; halfX/halfZ are
 // the face half-extents on X/Z, so the DecalPass can size and place the painted quad.
 struct FileFace {
-    let center: SIMD3<Float>
+    var center: SIMD3<Float>   // var: the plate-rotation pass moves it so the caption rides a tumbled plate
     let halfX: Float
     let halfZ: Float
 }
@@ -63,7 +63,7 @@ struct FileFace {
 // A default name decal sprayed under each underground package resistor (so you can tell the
 // packages apart). `text` is already abbreviated for long module names.
 struct PackageLabel {
-    let center: SIMD3<Float>   // world point just below the resistor
+    var center: SIMD3<Float>   // world point just below the resistor (var: rides a tumbled plate)
     let half: Float            // square half-extent
     let text: String
 }

@@ -184,6 +184,26 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(simd_length(stored - q.stored), Float(0), accuracy: 1e-6, "quaternion plate rotation round-trips")
     }
 
+    // A buried library's caption must RIDE its plate when the plate rotates — else the label stays at its
+    // un-rotated underground spot while the package turns, detaches, and floats off ("caption lost during
+    // rotation"). Build the same plate plain vs tilted and assert the label anchor moved with the package.
+    func testPlateRotationCarriesPackageLabels() throws {
+        let repo = RepoModel(root: "/tmp/x", files: [
+            FileEntry(path: "core/a.ts", loc: 30, bytes: 300),
+            FileEntry(path: "core/b.ts", loc: 80, bytes: 800),
+        ])
+        let imports: [String: [ImportSpec]] = ["core/a.ts": [ImportSpec(module: "react", isExternal: true)]]
+        func labelCenter(_ q: simd_quatf) throws -> SIMD3<Float> {
+            let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: imports,
+                                         callEdges: [], externalRefs: [], platesActive: true,
+                                         rotations: ["core": q], mode: .file)
+            return try XCTUnwrap(board.packageLabels.first?.center, "the buried package emits a label")
+        }
+        let plain = try labelCenter(.identityRotation)
+        let tilted = try labelCenter(simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0)))   // 90° pitch
+        XCTAssertGreaterThan(simd_distance(plain, tilted), 0.5, "the package caption rides the tilted plate")
+    }
+
     // File mode: each function is one stripe prism but a SINGLE pick owns all n stripes; an empty
     // file is one solid box (count 1). This count-aggregation drives whole-box glow on select.
     func testFileModeStripePickAggregation() {

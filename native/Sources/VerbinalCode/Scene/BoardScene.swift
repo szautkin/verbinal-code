@@ -274,6 +274,27 @@ enum BoardScene {
                 }
                 for i in segments.indices { segments[i] = rotSeg(segments[i]) }
                 for key in linksBySelectable.keys { linksBySelectable[key] = linksBySelectable[key]?.map(rotSeg) }
+                // Decals (package + file captions) and glow-pools ride the plate too — without this the
+                // captions stay at their un-rotated underground spots while the packages turn, so they detach
+                // and float off (the "caption lost during rotation" bug). Rotate the ANCHOR only; the caption
+                // quad stays flat so it remains readable when a plate is tilted.
+                for i in packageLabels.indices {
+                    if let R = plateR(packageLabels[i].center.x, packageLabels[i].center.z) {
+                        packageLabels[i].center = Self.xform(R, packageLabels[i].center)
+                    }
+                }
+                for key in fileFaces.keys {
+                    if let c = fileFaces[key]?.center, let R = plateR(c.x, c.z) {
+                        fileFaces[key]?.center = Self.xform(R, c)
+                    }
+                }
+                for i in plateGlows.indices {
+                    let pr = plateGlows[i].posRadius
+                    if let R = plateR(pr.x, pr.z) {
+                        let p = Self.xform(R, SIMD3<Float>(pr.x, pr.y, pr.z))
+                        plateGlows[i].posRadius = SIMD4<Float>(p.x, p.y, p.z, pr.w)
+                    }
+                }
             }
         }
 
