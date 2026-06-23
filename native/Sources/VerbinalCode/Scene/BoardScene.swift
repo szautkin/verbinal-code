@@ -247,15 +247,16 @@ enum BoardScene {
         //    steep tilt that sweeps a plate's tall geometry into a neighbour's column can't double-rotate it
         //    (membership is decided once, before any matrix is applied). Plates are spatially separated. ──
         if platesActive {
-            let margin: Float = 3   // catch the padded slab + the channel anchors that fan out past the cluster
-            let rotated: [(R: simd_float4x4, q: simd_quatf, minX: Float, maxX: Float, minZ: Float, maxZ: Float)] =
+            // Footprint pad + membership now live in PlateFootprint (the SSOT shared with the live-drag
+            // instance/overlay previews) — so the `margin=3` literal exists once, not three times.
+            let rotated: [(R: simd_float4x4, q: simd_quatf, foot: PlateFootprint)] =
                 rotations.compactMap { (mod, q) in
                     guard q.isMeaningfulRotation, let center = plateCenters[mod], let b = plateBounds[mod] else { return nil }
-                    return (Self.rotationAbout(center, q), q, b.x - margin, b.x + b.w + margin, b.z - margin, b.z + b.d + margin)
+                    return (Self.rotationAbout(center, q), q, PlateFootprint(rect: b))
                 }
             if !rotated.isEmpty {
                 func plate(_ x: Float, _ z: Float) -> (R: simd_float4x4, q: simd_quatf)? {   // first plate whose footprint holds (x,z)
-                    for p in rotated where x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ { return (p.R, p.q) }
+                    for p in rotated where p.foot.contains(x, z) { return (p.R, p.q) }
                     return nil
                 }
                 for (shape, insts) in byClass {           // instances (boxes, slab, packages, channels)
@@ -277,8 +278,11 @@ enum BoardScene {
                     }
                 }
                 func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
-                    let a = plate(s.a.x, s.a.z).map { Self.xform($0.R, s.a) } ?? s.a
-                    let b = plate(s.b.x, s.b.z).map { Self.xform($0.R, s.b) } ?? s.b
+                    // PER-ENDPOINT lookup: the build allows a segment's two endpoints to belong to different
+                    // plates. (The live overlay uses one plate via PlateRide.segment — identical here because
+                    // only one plate is ever active during a drag, and plates are spatially separated.)
+                    let a = plate(s.a.x, s.a.z).map { plateRidePoint($0.R, s.a) } ?? s.a
+                    let b = plate(s.b.x, s.b.z).map { plateRidePoint($0.R, s.b) } ?? s.b
                     return LineSeg(a: a, b: b, color: s.color)
                 }
                 for i in segments.indices { segments[i] = rotSeg(segments[i]) }
@@ -289,20 +293,20 @@ enum BoardScene {
                 // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
                 for i in packageLabels.indices {
                     if let pr = plate(packageLabels[i].center.x, packageLabels[i].center.z) {
-                        packageLabels[i].center = Self.xform(pr.R, packageLabels[i].center)
+                        packageLabels[i].center = plateRidePoint(pr.R, packageLabels[i].center)
                         packageLabels[i].rotation = pr.q.stored
                     }
                 }
                 for key in fileFaces.keys {
                     if let c = fileFaces[key]?.center, let pr = plate(c.x, c.z) {
-                        fileFaces[key]?.center = Self.xform(pr.R, c)
+                        fileFaces[key]?.center = plateRidePoint(pr.R, c)
                         fileFaces[key]?.rotation = pr.q.stored
                     }
                 }
                 for i in plateGlows.indices {             // glows are flat ground discs → rotate position only
                     let pr = plateGlows[i].posRadius
                     if let m = plate(pr.x, pr.z) {
-                        let p = Self.xform(m.R, SIMD3<Float>(pr.x, pr.y, pr.z))
+                        let p = plateRidePoint(m.R, SIMD3<Float>(pr.x, pr.y, pr.z))
                         plateGlows[i].posRadius = SIMD4<Float>(p.x, p.y, p.z, pr.w)
                     }
                 }
@@ -344,15 +348,12 @@ enum BoardScene {
     private static func rotationAbout(_ center: SIMD3<Float>, _ q: simd_quatf) -> simd_float4x4 {
         translationMatrix(center) * rotationMatrix(q) * translationMatrix(-center)
     }
-    private static func xform(_ m: simd_float4x4, _ p: SIMD3<Float>) -> SIMD3<Float> {
-        let v = m * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
-    }
     /// Axis-aligned bounds of an AABB after transform `m` (transform all 8 corners, take min/max — a looser
-    /// box, fine for ray-picking a rotated plate's elements).
+    /// box, fine for ray-picking a rotated plate's elements). Point transform via the shared `plateRidePoint`.
     private static func rotatedBounds(_ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ m: simd_float4x4) -> (SIMD3<Float>, SIMD3<Float>) {
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
         for xi in [mn.x, mx.x] { for yi in [mn.y, mx.y] { for zi in [mn.z, mx.z] {
-            let p = xform(m, SIMD3<Float>(xi, yi, zi)); lo = simd_min(lo, p); hi = simd_max(hi, p)
+            let p = plateRidePoint(m, SIMD3<Float>(xi, yi, zi)); lo = simd_min(lo, p); hi = simd_max(hi, p)
         }}}
         return (lo, hi)
     }
