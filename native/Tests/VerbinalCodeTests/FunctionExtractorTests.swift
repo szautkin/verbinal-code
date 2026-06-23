@@ -290,10 +290,11 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertEqual(helper?.kind, .impure, "lowercase render helper → plain function, not a component")
     }
 
-    // The reported app/layout.tsx: ONLY RootLayout is a function — `metadata`/`viewport` are const OBJECTS,
-    // not functions. RootLayout is a component, and its span is its own body (25…35), NOT the metadata
-    // strings above it. A "function" reported on a string line (e.g. `s` at line 10) is STALE analysis from
-    // an older file — ⌘R / a rebuild recomputes it.
+    // The reported app/layout.tsx. ONLY RootLayout is a function — `metadata`/`viewport` are const OBJECTS.
+    // RootLayout is a component, spanning its own body (25…35), NOT the metadata strings above it. The
+    // `description` strings DELIBERATELY contain the word "functions": that is the exact trigger that used to
+    // invent a phantom `function s` (matching `function` inside the prose, reading "s" from "function·s")
+    // spanning line 10 down to RootLayout's closing brace. Masking strings before decl detection kills it.
     func testLayoutTsxExtractsOnlyRootLayoutComponent() {
         let src = """
         import type { Metadata, Viewport } from 'next'
@@ -305,13 +306,13 @@ final class FunctionExtractorTests: XCTestCase {
         export const metadata: Metadata = {
           title: 'Verbinal Code',
           description:
-            'Verbinal Code is a native macOS app for exploring repos.',
+            'A native macOS app: packages underground, files and functions on the surface.',
           authors: [{ name: 'Serhii' }],
           openGraph: {
             type: 'website',
             title: 'Verbinal Code',
             description:
-              'A native macOS app.',
+              'See your functions and imports as a 3D world.',
             siteName: 'Verbinal',
           },
         }
@@ -334,7 +335,7 @@ final class FunctionExtractorTests: XCTestCase {
         """
         let fns = FunctionExtractor.extract(path: "app/layout.tsx", content: src)
         XCTAssertEqual(fns.map { $0.name }, ["RootLayout"],
-                       "only RootLayout is a function — metadata/viewport are const objects")
+                       "only RootLayout is a function — `functions` in a description string is not one")
         XCTAssertEqual(fns.first?.kind, .component, "RootLayout returns JSX → component")
         XCTAssertEqual(fns.first.map { $0.startLine...$0.endLine }, 25...35,
                        "spans the function body (25–35), not the metadata strings above it")
@@ -356,6 +357,20 @@ final class FunctionExtractorTests: XCTestCase {
                        "PascalCase but returns an object → not a component")
         XCTAssertEqual(k.first { $0.name == "Card" }?.kind, .component,
                        "PascalCase and returns JSX → component")
+    }
+
+    // A function/const/method keyword sitting INSIDE a string or comment must never declare a function —
+    // strings are masked before declaration detection. Only `real` (actual code) is extracted.
+    func testKeywordsInsideStringsAndCommentsDoNotDeclareFunctions() {
+        let src = """
+        const docs = 'call function handler() to register, or const make = () => x'
+        // function ghost() { should be ignored }
+        const note = `a template with function spooky() inside`
+        function real() { return 1 }
+        """
+        let names = FunctionExtractor.extract(path: "x.ts", content: src).map { $0.name }
+        XCTAssertEqual(names, ["real"],
+                       "only the genuine `function real()` is a function; keywords in strings/comments are not")
     }
 
     // MARK: - Imports

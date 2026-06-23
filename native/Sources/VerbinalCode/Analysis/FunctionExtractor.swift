@@ -351,10 +351,15 @@ enum FunctionExtractor {
     private static func extractJSTS(path: String, content: String, jsx: Bool) -> [FunctionSymbol] {
         let lines = content.components(separatedBy: "\n")
         let mask = codeMask(lines)   // strings/comments blanked once → body matching ignores braces inside them
+        // Declaration detection runs on the MASKED line, never the raw one: otherwise the word `function` in a
+        // prose string — e.g. a metadata `description: '…files and functions on the surface…'` — matches the
+        // `function NAME(` probe and invents a function `s` (from "function·s") spanning down to the next real
+        // brace block. Masking the strings first makes that line blank, so only real code declares functions.
+        let maskedLines = mask.map { String($0) }
         var symbols: [FunctionSymbol] = []
 
-        for (idx, raw) in lines.enumerated() {
-            let line = raw
+        for idx in lines.indices {
+            let line = maskedLines[idx]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
 
@@ -385,7 +390,7 @@ enum FunctionExtractor {
             // End by matching the body's OWN delimiter ({…} block / (…) parenthesised arrow / bare expr), so a
             // JSX `{…}` inside a `=> (…)` body — or a destructured `({…})` parameter — no longer truncates it.
             let end = jstsFunctionEnd(mask: mask, headerIndex: idx, isArrow: d.isArrow)
-            let body = bodyText(lines: lines, startIndex: idx, endLine1Based: end)
+            let body = bodyText(lines: maskedLines, startIndex: idx, endLine1Based: end)
             let isGenerator = d.isGenerator || body.contains("yield ")
             let isAsync = line.contains("async")
             let isExported = line.contains("export")

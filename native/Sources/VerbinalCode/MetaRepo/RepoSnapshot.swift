@@ -19,7 +19,9 @@ struct RepoSnapshot: Codable, Equatable, Sendable {
     ///      so JSX paren-bodies and destructured params no longer truncate the span.
     ///   4: JS/TS — a function is a `.component` only if it's PascalCase AND actually returns JSX (a
     ///      PascalCase utility that returns a value is no longer mis-tagged a component).
-    static let analyzerVersion = 4
+    ///   5: JS/TS — declarations are detected on the string/comment-MASKED line, so the word `function` inside
+    ///      a prose string (e.g. a metadata description) no longer invents a phantom function.
+    static let analyzerVersion = 5
 
     var schema: Int = MetaSchema.current
     var analyzer: Int = RepoSnapshot.analyzerVersion
