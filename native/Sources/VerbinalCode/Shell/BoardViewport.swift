@@ -290,35 +290,31 @@ struct BoardViewport: NSViewRepresentable {
         renderer.updatePlatePreview(dx: dx, dz: dz, rotation: rotation)
         guard let b = renderer.previewBounds else { return true }
         let xf = plateTransform(dx: dx, dz: dz, rotation: rotation, center: renderer.previewCenter)
-        func inFoot(_ x: Float, _ z: Float) -> Bool { x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ }
-        func t(_ p: SIMD3<Float>) -> SIMD3<Float> {
-            guard inFoot(p.x, p.z) else { return p }
-            let v = xf * SIMD4<Float>(p, 1); return SIMD3<Float>(v.x, v.y, v.z)
-        }
+        // The SAME padded footprint the renderer gathered the plate's instances by (and the build rotates by)
+        // — so every overlay rides the plate by the SSOT membership test, not a fourth hand-copied one.
+        let foot = PlateFootprint(minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ)
         // Rubber-band the links (any endpoint inside the footprint) and the captions / sprays (decals
         // whose anchor is inside the footprint) so they ride the plate instead of being left behind.
         if let base = coord.previewBaseLinks, let dev = coord.device {
-            coord.edgePass?.setSegments(base.map { LineSeg(a: t($0.a), b: t($0.b), color: $0.color) }, device: dev)
+            coord.edgePass?.setSegments(base.map { PlateRide.segment($0, in: foot, by: xf) }, device: dev)
         }
         if let base = coord.previewBaseSelLinks, let dev = coord.device {   // the selected node's bright beams ride the plate too
-            coord.selectionEdges?.setSegments(base.map { LineSeg(a: t($0.a), b: t($0.b), color: $0.color) }, device: dev)
+            coord.selectionEdges?.setSegments(base.map { PlateRide.segment($0, in: foot, by: xf) }, device: dev)
         }
         if let base = coord.previewBaseDecals {
             coord.decalPass?.setDecals(base.map { d in
                 let c = d.model.columns.3
                 // Transform the caption RIGIDLY with the plate (anchor + orientation), so it stays stuck to its
                 // package/box face — matches the rebuild, which bakes the same plate quaternion into the decal.
-                return inFoot(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
+                // (DecalPass.Decal is a Render-layer type, so the membership test rides via foot.contains here
+                // rather than a PlateRide overload, but it's the SAME footprint as the links/glows.)
+                return foot.contains(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
             })
         }
         // The plate's light-pool rides too (it's a separate additive overlay, not an instance), so the glow
         // doesn't stay anchored to the empty original spot.
         if let base = coord.previewBaseGlows, let dev = coord.device {
-            coord.plateGlow?.setGlows(base.map { g in
-                guard inFoot(g.posRadius.x, g.posRadius.z) else { return g }
-                let p = t(SIMD3<Float>(g.posRadius.x, g.posRadius.y, g.posRadius.z))
-                return PlateGlow(posRadius: SIMD4<Float>(p.x, p.y, p.z, g.posRadius.w), color: g.color)
-            }, device: dev)
+            coord.plateGlow?.setGlows(base.map { PlateRide.glow($0, in: foot, by: xf) }, device: dev)
         }
         return true
     }
