@@ -90,6 +90,19 @@ final class AppModel: ObservableObject {
         var isIndeterminate: Bool { phase == .reading }
     }
     @Published var buildProgress: BuildProgress?
+    /// Don't hide the build-progress bar before this time — a minimum-visibility floor so a FAST operation
+    /// (e.g. ⌘R Re-analyze of a small repo) still shows a readable "working…" bar instead of an invisible
+    /// flicker. Only the explicit re-analyze sets it; normal loads clear instantly.
+    private var progressFloor: CFTimeInterval = 0
+    /// Clear `buildProgress`, but not before `progressFloor` (held just long enough to be legible).
+    private func hideBuildProgress(gen: Int) {
+        let remaining = progressFloor - CACurrentMediaTime()
+        guard remaining > 0 else { if gen == loadGen { buildProgress = nil }; return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            if gen == self.loadGen { self.buildProgress = nil }
+        }
+    }
 
     // User-editable primitive→shape/color/material legend (+ per-instance overrides + promoted dirs),
     // persisted per repo like sprays. Mutating it bumps `sceneVersion` so the board rebuilds.
@@ -563,6 +576,7 @@ final class AppModel: ObservableObject {
     func reanalyze() {
         guard let root = repo?.root else { return }
         forceFreshAnalysis = true
+        progressFloor = CACurrentMediaTime() + 0.7   // keep the progress bar on screen long enough to read
         load(root: root)
     }
 
@@ -1228,7 +1242,7 @@ final class AppModel: ObservableObject {
                 self.externalRefs = er
                 self.contentsByFile = cbf   // retained for the live watcher's incremental re-parse
                 self.sceneVersion += 1
-                self.buildProgress = nil   // scene composes → the board assembles in (renderer reveal)
+                self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
             }
         }
     }
