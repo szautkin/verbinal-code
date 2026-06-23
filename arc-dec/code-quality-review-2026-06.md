@@ -237,6 +237,7 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   the genuine per-language divergences (C's no-`_`, Python's exponent signs, JS's `$`) as parameters.
   Behaviour-preserving — ParserKit conformance + fuzz + oracle suite green (82 tests). The
   `add`/`lineOf`/`diag` token+diag sink (duplicated 5×, incl. the 50-diagnostic cap) is likewise extracted
-  to `SyntaxCore.TokenSink`. Remaining T3: the identifier-classification cascade (6×), the
-  script/markup/config predicate variants, and the full `LexCore`/`LanguageProfile` table.
+  to `SyntaxCore.TokenSink`. The identifier-classification cascade (6×) is unified into
+  `LexChars.classifyWord` (and the then-dead local `firstIsUpper`/`isScreamingCase` forwarders removed).
+  Remaining T3: the script/markup/config predicate variants, and the full `LexCore`/`LanguageProfile` table.
 - **T1, T2, T4, T5 — open** (recommended follow-ups above).

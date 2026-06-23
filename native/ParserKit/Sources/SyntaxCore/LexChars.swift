@@ -40,4 +40,15 @@ public enum LexChars {
         if exponentSign && (c == 43 || c == 45) { return true }
         return false
     }
+
+    /// Classify a bare identifier `word` into its token kind — the cascade every brace-language highlighter
+    /// shares: a member access (`prevDot`) is a property; a keyword is a keyword; SCREAMING_SNAKE is a
+    /// constant; an UpperCamelCase name is a type; otherwise a plain identifier.
+    public static func classifyWord(_ word: String, prevDot: Bool, keywords: Set<String>) -> TokenKind {
+        if prevDot { return .property }
+        if keywords.contains(word) { return .keyword }
+        if isScreamingCase(word) { return .constant }
+        if firstIsUpper(word) { return .type }
+        return .identifier
+    }
 }

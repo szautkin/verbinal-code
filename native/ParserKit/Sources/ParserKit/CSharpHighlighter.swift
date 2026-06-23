@@ -83,11 +83,7 @@ enum CSharpHighlighter {
                 var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
                 let kind: TokenKind
-                if prevDot { kind = .property }
-                else if Self.keywords.contains(word) { kind = .keyword }
-                else if isScreamingCase(word) { kind = .constant }
-                else if firstIsUpper(word) { kind = .type }
-                else { kind = .identifier }
+                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: Self.keywords)
                 add(i, j, kind); i = j; prevDot = false; continue
             }
             // `()[]{}` are plain punctuation — delimiter-balance is unsafe for C# (preprocessor).
@@ -196,6 +192,4 @@ enum CSharpHighlighter {
     private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
     private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
     private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c) }
-    private static func firstIsUpper(_ w: String) -> Bool { LexChars.firstIsUpper(w) }
-    private static func isScreamingCase(_ w: String) -> Bool { LexChars.isScreamingCase(w) }
 }

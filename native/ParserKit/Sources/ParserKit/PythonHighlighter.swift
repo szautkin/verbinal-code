@@ -86,11 +86,7 @@ enum PythonHighlighter {
                 var j = i; while j < n && isIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
                 let kind: TokenKind
-                if prevDot { kind = .property }
-                else if Self.keywords.contains(word) { kind = .keyword }
-                else if isScreamingCase(word) { kind = .constant }
-                else if firstIsUpper(word) { kind = .type }
-                else { kind = .identifier }
+                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: Self.keywords)
                 add(i, j, kind)
                 let wasFirst = !lineHasContent
                 startContent(i, word: word)
@@ -214,6 +210,4 @@ enum PythonHighlighter {
         c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85
             || c == 102 || c == 70 || c == 116 || c == 84
     }
-    private static func firstIsUpper(_ w: String) -> Bool { LexChars.firstIsUpper(w) }
-    private static func isScreamingCase(_ w: String) -> Bool { LexChars.isScreamingCase(w) }
 }

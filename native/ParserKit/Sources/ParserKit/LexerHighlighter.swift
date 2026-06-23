@@ -170,11 +170,7 @@ struct LexerHighlighter {
                 while j < n && isIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
                 let kind: TokenKind
-                if prevDot { kind = .property }                              // `obj.member`
-                else if grammar.keywords.contains(word) { kind = .keyword }
-                else if isScreamingCase(word) { kind = .constant }           // SCREAMING_SNAKE_CASE
-                else if firstIsUpper(word) { kind = .type }                  // UpperCamelCase
-                else { kind = .identifier }
+                kind = LexChars.classifyWord(word, prevDot: prevDot, keywords: grammar.keywords)
                 add(i, j, kind); i = j; prevDot = false
                 regexOK = Self.regexAllowingKeywords.contains(word)          // a regex may follow `return`, `typeof`, …
                 continue
@@ -281,6 +277,4 @@ struct LexerHighlighter {
     private func isPrefixLetter(_ c: UInt16) -> Bool {
         c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85 || c == 102 || c == 70
     }
-    private func firstIsUpper(_ w: String) -> Bool { LexChars.firstIsUpper(w) }
-    private func isScreamingCase(_ w: String) -> Bool { LexChars.isScreamingCase(w) }
 }
