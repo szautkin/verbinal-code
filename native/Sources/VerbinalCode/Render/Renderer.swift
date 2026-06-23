@@ -180,6 +180,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         picks = board.picks
         plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
+        plateBoundsByModule = board.plateBounds   // …and over the SAME footprint, so underground packages + sky beacons ride along
         aabbs = picks.map { ($0.mn, $0.mx) }
         pickIndexByID = [:]
         for (i, p) in picks.enumerated() { pickIndexByID[NodeID.of(p.target)] = i }
@@ -359,24 +360,33 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private(set) var previewBounds: (minX: Float, maxX: Float, minZ: Float, maxZ: Float)?
     private(set) var previewCenter = SIMD3<Float>(repeating: 0)
     private var plateCenters: [String: SIMD3<Float>] = [:]   // module → build's 3-D plate centre (incl. elevation)
+    private var plateBoundsByModule: [String: Rect] = [:]    // module → build's plate footprint (live-drag selection territory)
 
     func beginPlatePreview(module: String) {
         platePreview = []; previewBounds = nil
-        var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
-        var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
-        var any = false
-        for p in picks {
-            if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
-                mnX = min(mnX, p.mn.x); mxX = max(mxX, p.mx.x); mnZ = min(mnZ, p.mn.z); mxZ = max(mxZ, p.mx.z); any = true
+        let margin: Float = 3
+        var mnX: Float, mxX: Float, mnZ: Float, mxZ: Float
+        if let b = plateBoundsByModule[module] {
+            // The plate's FULL territory — the same footprint the build rotates/moves, so underground
+            // packages + sky beacons (which sit in the disc's outer region, beyond the packed file boxes)
+            // ride the drag live instead of freezing and snapping into place on release.
+            mnX = b.x - margin; mxX = b.x + b.w + margin; mnZ = b.z - margin; mxZ = b.z + b.d + margin
+        } else {   // fallback: bound the module's file picks (only if the build supplied no plate bounds)
+            var aX = Float.greatestFiniteMagnitude, bX = -Float.greatestFiniteMagnitude
+            var aZ = Float.greatestFiniteMagnitude, bZ = -Float.greatestFiniteMagnitude
+            var any = false
+            for p in picks {
+                if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+                    aX = min(aX, p.mn.x); bX = max(bX, p.mx.x); aZ = min(aZ, p.mn.z); bZ = max(bZ, p.mx.z); any = true
+                }
             }
+            guard any else { return }
+            mnX = aX - margin; mxX = bX + margin; mnZ = aZ - margin; mxZ = bZ + margin
         }
-        guard any else { return }
         focusRectBase = focusRect   // the lit (un-dimmed) zone follows the drag, so the plate keeps its light
         // Tumble about the build's true 3-D plate centre (incl. elevation), NOT y=0 — for a pitch/roll a
         // y=0 pivot would swing the plate through an arc and pop on commit; the build uses plateCenters too.
         previewCenter = plateCenters[module] ?? SIMD3<Float>((mnX + mxX) * 0.5, 0, (mnZ + mxZ) * 0.5)
-        let margin: Float = 3
-        mnX -= margin; mxX += margin; mnZ -= margin; mxZ += margin
         previewBounds = (mnX, mxX, mnZ, mxZ)
         for (shape, g) in groups {
             guard let buf = g.buffer, g.count > 0 else { continue }

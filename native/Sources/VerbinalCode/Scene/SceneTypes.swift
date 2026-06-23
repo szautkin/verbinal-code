@@ -85,6 +85,8 @@ struct BuiltBoard {
     var fileFaces: [String: FileFace] = [:]            // file path → top-face placement (spray decal)
     var packageLabels: [PackageLabel] = []             // default name decals under package resistors
     var plateCenters: [String: SIMD3<Float>] = [:]     // module → plate world centre (camera re-frames here on select)
+    var plateBounds: [String: Rect] = [:]              // module → plate footprint; the live drag uses the SAME
+                                                       // territory the build rotates/moves, so nothing freezes
     var plateGlows: [PlateGlow] = []                   // a soft glow-pool under each plate (anchors floating plates)
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])

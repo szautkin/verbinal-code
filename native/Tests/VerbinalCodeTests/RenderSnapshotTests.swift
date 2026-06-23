@@ -583,6 +583,34 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    // The live-drag footprint must be the build's FULL plate footprint (not just the packed file boxes), so
+    // underground packages + sky beacons — which sit in the plate rect's outer region — ride the drag live
+    // instead of freezing and snapping on release. Lock previewBounds == plateBounds + margin.
+    @MainActor
+    func testPlateDragFootprintMatchesBuild() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let repo = RepoModel(root: "/r", files: [
+            FileEntry(path: "core/a.swift", loc: 90, bytes: 2200),
+            FileEntry(path: "core/b.swift", loc: 50, bytes: 1300),
+            FileEntry(path: "core/c.swift", loc: 70, bytes: 1700),
+        ])
+        let imports: [String: [ImportSpec]] = ["core/a.swift": [ImportSpec(module: "react", isExternal: true)]]
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: imports, callEdges: [],
+                                     externalRefs: [], platesActive: true, plateShape: .octagon, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        renderer.setScene(board)
+        renderer.beginPlatePreview(module: "core")
+        let pb = try XCTUnwrap(renderer.previewBounds, "the plate has a drag footprint")
+        let core = try XCTUnwrap(board.plateBounds["core"], "the build computed a plate footprint")
+        let margin: Float = 3
+        XCTAssertEqual(pb.minX, core.x - margin, accuracy: 0.001)
+        XCTAssertEqual(pb.maxX, core.x + core.w + margin, accuracy: 0.001)
+        XCTAssertEqual(pb.minZ, core.z - margin, accuracy: 0.001)
+        XCTAssertEqual(pb.maxZ, core.z + core.d + margin, accuracy: 0.001)
+        renderer.endPlatePreview()
+    }
+
     /// Plate rotation: spinning a plate rotates its whole column (boxes + slab + tiers) about its centre.
     @MainActor
     func testPlateRotationOffscreen() throws {

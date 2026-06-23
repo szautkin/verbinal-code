@@ -318,6 +318,7 @@ enum BoardScene {
                           fileFaces: fileFaces,
                           packageLabels: packageLabels,
                           plateCenters: plateCenters,
+                          plateBounds: plateBounds,
                           plateGlows: plateGlows)
     }
 
