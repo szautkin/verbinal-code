@@ -131,18 +131,27 @@ enum FunctionExtractor {
     private static func identifier(in line: String, after keyword: String, terminator: Character) -> String? {
         guard let kwRange = line.range(of: keyword) else { return nil }
         let rest = line[kwRange.upperBound...]
+        var idx = rest.startIndex
+        while idx < rest.endIndex, rest[idx] == " " || rest[idx] == "\t" { idx = rest.index(after: idx) }
         var name = String()
-        for ch in rest {
-            if ch == " " || ch == "\t" { if name.isEmpty { continue } else { break } }
-            if ch == terminator { break }
-            if ch == "(" || ch == "<" || ch == ":" || ch == "=" { break }
-            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" {
-                name.append(ch)
-            } else {
-                break
-            }
+        while idx < rest.endIndex {
+            let ch = rest[idx]
+            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { name.append(ch); idx = rest.index(after: idx) }
+            else { break }
         }
-        return name.isEmpty ? nil : name
+        guard !name.isEmpty else { return nil }
+        // For a CALL-style declaration (`function NAME(` / `def NAME(`) the `(` — or a generic `<…>` — MUST
+        // actually follow the name. Without this check the keyword sitting in PROSE or JSX TEXT (which the
+        // mask does NOT blank) is misread as a declaration: e.g. the hero copy "…every file and function
+        // sized by its code…" yielded a phantom `function sized`. The `=` terminator (const/let/var) is
+        // deliberately exempt — a typed `const NAME: T =` legitimately has `:` next, and that caller
+        // separately requires the right-hand side to be a function literal.
+        if terminator == "(" {
+            var j = idx
+            while j < rest.endIndex, rest[j] == " " || rest[j] == "\t" { j = rest.index(after: j) }
+            guard j < rest.endIndex, rest[j] == "(" || rest[j] == "<" else { return nil }
+        }
+        return name
     }
 
     private static func matchesPrefixPattern(_ name: String, prefixes: [String], requireUppercaseAfter: Bool) -> Bool {

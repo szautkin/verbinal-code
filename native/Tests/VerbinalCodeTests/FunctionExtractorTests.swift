@@ -373,6 +373,33 @@ final class FunctionExtractorTests: XCTestCase {
                        "only the genuine `function real()` is a function; keywords in strings/comments are not")
     }
 
+    // JSX TEXT (prose between tags) is NOT a string literal, so the mask leaves it intact — yet the word
+    // `function` in that copy must still never declare a function. page.tsx's hero subtitle, "…every file and
+    // function sized by its code…", spawned a phantom `function sized` (61 LOC, lines 52–112) running down to
+    // the next real brace block. A `function NAME(` declaration requires `(` after the name; prose has none.
+    func testFunctionKeywordInJSXProseIsNotADeclaration() {
+        let src = """
+        function Hero() {
+          return (
+            <section className="hero">
+              <p className="hero-subtitle">
+                A native macOS app that turns your repo into a 3D world — every file and function sized
+                by its code, every imported package and external event in its place.
+              </p>
+            </section>
+          )
+        }
+
+        function Problem() {
+          return <section className="problem">See the territory, not a list.</section>
+        }
+        """
+        let fns = FunctionExtractor.extract(path: "app/page.tsx", content: src)
+        XCTAssertEqual(fns.map { $0.name }, ["Hero", "Problem"],
+                       "`function` in the JSX prose is not a declaration — no phantom `sized`")
+        XCTAssertEqual(fns.map { $0.kind }, [.component, .component], "both are JSX-returning components")
+    }
+
     // MARK: - Imports
 
     func testImports() {

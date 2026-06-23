@@ -21,7 +21,9 @@ struct RepoSnapshot: Codable, Equatable, Sendable {
     ///      PascalCase utility that returns a value is no longer mis-tagged a component).
     ///   5: JS/TS — declarations are detected on the string/comment-MASKED line, so the word `function` inside
     ///      a prose string (e.g. a metadata description) no longer invents a phantom function.
-    static let analyzerVersion = 5
+    ///   6: JS/TS/Py — `function NAME(` / `def NAME(` require the `(` to actually follow the name, so the
+    ///      keyword in JSX TEXT (not a string, so unmasked — e.g. "…every function sized by…") is not a decl.
+    static let analyzerVersion = 6
 
     var schema: Int = MetaSchema.current
     var analyzer: Int = RepoSnapshot.analyzerVersion
