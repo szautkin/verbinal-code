@@ -57,12 +57,15 @@ struct ContentView: View {
                               sprays: model.sprays,
                               legend: model.legend,
                               onPick: { target, additive, clicks in
-                                  if model.shapeEditMode {           // edit mode: click a shape to restyle it
+                                  // Double-click ALWAYS opens the code — even in shape-edit mode, so you can
+                                  // restyle a shape (single-click) and still jump to its source without first
+                                  // leaving Edit mode (the "double-click stopped opening code" report).
+                                  if clicks >= 2 { model.openInCode(target); return }     // double → show code
+                                  if model.shapeEditMode {           // edit mode: single-click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
                                       return
                                   }
-                                  if clicks >= 2 { model.openInCode(target) }            // double-click → show code
-                                  else { model.selectPicked(target, additive: additive) } // single → select (⇧/⌘ add)
+                                  model.selectPicked(target, additive: additive)          // single → select (⇧/⌘ add)
                               },
                               onMarquee: { rect, _ in marqueeRect = rect },
                               onHover: { target, point in
