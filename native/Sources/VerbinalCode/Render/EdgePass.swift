@@ -28,8 +28,8 @@ final class EdgePass: ScenePass {
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
 
-    private var vertexBuffer: MTLBuffer?
-    private var indexBuffer: MTLBuffer?
+    private var vertexBuf = GrowBuffer()   // grow-only: no per-drag-frame allocation
+    private var indexBuf = GrowBuffer()
     private var indexCount: Int = 0
     var halfWidth: Float = 0.035   // ribbon width (bolder for the focused pass)
     var brightness: Float = 1.0    // color multiplier (dim the non-focused links on selection)
@@ -131,8 +131,8 @@ final class EdgePass: ScenePass {
     /// two triangles. `dirSide.xyz` is `b - a` for all four vertices. Empty input clears.
     func setSegments(_ segments: [LineSeg], device: MTLDevice) {
         guard !segments.isEmpty else {
-            vertexBuffer = nil
-            indexBuffer = nil
+            vertexBuf.upload([EdgeVertex](), device: device)
+            indexBuf.upload([UInt32](), device: device)
             indexCount = 0
             return
         }
@@ -165,18 +165,14 @@ final class EdgePass: ScenePass {
             indices.append(base + 3)
         }
 
-        vertexBuffer = device.makeBuffer(bytes: verts,
-                                         length: MemoryLayout<EdgeVertex>.stride * verts.count,
-                                         options: .storageModeShared)
-        indexBuffer = device.makeBuffer(bytes: indices,
-                                        length: MemoryLayout<UInt32>.stride * indices.count,
-                                        options: .storageModeShared)
+        vertexBuf.upload(verts, device: device)
+        indexBuf.upload(indices, device: device)
         indexCount = indices.count
     }
 
     func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
-        guard let vertexBuffer = vertexBuffer,
-              let indexBuffer = indexBuffer,
+        guard let vertexBuffer = vertexBuf.buffer,
+              let indexBuffer = indexBuf.buffer,
               indexCount > 0 else { return }
 
         encoder.setRenderPipelineState(pipeline)

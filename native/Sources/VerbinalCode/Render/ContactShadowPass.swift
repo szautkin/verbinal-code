@@ -11,7 +11,7 @@ final class ContactShadowPass: ScenePass {
     enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
-    private var buffer: MTLBuffer?
+    private var discBuf = GrowBuffer()   // grow-only: no per-drag-frame allocation
     private var count = 0
     private(set) var shadows: [PlateGlow] = []   // last-set discs (so a live plate drag can rubber-band them)
 
@@ -69,7 +69,7 @@ final class ContactShadowPass: ScenePass {
 
     func setShadows(_ discs: [PlateGlow], device: MTLDevice) {
         shadows = discs
-        guard !discs.isEmpty else { buffer = nil; count = 0; return }
+        guard !discs.isEmpty else { discBuf.upload([SIMD4<Float>](), device: device); count = 0; return }
         // Pack centre+radius and the shared params into the Disc layout (two float4s).
         var packed: [SIMD4<Float>] = []
         packed.reserveCapacity(discs.count * 2)
@@ -77,12 +77,12 @@ final class ContactShadowPass: ScenePass {
             packed.append(g.posRadius)
             packed.append(SIMD4<Float>(drop, radiusScale, strength, 0))
         }
-        buffer = device.makeBuffer(bytes: packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, options: .storageModeShared)
+        discBuf.upload(packed, device: device)
         count = discs.count
     }
 
     func encode(into encoder: MTLRenderCommandEncoder, uniformBuffer: MTLBuffer) {
-        guard let buffer, count > 0 else { return }
+        guard let buffer = discBuf.buffer, count > 0 else { return }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setVertexBuffer(buffer, offset: 0, index: 0)
