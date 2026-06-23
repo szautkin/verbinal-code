@@ -458,14 +458,7 @@ struct BoardViewport: NSViewRepresentable {
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
         coord.renderer?.setFocus(module: platesOn ? AppModel.shared.activePlateModule : nil)
         coord.renderer?.peopleEnabled = AppModel.shared.showPeople   // gates idle/agent walkers too
-        coord.renderer?.backgroundStyle = AppModel.shared.backgroundStyle   // user View ▸ Background
-        coord.renderer?.materialFinish = AppModel.shared.materialFinish     // user View ▸ Material finish
-        coord.renderer?.lightMode = AppModel.shared.lightMode               // user View ▸ Lighting (headlight/studio/flat)
-        coord.renderer?.keyIntensity = AppModel.shared.keyIntensity         // user Lighting panel
-        coord.renderer?.ambientLevel = AppModel.shared.ambientLevel
-        coord.renderer?.glowLevel = AppModel.shared.glowLevel
-        coord.renderer?.keyAzimuthDeg = AppModel.shared.keyAzimuthDeg
-        coord.renderer?.keyElevationDeg = AppModel.shared.keyElevationDeg
+        coord.renderer?.apply(AppModel.shared.appearance)   // all renderer-bound look settings as one value
         // On a watcher rebuild, send the "little developers" to visit the changed files (consumed once).
         if AppModel.shared.showPeople, !AppModel.shared.lastChangedFiles.isEmpty {
             coord.renderer?.spawnPeople(forFiles: AppModel.shared.lastChangedFiles, in: board, mode: viewMode)

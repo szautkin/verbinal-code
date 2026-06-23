@@ -5,6 +5,19 @@ import simd
 /// persisted. The renderer reads these into `GPUUniforms` each frame — backgrounds bake into the sky/fog/
 /// ambient values, the finish into `appearance.x` (clearcoat sheen).
 
+/// The full set of renderer-bound look settings, pushed to the renderer as ONE value (instead of mirroring
+/// each field by hand in `applyScene`). The defaults here are the single source of truth.
+struct Appearance: Equatable {
+    var background: BackgroundStyle = .studio
+    var material: MaterialFinish = .matte
+    var lightMode: LightMode = .headlight
+    var keyIntensity: Float = 3.4
+    var ambientLevel: Float = 1.0
+    var glowLevel: Float = 0.5
+    var keyAzimuthDeg: Float = 215
+    var keyElevationDeg: Float = 42
+}
+
 /// One coherent lighting environment: what the void looks like + how much sky/ground fill the surfaces get.
 struct Environment {
     var zenith: SIMD3<Float>       // background sky gradient — overhead

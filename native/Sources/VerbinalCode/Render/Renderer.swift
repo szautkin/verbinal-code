@@ -66,6 +66,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var glowLevel: Float = 0.5         // emissive glow (beacons + devnion screens) — 0 = no glow/bloom at all
     var keyAzimuthDeg: Float = 215     // STUDIO key position: compass azimuth (° around) ...
     var keyElevationDeg: Float = 42    // ... and elevation above the horizon
+
+    /// Push the user look settings as ONE value (the viewport calls this each rebuild instead of mirroring
+    /// every field by hand). Background/material/light all live in `Appearance` — the SSOT for the defaults.
+    func apply(_ a: Appearance) {
+        backgroundStyle = a.background; materialFinish = a.material; lightMode = a.lightMode
+        keyIntensity = a.keyIntensity; ambientLevel = a.ambientLevel; glowLevel = a.glowLevel
+        keyAzimuthDeg = a.keyAzimuthDeg; keyElevationDeg = a.keyElevationDeg
+    }
     // 3/4 headlight offset from the view axis: enough tilt for FORM (bright tops, shaded undersides) while the
     // face you look at stays lit. Larger = more dramatic but the far side darkens.
     private let headlightUp: Float = 0.5, headlightSide: Float = 0.28

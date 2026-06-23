@@ -326,6 +326,12 @@ final class AppModel: ObservableObject {
         for k in ["VerbinalKeyI","VerbinalAmbI","VerbinalGlow","VerbinalKeyAz","VerbinalKeyEl"] { UserDefaults.standard.removeObject(forKey: k) }
         keyIntensity = 3.4; ambientLevel = 1.0; glowLevel = 0.5; keyAzimuthDeg = 215; keyElevationDeg = 42; sceneVersion += 1
     }
+    /// All renderer-bound look settings as one value — pushed to the renderer via `apply(_:)` (no per-field mirror).
+    var appearance: Appearance {
+        Appearance(background: backgroundStyle, material: materialFinish, lightMode: lightMode,
+                   keyIntensity: keyIntensity, ambientLevel: ambientLevel, glowLevel: glowLevel,
+                   keyAzimuthDeg: keyAzimuthDeg, keyElevationDeg: keyElevationDeg)
+    }
 
     /// Make EVERY plate this shape: set the default and clear all per-module overrides (so none differ).
     func setAllPlateShapes(_ s: PlateShape) {
