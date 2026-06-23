@@ -111,32 +111,6 @@ enum FunctionExtractor {
         return out
     }
 
-    /// Given the header line index (0-based) of a brace-delimited body, returns
-    /// the 1-based end line by running a brace counter forward. Assumes the body
-    /// opens on or after the header line. If braces never balance, the span ends
-    /// at the last line.
-    private static func braceMatchedEnd(lines: [String], headerIndex: Int) -> Int {
-        var depth = 0
-        var seenOpen = false
-        var i = headerIndex
-        while i < lines.count {
-            let sanitized = sanitizedBraceLine(lines[i])
-            for ch in sanitized {
-                if ch == "{" {
-                    depth += 1
-                    seenOpen = true
-                } else if ch == "}" {
-                    depth -= 1
-                    if seenOpen && depth <= 0 {
-                        return i + 1   // 1-based, closing brace line
-                    }
-                }
-            }
-            i += 1
-        }
-        return lines.count   // ran off the end → last line
-    }
-
     /// Leading-whitespace width (tabs counted as 1) for indentation math.
     private static func indentWidth(_ line: String) -> Int {
         var n = 0
@@ -250,10 +224,133 @@ enum FunctionExtractor {
         return .impure
     }
 
+    // MARK: - JavaScript / TypeScript — body-aware span finding
+
+    /// A per-line "code mask": every character that is inside a string / template / line- or block-comment is
+    /// replaced with a space (positions + line count preserved), so a brace/paren/`=>` scan sees only code.
+    /// Tracks `'` `"` strings (which don't span lines), backtick templates and `/* */` blocks (which do), and
+    /// `//` line comments. Template `${…}` interpolations are kept as string content — their braces are
+    /// balanced, so blanking them never unbalances a body match. (Regex literals are NOT special-cased.)
+    static func codeMask(_ lines: [String]) -> [[Character]] {
+        var inStr = false, esc = false, q: Character = "\"", inBlock = false
+        var out: [[Character]] = []
+        out.reserveCapacity(lines.count)
+        for line in lines {
+            var row = Array(line)
+            var prev: Character = "\0"
+            var i = 0
+            while i < row.count {
+                let ch = row[i]
+                if inBlock {
+                    let ended = (prev == "*" && ch == "/")
+                    row[i] = " "; prev = ended ? "\0" : ch; i += 1
+                    if ended { inBlock = false }
+                    continue
+                }
+                if inStr {
+                    if esc { esc = false } else if ch == "\\" { esc = true } else if ch == q { inStr = false }
+                    row[i] = " "; prev = ch; i += 1; continue
+                }
+                if ch == "/" && i + 1 < row.count && row[i + 1] == "/" {        // line comment → blank to EOL
+                    while i < row.count { row[i] = " "; i += 1 }
+                    break
+                }
+                if ch == "/" && i + 1 < row.count && row[i + 1] == "*" {        // block comment open
+                    inBlock = true; row[i] = " "; row[i + 1] = " "; prev = "\0"; i += 2; continue
+                }
+                if ch == "\"" || ch == "'" || ch == "`" {                       // string / template open
+                    inStr = true; q = ch; row[i] = " "; prev = ch; i += 1; continue
+                }
+                prev = ch; i += 1
+            }
+            if inStr && q != "`" { inStr = false; esc = false }                 // ' and " do not cross newlines
+            out.append(row)
+        }
+        return out
+    }
+
+    /// 1-based end line of the function/arrow whose header sits on `headerIndex`, found by matching the body's
+    /// OWN delimiter rather than blindly counting `{}`:
+    ///   • function / method → skip the parameter list `(…)` (incl. destructured `{…}` params), then match the
+    ///     body `{…}`;
+    ///   • arrow `=> {…}` → match the block braces; `=> (…)` → match the parens (JSX `{…}` inside is ignored);
+    ///   • arrow `=> expr` → a single-expression body ends on that line.
+    static func jstsFunctionEnd(mask: [[Character]], headerIndex: Int, isArrow: Bool) -> Int {
+        if isArrow {
+            guard let arrow = findArrowAtDepthZero(mask, fromLine: headerIndex) else { return headerIndex + 1 }
+            guard let body = firstSignificant(mask, fromLine: arrow.line, fromCol: arrow.col + 2) else { return arrow.line + 1 }
+            let ch = mask[body.line][body.col]
+            if ch == "{" { return matchClose(mask, fromLine: body.line, fromCol: body.col, open: "{", close: "}").line + 1 }
+            if ch == "(" { return matchClose(mask, fromLine: body.line, fromCol: body.col, open: "(", close: ")").line + 1 }
+            return body.line + 1   // bare single-expression body
+        }
+        guard let p = firstChar(mask, fromLine: headerIndex, fromCol: 0, target: "(") else { return headerIndex + 1 }
+        let afterParams = matchClose(mask, fromLine: p.line, fromCol: p.col, open: "(", close: ")")
+        guard let b = firstChar(mask, fromLine: afterParams.line, fromCol: afterParams.col, target: "{") else { return afterParams.line + 1 }
+        return matchClose(mask, fromLine: b.line, fromCol: b.col, open: "{", close: "}").line + 1
+    }
+
+    /// From an `open` delimiter AT (fromLine, fromCol), the position just after its matching `close`.
+    private static func matchClose(_ mask: [[Character]], fromLine: Int, fromCol: Int,
+                                   open: Character, close: Character) -> (line: Int, col: Int) {
+        var depth = 0, line = fromLine, col = fromCol
+        while line < mask.count {
+            let row = mask[line]
+            while col < row.count {
+                let ch = row[col]
+                if ch == open { depth += 1 } else if ch == close { depth -= 1; if depth == 0 { return (line, col + 1) } }
+                col += 1
+            }
+            line += 1; col = 0
+        }
+        return (mask.count - 1, 0)
+    }
+
+    private static func firstChar(_ mask: [[Character]], fromLine: Int, fromCol: Int, target: Character) -> (line: Int, col: Int)? {
+        var line = fromLine, col = fromCol
+        while line < mask.count {
+            let row = mask[line]
+            while col < row.count { if row[col] == target { return (line, col) }; col += 1 }
+            line += 1; col = 0
+        }
+        return nil
+    }
+
+    private static func firstSignificant(_ mask: [[Character]], fromLine: Int, fromCol: Int) -> (line: Int, col: Int)? {
+        var line = fromLine, col = fromCol
+        while line < mask.count {
+            let row = mask[line]
+            while col < row.count { let ch = row[col]; if ch != " " && ch != "\t" { return (line, col) }; col += 1 }
+            line += 1; col = 0
+        }
+        return nil
+    }
+
+    /// The body arrow `=>` — the first one at bracket-depth 0 from `fromLine` (so a `=>` inside a parameter's
+    /// function TYPE, e.g. `(cb: () => void) => …`, is skipped; the assignment `=` is not a `=>`).
+    private static func findArrowAtDepthZero(_ mask: [[Character]], fromLine: Int) -> (line: Int, col: Int)? {
+        var depth = 0, line = fromLine, col = 0
+        while line < mask.count {
+            let row = mask[line]
+            while col < row.count {
+                switch row[col] {
+                case "(", "[", "{": depth += 1
+                case ")", "]", "}": depth -= 1
+                case "=" where depth == 0 && col + 1 < row.count && row[col + 1] == ">": return (line, col)
+                default: break
+                }
+                col += 1
+            }
+            line += 1; col = 0
+        }
+        return nil
+    }
+
     // MARK: - JavaScript / TypeScript
 
     private static func extractJSTS(path: String, content: String, jsx: Bool) -> [FunctionSymbol] {
         let lines = content.components(separatedBy: "\n")
+        let mask = codeMask(lines)   // strings/comments blanked once → body matching ignores braces inside them
         var symbols: [FunctionSymbol] = []
 
         for (idx, raw) in lines.enumerated() {
@@ -261,32 +358,33 @@ enum FunctionExtractor {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
 
-            var decl: (name: String, isGenerator: Bool)? = nil
+            var decl: (name: String, isGenerator: Bool, isArrow: Bool)? = nil
 
-            // `function NAME(` or `function* NAME(`
+            // `function NAME(` or `function* NAME(` — a brace-bodied declaration.
             if let r = line.range(of: "function"), isWordBoundaryBefore(line, r.lowerBound) {
                 let afterKw = line[r.upperBound...]
                 let isGen = afterKw.drop(while: { $0 == " " || $0 == "\t" }).first == "*"
                 let kw = isGen ? "function*" : "function"
                 if let name = identifier(in: line, after: kw, terminator: "(") {
-                    decl = (name, isGen)
+                    decl = (name, isGen, false)
                 }
             }
 
-            // `const/let/var NAME = (…) =>` | `= async (…) =>` | `= function`
-            if decl == nil, let name = jstsAssignedFunctionName(line) {
-                let isGen = line.contains("function*")
-                decl = (name, isGen)
+            // `const/let/var NAME = (…) =>` | `= async (…) =>` | `= function` — arrow OR function expression.
+            if decl == nil, let assigned = jstsAssignedFunctionName(line) {
+                decl = (assigned.name, line.contains("function*"), assigned.isArrow)
             }
 
-            // Class methods: `NAME(...) {` (best-effort; excludes keywords/calls).
+            // Class methods: `NAME(...) {` (best-effort; excludes keywords/calls) — brace-bodied.
             if decl == nil, let name = jstsMethodName(line) {
-                decl = (name, false)
+                decl = (name, false, false)
             }
 
             guard let d = decl else { continue }
 
-            let end = braceMatchedEnd(lines: lines, headerIndex: idx)
+            // End by matching the body's OWN delimiter ({…} block / (…) parenthesised arrow / bare expr), so a
+            // JSX `{…}` inside a `=> (…)` body — or a destructured `({…})` parameter — no longer truncates it.
+            let end = jstsFunctionEnd(mask: mask, headerIndex: idx, isArrow: d.isArrow)
             let body = bodyText(lines: lines, startIndex: idx, endLine1Based: end)
             let isGenerator = d.isGenerator || body.contains("yield ")
             let isAsync = line.contains("async")
@@ -298,8 +396,9 @@ enum FunctionExtractor {
         return symbols
     }
 
-    /// Matches `const NAME = (…) =>`, `= x =>`, `= async (…) =>`, or `= function`. Returns NAME.
-    private static func jstsAssignedFunctionName(_ line: String) -> String? {
+    /// Matches `const NAME = (…) =>`, `= x =>`, `= async (…) =>`, or `= function`. Returns NAME + whether the
+    /// body is an ARROW (vs a `function` expression) — the body-end finder needs that to pick its delimiter.
+    private static func jstsAssignedFunctionName(_ line: String) -> (name: String, isArrow: Bool)? {
         var keyword: String? = nil
         for kw in ["const ", "let ", "var "] where line.range(of: kw).map({ isWordBoundaryBefore(line, $0.lowerBound) }) == true {
             keyword = kw
@@ -312,22 +411,26 @@ enum FunctionExtractor {
         // loose: `const list = items.map(x => …)` assigns an ARRAY and `const memo = useMemo(() => …, [])`
         // assigns a value — the arrow is a nested CALLBACK, not the assigned value. Reading those as
         // functions is what tagged a JSX sub-block (a `.map(...)` over markup) as a bogus "function".
-        guard Self.rhsIsDirectFunction(rhs) else { return nil }
-        return identifier(in: line, after: String(kw.dropLast()), terminator: "=")
+        guard let kind = Self.rhsFunctionKind(rhs) else { return nil }
+        guard let name = identifier(in: line, after: String(kw.dropLast()), terminator: "=") else { return nil }
+        return (name, kind == .arrow)
     }
 
-    /// True when the assignment RHS is itself a function literal — an arrow (`(…) =>` / `x =>`), an
-    /// `async` arrow, or a `function` expression — rather than an expression that merely contains a nested
-    /// arrow callback. Single-line heuristic, matching the rest of the JS/TS extractor.
-    private static func rhsIsDirectFunction(_ rhs: Substring) -> Bool {
+    private enum RHSFunc { case arrow, function }
+
+    /// The kind of function literal the assignment RHS IS — `.arrow` (`(…) =>` / `x =>` / `async …`) or
+    /// `.function` (a `function` expression) — or nil when the RHS is an expression that merely CONTAINS a
+    /// nested arrow callback (a value, not a function). Single-line heuristic.
+    private static func rhsFunctionKind(_ rhs: Substring) -> RHSFunc? {
         let s = rhs.drop(while: { $0 == " " || $0 == "\t" })
-        if hasKeywordPrefix(s, "function") { return true }
+        if hasKeywordPrefix(s, "function") { return .function }
         if hasKeywordPrefix(s, "async") {
             let after = s.dropFirst("async".count).drop(while: { $0 == " " || $0 == "\t" })
-            return after.hasPrefix("(") || hasKeywordPrefix(after, "function") || startsWithBareParamArrow(after)
+            if hasKeywordPrefix(after, "function") { return .function }
+            return (after.hasPrefix("(") || startsWithBareParamArrow(after)) ? .arrow : nil
         }
-        if s.hasPrefix("(") { return rhs.contains("=>") }   // `(params) => …` — require the arrow on this line
-        return startsWithBareParamArrow(s)                  // `x => …`
+        if s.hasPrefix("(") { return rhs.contains("=>") ? .arrow : nil }   // `(params) => …` — require the arrow
+        return startsWithBareParamArrow(s) ? .arrow : nil                  // `x => …`
     }
 
     /// `IDENT =>` — a single-parameter arrow with no parens (e.g. `x => x * 2`).

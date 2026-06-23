@@ -160,6 +160,100 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertTrue(names.contains("make"),   "`function …` expression is a function")
     }
 
+    // MARK: - JS/TS: function spans (start … end) drive the code-viewer selection background
+
+    private func jstsSpans(_ src: String) -> [String: ClosedRange<Int>] {
+        var out: [String: ClosedRange<Int>] = [:]
+        for f in FunctionExtractor.extract(path: "x.tsx", content: src) { out[f.name] = f.startLine...f.endLine }
+        return out
+    }
+
+    // The core JSX bug: a `=> ( … )` arrow body is paren-delimited, so the OLD brace counter stopped at the
+    // first JSX `{expr}`. The span must run to the closing `)`.
+    func testJSTSArrowParenJSXBodySpansToClose() {
+        let s = jstsSpans("""
+        const Row = (p) => (
+          <li className={p.cls}>
+            {p.label}
+          </li>
+        )
+        """)
+        XCTAssertEqual(s["Row"], 1...5, "parenthesised JSX body runs to ) — not the first {expr} on line 3")
+    }
+
+    // A React component with DESTRUCTURED props: the `{…}` in the parameter list must not be read as the body.
+    func testJSTSDestructuredPropsSpan() {
+        let s = jstsSpans("""
+        function Card({ title, body }: Props) {
+          return <article>{title}</article>
+        }
+        """)
+        XCTAssertEqual(s["Card"], 1...3, "the destructured-prop braces are params, not the body")
+    }
+
+    // A component containing a nested render arrow — BOTH must get their own correct spans.
+    func testJSTSNestedRenderFunctionSpans() {
+        let s = jstsSpans("""
+        export default function List() {
+          const renderItem = (it) => (
+            <Item key={it.id} {...it} />
+          )
+          return <ul>{items.map(renderItem)}</ul>
+        }
+        """)
+        XCTAssertEqual(s["List"], 1...6, "the component spans its whole brace body")
+        XCTAssertEqual(s["renderItem"], 2...4, "the nested arrow spans its parenthesised JSX body")
+    }
+
+    // The various body shapes: arrow block, bare single-expression, async arrow, class method.
+    func testJSTSBodyKindSpans() {
+        XCTAssertEqual(jstsSpans("""
+        const add = (a, b) => {
+          return a + b
+        }
+        """)["add"], 1...3, "arrow block body")
+        XCTAssertEqual(jstsSpans("const dbl = x => x * 2")["dbl"], 1...1, "bare single-expression body")
+        XCTAssertEqual(jstsSpans("""
+        const load = async () => {
+          await fetch('/x')
+        }
+        """)["load"], 1...3, "async arrow block")
+        XCTAssertEqual(jstsSpans("""
+        class C {
+          greet(name) {
+            return name
+          }
+        }
+        """)["greet"], 2...4, "class method")
+    }
+
+    // A normal `{…}` body that RETURNS JSX with balanced `{expr}` inside — those don't end it early.
+    func testJSTSBraceBodyWithInnerJSXBraces() {
+        let s = jstsSpans("""
+        function Hero() {
+          return (
+            <section>
+              <h1>{title}</h1>
+              {items.map((x) => <i key={x} />)}
+            </section>
+          )
+        }
+        """)
+        XCTAssertEqual(s["Hero"], 1...8)
+    }
+
+    // Braces hidden in strings / templates / comments must not break the count.
+    func testJSTSBracesInStringsAndCommentsIgnored() {
+        let s = jstsSpans("""
+        function f() {
+          const a = "a } b { c"   // a } here too
+          const b = `t ${x} u`
+          return a + b
+        }
+        """)
+        XCTAssertEqual(s["f"], 1...5, "braces inside strings/templates/comments don't end the body")
+    }
+
     // MARK: - Imports
 
     func testImports() {

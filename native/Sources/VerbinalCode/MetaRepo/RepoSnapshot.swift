@@ -15,7 +15,9 @@ struct RepoSnapshot: Codable, Equatable, Sendable {
     /// freshness). A snapshot from an older analyzer fails `isValid` → a fresh analyze runs. BUMP THIS in the
     /// same commit as any change to how functions/imports/edges are derived.
     ///   2: JS/TS — a nested arrow callback (`const x = a.map(i => …)`) is no longer mis-read as a function.
-    static let analyzerVersion = 2
+    ///   3: JS/TS — function END line found by matching the body's own delimiter ({…} / (…) / bare arrow),
+    ///      so JSX paren-bodies and destructured params no longer truncate the span.
+    static let analyzerVersion = 3
 
     var schema: Int = MetaSchema.current
     var analyzer: Int = RepoSnapshot.analyzerVersion
