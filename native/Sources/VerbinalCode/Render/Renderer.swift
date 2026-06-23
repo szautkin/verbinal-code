@@ -633,7 +633,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let env = backgroundStyle.environment
         u.skyColor = SIMD4<Float>(env.ambientSky.x, env.ambientSky.y, env.ambientSky.z, 1)
         u.groundColor = SIMD4<Float>(env.ambientGround.x, env.ambientGround.y, env.ambientGround.z, 1)
-        u.lightColor = SIMD4<Float>(1.0, 0.95, 0.86, 3.0)           // softer warm key (ambient carries more), rgb + intensity(w)
+        u.lightColor = SIMD4<Float>(1.0, 0.95, 0.86, 3.7)           // strong warm key — paired with a REAL low shadow → form
         u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, focusDim)    // time, shadowBias, reflFlag(set per-pass), focusDim
         u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)

@@ -33,10 +33,10 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     c *= params.x;   // exposure
     float3 m = aces(c);   // tonemapped, display-linear [0,1]
 
-    // Black-point crush — push the void to true near-black (the lifted-grey wash was the #1 "not-premium"
-    // tell). Then a contrast S about mid-grey for separation.
-    m = max(m - 0.014, 0.0) / (1.0 - 0.014);
-    m = clamp((m - 0.5) * 1.18 + 0.5, 0.0, 1.0);
+    // Gentle black-point lift-removal only. The contrast/separation now comes from REAL lighting (a low
+    // shadow + full AO), not a global S-curve stacked on an already-flat image (that was double-counting and
+    // left it milky). Keep the toe tiny so the bright studio backdrop isn't crushed.
+    m = max(m - 0.010, 0.0) / (1.0 - 0.010);
 
     // Saturation, then a split-tone that tints by DARKENING off-channels (every tint channel ≤ 1, so
     // highlights keep their hue instead of clipping to white). Cool shadows, faintly-warm highlights.
