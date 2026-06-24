@@ -467,12 +467,13 @@ enum BoardScene {
         let gap = Glossary.funcGap
         let baseW = rect.w * (1 - gap), baseD = rect.d * (1 - gap)
         var sx = baseW, sz = baseD
-        switch shape {
-        case .cylinder, .frustum, .capsule, .sphere, .octahedron, .icosahedron, .cone, .pyramid,
-             .torus, .strata, .spikedSphere, .shard:
-            let m = min(baseW, baseD); sx = m; sz = m   // rotationally-ish symmetric → square footprint
-        case .panel: sz = min(baseD, 0.18)
-        default: break
+        // OCP: the footprint policy lives ON ShapeClass (`shape.footprint`), so a new shape declares its own
+        // rather than silently falling into a full-rect default here. Behaviour is identical for every
+        // existing case (square solids, the thin panel, full-rect boxes).
+        switch shape.footprint {
+        case .square:    let m = min(baseW, baseD); sx = m; sz = m   // rotationally-ish symmetric → square
+        case .thinPanel: sz = min(baseD, 0.18)
+        case .fullRect:  break
         }
         let model = translationMatrix(SIMD3<Float>(rect.centerX, originY, rect.centerZ))
                   * scaleMatrix(SIMD3<Float>(max(sx, 0.02), height, max(sz, 0.02)))

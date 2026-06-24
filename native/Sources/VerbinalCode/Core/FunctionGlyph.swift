@@ -28,6 +28,32 @@ enum ShapeClass: Int, CaseIterable, Hashable, Codable {
         case .octagon: return "Octagon"
         }
     }
+
+    /// How a shape seats its XZ footprint inside the cell the assembler gives it. Lives ON the shape so a
+    /// NEW `ShapeClass` case MUST declare its policy here (this `switch` is exhaustive — the compiler refuses
+    /// a missing case), instead of silently inheriting the old central `shapeInstance` switch's full-rect
+    /// `default`. `BoardScene.shapeInstance` reads this; the assembler holds no per-shape footprint knowledge.
+    var footprint: ShapeFootprint {
+        switch self {
+        // Rotationally-ish symmetric solids read wrong in a rectangle → square footprint (min side).
+        case .cylinder, .frustum, .capsule, .sphere, .octahedron, .icosahedron, .cone, .pyramid,
+             .torus, .strata, .spikedSphere, .shard:
+            return .square
+        // A panel is a thin upright card: keep its width, clamp its depth.
+        case .panel:
+            return .thinPanel
+        // Box-like prisms (and the octagon plate) fill the cell.
+        case .prism, .cappedPrism, .octagon:
+            return .fullRect
+        }
+    }
+}
+
+/// The footprint policy a `ShapeClass` declares (OCP: the assembler reads this, it doesn't classify shapes).
+enum ShapeFootprint {
+    case fullRect    // fill the cell's W×D (box-like)
+    case square      // shrink to a square of the min side (rotationally-ish symmetric solids)
+    case thinPanel   // keep width, clamp depth to a thin card
 }
 
 /// The base shape of a plate's foundation slab.
