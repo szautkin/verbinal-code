@@ -287,3 +287,46 @@ un-deferred items, and the full second tier), unpushed. Combined suite: **native
 tests, 264→347), ParserKit 82 / 0 (soundness default-on — no skip)**, build clean (0 warnings). **AppModel
 1377→1145.** Nothing outstanding from this review — only deliberate-by-design choices remain (the analysis
 STATE stays on AppModel by necessity; a couple of cosmetic efficiency nits).
+
+## Performance pass (follow-on scope, branch `feat/scene-graph`)
+
+Measurement-first. There were **no perf tests**; the §6 budgets ("CI-gated") were aspirational. Built a
+synthetic-scale harness (`PerfSupport` corpus generator + env-gated `PerfBenchmarkTests`), captured a real
+release baseline over a 5000-file / 40k-function corpus, optimised the measured hot path, and turned the
+benchmarks into an enforced gate.
+
+**Baseline (PERF=1, `-c release`, 5000 files, 10-core M-series):** analyze **12,535ms** — `callGraph.edges`
+8,600ms (69%), `externalClassify` 2,774ms (22%), `extract` 1,160ms, `buildIndex` 1.6ms. This is the
+large-repo load freeze.
+
+**Optimisations (each before/after-measured + behaviour-verified output-identical):**
+- **`CallGraph.edges` tokenize-once** (`cff0c8d`) — replaced the per-body scan over 426 `\bNAME\s*\(`
+  `NSRegularExpression` matchers with a single Unicode-scalar walk collecting maximal identifier runs
+  followed by `(`, intersected with the symbol index. **8,600ms → ~110ms (≈13×).** Output-identical proven
+  against a live per-name-regex reference on adversarial fixtures + 26,720 fuzz cases (0 mismatches); set
+  equality locked by `testTokenizeOnceEdgesMatchPerNameRegexReference`/`…OverLink…`.
+- **`ExternalClassifier` byte prefilter + confirm** (`f007248` then corrected by `cffcf9e`) — the first cut
+  was a pure UTF-8 byte search; an adversarial verify caught that it is *not* `String.contains`-identical
+  when a combining mark fuses onto a token's last char (`"Socket\u{0301}"`). Fixed by using the byte scan as
+  a fast prefilter and confirming each hit with `String.contains` (which only runs on rare positives), so the
+  output is exact on **all** inputs. **2,774ms → ~23ms (≈32×).** Locked by
+  `testClassifyMatchesStringContainsOnCombiningMarkBoundary`.
+- **Parallelize the analyze per-file loops** (`c50b683`) — `ParallelMerge.map` (a deterministic,
+  in-input-order `DispatchQueue.concurrentPerform`) over the extract / mask / edges / effects loops. Supersede
+  semantics preserved (the `gen==loadGen` @MainActor gate still drops stale results; cancellation granularity
+  coarsens from per-file to per-region, by design). Determinism asserted in `CodeGraphTests`.
+
+**Result: analyze 12,535ms → ~353ms (≈35×), all output-identical.** New breakdown: `extract` 218ms (62%,
+untouched — now the dominant cost), `edges` 110ms (31%), `externalClassify` 23ms (7%). The O(files×matchers)
+freeze is eliminated; further `extract` (parser) micro-opts are deferred as speculative — they trade
+parser-correctness risk for diminishing returns now that every §6 budget is green with headroom.
+
+**§6 budgets are now ENFORCED** (`7963000`) — `PerfBenchmarkTests` asserts them and the pre-push hook runs
+`PERF=1 swift test -c release --filter PerfBenchmarkTests` ("Red budget = blocked merge"; `PERF_SKIP=1`
+bypasses). Draw calls asserted **≤30 exactly** (machine-independent; measured 8); analyze / frame-time /
+memory gated against generous env-overridable ceilings (measured: analyze 353ms vs 4000ms; mean frame
+**10.5ms** — within the real §6 16ms orbit target — vs the 50ms CI-robust gate; memory delta 33MB vs 500MB).
+
+**Perf-pass final state:** 4 commits (`cff0c8d`, `f007248`, `c50b683`, `cffcf9e`) + the gate (`7963000`) +
+the harness (`14bb1a6`), all unpushed on `feat/scene-graph`. Full suite green (358 native, +3 parity/edge
+tests). UNPUSHED — user's call to push.
