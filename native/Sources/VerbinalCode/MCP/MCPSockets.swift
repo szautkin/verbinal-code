@@ -112,6 +112,10 @@ public final class SocketTransport: MCPTransport, @unchecked Sendable {
     }
     private func checkOpen() throws { stateLock.lock(); defer { stateLock.unlock() }; if closed { throw MCPTransportError.closed } }
     private func markStarted() -> Bool { stateLock.lock(); defer { stateLock.unlock() }; if started { return false }; started = true; return true }
+
+    /// True once `close()`/`tearDown()`/`finishStream` has run. Used by `SocketServer` to prune already-
+    /// finished connections from its outstanding set so a long-lived listener doesn't accumulate them.
+    var isClosed: Bool { stateLock.lock(); defer { stateLock.unlock() }; return closed }
 }
 
 /// Listens on a unix-domain socket path, yields one `SocketTransport` per accepted connection.
@@ -123,6 +127,12 @@ public final class SocketServer: @unchecked Sendable {
     private let queue: DispatchQueue
     public let connections: AsyncStream<SocketTransport>
     private let continuation: AsyncStream<SocketTransport>.Continuation
+    /// Every transport we've accepted+started but whose owning fd we haven't yet handed responsibility for
+    /// closing. `stop()` closes these so a connection that was buffered in `connections` (or yielded just
+    /// as we stopped) doesn't leak its fd; pruned of already-closed entries on each accept so it can't grow
+    /// without bound on a long-lived listener. Closing a transport that a consumer is actively serving is a
+    /// safe no-op (`tearDown` is idempotent) — the consumer just sees its `incoming` finish.
+    private var accepted: [SocketTransport] = []
 
     public init(socketPath: String, queue: DispatchQueue = DispatchQueue(label: "MCP.SocketServer", qos: .utility)) {
         self.socketPath = socketPath; self.queue = queue
@@ -151,7 +161,19 @@ public final class SocketServer: @unchecked Sendable {
             if isStopped { return }
             let cfd = Darwin.accept(fd, nil, nil)
             if cfd < 0 { let err = errno; if err == EINTR { continue }; continuation.finish(); return }
+            // We may have raced `stop()` while parked in accept(): if we're now stopped, the consumer is
+            // gone and a yield would be dropped, so close the bare fd and bail instead of leaking it.
+            // Otherwise register the transport BEFORE starting/yielding so `stop()` can always close it
+            // (even if it's still buffered in `connections`), and prune entries a consumer already finished.
+            stateLock.lock()
+            if stopped { stateLock.unlock(); _ = Darwin.close(cfd); return }
             let transport = SocketTransport(connectedFD: cfd)
+            accepted.removeAll { $0.isClosed }
+            accepted.append(transport)
+            stateLock.unlock()
+            // acceptLoop is the single owner that starts the transport — the consumer (`MCPServer.serve`)
+            // only iterates `incoming` and relies on this start. For a freshly-accepted connected fd,
+            // start() can't throw (not closed, not yet started, no connect step), so nothing is lost here.
             Task.detached { try? await transport.start() }
             continuation.yield(transport)
         }
@@ -159,10 +181,15 @@ public final class SocketServer: @unchecked Sendable {
 
     public func stop() {
         stateLock.lock(); guard !stopped else { stateLock.unlock(); return }
-        stopped = true; let fd = listenFD; listenFD = -1; stateLock.unlock()
+        stopped = true; let fd = listenFD; listenFD = -1
+        let outstanding = accepted; accepted = []      // drain under the lock so acceptLoop can't re-add
+        stateLock.unlock()
         if fd >= 0 { _ = Darwin.close(fd) }
         try? FileManager.default.removeItem(atPath: socketPath)
         continuation.finish()
+        // Close any connection that was accepted+yielded but never consumed (e.g. buffered in `connections`
+        // when we stopped) so its fd doesn't leak. Idempotent for any a consumer is already serving.
+        for t in outstanding { Task { await t.close() } }
     }
 }
 
