@@ -10,7 +10,6 @@ final class RegionLinePass: ScenePass {
         var position: SIMD3<Float>
     }
 
-    enum RegionPassError: Error { case build }
 
     private let device: MTLDevice
     private let pipeline: MTLRenderPipelineState
@@ -42,7 +41,7 @@ final class RegionLinePass: ScenePass {
         let library = try device.makeLibrary(source: source, options: nil)
         guard let vfn = library.makeFunction(name: "region_vertex"),
               let ffn = library.makeFunction(name: "region_fragment") else {
-            throw RegionPassError.build
+            throw RenderPassError.build
         }
 
         let desc = MTLRenderPipelineDescriptor()
@@ -58,7 +57,7 @@ final class RegionLinePass: ScenePass {
         depthDesc.depthCompareFunction = .lessEqual
         depthDesc.isDepthWriteEnabled = false
         guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
-            throw RegionPassError.build
+            throw RenderPassError.build
         }
         self.depthState = ds
     }

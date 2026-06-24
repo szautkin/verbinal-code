@@ -5,7 +5,6 @@ import Metal
 /// prefix (skyZenith / skyHorizon / skyGround) so the renderer is their single source — and the same
 /// horizon color feeds the geometry fog, so far plates dissolve into the sky.
 final class SkyPass {
-    enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
 
@@ -38,7 +37,7 @@ final class SkyPass {
         """
         let library = try device.makeLibrary(source: source, options: nil)
         guard let v = library.makeFunction(name: "sky_vtx"),
-              let f = library.makeFunction(name: "sky_frag") else { throw PassError.build }
+              let f = library.makeFunction(name: "sky_frag") else { throw RenderPassError.build }
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = v
         desc.fragmentFunction = f
@@ -50,7 +49,7 @@ final class SkyPass {
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .always     // always draw the background…
         dd.isDepthWriteEnabled = false        // …without touching depth, so geometry draws over it
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw PassError.build }
+        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

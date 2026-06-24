@@ -21,7 +21,6 @@ final class DecalPass: ScenePass {
         var uv: SIMD2<Float>
     }
 
-    enum PassError: Error { case build }
 
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
@@ -71,7 +70,7 @@ final class DecalPass: ScenePass {
 
         let library = try device.makeLibrary(source: source, options: nil)
         guard let vfn = library.makeFunction(name: "decal_vertex"),
-              let ffn = library.makeFunction(name: "decal_fragment") else { throw PassError.build }
+              let ffn = library.makeFunction(name: "decal_fragment") else { throw RenderPassError.build }
 
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vfn
@@ -92,14 +91,14 @@ final class DecalPass: ScenePass {
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .lessEqual
         dd.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw PassError.build }
+        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
         self.depthState = ds
         // Billboard labels (package names) draw on top, like map pins — never occluded by the geometry they
         // identify (the resistor body that used to hide its own bottom-cap label).
         let nd = MTLDepthStencilDescriptor()
         nd.depthCompareFunction = .always
         nd.isDepthWriteEnabled = false
-        guard let nds = device.makeDepthStencilState(descriptor: nd) else { throw PassError.build }
+        guard let nds = device.makeDepthStencilState(descriptor: nd) else { throw RenderPassError.build }
         self.noDepthState = nds
 
         // Unit quad on XZ, centered at origin, with UVs (two triangles, 6 verts). v increases with
@@ -116,7 +115,7 @@ final class DecalPass: ScenePass {
         ]
         guard let buf = device.makeBuffer(bytes: verts,
                                           length: MemoryLayout<QuadVertex>.stride * verts.count,
-                                          options: .storageModeShared) else { throw PassError.build }
+                                          options: .storageModeShared) else { throw RenderPassError.build }
         self.quad = buf
     }
 

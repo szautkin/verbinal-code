@@ -6,7 +6,6 @@ import simd
 /// at the orbit target (focusDist = camera distance) stays razor-sharp; nearer/farther falls off, and the
 /// out-of-focus emissive beacons bloom into soft bokeh discs (DoF runs BEFORE bloom). Tasteful, not f/1.2.
 final class DoFPass {
-    enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
 
     struct Uniforms {
@@ -59,7 +58,7 @@ final class DoFPass {
         }
         """
         let lib = try device.makeLibrary(source: source, options: nil)
-        guard let v = lib.makeFunction(name: "dof_vtx"), let f = lib.makeFunction(name: "dof_frag") else { throw PassError.build }
+        guard let v = lib.makeFunction(name: "dof_vtx"), let f = lib.makeFunction(name: "dof_frag") else { throw RenderPassError.build }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = v; d.fragmentFunction = f
         d.colorAttachments[0].pixelFormat = RenderConfig.hdrFormat

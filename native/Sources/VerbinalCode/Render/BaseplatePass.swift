@@ -9,7 +9,6 @@ final class BaseplatePass: ScenePass {
         var position: SIMD3<Float>
     }
 
-    enum PassError: Error { case build }
 
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
@@ -115,7 +114,7 @@ final class BaseplatePass: ScenePass {
         let library = try device.makeLibrary(source: source, options: nil)
         guard let vfn = library.makeFunction(name: "plate_vertex"),
               let ffn = library.makeFunction(name: "plate_fragment") else {
-            throw PassError.build
+            throw RenderPassError.build
         }
 
         let desc = MTLRenderPipelineDescriptor()
@@ -130,7 +129,7 @@ final class BaseplatePass: ScenePass {
         depthDesc.depthCompareFunction = .less
         depthDesc.isDepthWriteEnabled = true
         guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
-            throw PassError.build
+            throw RenderPassError.build
         }
         self.depthState = ds
 
@@ -141,7 +140,7 @@ final class BaseplatePass: ScenePass {
         guard let buf = device.makeBuffer(bytes: verts,
                                           length: MemoryLayout<PlateVertex>.stride * verts.count,
                                           options: .storageModeShared) else {
-            throw PassError.build
+            throw RenderPassError.build
         }
         self.quadBuffer = buf
     }

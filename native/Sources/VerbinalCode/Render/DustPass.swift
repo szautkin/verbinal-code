@@ -6,7 +6,6 @@ import simd
 /// trick the art review called out). Rendered in the main HDR pass so motes are occluded by geometry and
 /// the brighter ones bloom. Camera-facing billboards, animated entirely in the shader from a seed.
 final class DustPass: ScenePass {
-    enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let instances: MTLBuffer
@@ -36,7 +35,7 @@ final class DustPass: ScenePass {
         }
         self.count = count
         guard let buf = device.makeBuffer(bytes: motes, length: MemoryLayout<Mote>.stride * count, options: .storageModeShared)
-        else { throw PassError.build }
+        else { throw RenderPassError.build }
         self.instances = buf
 
         let source = """
@@ -83,7 +82,7 @@ final class DustPass: ScenePass {
         }
         """
         let lib = try device.makeLibrary(source: source, options: nil)
-        guard let v = lib.makeFunction(name: "dust_vtx"), let f = lib.makeFunction(name: "dust_frag") else { throw PassError.build }
+        guard let v = lib.makeFunction(name: "dust_vtx"), let f = lib.makeFunction(name: "dust_frag") else { throw RenderPassError.build }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = v; d.fragmentFunction = f
         d.colorAttachments[0].pixelFormat = colorFormat
@@ -100,7 +99,7 @@ final class DustPass: ScenePass {
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .less     // occluded by geometry…
         dd.isDepthWriteEnabled = false      // …but motes don't occlude each other
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw PassError.build }
+        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

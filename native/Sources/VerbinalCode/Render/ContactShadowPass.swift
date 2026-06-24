@@ -8,7 +8,6 @@ import simd
 /// (centre + radius); colour is ignored. Drawn in the main HDR pass as an overlay with depth lessEqual + no
 /// write, so solids in front occlude it and it only darkens the open haze around/under each plate.
 final class ContactShadowPass: ScenePass {
-    enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let device: MTLDevice
@@ -47,7 +46,7 @@ final class ContactShadowPass: ScenePass {
         }
         """
         let lib = try device.makeLibrary(source: source, options: nil)
-        guard let v = lib.makeFunction(name: "cshadow_vtx"), let f = lib.makeFunction(name: "cshadow_frag") else { throw PassError.build }
+        guard let v = lib.makeFunction(name: "cshadow_vtx"), let f = lib.makeFunction(name: "cshadow_frag") else { throw RenderPassError.build }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = v; d.fragmentFunction = f
         d.colorAttachments[0].pixelFormat = colorFormat
@@ -65,7 +64,7 @@ final class ContactShadowPass: ScenePass {
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .lessEqual   // occluded by nearer solids; darkens only the open haze
         dd.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw PassError.build }
+        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

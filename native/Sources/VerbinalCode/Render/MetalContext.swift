@@ -3,6 +3,11 @@ import MetalKit
 
 enum MetalError: Error { case noQueue, noLibrary, noFunctions, noBuffer, noDepthState }
 
+/// Shared failure for a render pass that can't build its pipeline/shaders/resources. Replaces the dozen
+/// per-pass `enum …Error { case build }` (PassError / Err / CompositeError / EdgePassError /
+/// RegionPassError) that all meant the same thing.
+enum RenderPassError: Error { case build }
+
 /// Whole-board render configuration. `sampleCount` drives 4× MSAA — universally supported on
 /// Apple Silicon and the rasterized equivalent of the CubeViewer's jittered AA: it smooths the
 /// geometry/edge aliasing that made boxes and ribbons look jagged. The MTKView's `sampleCount`

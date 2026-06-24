@@ -6,7 +6,6 @@ import CoreGraphics
 /// back up. The result is a very wide, smooth, ring-free glow (vs the old fixed-res growing-Gaussian that
 /// stair-stepped). The composite adds the returned half-res texture before tonemapping.
 final class BloomPass {
-    enum Err: Error { case build }
 
     private let thresholdPipeline: MTLRenderPipelineState
     private let downPipeline: MTLRenderPipelineState
@@ -20,7 +19,7 @@ final class BloomPass {
         guard let v = lib.makeFunction(name: "fullscreen_vtx"),
               let th = lib.makeFunction(name: "bloom_threshold_frag"),
               let dn = lib.makeFunction(name: "bloom_down13_frag"),
-              let up = lib.makeFunction(name: "bloom_up_tent_frag") else { throw Err.build }
+              let up = lib.makeFunction(name: "bloom_up_tent_frag") else { throw RenderPassError.build }
         func pipe(_ f: MTLFunction, additive: Bool) throws -> MTLRenderPipelineState {
             let p = MTLRenderPipelineDescriptor()
             p.vertexFunction = v; p.fragmentFunction = f

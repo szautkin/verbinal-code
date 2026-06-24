@@ -7,7 +7,6 @@ import CoreGraphics
 /// result darkens ONLY the ambient term in the main pass — contact shadows in crevices and where
 /// shapes meet, the cheap "grounding" that reads as far less plastic.
 final class SSAOPass {
-    enum Err: Error { case build }
 
     struct Uniforms {
         var proj: simd_float4x4
@@ -28,7 +27,7 @@ final class SSAOPass {
         let lib = try device.makeLibrary(source: postFXShaderSource, options: nil)
         guard let v = lib.makeFunction(name: "fullscreen_vtx"),
               let ssao = lib.makeFunction(name: "ssao_frag"),
-              let blur = lib.makeFunction(name: "ssao_blur_frag") else { throw Err.build }
+              let blur = lib.makeFunction(name: "ssao_blur_frag") else { throw RenderPassError.build }
 
         let p1 = MTLRenderPipelineDescriptor()
         p1.vertexFunction = v; p1.fragmentFunction = ssao

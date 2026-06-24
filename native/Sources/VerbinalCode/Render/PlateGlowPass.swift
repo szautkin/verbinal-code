@@ -7,7 +7,6 @@ import simd
 /// light spilling into the surrounding dark. Rendered in the main HDR pass so it sits behind the geometry
 /// and the brighter pools feed the bloom. Set from the built board (`board.plateGlows`).
 final class PlateGlowPass: ScenePass {
-    enum PassError: Error { case build }
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private var buffer: MTLBuffer?
@@ -40,7 +39,7 @@ final class PlateGlowPass: ScenePass {
         }
         """
         let lib = try device.makeLibrary(source: source, options: nil)
-        guard let v = lib.makeFunction(name: "glow_vtx"), let f = lib.makeFunction(name: "glow_frag") else { throw PassError.build }
+        guard let v = lib.makeFunction(name: "glow_vtx"), let f = lib.makeFunction(name: "glow_frag") else { throw RenderPassError.build }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = v; d.fragmentFunction = f
         d.colorAttachments[0].pixelFormat = colorFormat
@@ -55,7 +54,7 @@ final class PlateGlowPass: ScenePass {
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .lessEqual   // occluded by nearer geometry, doesn't write depth
         dd.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw PassError.build }
+        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

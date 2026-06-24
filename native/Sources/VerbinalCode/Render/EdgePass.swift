@@ -22,7 +22,6 @@ final class EdgePass: ScenePass {
         var color: SIMD4<Float>
     }
 
-    enum EdgePassError: Error { case build }
 
     private let device: MTLDevice
     private let pipeline: MTLRenderPipelineState
@@ -98,7 +97,7 @@ final class EdgePass: ScenePass {
         let library = try device.makeLibrary(source: source, options: nil)
         guard let vfn = library.makeFunction(name: "edge_vertex"),
               let ffn = library.makeFunction(name: "edge_fragment") else {
-            throw EdgePassError.build
+            throw RenderPassError.build
         }
 
         let desc = MTLRenderPipelineDescriptor()
@@ -121,7 +120,7 @@ final class EdgePass: ScenePass {
         depthDesc.depthCompareFunction = .lessEqual
         depthDesc.isDepthWriteEnabled = false
         guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
-            throw EdgePassError.build
+            throw RenderPassError.build
         }
         self.depthState = ds
     }

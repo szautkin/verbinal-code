@@ -4,7 +4,6 @@ import Metal
 /// drawable, or the snapshot harness's offscreen texture). The only pass that writes display pixels.
 /// Bloom is added into this in A6.
 final class CompositePass {
-    enum CompositeError: Error { case build }
 
     private let pipeline: MTLRenderPipelineState
     var exposure: Float = 0.90         // a touch under 1 to protect the hottest box highlights from clipping flat
@@ -13,7 +12,7 @@ final class CompositePass {
     init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
         let library = try device.makeLibrary(source: postFXShaderSource, options: nil)
         guard let vfn = library.makeFunction(name: "fullscreen_vtx"),
-              let ffn = library.makeFunction(name: "composite_frag") else { throw CompositeError.build }
+              let ffn = library.makeFunction(name: "composite_frag") else { throw RenderPassError.build }
         let pd = MTLRenderPipelineDescriptor()
         pd.vertexFunction = vfn
         pd.fragmentFunction = ffn
