@@ -39,3 +39,22 @@ if [ -f "$BIN" ]; then
   fi
   echo "✅ pre-push: app binary links no tree-sitter"
 fi
+
+# Performance budgets — architecture §6 ("Red budget = blocked merge, exactly like a failing test").
+# Runs the env-gated PerfBenchmarkTests in RELEASE (debug timings are unrepresentative) over the synthetic
+# ~5000-file corpus and ASSERTS the §6 budgets: ≤30 draw calls (exact, machine-independent) + analyze /
+# frame-time / memory against generous, env-overridable ceilings (so a slow runner doesn't flake — relax a
+# single ceiling per-run with e.g. PERF_MAX_ANALYZE_MS=8000). Adds a release build + ~10s to the push;
+# skip a quick push with:  PERF_SKIP=1 git push   (or bypass the whole hook with  git push --no-verify).
+if [ "${PERF_SKIP:-0}" = "1" ]; then
+  echo "⏭  pre-push: perf gate skipped (PERF_SKIP=1)"
+else
+  echo "🧪 pre-push: perf budgets (PERF=1, release)…"
+  if ! ( cd "$REPO/native" && PERF=1 swift test -c release --filter PerfBenchmarkTests ) >/tmp/verbinal-prepush-perf.log 2>&1; then
+    echo "❌ pre-push: perf budget exceeded (§6):"
+    grep -E '\[perf\]|XCTAssert|error:|failed' /tmp/verbinal-prepush-perf.log | head -30
+    echo "   (full log: /tmp/verbinal-prepush-perf.log; relax a ceiling per-run with e.g. PERF_MAX_ANALYZE_MS=8000, or skip with PERF_SKIP=1)"
+    exit 1
+  fi
+  echo "✅ pre-push: perf budgets OK"
+fi
