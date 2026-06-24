@@ -110,10 +110,12 @@ enum ConstructClassifier {
         var s: [Construct: Double] = [:]
         func add(_ c: Construct, _ w: Double) { s[c, default: 0] += w }
 
-        // Name-lexicon signals (leading-verb convention).
-        if f.nameStartsWithAny(["handle", "on"]) || f.nameHasAny(["handler", "listener", "callback"]) { add(.handler, 2) }
+        // Name-lexicon signals (leading-verb convention). The handler/factory verb tables are shared with the
+        // function extractor (`RoleLexicon`) so the two layers agree on the same vocabulary; the classifier
+        // additionally treats `init` as a factory verb (Swift initializers).
+        if f.nameStartsWithAny(Set(RoleLexicon.handlerVerbs)) || f.nameHasAny(["handler", "listener", "callback"]) { add(.handler, 2) }
         if f.kind == .event { add(.handler, 2) }
-        if f.nameStartsWithAny(["make", "create", "build", "new", "init"]) || f.kind == .factory { add(.factory, 2) }
+        if f.nameStartsWithAny(Set(RoleLexicon.factoryVerbs + ["init"])) || f.kind == .factory { add(.factory, 2) }
         if f.nameStartsWithAny(["reduce", "apply", "fold", "compute", "calc", "transform", "next", "step", "derive"]) { add(.reducer, 2) }
         if f.nameStartsWithAny(["to", "from", "convert", "adapt", "wrap", "map", "parse", "serialize", "decode", "encode"]) { add(.adapter, 2) }
         if f.nameStartsWithAny(["of", "with", "value"]) { add(.valueObject, 1) }

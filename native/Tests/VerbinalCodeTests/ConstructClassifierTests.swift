@@ -20,6 +20,21 @@ final class ConstructClassifierTests: XCTestCase {
         XCTAssertEqual(ConstructClassifier.tokenize("main"), ["main"])
     }
 
+    // The handler/factory verb tables are SHARED with the function extractor (`RoleLexicon`) — one source of
+    // truth, so the kind layer and the construct layer can't drift. Lock both the table contents and that
+    // every shared verb actually drives its role here (factory's extra `init` term is classifier-local).
+    func testSharedRoleLexiconDrivesClassification() {
+        XCTAssertEqual(RoleLexicon.factoryVerbs, ["make", "create", "build", "new"])
+        XCTAssertEqual(RoleLexicon.handlerVerbs, ["on", "handle"])
+        for verb in RoleLexicon.factoryVerbs {
+            XCTAssertEqual(classify(fn("\(verb)Thing")).construct, .factory, "\(verb)* → factory")
+        }
+        for verb in RoleLexicon.handlerVerbs {
+            XCTAssertEqual(classify(fn("\(verb)Thing")).construct, .handler, "\(verb)* → handler")
+        }
+        XCTAssertEqual(classify(fn("initThing")).construct, .factory, "classifier-local `init` verb still factory")
+    }
+
     func testHandlerFactoryReducerAdapterFromName() {
         XCTAssertEqual(classify(fn("handleTap")).construct, .handler)
         XCTAssertEqual(classify(fn("render", kind: .event)).construct, .handler)

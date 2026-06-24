@@ -96,7 +96,7 @@ enum FunctionExtractor {
         var name = String()
         while idx < rest.endIndex {
             let ch = rest[idx]
-            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { name.append(ch); idx = rest.index(after: idx) }
+            if IdentifierText.isIdentChar(ch) { name.append(ch); idx = rest.index(after: idx) }
             else { break }
         }
         guard !name.isEmpty else { return nil }
@@ -115,12 +115,7 @@ enum FunctionExtractor {
     }
 
     private static func matchesPrefixPattern(_ name: String, prefixes: [String], requireUppercaseAfter: Bool) -> Bool {
-        for p in prefixes where name.hasPrefix(p) {
-            if !requireUppercaseAfter { return true }
-            let idx = name.index(name.startIndex, offsetBy: p.count)
-            if idx < name.endIndex, name[idx].isUppercase { return true }
-        }
-        return false
+        IdentifierText.matchesPrefix(name, anyOf: prefixes, requireUppercaseAfter: requireUppercaseAfter)
     }
 
     /// Joins a span's lines back into a single string for body content checks
@@ -183,11 +178,11 @@ enum FunctionExtractor {
             if isBody { return .component }
             return .pure
         }
-        if matchesPrefixPattern(name, prefixes: ["on", "handle"], requireUppercaseAfter: true)
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.handlerVerbs, requireUppercaseAfter: true)
             || header.contains("@objc") || header.contains("@IBAction") {
             return .event
         }
-        if matchesPrefixPattern(name, prefixes: ["make", "create", "build", "new"], requireUppercaseAfter: true) {
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.factoryVerbs, requireUppercaseAfter: true) {
             return .factory
         }
         return .impure
@@ -482,7 +477,7 @@ enum FunctionExtractor {
         var i = col, out = String()
         while i < row.count {
             let ch = row[i]
-            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { out.append(ch); i += 1 } else { break }
+            if IdentifierText.isIdentChar(ch) { out.append(ch); i += 1 } else { break }
         }
         return out
     }
@@ -529,7 +524,7 @@ enum FunctionExtractor {
         // Read the candidate name.
         var name = String()
         for ch in s {
-            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { name.append(ch) } else { break }
+            if IdentifierText.isIdentChar(ch) { name.append(ch) } else { break }
         }
         guard !name.isEmpty else { return nil }
         let rest = s.dropFirst(name.count).drop(while: { $0 == " " })
@@ -548,9 +543,9 @@ enum FunctionExtractor {
         // returns-JSX check stops a PascalCase utility/factory that returns a value/object (e.g. a
         // `function HttpClient()`) from being mis-tagged a component.
         if jsx, returnsJSX, let first = name.first, first.isUppercase { return .component }
-        if matchesPrefixPattern(name, prefixes: ["on", "handle"], requireUppercaseAfter: true) { return .event }
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.handlerVerbs, requireUppercaseAfter: true) { return .event }
         // `use*` intentionally stays impure (hooks are not factories).
-        if matchesPrefixPattern(name, prefixes: ["make", "create", "build", "new"], requireUppercaseAfter: true) {
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.factoryVerbs, requireUppercaseAfter: true) {
             return .factory
         }
         return .impure
@@ -622,8 +617,8 @@ enum FunctionExtractor {
     private static func pythonKind(name: String, body: String) -> FunctionKind {
         if name == "main" || body.contains("if __name__") { return .entry }
         if body.contains("yield ") { return .generator }
-        if matchesPrefixPattern(name, prefixes: ["on", "handle"], requireUppercaseAfter: false) { return .event }
-        if matchesPrefixPattern(name, prefixes: ["make", "create", "build", "new"], requireUppercaseAfter: false) {
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.handlerVerbs, requireUppercaseAfter: false) { return .event }
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.factoryVerbs, requireUppercaseAfter: false) {
             return .factory
         }
         return .impure
