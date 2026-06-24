@@ -118,22 +118,8 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "not a PNG signature")
     }
 
-    /// Phase 2b: a group's bounding box is the union of its members' pick AABBs (distinct target ids).
-    @MainActor
-    func testGroupBoundingBoxFromPicks() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
-        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
-        let renderer = try Renderer(context: ctx, camera: Camera())
-        let insts = [GPUInstance(model: matrix_identity_float4x4, color: SIMD4<Float>(1, 1, 1, 1)),
-                     GPUInstance(model: matrix_identity_float4x4, color: SIMD4<Float>(1, 1, 1, 1))]
-        let picks = [PickEntry(shape: .prism, local: 0, count: 1, mn: SIMD3<Float>(-5, 0, -5), mx: SIMD3<Float>(-3, 2, -3), target: .file("a.swift")),
-                     PickEntry(shape: .prism, local: 1, count: 1, mn: SIMD3<Float>(3, 0, 3), mx: SIMD3<Float>(6, 4, 6), target: .file("b.swift"))]
-        renderer.setScene(BuiltBoard(instancesByClass: [.prism: insts], picks: picks, fileRegions: [], dirRegions: []))
-        let box = try XCTUnwrap(renderer.boundingBox(ofIDs: ["file:a.swift", "file:b.swift"]))
-        XCTAssertEqual(box.min, SIMD3<Float>(-5, 0, -5))
-        XCTAssertEqual(box.max, SIMD3<Float>(6, 4, 6))
-        XCTAssertNil(renderer.boundingBox(ofIDs: ["file:nope"]))
-    }
+    // testGroupBoundingBoxFromPicks moved device-free → RenderValueTests (ScenePicker.boundingBox; the
+    // Renderer only forwarded to it). The GPU group-OUTLINE render stays below.
 
     /// Phase 2b: a tinted group outline actually renders over the board (writes /tmp/verbinal-group.png).
     @MainActor
@@ -281,22 +267,8 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
-    /// Marquee area-select projection: a full-screen rect captures the visible picks; an off-screen rect
-    /// captures none; all returned ids are canonical.
-    @MainActor
-    func testMarqueeProjection() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
-        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
-        let camera = Camera()
-        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 50; camera.elevation = 0.6; camera.azimuth = 0.7
-        let renderer = try Renderer(context: ctx, camera: camera)
-        renderer.setScene(syntheticBoard())   // file-mode picks
-        let size = CGSize(width: 900, height: 650)
-        let all = renderer.idsInScreenRect(CGRect(x: 0, y: 0, width: 900, height: 650), viewSize: size)
-        XCTAssertGreaterThan(all.count, 5, "a full-screen marquee should catch the visible files")
-        XCTAssertTrue(all.allSatisfy { $0.hasPrefix("file:") })
-        XCTAssertTrue(renderer.idsInScreenRect(CGRect(x: -500, y: -500, width: 2, height: 2), viewSize: size).isEmpty)
-    }
+    // testMarqueeProjection moved device-free → RenderValueTests (ScenePicker.idsInScreenRect + Camera's
+    // view-projection; both GPU-free — the Renderer only forwarded the matrix in).
 
     /// A few distinct file boxes so the little developers can stand by them.
     private func peopleBoard() -> BuiltBoard {
@@ -417,10 +389,7 @@ final class RenderSnapshotTests: XCTestCase {
         let offs = try XCTUnwrap(AppModel.plateFileOffsets(repo: repo))
         let withSlabs = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                          externalRefs: [], offsets: offs, platesActive: true, mode: .file)
-        let without = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
-                                       externalRefs: [], offsets: offs, platesActive: false, mode: .file)
-        let slabs = (withSlabs.instancesByClass[.prism]?.count ?? 0) - (without.instancesByClass[.prism]?.count ?? 0)
-        XCTAssertEqual(slabs, 3, "one base slab per module (alpha/beta/gamma)")
+        // The slab-count value check is device-free → RenderValueTests.testPlateSlabsAddOnePerModule.
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera()
@@ -438,7 +407,7 @@ final class RenderSnapshotTests: XCTestCase {
         let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
         renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
         let light = savePNG(tex, to: "/tmp/verbinal-plates.png")
-        print("[snapshot] wrote /tmp/verbinal-plates.png  slabs=\(slabs)  lightPixels=\(light)")
+        print("[snapshot] wrote /tmp/verbinal-plates.png  lightPixels=\(light)")
         XCTAssertGreaterThan(light, 0)
     }
 
@@ -458,13 +427,8 @@ final class RenderSnapshotTests: XCTestCase {
         let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true, elevations: elev,
                                      plateShape: .octagon, mode: .file)
-
-        func topY(_ path: String) -> Float? {
-            for p in board.picks { if case .file(let fp) = p.target, fp == path { return p.mx.y } }
-            return nil
-        }
-        let lowY = try XCTUnwrap(topY("m0/f1.swift")), highY = try XCTUnwrap(topY("m6/f1.swift"))
-        XCTAssertGreaterThan(highY, lowY + 8, "the outer module floats above the inner one (smooth galaxy)")
+        // The elevation value check (outer plate floats above inner) is device-free →
+        // RenderValueTests.testGalaxyOuterPlateFloatsAboveInner.
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera()
@@ -499,30 +463,13 @@ final class RenderSnapshotTests: XCTestCase {
         var offs: [String: SIMD2<Float>] = [:]
         for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi - 1) * 16, 0) } }
 
-        // Unfocused build: everything full colour. Focused build: "core"'s SLAB brightens (the dim of the
-        // others is now a smooth shader runtime effect keyed on focusRect — not baked into the build).
-        let plain = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
-                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
-        XCTAssertEqual(Set(plain.plateCenters.keys), ["app", "core", "ui"], "plate centres exposed for the camera")
+        // The focused build: "core"'s SLAB brightens (the dim of the others is a shader runtime effect keyed
+        // on focusRect — not baked). The build-side value checks (emissive + brighter focused slab, plate
+        // centres exposed, file boxes keep full colour) are device-free →
+        // RenderValueTests.testPlateFocusBuildBrightensTheFocusedSlab.
         let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon,
                                      focusedModule: "core", mode: .file)
-        // The slabs are .octagon. With focus on "core", at least one slab brightens (the focused one) AND
-        // has emissive > 0; unfocused builds have no emissive slab.
-        func slabs(_ b: BuiltBoard) -> [GPUInstance] { b.instancesByClass[.octagon] ?? [] }
-        XCTAssertFalse(slabs(plain).contains { $0.emissive > 0 }, "no slab glows without focus")
-        XCTAssertTrue(slabs(board).contains { $0.emissive > 0 }, "the focused plate's slab glows")
-        let plainMax = slabs(plain).map { $0.color.x + $0.color.y + $0.color.z }.max() ?? 0
-        let focusMax = slabs(board).map { $0.color.x + $0.color.y + $0.color.z }.max() ?? 0
-        XCTAssertGreaterThan(focusMax, plainMax + 0.01, "the focused slab is brighter than any unfocused slab")
-        // File boxes keep full colour in the build (the dim is applied in-shader, not baked).
-        func boxLuma(_ b: BuiltBoard, _ module: String) -> Float {
-            for p in b.picks where p.shape == .prism { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
-                if let arr = b.instancesByClass[p.shape], p.local < arr.count { let c = arr[p.local].color; return c.x + c.y + c.z }
-            } }
-            return 0
-        }
-        XCTAssertEqual(boxLuma(board, "app"), boxLuma(plain, "app"), accuracy: 0.001, "unfocused boxes keep full colour (shader dims at runtime)")
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera(); camera.isOrthographic = false
@@ -611,63 +558,9 @@ final class RenderSnapshotTests: XCTestCase {
         renderer.endPlatePreview()
     }
 
-    // A function ON a ROTATED plate must still pick as the function: the tilt balloons the plate slab's
-    // loose pick AABB so it's hit first, but the plate is a BACKDROP pick and yields to the function — so a
-    // double-click opens the function's code, not the plate's representative file.
-    @MainActor
-    func testRotatedPlateFunctionPickBeatsPlate() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
-        let repo = RepoModel(root: "/r", files: [FileEntry(path: "core/a.ts", loc: 40, bytes: 400)])
-        let fn = FunctionSymbol(name: "go", filePath: "core/a.ts", startLine: 1, endLine: 8,
-                                kind: .pure, isAsync: false, isExported: true)
-        let q = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(1, 0, 0))   // a hard tilt
-        let board = BoardScene.build(repo: repo, functionsByFile: ["core/a.ts": [fn]], importsByFile: [:],
-                                     callEdges: [], externalRefs: [], platesActive: true,
-                                     rotations: ["core": q], mode: .function)
-        XCTAssertTrue(board.picks.contains { $0.backdrop }, "the plate slab registers a backdrop pick")
-        let fpick = try XCTUnwrap(board.picks.first { if case .function = $0.target { return true }; return false })
-        XCTAssertFalse(fpick.backdrop, "the function is a normal (non-backdrop) pick")
-
-        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
-        let renderer = try Renderer(context: ctx, camera: Camera())
-        renderer.setScene(board)
-        let c = (fpick.mn + fpick.mx) * 0.5
-        let hit = renderer.pick(origin: SIMD3<Float>(c.x, 100, c.z), dir: SIMD3<Float>(0, -1, 0))
-        guard case .function(let hf)? = hit else { return XCTFail("expected the function, got \(String(describing: hit))") }
-        XCTAssertEqual(hf.id, fn.id, "the ray resolves to the function on the tilted plate, not the plate itself")
-    }
-
-    // A SMALL function beside a BIG one on a ROTATED plate stays pickable: the big function's loose AABB
-    // balloons over the small one under a tilt, but the exact ray-OBB tests each function's true box, so a
-    // ray through the small function resolves to IT, not the big neighbour. (The "can't select small
-    // functions" report — they were shadowed by a large component's loose box.)
-    @MainActor
-    func testRotatedPlateSmallFunctionStaysPickable() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
-        let repo = RepoModel(root: "/r", files: [FileEntry(path: "app/page.tsx", loc: 90, bytes: 2000)])
-        let big = FunctionSymbol(name: "ProblemPage", filePath: "app/page.tsx", startLine: 1, endLine: 80,
-                                 kind: .component, isAsync: false, isExported: true)
-        let small = FunctionSymbol(name: "tiny", filePath: "app/page.tsx", startLine: 82, endLine: 84,
-                                   kind: .pure, isAsync: false, isExported: false)
-        let q = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(1, 0, 0))   // hard tilt
-        let board = BoardScene.build(repo: repo, functionsByFile: ["app/page.tsx": [big, small]], importsByFile: [:],
-                                     callEdges: [], externalRefs: [], platesActive: true,
-                                     rotations: ["app": q], mode: .function)
-        let smallPick = try XCTUnwrap(board.picks.first {
-            if case .function(let f) = $0.target { return f.name == "tiny" }; return false })
-        XCTAssertNotNil(smallPick.obb, "a rotated pick carries an exact oriented box")
-
-        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
-        let renderer = try Renderer(context: ctx, camera: Camera())
-        renderer.setScene(board)
-        let c = (smallPick.mn + smallPick.mx) * 0.5   // the small function's rotated centre
-        // Aim perpendicular to the TILTED plate (where the small function is actually visible) — a realistic
-        // eye ray, not a straight-down one (which the tall tilted neighbour genuinely occludes).
-        let n = simd_normalize(q.act(SIMD3<Float>(0, 1, 0)))
-        let hit = renderer.pick(origin: c + n * 100, dir: -n)
-        guard case .function(let hf)? = hit else { return XCTFail("expected a function, got \(String(describing: hit))") }
-        XCTAssertEqual(hf.name, "tiny", "a ray through the small function picks IT, not the big component beside it")
-    }
+    // testRotatedPlateFunctionPickBeatsPlate + testRotatedPlateSmallFunctionStaysPickable moved device-free
+    // → RenderValueTests: the build (backdrop/obb) and the ray-OBB resolution both run on the GPU-free
+    // ScenePicker that Renderer.pick forwards to — no device needed.
 
     /// Plate rotation: spinning a plate rotates its whole column (boxes + slab + tiers) about its centre.
     @MainActor
@@ -680,21 +573,11 @@ final class RenderSnapshotTests: XCTestCase {
         var offs: [String: SIMD2<Float>] = [:]
         for (mi, mod) in mods.enumerated() { for j in 1...3 { offs["\(mod)/f\(j).swift"] = SIMD2<Float>(Float(mi * 2 - 1) * 9, 0) } }
 
-        func boxCentroid(_ b: BuiltBoard, _ module: String) -> SIMD3<Float> {
-            var sum = SIMD3<Float>(0, 0, 0), n: Float = 0
-            for p in b.picks where p.shape == .prism { if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
-                sum += (p.mn + p.mx) * 0.5; n += 1
-            } }
-            return n > 0 ? sum / n : .zero
-        }
-        let plain = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
-                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
+        // The rotation value checks (the spun module's box centroid moves; the other plate is untouched) are
+        // device-free → RenderValueTests.testPlateRotationMovesOnlyTheSpunPlate.
         let spun = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                     externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon,
                                     rotations: ["core": simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 1, 0))], mode: .file)
-        // The spun plate's box AABBs move (rotated about the plate centre); the OTHER plate is untouched.
-        XCTAssertGreaterThan(simd_distance(boxCentroid(plain, "core"), boxCentroid(spun, "core")), 0.3, "core boxes rotated")
-        XCTAssertLessThan(simd_distance(boxCentroid(plain, "app"), boxCentroid(spun, "app")), 0.001, "app plate unaffected")
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera(); camera.isOrthographic = false
@@ -753,12 +636,9 @@ final class RenderSnapshotTests: XCTestCase {
         let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: edges,
                                      externalRefs: ext, offsets: offs, platesActive: true, elevations: elev,
                                      plateShape: .octagon, mode: .file)
-        XCTAssertFalse(board.instancesByClass[.cylinder]?.isEmpty ?? true, "per-plate package resistors below plates")
-        XCTAssertFalse(board.instancesByClass[.capsule]?.isEmpty ?? true, "per-plate sky channels above plates")
-        // a cross-plate call arc drops to the common floor (~0.25) and rises to the elevated plate
-        let callYs = (board.segmentsByKind[.calls] ?? []).flatMap { [$0.a.y, $0.b.y] }
-        XCTAssertLessThan(callYs.min() ?? 99, 0.6, "cross-plate flow drops to the common floor")
-        XCTAssertGreaterThan(callYs.max() ?? 0, 5, "...and climbs to the elevated plate on the far side")
+        // The build-side value checks (package resistors below + sky channels above + the cross-plate call
+        // arc dropping to the floor and climbing the far plate) are device-free →
+        // RenderValueTests.testPerPlateThreeTierBuild.
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera()
@@ -802,23 +682,8 @@ final class RenderSnapshotTests: XCTestCase {
         let repo = RepoModel(root: "/r", files: files)
         let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: [],
                                      externalRefs: ext, platesActive: true, plateShape: .octagon, mode: .file)
-        // Round plate → files pack into a DISC: the bounding-box CORNERS are empty (a circle inscribed in
-        // the box holds nearly all the boxes), whereas the rect treemap tiles the square and fills the
-        // corners. Compare the fraction of box centres OUTSIDE the inscribed circle.
-        let rectBoard = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: imports, callEdges: [],
-                                         externalRefs: ext, platesActive: true, plateShape: .rect, mode: .file)
-        func cornerFraction(_ b: BuiltBoard) -> Float {
-            var cs: [SIMD2<Float>] = []
-            for p in b.picks where p.shape == .prism { if case .file = p.target {
-                cs.append(SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
-            } }
-            guard !cs.isEmpty else { return 0 }
-            let cx = cs.reduce(SIMD2<Float>(0,0), +) / Float(cs.count)
-            let hx = cs.map { abs($0.x - cx.x) }.max() ?? 1, hz = cs.map { abs($0.y - cx.y) }.max() ?? 1
-            // a "corner" box is far on BOTH axes at once — impossible inside a disc, common in a square treemap.
-            return Float(cs.filter { abs($0.x - cx.x) > 0.6 * hx && abs($0.y - cx.y) > 0.6 * hz }.count) / Float(cs.count)
-        }
-        XCTAssertLessThan(cornerFraction(board), cornerFraction(rectBoard), "octagon plate empties the corners (disc), rect fills them")
+        // The disc-packing value check (octagon plate empties the bounding-box corners vs rect) is
+        // device-free → RenderValueTests.testOctagonPlateEmptiesCornersVsRect.
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera(); camera.isOrthographic = false; camera.fov = 42 * .pi / 180
         let renderer = try Renderer(context: ctx, camera: camera)
@@ -937,34 +802,8 @@ final class RenderSnapshotTests: XCTestCase {
         let board = BoardScene.build(repo: repo, functionsByFile: fbf, importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true,
                                      plateShape: .rect, plateShapes: shapes, mode: .file)
-
-        // The slab mesh is per-module: octagon plates emit a `.octagon` slab, circle plates a `.cylinder`
-        // slab (both target a file → distinct from `.cylinder` packages, which target `.package`); rect plates
-        // stay `.prism`. So the set of modules with a ROUND slab must be exactly {ui, core}.
-        func roundSlabModules(_ b: BuiltBoard) -> Set<String> {
-            var s = Set<String>()
-            for p in b.picks where p.shape == .octagon || p.shape == .cylinder {
-                if case .file(let path) = p.target { s.insert(ParadigmClassifier.module(of: path)) }
-            }
-            return s
-        }
-        XCTAssertEqual(roundSlabModules(board), ["ui", "core"], "ui→octagon + core→circle get round slabs; data→rect does not")
-
-        // The round plates disc-pack (empty bounding-box corners); the rect plate fills its square corners.
-        func cornerFraction(_ b: BuiltBoard, _ mod: String) -> Float {
-            var cs: [SIMD2<Float>] = []
-            for p in b.picks where p.shape == .prism {   // file boxes (the rect slab is .prism too but sits dead-centre)
-                if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == mod {
-                    cs.append(SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
-                }
-            }
-            guard cs.count > 2 else { return 0 }
-            let cx = cs.reduce(SIMD2<Float>(0,0), +) / Float(cs.count)
-            let hx = cs.map { abs($0.x - cx.x) }.max() ?? 1, hz = cs.map { abs($0.y - cx.y) }.max() ?? 1
-            return Float(cs.filter { abs($0.x - cx.x) > 0.6 * hx && abs($0.y - cx.y) > 0.6 * hz }.count) / Float(cs.count)
-        }
-        XCTAssertLessThan(cornerFraction(board, "ui"), cornerFraction(board, "data"), "the octagon plate empties its corners; the rect plate fills them")
-        XCTAssertLessThan(cornerFraction(board, "core"), cornerFraction(board, "data"), "the circle plate empties its corners; the rect plate fills them")
+        // The per-plate-shape value checks (each module's slab mesh + the round plates disc-packing their
+        // corners empty) are device-free → RenderValueTests.testPerPlateFoundationShapesBuild.
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera(); camera.isOrthographic = false; camera.fov = 44 * .pi / 180
