@@ -21,14 +21,30 @@ final class EditorRenderTests: XCTestCase {
     """
 
     /// Render an NSTextView offscreen and count pixels brighter than mid-gray (i.e. glyphs on the
-    /// dark editor background). Returns -1 if the platform can't produce a bitmap (headless CI).
+    /// dark editor background). Returns -1 if the platform can't produce a bitmap (headless CI) — via the
+    /// shared `EditorRender.offscreenRep` probe.
     private func lightPixelCount(_ tv: NSTextView, _ size: NSSize) -> Int {
         tv.frame = NSRect(origin: .zero, size: size)
         tv.textContainer?.containerSize = NSSize(width: size.width, height: CGFloat.greatestFiniteMagnitude)
         tv.layoutManager?.ensureLayout(for: tv.textContainer!)
-        guard let rep = tv.bitmapImageRepForCachingDisplay(in: tv.bounds) else { return -1 }
-        tv.cacheDisplay(in: tv.bounds, to: rep)
+        guard let rep = EditorRender.offscreenRep(for: tv) else { return -1 }
         return EditorRender.lightPixels(rep, stride: 2)
+    }
+
+    /// Device-independent structural guard that runs even when offscreen rendering is unavailable: after
+    /// the editor configures + lays out the sample, the TextKit stack must hold the text and have laid out
+    /// a non-empty glyph range with the syntax foreground color applied. A hollow text view (the blank
+    /// panel's upstream cause) fails HERE without needing any pixels.
+    private func assertLaidOutGlyphs(_ tv: NSTextView, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(tv.string, sample, "text view did not hold the sample source", file: file, line: line)
+        guard let lm = tv.layoutManager, let tc = tv.textContainer else {
+            return XCTFail("text view has no TextKit layout manager / container", file: file, line: line)
+        }
+        lm.ensureLayout(for: tc)
+        XCTAssertGreaterThan(lm.numberOfGlyphs, 0, "no glyphs were laid out for the sample", file: file, line: line)
+        var range = NSRange(location: 0, length: 0)
+        let fg = tv.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: &range) as? NSColor
+        XCTAssertNotNil(fg, "the syntax foreground color was not applied to the text", file: file, line: line)
     }
 
     private func configure(_ tv: NSTextView) {
@@ -50,6 +66,8 @@ final class EditorRenderTests: XCTestCase {
         guard let tv = scroll.documentView as? NSTextView else { return XCTFail("no doc view") }
         _ = tv.layoutManager   // mirror the ruler: forces TextKit 1 fallback
         configure(tv)
+        tv.frame = NSRect(x: 0, y: 0, width: 360, height: 140)
+        assertLaidOutGlyphs(tv)   // device-independent: always runs (the suite isn't hollow on a headless host)
         let n = lightPixelCount(tv, NSSize(width: 360, height: 140))
         print("[editor-render] scrollableTextView light pixels = \(n)")
         try XCTSkipIf(n < 0, "platform cannot render offscreen bitmap")
@@ -85,6 +103,16 @@ final class EditorRenderTests: XCTestCase {
         tv.delegate = coord
         coord.onBufferReplaced()   // real apply path (synchronous foreground; async highlight ignored)
 
+        // Device-independent structural guard (always runs): the real apply path laid out glyphs for the
+        // loaded document and the synchronous foreground attribute landed on the storage. If THIS fails the
+        // apply logic is broken — independent of whether the host can rasterize a bitmap.
+        tv.frame = NSRect(x: 0, y: 0, width: 360, height: 140)
+        XCTAssertEqual(tv.string, doc.text, "text view did not hold the loaded document")
+        if let tc = tv.textContainer { tv.layoutManager?.ensureLayout(for: tc) }
+        XCTAssertGreaterThan(tv.layoutManager?.numberOfGlyphs ?? 0, 0, "real editor path laid out no glyphs")
+        XCTAssertNotNil(tv.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil),
+                        "real apply path set no foreground color")
+
         let n = lightPixelCount(tv, NSSize(width: 360, height: 140))
         print("[editor-render] REAL editor path light pixels = \(n)")
         try XCTSkipIf(n < 0, "platform cannot render offscreen bitmap")
@@ -99,6 +127,8 @@ final class EditorRenderTests: XCTestCase {
         layout.addTextContainer(container)
         let tv = NSTextView(frame: .zero, textContainer: container)
         configure(tv)
+        tv.frame = NSRect(x: 0, y: 0, width: 360, height: 140)
+        assertLaidOutGlyphs(tv)   // device-independent: always runs
         let n = lightPixelCount(tv, NSSize(width: 360, height: 140))
         print("[editor-render] manual TextKit1 light pixels = \(n)")
         try XCTSkipIf(n < 0, "platform cannot render offscreen bitmap")

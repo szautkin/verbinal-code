@@ -27,12 +27,11 @@ final class EditorGutterCompositeTests: XCTestCase {
     }
 
     /// Light (glyph) pixels in the DOCUMENT region (x >= 60, past the 46pt gutter) of `view` rendered
-    /// from its root via cacheDisplay. Returns -1 when the platform can't produce a bitmap (headless).
+    /// from its root via the shared cacheDisplay probe. Returns -1 when the platform can't produce a
+    /// bitmap (headless).
     private func documentLightPixels(_ view: NSView) -> Int {
         let rect = view.bounds
-        guard rect.width > 1, rect.height > 1,
-              let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return -1 }
-        view.cacheDisplay(in: rect, to: rep)
+        guard rect.width > 1, let rep = EditorRender.offscreenRep(for: view) else { return -1 }
         let xStart = Int(60.0 / rect.width * Double(rep.pixelsWide))
         return EditorRender.lightPixels(rep, stride: 2, xStart: xStart)
     }
@@ -69,6 +68,14 @@ final class EditorGutterCompositeTests: XCTestCase {
         spin()
         tv.layoutManager?.ensureLayout(for: tv.textContainer!)
         spin(times: 8)
+
+        // Device-independent structural guard (always runs, even headless): the gutter must be the NARROW
+        // 46pt column, not the full scroll-view width — filling an oversized rect is exactly what blanked
+        // the document. And the text view must hold the source with glyphs laid out past the gutter inset.
+        XCTAssertEqual(ruler.ruleThickness, LineNumberRulerView.gutterWidth, accuracy: 0.5,
+                       "the line-number gutter must stay the narrow 46pt column (oversized fill = blank panel)")
+        XCTAssertEqual(tv.string, doc.text, "text view did not hold the source")
+        XCTAssertGreaterThan(tv.layoutManager?.numberOfGlyphs ?? 0, 0, "no glyphs laid out for the document")
 
         let docLight = documentLightPixels(container)
         window.orderOut(nil)

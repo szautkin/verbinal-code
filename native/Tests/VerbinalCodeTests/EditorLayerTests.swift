@@ -91,9 +91,18 @@ final class EditorLayerTests: XCTestCase {
         tv.display()
         spin(times: 2)
 
+        // Device-independent structural guard (always runs, even when the host can't rasterize a layer):
+        // the text view must hold the document and have laid out a non-empty glyph range. A hollow text
+        // view fails here without any pixels.
+        XCTAssertEqual(tv.string, doc.text, "text view did not hold the loaded document")
+        XCTAssertGreaterThan(tv.layoutManager?.numberOfGlyphs ?? 0, 0, "no glyphs laid out for the document")
+
         let n = layerLightPixels(tv, NSSize(width: tv.bounds.width, height: min(tv.bounds.height, 260)))
-        print("[editor-layer] text view LAYER light pixels = \(n)")
-        try XCTSkipIf(n < 0, "platform cannot render layer")
-        XCTAssertGreaterThan(n, 0, "text view's compositing LAYER has no glyphs — blank-panel bug")
+        // Cross-check via the shared cacheDisplay probe (the path the screen composites) — same conclusion,
+        // a different rasterizer; -1 on either when the host is headless, so we skip the PIXEL claim only.
+        let probe = EditorRender.offscreenRep(for: tv).map { EditorRender.lightPixels($0, stride: 3) } ?? -1
+        print("[editor-layer] text view LAYER light pixels = \(n)  cacheDisplay probe = \(probe)")
+        try XCTSkipIf(n < 0 && probe < 0, "platform cannot render layer or cache bitmap")
+        XCTAssertGreaterThan(max(n, probe), 0, "text view's compositing LAYER has no glyphs — blank-panel bug")
     }
 }

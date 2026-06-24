@@ -26,6 +26,19 @@ public enum TempDir {
 
 /// Offscreen-render helpers shared by the editor render/layer/gutter tests.
 public enum EditorRender {
+    /// The single offscreen-render probe the editor tests share: ask the view for a caching bitmap over
+    /// `rect` (defaults to the view's whole `bounds`) and rasterize the view into it via `cacheDisplay` —
+    /// the path the screen's compositing uses. Returns nil when the platform can't vend a backing bitmap
+    /// (a headless CI host), which the caller turns into an `XCTSkip` for the PIXEL assertion only — the
+    /// structural assertions in each test run regardless. Re-introduces the helper the earlier dedup
+    /// removed, now in the form the call sites actually use.
+    public static func offscreenRep(for view: NSView, in rect: NSRect? = nil) -> NSBitmapImageRep? {
+        let r = rect ?? view.bounds
+        guard r.width > 1, r.height > 1, let rep = view.bitmapImageRepForCachingDisplay(in: r) else { return nil }
+        view.cacheDisplay(in: r, to: rep)
+        return rep
+    }
+
     /// Count pixels brighter than mid-gray (glyphs on the dark editor background) in an already-rendered
     /// bitmap. `step` subsamples both axes; `xStart` skips the gutter column. Luminance: Rec. 601.
     public static func lightPixels(_ rep: NSBitmapImageRep, stride step: Int = 2, xStart: Int = 0) -> Int {
