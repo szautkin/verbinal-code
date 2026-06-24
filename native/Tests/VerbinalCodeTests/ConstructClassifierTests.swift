@@ -35,6 +35,40 @@ final class ConstructClassifierTests: XCTestCase {
         XCTAssertEqual(classify(fn("initThing")).construct, .factory, "classifier-local `init` verb still factory")
     }
 
+    // Golden: one representative input per Construct role lands on that role. This pins the scoring so a weight
+    // edit that silently moves a canonical case is caught. (godObject uses explicit fan-in/out; the rest use
+    // name + folder + kind/effect signals.)
+    func testGoldenClassificationPerRole() {
+        // reducer — pure + reduce* name.
+        XCTAssertEqual(classify(fn("reduceState", kind: .pure)).construct, .reducer)
+        // valueObject — `with*` name in a value-objects folder.
+        XCTAssertEqual(classify(fn("withDefaults", file: "src/valueobjects/Money.swift")).construct, .valueObject)
+        // factory — create* name.
+        XCTAssertEqual(classify(fn("createSession")).construct, .factory)
+        // entity — load* name in a models folder.
+        XCTAssertEqual(classify(fn("loadAccount", file: "src/models/Account.swift")).construct, .entity)
+        // useCase — strong fan-out (8 callees), impure → orchestration on its own.
+        XCTAssertEqual(classify(fn("orchestrate"), fanOut: 8).construct, .useCase)
+        // port — send* name in a ports folder.
+        XCTAssertEqual(classify(fn("sendMessage", file: "src/ports/Bus.swift")).construct, .port)
+        // adapter — to* name.
+        XCTAssertEqual(classify(fn("toJSON")).construct, .adapter)
+        // handler — handle* name.
+        XCTAssertEqual(classify(fn("handleTap")).construct, .handler)
+        // entryPoint — main + .entry kind.
+        XCTAssertEqual(classify(fn("main", kind: .entry)).construct, .entryPoint)
+        // godObject — heavily depended-on AND branchy.
+        XCTAssertEqual(classify(fn("hub", file: "core/Hub.swift", loc: 120), fanIn: 6, fanOut: 6).construct, .godObject)
+        // isr — interrupts folder + a timer effect.
+        XCTAssertEqual(classify(fn("service", file: "src/isr/Vec.swift"), effects: [.timer]).construct, .isr)
+        // eventLog — emit* name.
+        XCTAssertEqual(classify(fn("emitEvent")).construct, .eventLog)
+        // actor — actors folder + async (name `tick` carries no lexicon signal, so the folder+async win).
+        XCTAssertEqual(classify(fn("tick", file: "src/actors/Worker.swift", kind: .impure, async: true)).construct, .actor)
+        // component — .component kind.
+        XCTAssertEqual(classify(fn("Card", kind: .component)).construct, .component)
+    }
+
     func testHandlerFactoryReducerAdapterFromName() {
         XCTAssertEqual(classify(fn("handleTap")).construct, .handler)
         XCTAssertEqual(classify(fn("render", kind: .event)).construct, .handler)

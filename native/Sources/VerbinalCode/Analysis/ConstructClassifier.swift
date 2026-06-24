@@ -57,6 +57,29 @@ struct ConstructFeatures {
 
 enum ConstructClassifier {
 
+    /// Named cut-offs + weights for `classify`, gathered so the scoring is tunable in one place rather than
+    /// sprinkled as bare literals. Structural thresholds are call-graph degrees; weights are score increments.
+    private enum Score {
+        // Structural degree thresholds (fan-in = callers, fan-out = callees).
+        static let moderateFanOut = 5         // enough callees to look like orchestration
+        static let strongFanOut = 8           // unmistakable orchestration (classifies on its own)
+        static let godObjectFanIn = 6         // a hub is heavily depended-ON …
+        static let godObjectFanOut = 6        // … AND branches out heavily
+        static let largeLOC = 80              // a big body that, with high fan-out, reads as a god object
+        // Orchestration weights — `strong` is the OLD cumulative (moderate+strong) value, preserved exactly.
+        static let moderateOrchestration = 1.5
+        static let strongOrchestration = 3.0
+        static let godObjectHub = 3.0         // fan-in AND fan-out both high
+        static let godObjectLarge = 1.5       // large LOC + strong fan-out
+        // Decision + confidence.
+        static let classifyFloor = 2.0        // top score must clear this, else `plain`
+        static let plainConfidence = 0.25     // faint default box
+        static let strengthNormalizer = 4.0   // score that maps to full "strength"
+        static let confidenceBase = 0.30      // floor once classified
+        static let strengthWeight = 0.45      // weight of absolute evidence
+        static let marginWeight = 0.25        // weight of the gap to the runner-up
+    }
+
     /// Classify every function in the analysis. Fan-in/out come from `callEdges`, effects from the I/O scan.
     static func classifyAll(functionsByFile: [String: [FunctionSymbol]],
                             callEdges: [CallEdge],
@@ -150,23 +173,26 @@ enum ConstructClassifier {
         if f.effects.contains(.timer) { add(.isr, 1.5) }
         if f.effects.contains(.network) { add(.port, 1); add(.adapter, 0.5) }
         if f.effects.contains(.storage) { add(.entity, 0.5); add(.eventLog, 0.5) }
-        if f.fanOut >= 5 && f.kind != .pure { add(.useCase, 1.5) }            // moderate orchestration
-        if f.fanOut >= 8 && f.kind != .pure { add(.useCase, 1.5) }            // strong (cumulative 3.0 → classifies alone)
-        if f.fanIn >= 6 && f.fanOut >= 6 { add(.godObject, 3) }               // a hub: depended-on AND branchy
-        if f.loc >= 80 && f.fanOut >= 8 { add(.godObject, 1.5) }
+        // Orchestration by fan-out — one graded rule (was two cumulative `>=5`/`>=8` rules adding 1.5 each):
+        // 5..7 callees → moderate (1.5), 8+ → strong (3.0, the old cumulative total → classifies on its own).
+        if f.fanOut >= Score.moderateFanOut && f.kind != .pure {
+            add(.useCase, f.fanOut >= Score.strongFanOut ? Score.strongOrchestration : Score.moderateOrchestration)
+        }
+        if f.fanIn >= Score.godObjectFanIn && f.fanOut >= Score.godObjectFanOut { add(.godObject, Score.godObjectHub) }
+        if f.loc >= Score.largeLOC && f.fanOut >= Score.strongFanOut { add(.godObject, Score.godObjectLarge) }
 
         // Deterministic argmax (ties broken by allCases order).
         let ranked = Construct.allCases.enumerated()
             .map { (construct: $0.element, score: s[$0.element] ?? 0, idx: $0.offset) }
             .sorted { $0.score != $1.score ? $0.score > $1.score : $0.idx < $1.idx }
         let top = ranked[0]
-        guard top.score >= 2.0 else { return Classification(construct: .plain, confidence: 0.25) }
+        guard top.score >= Score.classifyFloor else { return Classification(construct: .plain, confidence: Score.plainConfidence) }
         let second = ranked.count > 1 ? ranked[1].score : 0
         // Confidence weighs BOTH absolute strength (how much evidence) and margin (how clear the winner) —
         // so a lone weak-but-unambiguous signal isn't over-trusted just for lacking a runner-up.
-        let strength = min(1.0, top.score / 4.0)
+        let strength = min(1.0, top.score / Score.strengthNormalizer)
         let margin = (top.score - second) / top.score
         return Classification(construct: top.construct,
-                              confidence: min(1.0, 0.30 + 0.45 * strength + 0.25 * margin))
+                              confidence: min(1.0, Score.confidenceBase + Score.strengthWeight * strength + Score.marginWeight * margin))
     }
 }
