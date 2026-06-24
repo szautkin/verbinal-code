@@ -15,6 +15,10 @@ final class AppModel: ObservableObject {
     @Published var selectedFunction: FunctionSymbol?
     @Published var selectedFocusID: String?   // file / function / "pkg:X" / "ch:Y" — drives link focus
     @Published var selection: Set<String> = []   // canonical NodeIDs of all selected elements (multi-glow / grouping)
+    /// Non-nil when the Metal board could NOT be brought up (no GPU / renderer init threw) — the single
+    /// observable signal a headless or old-GPU host degrades through, instead of `fatalError` crashing the
+    /// whole app. `BoardViewport` shows a placeholder error panel and sets this; the UI can surface it.
+    @Published var boardSetupFailed: String?
 
     // Analysis (filled asynchronously after a repo loads). `sceneVersion` bumps whenever the
     // board needs rebuilding (new repo, or analysis finished).

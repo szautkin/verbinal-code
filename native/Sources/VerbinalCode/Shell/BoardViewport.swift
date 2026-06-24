@@ -1,5 +1,6 @@
 import SwiftUI
 import MetalKit
+import AppKit
 
 // Bridges the Metal board into SwiftUI. Rebuilds the scene when `version` changes (repo load
 // or async analysis), feeds the EdgePass its strata connector segments, and frames the camera
@@ -39,9 +40,10 @@ struct BoardViewport: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> MTKView {
+    func makeNSView(context: Context) -> NSView {
         guard let device = MTLCreateSystemDefaultDevice() else {
-            fatalError("Metal is not supported on this device")
+            // Headless / unsupported GPU: degrade instead of crashing the whole app.
+            return Self.boardSetupFailure("Metal is not supported on this device — the 3-D board is unavailable.")
         }
         let camera = Camera()
         AppModel.shared.boardCamera = camera   // MCP camera tools drive this
@@ -164,18 +166,55 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.textureCache = SprayTextureCache(device: device)
             applyScene(to: context.coordinator)
             rebuildVisibleLinks(context.coordinator)
+            AppModel.shared.boardSetupFailed = nil   // the board is up — clear any prior failure signal
         } catch {
-            fatalError("Renderer init failed: \(error)")
+            // Renderer / pass init threw (old GPU, missing feature, shader compile) — degrade, don't crash.
+            return Self.boardSetupFailure("The 3-D board could not start on this GPU.\n\(error)")
         }
         return view
     }
 
-    func updateNSView(_ nsView: MTKView, context: Context) {
-        if let bv = nsView as? BoardMTKView {
-            bv.moveMode = moveMode
+    /// Record the board-setup failure on the single observable path and return a placeholder NSView (an error
+    /// panel) for SwiftUI to host in place of the Metal view — so a headless / old-GPU host degrades instead
+    /// of `fatalError` crashing the whole app. The view-building half is split into the device-free, testable
+    /// `failurePlaceholder(message:)`.
+    @MainActor private static func boardSetupFailure(_ message: String) -> NSView {
+        AppModel.shared.boardSetupFailed = message
+        return failurePlaceholder(message: message)
+    }
+
+    /// A plain, GPU-free placeholder: a dark panel with a centred multi-line error label. Pure AppKit, so it
+    /// builds on any host and is unit-testable without a Metal device. (`accessibilityIdentifier` lets a test
+    /// — or UI automation — find the panel deterministically.)
+    static func failurePlaceholder(message: String) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(red: 0.012, green: 0.015, blue: 0.025, alpha: 1).cgColor
+        container.setAccessibilityIdentifier("board-setup-failed")
+
+        let label = NSTextField(labelWithString: message)
+        label.alignment = NSTextAlignment.center
+        label.maximumNumberOfLines = 0          // wrap the multi-line error
+        label.lineBreakMode = .byWordWrapping
+        label.isSelectable = true               // let the user copy the error text
+        label.textColor = NSColor(red: 0.85, green: 0.86, blue: 0.9, alpha: 1)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, multiplier: 0.8),
+        ])
+        return container
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        // The board may have degraded to the error placeholder (no GPU / renderer init threw): there's no
+        // MTKView to drive, so skip the scene/overlay updates rather than poke a half-wired coordinator.
+        guard let bv = nsView as? BoardMTKView else { return }
+        bv.moveMode = moveMode
         bv.rotateMode = rotateMode
-            bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
-        }
+        bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
         applyScene(to: context.coordinator)
         let coord = context.coordinator
         // Focus: the selected file/function's links go bold+bright; everything else dims.
