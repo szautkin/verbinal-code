@@ -68,60 +68,95 @@ enum Analyzer {
         var importsByFile: [String: [ImportSpec]] = [:]
         var contentsByFile: [String: [String]] = [:]
         let total = r.files.count
-        for (i, f) in r.files.enumerated() {
-            if Task.isCancelled { return .cancelled }   // a newer load superseded this analysis
+        // EXTRACT — embarrassingly parallel: each file's read + FunctionExtractor + ImportExtractor +
+        // line-split is pure of the others. Fan out across cores, then merge in `r.files` order. The supersede
+        // (`Task.isCancelled`) check brackets the region — `concurrentPerform` can't be cancelled mid-flight,
+        // so a newer load is honoured immediately before and right after the parallel work, exactly where the
+        // per-iteration check used to fire (the worst case is one wasted parallel pass, then we bail). Progress
+        // brackets the band (0 → total): the region now finishes in a fraction of the old serial time, so the
+        // intermediate every-16-files beats it used to emit would just flicker past.
+        if Task.isCancelled { return .cancelled }
+        await progress(AppModel.BuildProgress(phase: .analyzing, done: 0, total: total))
+        struct FileExtract { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String] }
+        let extracted: [FileExtract?] = ParallelMerge.map(r.files) { f in
             let full = readRoot + "/" + f.path
-            if i % 16 == 0 {
-                await progress(AppModel.BuildProgress(phase: .analyzing, done: i, total: total))
-            }
             guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
-                  let content = String(data: data, encoding: .utf8) else { continue }
-            let syms = FunctionExtractor.extract(path: f.path, content: content)
-            let imps = ImportExtractor.extract(path: f.path, content: content)
-            if !syms.isEmpty { functionsByFile[f.path] = syms }
-            if !imps.isEmpty { importsByFile[f.path] = imps }
-            contentsByFile[f.path] = content.components(separatedBy: "\n")
+                  let content = String(data: data, encoding: .utf8) else { return nil }
+            return FileExtract(path: f.path,
+                               syms: FunctionExtractor.extract(path: f.path, content: content),
+                               imps: ImportExtractor.extract(path: f.path, content: content),
+                               lines: content.components(separatedBy: "\n"))
         }
+        if Task.isCancelled { return .cancelled }   // a newer load superseded this analysis
+        for fe in extracted {                        // merge in r.files order ⇒ identical to the serial pass
+            guard let fe else { continue }
+            if !fe.syms.isEmpty { functionsByFile[fe.path] = fe.syms }
+            if !fe.imps.isEmpty { importsByFile[fe.path] = fe.imps }
+            contentsByFile[fe.path] = fe.lines
+        }
+        await progress(AppModel.BuildProgress(phase: .analyzing, done: total, total: total))
 
         // Strings/comments blanked, once per file with functions — the body scans below (call edges +
         // effects) run on THIS, not raw source, so a token inside a string or comment ("https://…",
         // `runTask()`, `# fetch(`) can't manufacture a false edge or effect. Imports stay raw (their
         // specifiers live in quotes); contentsByFile stays raw (retained for the watcher + display).
-        var maskedByFile: [String: [String]] = [:]
-        for (key, raw) in contentsByFile where functionsByFile[key] != nil {
-            maskedByFile[key] = FunctionExtractor.maskedLines(raw, path: key)
+        // Per-file pure (the tail of the extract band), so fanned out the same way and merged by key — the
+        // resulting map is identical (keys disjoint, value depends only on that file's raw lines).
+        if Task.isCancelled { return .cancelled }
+        let maskKeys = functionsByFile.keys.sorted()
+        let rawContents = contentsByFile          // immutable snapshot for the concurrent reads (CoW, O(1))
+        let maskedSlices = ParallelMerge.map(maskKeys) { key in
+            FunctionExtractor.maskedLines(rawContents[key] ?? [], path: key)
         }
+        var maskedByFile: [String: [String]] = [:]
+        maskedByFile.reserveCapacity(maskKeys.count)
+        for (k, key) in maskKeys.enumerated() { maskedByFile[key] = maskedSlices[k] }
 
-        // Call graph — the heaviest step (functions×matchers regex scan). Drive it per file so the
-        // bar keeps *moving* through its band instead of freezing, as it used to under one flat 0.96.
+        // Call graph — the heaviest step (functions×matchers body scan), and the most parallel: the per-file
+        // edge sets are independent (`fromID` is file-local, so unioning them is duplicate-free). Walk the
+        // files in a STABLE (sorted) key order across cores, each file's edges into its own slot, then concat
+        // in that key order — byte-identical run to run (`edges(forFile:)` returns a `Set`, so each slice is
+        // also sorted by `(fromID,toID)`). Same multiset the serial dict-order loop produced (every consumer
+        // treats edges as a set). Index is built once (a serial reduction, ~ms); cancellation + progress
+        // bracket the parallel region since `concurrentPerform` can't be cancelled or report progress mid-flight.
         let fileCount = functionsByFile.count
         await progress(AppModel.BuildProgress(phase: .linking, done: 0, total: fileCount))
         let index = CallGraph.buildIndex(functionsByFile: functionsByFile)
-        var callEdges: [CallEdge] = []
-        for (li, entry) in functionsByFile.enumerated() {
-            if Task.isCancelled { return .cancelled }
-            callEdges.append(contentsOf: CallGraph.edges(forFile: entry.key, symbols: entry.value,
-                                                         contentsByFile: maskedByFile, index: index))
-            if li % 16 == 0 {
-                await progress(AppModel.BuildProgress(phase: .linking, done: li, total: fileCount))
-            }
+        if Task.isCancelled { return .cancelled }
+        // Immutable snapshots so the concurrent closures capture stable `let`s (neither map is mutated past
+        // here; CoW makes the bind O(1)). Shared by the edges and effects fan-outs below.
+        let fns = functionsByFile, masked = maskedByFile
+        let edgeKeys = fns.keys.sorted()
+        let edgeSlices = ParallelMerge.map(edgeKeys) { key -> [CallEdge] in
+            var e = CallGraph.edges(forFile: key, symbols: fns[key] ?? [],
+                                    contentsByFile: masked, index: index)
+            e.sort { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
+            return e
         }
+        if Task.isCancelled { return .cancelled }
+        let callEdges: [CallEdge] = edgeSlices.flatMap { $0 }
+        await progress(AppModel.BuildProgress(phase: .linking, done: fileCount, total: fileCount))
 
-        // I/O classification — also per file, its own (smaller) band.
+        // I/O classification — also per file, its own (smaller) band. Each function's classification depends
+        // only on its own masked body, so the same stable-key fan-out + key-order concat applies; within a
+        // file the refs stay in symbol order (as the serial inner loop emitted them), so the whole array is
+        // deterministic and a multiset-match to serial.
         await progress(AppModel.BuildProgress(phase: .effects, done: 0, total: fileCount))
-        var externalRefs: [ExternalRef] = []
-        for (ei, entry) in functionsByFile.enumerated() {
-            if Task.isCancelled { return .cancelled }
-            let lines = maskedByFile[entry.key] ?? []
-            for s in entry.value {
+        if Task.isCancelled { return .cancelled }
+        let effectKeys = fns.keys.sorted()
+        let refSlices = ParallelMerge.map(effectKeys) { key -> [ExternalRef] in
+            let lines = masked[key] ?? []
+            var refs: [ExternalRef] = []
+            for s in fns[key] ?? [] {
                 let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
                 guard lo < hi else { continue }
-                externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
+                refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
             }
-            if ei % 16 == 0 {
-                await progress(AppModel.BuildProgress(phase: .effects, done: ei, total: fileCount))
-            }
+            return refs
         }
+        if Task.isCancelled { return .cancelled }
+        let externalRefs: [ExternalRef] = refSlices.flatMap { $0 }
+        await progress(AppModel.BuildProgress(phase: .effects, done: fileCount, total: fileCount))
         await progress(AppModel.BuildProgress(phase: .composing))
 
         let result = AnalysisResult(functionsByFile: functionsByFile, importsByFile: importsByFile,

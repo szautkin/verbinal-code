@@ -93,60 +93,89 @@ final class PerfBenchmarkTests: XCTestCase {
     /// then `CallGraph.extract` (buildIndex + the functions×matchers body scan — the suspected hot path),
     /// then `ExternalClassifier`. Each stage is re-run from the raw blobs so the timing is independent of the
     /// shared corpus's pre-computed maps.
+    ///
+    /// Each per-file loop is fanned across cores with `ParallelMerge.map` — the SAME deterministic primitive
+    /// `Analyzer.run` now uses — so these numbers reflect the shipped parallel path (sorted-key fan-out +
+    /// in-order merge), not a benchmark-only serial copy. `PERF_SERIAL=1` forces the old serial walk for an
+    /// apples-to-apples before/after on one machine. Either way the stage outputs are identical (the merge is
+    /// order-independent; asserted in CodeGraphTests).
     func testAnalyzePipeline() throws {
         let n = try perfGuard()
         let c = corpus(files: n)   // also warms the shared corpus
+        let serial = ProcessInfo.processInfo.environment["PERF_SERIAL"] == "1"
+        let blobs = c.blobs
 
-        // Stage 1: extract functions + imports + build masked lines, exactly as Analyzer.run's first loop.
+        // Stage 1: extract functions + imports + build masked lines, exactly as Analyzer.run's first loop —
+        // per file pure, fanned out across cores, merged in `blobs` order.
+        struct FE { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String] }
         var functionsByFile: [String: [FunctionSymbol]] = [:]
         var importsByFile: [String: [ImportSpec]] = [:]
         var contentsByFile: [String: [String]] = [:]
         var maskedByFile: [String: [String]] = [:]
         let tExtract = ms {
-            for (path, text) in c.blobs {
-                let syms = FunctionExtractor.extract(path: path, content: text)
-                let imps = ImportExtractor.extract(path: path, content: text)
-                if !syms.isEmpty { functionsByFile[path] = syms }
-                if !imps.isEmpty { importsByFile[path] = imps }
-                contentsByFile[path] = text.components(separatedBy: "\n")
+            let extracted: [FE] = serial
+                ? blobs.map { FE(path: $0.path, syms: FunctionExtractor.extract(path: $0.path, content: $0.text),
+                                 imps: ImportExtractor.extract(path: $0.path, content: $0.text),
+                                 lines: $0.text.components(separatedBy: "\n")) }
+                : ParallelMerge.map(blobs) { b in
+                    FE(path: b.path, syms: FunctionExtractor.extract(path: b.path, content: b.text),
+                       imps: ImportExtractor.extract(path: b.path, content: b.text),
+                       lines: b.text.components(separatedBy: "\n")) }
+            for fe in extracted {
+                if !fe.syms.isEmpty { functionsByFile[fe.path] = fe.syms }
+                if !fe.imps.isEmpty { importsByFile[fe.path] = fe.imps }
+                contentsByFile[fe.path] = fe.lines
             }
-            for (key, raw) in contentsByFile where functionsByFile[key] != nil {
-                maskedByFile[key] = FunctionExtractor.maskedLines(raw, path: key)
-            }
+            let mKeys = functionsByFile.keys.sorted()
+            let rawC = contentsByFile
+            let mSlices = serial ? mKeys.map { FunctionExtractor.maskedLines(rawC[$0] ?? [], path: $0) }
+                                 : ParallelMerge.map(mKeys) { FunctionExtractor.maskedLines(rawC[$0] ?? [], path: $0) }
+            for (k, key) in mKeys.enumerated() { maskedByFile[key] = mSlices[k] }
         }
 
-        // Stage 2: call graph. Time buildIndex and the per-file edge scan separately — the scan is the
-        // O(files×matchers) part §6/CallGraph call out as the freeze risk.
+        // Stage 2: call graph. buildIndex (a serial reduction) timed separately from the per-file edge scan —
+        // the scan is the O(files×names) part §6/CallGraph call out as the freeze risk, and the one most worth
+        // parallelising. `CallGraph.extract` does buildIndex+scan; time the scan alone via the same fan-out.
         var index: CallGraph.Index!
         let tIndex = ms { index = CallGraph.buildIndex(functionsByFile: functionsByFile) }
         var callEdges: [CallEdge] = []
         let tEdges = ms {
-            for (file, syms) in functionsByFile {
-                callEdges.append(contentsOf: CallGraph.edges(forFile: file, symbols: syms,
-                                                             contentsByFile: maskedByFile, index: index))
-            }
+            let fns = functionsByFile, masked = maskedByFile
+            let keys = fns.keys.sorted()
+            let slices: [[CallEdge]] = serial
+                ? keys.map { CallGraph.edges(forFile: $0, symbols: fns[$0] ?? [], contentsByFile: masked, index: index) }
+                : ParallelMerge.map(keys) { CallGraph.edges(forFile: $0, symbols: fns[$0] ?? [], contentsByFile: masked, index: index) }
+            callEdges = slices.flatMap { $0 }
         }
 
-        // Stage 3: external-effect classification.
+        // Stage 3: external-effect classification — same fan-out shape.
         var externalRefs: [ExternalRef] = []
         let tEffects = ms {
-            for (key, syms) in functionsByFile {
-                let lines = maskedByFile[key] ?? []
-                for s in syms {
+            let fns = functionsByFile, masked = maskedByFile
+            let keys = fns.keys.sorted()
+            let classifyFile: (String) -> [ExternalRef] = { key in
+                let lines = masked[key] ?? []
+                var refs: [ExternalRef] = []
+                for s in fns[key] ?? [] {
                     let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
                     guard lo < hi else { continue }
-                    externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
+                    refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
                 }
+                return refs
             }
+            let slices = serial ? keys.map(classifyFile) : ParallelMerge.map(keys, classifyFile)
+            externalRefs = slices.flatMap { $0 }
         }
 
         let total = tExtract + tIndex + tEdges + tEffects
-        print(String(format: "[perf] ANALYZE @%d files — total=%.1fms", n, total))
+        print(String(format: "[perf] ANALYZE @%d files (%@) — total=%.1fms  [cores=%d]", n,
+                     serial ? "SERIAL" : "PARALLEL", total, ProcessInfo.processInfo.activeProcessorCount))
         print(String(format: "[perf]   extract(fns+imports+mask)=%.1fms  callGraph.buildIndex=%.1fms  callGraph.edges=%.1fms  externalClassify=%.1fms",
                      tExtract, tIndex, tEdges, tEffects))
         print(String(format: "[perf]   shares: extract=%.0f%%  buildIndex=%.0f%%  edges=%.0f%%  effects=%.0f%%  (qualifyingNames=%d)",
                      100 * tExtract / total, 100 * tIndex / total, 100 * tEdges / total, 100 * tEffects / total,
                      index.qualifyingNames.count))
+        print(String(format: "[perf]   counts: functions=%d callEdges=%d externalRefs=%d", c.functionCount, callEdges.count, externalRefs.count))
         flush()
         XCTAssertGreaterThan(callEdges.count, 0, "no call edges — same-file resolution regression")
     }

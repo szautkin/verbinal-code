@@ -360,4 +360,127 @@ final class CodeGraphTests: XCTestCase {
         XCTAssertFalse(py.joined().contains("open("), "docstring blanked")
         XCTAssertTrue(py[4].contains("x // 2"), "Python // is floor division, NOT a comment — must survive")
     }
+
+    // MARK: - Parallel analyze: determinism + serial equivalence
+    //
+    // `Analyzer.run`'s per-file extract/edges/effects loops are fanned out across cores with
+    // `DispatchQueue.concurrentPerform` (via `ParallelMerge.map`). These lock the two properties that
+    // parallelisation MUST preserve, at a scale (many files, a SHARED short-name pool → over-link fan-out)
+    // where any append-as-finished ordering bug or lost write would surface:
+    //   (1) DETERMINISM — repeated runs return byte-identical ARRAYS (not just equal sets): the stable
+    //       sorted-key merge + per-file `(fromID,toID)` sort make scheduling irrelevant.
+    //   (2) SERIAL EQUIVALENCE — the parallel result is the SAME MULTISET a plain serial walk produces.
+
+    /// A deterministic, adversarial fixture: `files` files, each with a blend of SHARED names (recur repo-wide
+    /// → cross-file over-link) and file-unique names, bodies that call several of the file's own names plus a
+    /// shared one with no local def (forces the fan-out branch), and effect tokens so the classifier does work.
+    private func parallelFixture(files: Int) -> (fns: [String: [FunctionSymbol]], masked: [String: [String]]) {
+        let shared = ["run", "get", "update", "handle", "process", "fetch", "load", "save"]
+        let effects = ["URLSession.shared.dataTask", "FileManager.default.contents", "print(\"x\")", "Timer("]
+        var fns: [String: [FunctionSymbol]] = [:]
+        var masked: [String: [String]] = [:]
+        for i in 0..<files {
+            let path = "dir\(i % 7)/file\(i).swift"
+            var names: [String] = []
+            for j in 0..<6 { names.append(j < 4 ? shared[(i * 5 + j * 3) % shared.count] : "uniq\(i)_\(j)") }
+            var lines: [String] = []
+            var syms: [FunctionSymbol] = []
+            var occ: [String: Int] = [:]
+            for (j, name) in names.enumerated() {
+                let start = lines.count + 1
+                lines.append("func \(name)() {")
+                for k in 0..<3 { lines.append("    \(names[(i + j + k) % names.count])()") }   // same-file calls
+                lines.append("    \(shared[(i + j) % shared.count])()")                          // shared → may over-link
+                if (i + j) % 3 == 0 { lines.append("    _ = \(effects[(i + j) % effects.count])") }
+                lines.append("}")
+                let end = lines.count
+                let o = occ[name, default: 0]; occ[name] = o + 1
+                syms.append(FunctionSymbol(name: name, filePath: path, startLine: start, endLine: end,
+                                           kind: j % 2 == 0 ? .event : .impure, isAsync: false,
+                                           isExported: false, occurrence: o))
+            }
+            fns[path] = syms
+            masked[path] = lines
+        }
+        return (fns, masked)
+    }
+
+    /// A SERIAL reference for the parallel edge set — plain dictionary walk, no concurrency — sorted with the
+    /// same total order `CallGraph.extract` merges by, so the two arrays are directly comparable.
+    private func serialEdgesSorted(_ fns: [String: [FunctionSymbol]], _ masked: [String: [String]]) -> [CallEdge] {
+        let index = CallGraph.buildIndex(functionsByFile: fns)
+        var all: [CallEdge] = []
+        for key in fns.keys.sorted() {
+            all.append(contentsOf: CallGraph.edges(forFile: key, symbols: fns[key] ?? [],
+                                                   contentsByFile: masked, index: index))
+        }
+        all.sort { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
+        return all
+    }
+
+    /// `CallGraph.extract` (now parallel) returns a byte-identical ARRAY on every call, and that array equals
+    /// the serial reference's sorted set. Repeated to shake out any scheduling-dependent ordering.
+    func testParallelCallGraphIsDeterministicAndMatchesSerial() {
+        let (fns, masked) = parallelFixture(files: 300)
+        let want = serialEdgesSorted(fns, masked)
+        XCTAssertGreaterThan(want.count, 1000, "fixture must exercise real fan-out, not a trivial graph")
+
+        let first = CallGraph.extract(functionsByFile: fns, contentsByFile: masked)
+        // Same MULTISET as serial…
+        XCTAssertEqual(Set(first), Set(want), "parallel extract is a multiset-match to the serial walk")
+        // …and the same ORDER as the serial sorted reference (the deterministic merge contract).
+        XCTAssertEqual(first, want, "parallel extract array == serial sorted reference array")
+        // …byte-identical across repeats (schedule-independent).
+        for _ in 0..<5 {
+            XCTAssertEqual(CallGraph.extract(functionsByFile: fns, contentsByFile: masked), first,
+                           "parallel extract is identical run-to-run regardless of thread scheduling")
+        }
+    }
+
+    /// The classifier fan-out (the effects loop's shape): per-file refs concatenated in sorted-key order are
+    /// deterministic and a multiset-match to a serial walk. Mirrors `Analyzer.run`'s effects band exactly.
+    func testParallelEffectsAreDeterministicAndMatchSerial() {
+        let (fns, masked) = parallelFixture(files: 300)
+
+        func classify(parallel: Bool) -> [ExternalRef] {
+            let keys = fns.keys.sorted()
+            let perFile: [[ExternalRef]] = parallel
+                ? ParallelMerge.map(keys, minParallel: 1) { key in fileRefs(key, fns, masked) }
+                : keys.map { fileRefs($0, fns, masked) }
+            return perFile.flatMap { $0 }
+        }
+        let par = classify(parallel: true)
+        let ser = classify(parallel: false)
+        XCTAssertGreaterThan(par.count, 100, "fixture must produce real effect refs")
+        XCTAssertEqual(par, ser, "parallel effects array == serial sorted-key array")
+        XCTAssertEqual(Set(par), Set(ser), "parallel effects is a multiset-match to serial")
+        for _ in 0..<5 { XCTAssertEqual(classify(parallel: true), par, "effects identical run-to-run") }
+    }
+    private func fileRefs(_ key: String, _ fns: [String: [FunctionSymbol]], _ masked: [String: [String]]) -> [ExternalRef] {
+        let lines = masked[key] ?? []
+        var refs: [ExternalRef] = []
+        for s in fns[key] ?? [] {
+            let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
+            guard lo < hi else { continue }
+            refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
+        }
+        return refs
+    }
+
+    /// `ParallelMerge.map` returns results in INPUT order (slot `i` ← `transform(inputs[i])`), never finish
+    /// order — the foundation the deterministic merges rest on. A varied per-item workload makes finish order
+    /// differ from input order if anything appended-as-finished. Crosses the serial/parallel threshold too.
+    func testParallelMergePreservesInputOrder() {
+        for n in [1, 7, 8, 64, 500] {                      // below + above the minParallel=8 cutoff
+            let inputs = Array(0..<n)
+            let out = ParallelMerge.map(inputs) { i -> Int in
+                var acc = 0                                 // uneven work so threads finish out of order
+                for k in 0..<((i % 5 + 1) * 200) { acc &+= k &* i }
+                return i * 1000 + (acc & 0)                 // value is a pure function of the index
+            }
+            XCTAssertEqual(out, inputs.map { $0 * 1000 }, "map result is in input order for n=\(n)")
+        }
+        // Empty input → empty output (no crash on the zero-iteration concurrentPerform / nil unwrap).
+        XCTAssertEqual(ParallelMerge.map([Int]()) { $0 }, [])
+    }
 }

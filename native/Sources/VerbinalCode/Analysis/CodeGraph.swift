@@ -1,5 +1,47 @@
 import Foundation
 
+// MARK: - Deterministic parallel map
+
+/// The one primitive the analyze pipeline's embarrassingly-parallel per-file loops are built on. It runs a
+/// PURE transform over `inputs` on `DispatchQueue.concurrentPerform` (all cores), but the result is identical
+/// regardless of thread scheduling: each input `i` writes ONLY into its own slot `out[i]`, so the returned
+/// array is in INPUT ORDER, never finish order. The caller passes inputs in a stable (e.g. sorted) order, so a
+/// serial walk and a parallel walk produce byte-identical output.
+///
+/// SAFETY — why raw, not `Array` subscript: a Swift `Array`'s subscript SETTER does uniqueness / CoW
+/// bookkeeping on the shared backing buffer, which is NOT safe to invoke concurrently even for disjoint
+/// indices (it raced → SIGABRT under `-c release`). So the destination is a manually-allocated
+/// `UnsafeMutableBufferPointer<Out>` whose base address is fixed for the whole region; each iteration calls
+/// `initializeElement(at:i:)` EXACTLY once on its own `i` — distinct addresses, no refcount/CoW on a shared
+/// header, no two iterations touching one element ⇒ genuinely race-free. The buffer is then handed to
+/// `Array(unsafeUninitializedCapacity:)` (moved, not copied). Below a small threshold it stays serial — the
+/// dispatch + allocation overhead isn't worth it for a handful of files.
+enum ParallelMerge {
+    /// `out[i] = transform(inputs[i])`, computed across cores, returned in input order. `transform` must be a
+    /// pure function of its argument (no shared mutable state) — the whole point is order-/schedule-independence.
+    static func map<In, Out>(_ inputs: [In], minParallel: Int = 8,
+                             _ transform: @Sendable (In) -> Out) -> [Out] {
+        let n = inputs.count
+        guard n > 0 else { return [] }
+        guard n >= minParallel else { return inputs.map(transform) }      // serial for tiny inputs
+
+        let raw = UnsafeMutableBufferPointer<Out>.allocate(capacity: n)
+        defer { raw.deallocate() }
+        // `nonisolated(unsafe)` documents the deliberate, race-free fill: a fixed base address, one
+        // `initializeElement` per disjoint index. The Swift-5 mode doesn't enforce it; this states the invariant.
+        nonisolated(unsafe) let dst = raw
+        nonisolated(unsafe) let src = inputs
+        DispatchQueue.concurrentPerform(iterations: n) { i in
+            dst.initializeElement(at: i, to: transform(src[i]))
+        }
+        // Move the fully-initialised storage into a Swift Array (copies element bitwise; we then deallocate raw).
+        return Array(unsafeUninitializedCapacity: n) { buf, count in
+            _ = buf.moveInitialize(fromContentsOf: raw)
+            count = n
+        }
+    }
+}
+
 // Layer-0 heuristics for building a coarse code graph. These approximate the
 // real call/import/effect structure well enough to be useful and are designed
 // to be replaced by tree-sitter-backed analysis behind the same public seam.
@@ -160,17 +202,28 @@ enum CallGraph {
         return Array(edges)
     }
 
+    /// All call edges across the repo. The per-file work (`edges(forFile:)`) is independent, so it is fanned
+    /// out across cores with `DispatchQueue.concurrentPerform` — but DETERMINISTICALLY: the files are walked in
+    /// a STABLE (sorted) key order, each file's slice lands in its own preallocated index, and the slices are
+    /// concatenated in that same key order (never append-as-finished). Each file's slice is itself sorted by
+    /// `(fromID, toID)` so the flat array is byte-identical run to run regardless of thread scheduling (the per
+    /// file `edges(forFile:)` returns a `Set` in arbitrary order). The output is the SAME MULTISET the old
+    /// serial dictionary-order loop produced — only the order is now stable, and order never mattered (every
+    /// consumer treats the edge list as a set; `Index` makes `fromID` file-local so there are no cross-file
+    /// duplicates to begin with).
     static func extract(
         functionsByFile: [String: [FunctionSymbol]],
         contentsByFile: [String: [String]]
     ) -> [CallEdge] {
         let index = buildIndex(functionsByFile: functionsByFile)
-        var all: [CallEdge] = []
-        for (file, symbols) in functionsByFile {
-            all.append(contentsOf: edges(forFile: file, symbols: symbols,
-                                         contentsByFile: contentsByFile, index: index))
+        let files = functionsByFile.keys.sorted()                 // stable work order ⇒ deterministic merge
+        let perFile = ParallelMerge.map(files) { file -> [CallEdge] in
+            var e = edges(forFile: file, symbols: functionsByFile[file] ?? [],
+                          contentsByFile: contentsByFile, index: index)
+            e.sort { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
+            return e
         }
-        return all
+        return perFile.flatMap { $0 }                             // concat in sorted-key order
     }
 
     /// The high-confidence subset of `edges` for CLASSIFICATION/diagnostics — it drops the manufactured edges
