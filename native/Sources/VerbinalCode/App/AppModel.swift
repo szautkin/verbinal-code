@@ -404,65 +404,20 @@ final class AppModel: ObservableObject {
     @Published var cycleFiles: Set<String> = []
     @Published private(set) var highlightCycles = false
     @Published var viewingCommit: Commit?               // non-nil = board reconstructed at this commit
-    private var contentRoot: String?                    // non-nil = read file contents from an extracted tree
-    private var historyTempDir: URL?
+    private var contentRoot: String?                    // non-nil = read file contents from an extracted tree (History time-travel)
     var isTimeTravelling: Bool { viewingCommit != nil }
 
-    private func loadCommits(root: String) {
-        Task.detached(priority: .utility) {
-            let cs = GitTimeline.commits(root: root)
-            await MainActor.run { if self.repo?.root == root { self.commits = cs } }
-        }
-    }
+    /// CodeWorld History orchestration (commit list / select / time-travel reconstruct + temp-dir cleanup).
+    /// Owned here; all history @Published state stays ON AppModel (read by HistoryPanel). Built in `init`.
+    private var history: HistoryController!
 
-    /// Select a commit: list its affected files + outline the ones on the board. Does NOT rebuild the scene.
-    func selectCommit(_ commit: Commit) {
-        selectedCommit = commit
-        guard let root = repo?.root else { return }
-        let boardFiles = Set(repo?.files.map { $0.path } ?? [])
-        Task.detached(priority: .utility) {
-            let affected = GitTimeline.affectedFiles(root: root, sha: commit.sha)
-            await MainActor.run {
-                guard self.selectedCommit == commit else { return }   // superseded by another click
-                self.commitAffectedFiles = affected
-                self.highlightedFiles = Set(affected).intersection(boardFiles)
-            }
-        }
-    }
-
-    func clearCommitSelection() { selectedCommit = nil; commitAffectedFiles = []; highlightedFiles = [] }
-
-    /// Reconstruct the board as the repo was at `commit` (extract the tree → analyze with the extracted
-    /// contents). Pauses the watcher; `returnToLive` restores the working tree. Spinner via buildProgress.
-    func viewRepoAtCommit(_ commit: Commit) {
-        guard let root = repo?.root else { return }
-        selectedCommit = commit; viewingCommit = commit
-        stopWatching()
-        buildProgress = BuildProgress(phase: .reading)
-        analysisTask?.cancel(); loadGen += 1; let gen = loadGen
-        cleanupHistoryTemp()
-        Task.detached(priority: .userInitiated) {
-            guard let dir = GitTimeline.extractCommit(root: root, sha: commit.sha) else {
-                await MainActor.run { if gen == self.loadGen { self.buildProgress = nil; self.viewingCommit = nil } }
-                return
-            }
-            let files = RepoLoader.filesInDirectory(dir.path)
-            await MainActor.run {
-                guard gen == self.loadGen else { try? FileManager.default.removeItem(at: dir); return }
-                self.historyTempDir = dir
-                self.setRepo(RepoModel(root: root, files: files), contentRoot: dir.path, watch: false)
-            }
-        }
-    }
-
-    func returnToLive() {
-        guard isTimeTravelling, let root = repo?.root else { clearCommitSelection(); return }
-        load(root: root)   // same root → load() drops the time-travel state but keeps the commit highlight
-    }
-
-    private func cleanupHistoryTemp() {
-        if let d = historyTempDir { try? FileManager.default.removeItem(at: d); historyTempDir = nil }
-    }
+    // History public surface — 1-line delegations to the owned HistoryController. The @Published history
+    // vars above stay on AppModel (HistoryPanel binds them; a test writes selectedCommit directly), so every
+    // notification still fires on AppModel exactly as before.
+    func selectCommit(_ commit: Commit) { history.selectCommit(commit) }
+    func clearCommitSelection() { history.clearCommitSelection() }
+    func viewRepoAtCommit(_ commit: Commit) { history.viewRepoAtCommit(commit) }
+    func returnToLive() { history.returnToLive() }
 
     func setWatchEnabled(_ on: Bool) { watchEnabled = on }   // wrapper persists + onSet starts/stops the watcher
 
@@ -515,7 +470,10 @@ final class AppModel: ObservableObject {
     // mechanism) — no longer stored on AppModel. The init params + the `WatcherFactory` typealias stay.
 
     private let lastRepoKey = "VerbinalLastRepo"
-    private var loadGen = 0                       // bumps per load; discriminates analysis results
+    // `loadGen` is the single cross-cluster supersede counter (load / history time-travel / analyze /
+    // applyRepoChanges); kept ON AppModel, but `internal` so HistoryController can bump/read it through
+    // `model` without changing the supersede semantics. `analysisTask` / `setRepo` are likewise reachable.
+    var loadGen = 0                              // bumps per load; discriminates analysis results
     var analysisTask: Task<Void, Never>?          // in-flight analysis/apply; awaited in tests, cancelled on a new load
 
     /// True when the XCTest framework is linked — reliable under both Xcode and SwiftPM `swift test`
@@ -543,6 +501,7 @@ final class AppModel: ObservableObject {
         // `self` is now usable (all stored props except the IUO `watch` have values) — hand the child a weak
         // back-reference + the watcher seams. Must precede the `guard` so `watch` is set on every init path.
         self.watch = WatchController(model: self, makeWatcher: makeWatcher, liveWatcher: liveWatcher)
+        self.history = HistoryController(model: self)
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
         guard autoLoadOnInit else { return }
@@ -573,7 +532,7 @@ final class AppModel: ObservableObject {
         // Leaving any History time-travel view: drop the extracted tree + the "viewing" state. The commit
         // SELECTION/highlight is kept only when we're reloading the SAME repo (that's `returnToLive`);
         // opening a different repo drops the now-stale highlight.
-        cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
+        history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
         if switchingRepo { clearCommitSelection() }
         analysisTask?.cancel()
         holdRepoScope(root)       // hold the security scope BEFORE git reads it (sandboxed .app build)
@@ -1015,7 +974,8 @@ final class AppModel: ObservableObject {
 
     /// `contentRoot` non-nil = read file contents from an extracted commit tree (History time-travel);
     /// `watch` false in that mode (you're viewing the past). Default = a normal live load of the working tree.
-    private func setRepo(_ r: RepoModel, contentRoot: String? = nil, watch: Bool = true) {
+    /// `internal` (not private) so HistoryController.viewRepoAtCommit can reconstruct the board through it.
+    func setRepo(_ r: RepoModel, contentRoot: String? = nil, watch: Bool = true) {
         self.contentRoot = contentRoot
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
@@ -1033,7 +993,7 @@ final class AppModel: ObservableObject {
         // sprays live in the project now (migrated once from the legacy per-repo UserDefaults keys).
         projectStore.activate(repoRoot: r.root, name: (r.root as NSString).lastPathComponent)
         loadAuthoredState(validPaths: Set(r.files.map { $0.path }))
-        if watch { loadCommits(root: r.root) }   // refresh the timeline on a live load
+        if watch { history.loadCommits(root: r.root) }   // refresh the timeline on a live load
         sceneVersion += 1
         self.defaults.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
