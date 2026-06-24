@@ -116,9 +116,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         self.camera = camera
         self.semaphore = DispatchSemaphore(value: maxInFlight)
         self.targets = RenderTargets(device: context.device)
-        self.composite = try CompositePass(device: context.device, drawableFormat: RenderConfig.drawableFormat)
-        self.ssao = try SSAOPass(device: context.device)
-        self.bloom = try BloomPass(device: context.device)
+        self.composite = try CompositePass(context: context, drawableFormat: RenderConfig.drawableFormat)
+        self.ssao = try SSAOPass(context: context)
+        self.bloom = try BloomPass(context: context)
         self.dof = try DoFPass(device: context.device)
         self.sky = try SkyPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         self.dust = try DustPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)

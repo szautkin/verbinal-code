@@ -14,27 +14,12 @@ final class BloomPass {
     var threshold: Float = 1.3   // only true emissives (beacons/arcs) bloom — higher so nothing balloons into a sun
     var knee: Float = 0.7
 
-    init(device: MTLDevice) throws {
-        let lib = try device.makeLibrary(source: postFXShaderSource, options: nil)
-        guard let v = lib.makeFunction(name: "fullscreen_vtx"),
-              let th = lib.makeFunction(name: "bloom_threshold_frag"),
-              let dn = lib.makeFunction(name: "bloom_down13_frag"),
-              let up = lib.makeFunction(name: "bloom_up_tent_frag") else { throw RenderPassError.build }
-        func pipe(_ f: MTLFunction, additive: Bool) throws -> MTLRenderPipelineState {
-            let p = MTLRenderPipelineDescriptor()
-            p.vertexFunction = v; p.fragmentFunction = f
-            p.colorAttachments[0].pixelFormat = RenderConfig.hdrFormat; p.rasterSampleCount = 1
-            if additive {   // upsample accumulates each mip onto the higher one
-                p.colorAttachments[0].isBlendingEnabled = true
-                p.colorAttachments[0].rgbBlendOperation = .add
-                p.colorAttachments[0].sourceRGBBlendFactor = .one
-                p.colorAttachments[0].destinationRGBBlendFactor = .one
-            }
-            return try device.makeRenderPipelineState(descriptor: p)
-        }
-        thresholdPipeline = try pipe(th, additive: false)
-        downPipeline = try pipe(dn, additive: false)
-        upPipeline = try pipe(up, additive: true)
+    init(context: MetalContext) throws {
+        let hdr = RenderConfig.hdrFormat
+        thresholdPipeline = try context.fullscreenPipeline(fragment: "bloom_threshold_frag", format: hdr)
+        downPipeline = try context.fullscreenPipeline(fragment: "bloom_down13_frag", format: hdr)
+        // upsample accumulates each mip onto the higher one
+        upPipeline = try context.fullscreenPipeline(fragment: "bloom_up_tent_frag", format: hdr, blend: .additive)
     }
 
     private func draw(_ cmd: MTLCommandBuffer, into target: MTLTexture, load: MTLLoadAction = .dontCare,

@@ -9,16 +9,8 @@ final class CompositePass {
     var exposure: Float = 0.90         // a touch under 1 to protect the hottest box highlights from clipping flat
     var bloomIntensity: Float = 0.15   // restrained: a beacon should glow softly, never blow into a white blob
 
-    init(device: MTLDevice, drawableFormat: MTLPixelFormat) throws {
-        let library = try device.makeLibrary(source: postFXShaderSource, options: nil)
-        guard let vfn = library.makeFunction(name: "fullscreen_vtx"),
-              let ffn = library.makeFunction(name: "composite_frag") else { throw RenderPassError.build }
-        let pd = MTLRenderPipelineDescriptor()
-        pd.vertexFunction = vfn
-        pd.fragmentFunction = ffn
-        pd.colorAttachments[0].pixelFormat = drawableFormat
-        pd.rasterSampleCount = 1
-        self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
+    init(context: MetalContext, drawableFormat: MTLPixelFormat) throws {
+        self.pipeline = try context.fullscreenPipeline(fragment: "composite_frag", format: drawableFormat)
     }
 
     func encode(into enc: MTLRenderCommandEncoder, hdr: MTLTexture, bloom: MTLTexture) {

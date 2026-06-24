@@ -23,21 +23,9 @@ final class SSAOPass {
     var intensity: Float = 1.4
     var power: Float = 1.7
 
-    init(device: MTLDevice) throws {
-        let lib = try device.makeLibrary(source: postFXShaderSource, options: nil)
-        guard let v = lib.makeFunction(name: "fullscreen_vtx"),
-              let ssao = lib.makeFunction(name: "ssao_frag"),
-              let blur = lib.makeFunction(name: "ssao_blur_frag") else { throw RenderPassError.build }
-
-        let p1 = MTLRenderPipelineDescriptor()
-        p1.vertexFunction = v; p1.fragmentFunction = ssao
-        p1.colorAttachments[0].pixelFormat = .r8Unorm; p1.rasterSampleCount = 1
-        ssaoPipeline = try device.makeRenderPipelineState(descriptor: p1)
-
-        let p2 = MTLRenderPipelineDescriptor()
-        p2.vertexFunction = v; p2.fragmentFunction = blur
-        p2.colorAttachments[0].pixelFormat = .r8Unorm; p2.rasterSampleCount = 1
-        blurPipeline = try device.makeRenderPipelineState(descriptor: p2)
+    init(context: MetalContext) throws {
+        ssaoPipeline = try context.fullscreenPipeline(fragment: "ssao_frag", format: .r8Unorm)
+        blurPipeline = try context.fullscreenPipeline(fragment: "ssao_blur_frag", format: .r8Unorm)
     }
 
     /// Encodes the SSAO pass (depth → aoRaw) and the blur (aoRaw → aoBlur) onto `cmd`.

@@ -45,11 +45,21 @@ final class MetalContext {
     let depthState: MTLDepthStencilState
     let meshes: [ShapeClass: MeshBuffers]
 
+    // The post-process MSL (PostFXShaders) compiled ONCE — the composite/bloom/SSAO passes all share it
+    // (it was being recompiled three times at startup), plus its fullscreen-triangle vertex they all use.
+    let postFXLibrary: MTLLibrary
+    private let fullscreenVertex: MTLFunction
+
     init(device: MTLDevice, colorPixelFormat: MTLPixelFormat, depthPixelFormat: MTLPixelFormat) throws {
         self.device = device
 
         guard let q = device.makeCommandQueue() else { throw MetalError.noQueue }
         self.queue = q
+
+        let postFX = try device.makeLibrary(source: postFXShaderSource, options: nil)
+        guard let fsv = postFX.makeFunction(name: "fullscreen_vtx") else { throw MetalError.noFunctions }
+        self.postFXLibrary = postFX
+        self.fullscreenVertex = fsv
 
         let library = try device.makeLibrary(source: shaderSource, options: nil)
         guard let vfn = library.makeFunction(name: "vmain"),
@@ -146,5 +156,29 @@ final class MetalContext {
             .shard: try upload(ShapeMesh.shard()),
             .octagon: try upload(ShapeMesh.cylinder(segments: 8)),   // plate base option
         ]
+    }
+
+    /// One blend configuration a fullscreen post pass needs: opaque (overwrite), or additive (accumulate,
+    /// e.g. the bloom up-tent that adds each mip onto the higher one).
+    enum FullscreenBlend { case opaque, additive }
+
+    /// Build a fullscreen-triangle pipeline from the shared post-FX library: the common `fullscreen_vtx`
+    /// + the named fragment, single-sample, into `format`. Collapses the ~5 hand-rolled descriptor blocks
+    /// the composite/bloom/SSAO passes each duplicated.
+    func fullscreenPipeline(fragment: String, format: MTLPixelFormat,
+                            blend: FullscreenBlend = .opaque) throws -> MTLRenderPipelineState {
+        guard let ffn = postFXLibrary.makeFunction(name: fragment) else { throw RenderPassError.build }
+        let pd = MTLRenderPipelineDescriptor()
+        pd.vertexFunction = fullscreenVertex
+        pd.fragmentFunction = ffn
+        pd.colorAttachments[0].pixelFormat = format
+        pd.rasterSampleCount = 1
+        if blend == .additive {   // accumulate onto the destination (src*1 + dst*1)
+            pd.colorAttachments[0].isBlendingEnabled = true
+            pd.colorAttachments[0].rgbBlendOperation = .add
+            pd.colorAttachments[0].sourceRGBBlendFactor = .one
+            pd.colorAttachments[0].destinationRGBBlendFactor = .one
+        }
+        return try device.makeRenderPipelineState(descriptor: pd)
     }
 }
