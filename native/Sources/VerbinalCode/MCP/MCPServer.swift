@@ -181,6 +181,9 @@ final class MCPServer {
             let name = params["name"] as? String ?? ""
             guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
             let args = params["arguments"] as? [String: Any] ?? [:]
+            if let missing = Self.missingRequired(args, schema: tool.inputSchema) {
+                return errorReply(id, -32602, "Invalid params for \(name): missing required `\(missing)`")
+            }
             if let problem = Self.invalidArgument(args, schema: tool.inputSchema) {
                 return errorReply(id, -32602, "Invalid params for \(name): \(problem)")
             }
@@ -203,12 +206,25 @@ final class MCPServer {
         return try? JSONSerialization.data(withJSONObject: o)
     }
 
+    /// First declared-`required` param that the call omits (→ -32602), or nil. A param is required when the
+    /// tool's invoke closure has NO meaningful `??` default for it (an empty-string sentinel like
+    /// `a["node"] as? String ?? ""` still counts as required — the empty value is a failure, not a default);
+    /// `VerbinalTools` lists these via `obj(_:required:)`. An explicit null counts as omitted, mirroring
+    /// `invalidArgument` and the tools' own coercion, so a `{"x": null}` can't sneak past as "present".
+    /// Tools with a meaningful default (e.g. `?? 200`, `?? "function"`, `?? true`) declare no `required` and
+    /// keep working when the arg is omitted — this never over-restricts them.
+    static func missingRequired(_ args: [String: Any], schema: [String: Any]) -> String? {
+        guard let required = schema["required"] as? [String] else { return nil }
+        for key in required where (args[key] == nil || args[key] is NSNull) { return key }
+        return nil
+    }
+
     /// Validates each PRESENT argument against its declared JSON-Schema type, returning a message for the
     /// first mismatch (→ -32602) or nil. Deliberately as lenient as the tools' own coercion (a numeric
     /// string counts as a number; an explicit null is treated as absent), so a correct call is never
     /// rejected — only a genuinely cross-typed arg (e.g. an array where a string is expected, which the
-    /// tools would otherwise silently drop to a sentinel). Missing required args are NOT enforced here:
-    /// several tools intentionally default them.
+    /// tools would otherwise silently drop to a sentinel). Missing required args are enforced separately by
+    /// `missingRequired`; this only type-checks the args that ARE present.
     static func invalidArgument(_ args: [String: Any], schema: [String: Any]) -> String? {
         guard let props = schema["properties"] as? [String: Any] else { return nil }
         for (key, value) in args {

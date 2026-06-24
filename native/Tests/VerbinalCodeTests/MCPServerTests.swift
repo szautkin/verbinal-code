@@ -90,6 +90,67 @@ final class MCPServerTests: XCTestCase {
         XCTAssertNotNil(resp?["result"], "valid call returns a result")
     }
 
+    func testToolCallRejectsMissingRequiredArgument() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        // `select_file` requires `path` (its closure has a `?? ""` failure sentinel, not a meaningful
+        // default). Omitting it is Invalid params (-32602), and the message names the missing param.
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": ["name": "select_file", "arguments": [String: Any]()]])))
+        let error = resp?["error"] as? [String: Any]
+        XCTAssertEqual(error?["code"] as? Int, -32602)
+        XCTAssertTrue((error?["message"] as? String)?.contains("path") ?? false, "message names the missing param")
+        XCTAssertNil(resp?["result"])
+    }
+
+    func testToolCallRejectsOneMissingOfSeveralRequired() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        // `set_construct` requires both `node` and `construct`. Supplying only `node` still fails (-32602),
+        // and the report points at the one that's missing.
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 11, "method": "tools/call",
+            "params": ["name": "set_construct", "arguments": ["node": "fn:foo"]]])))
+        let error = resp?["error"] as? [String: Any]
+        XCTAssertEqual(error?["code"] as? Int, -32602)
+        XCTAssertTrue((error?["message"] as? String)?.contains("construct") ?? false)
+    }
+
+    func testExplicitNullForRequiredArgumentIsMissing() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        // An explicit JSON null is treated as omitted (matching the type-validator + the tools' coercion):
+        // it must not sneak past the required check as "present".
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 12, "method": "tools/call",
+            "params": ["name": "select_file", "arguments": ["path": NSNull()]]])))
+        XCTAssertEqual((resp?["error"] as? [String: Any])?["code"] as? Int, -32602)
+    }
+
+    func testToolCallAllowsOmittedOptionalArguments() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        // These tools all give every param a MEANINGFUL default (`?? "function"`, all-optional, `?? 0`), so
+        // an empty `arguments` is a valid call — enforcement must NOT over-restrict them.
+        for name in ["set_view_mode", "find_nodes", "camera_orbit", "list_files", "capture_scene"] {
+            let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 13, "method": "tools/call",
+                "params": ["name": name, "arguments": [String: Any]()]])))
+            XCTAssertNil(resp?["error"], "\(name) has only optional params; omitting them must still succeed")
+            XCTAssertNotNil(resp?["result"], "\(name) returns a result with no args")
+        }
+    }
+
+    func testToolsListAdvertisesRequired() {
+        let server = MCPServer(tools: VerbinalTools.all())
+        let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 14, "method": "tools/list"])))
+        let tools = (resp?["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
+        let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { t -> (String, [String: Any])? in
+            (t["name"] as? String).map { ($0, t) }
+        })
+        // A required-bearing tool advertises its `required` array in the schema…
+        let selectFileReq = (byName["select_file"]?["inputSchema"] as? [String: Any])?["required"] as? [String]
+        XCTAssertEqual(selectFileReq, ["path"])
+        let setConstructReq = Set((byName["set_construct"]?["inputSchema"] as? [String: Any])?["required"] as? [String] ?? [])
+        XCTAssertEqual(setConstructReq, ["node", "construct"])
+        // …and an all-optional tool advertises none.
+        XCTAssertNil((byName["set_view_mode"]?["inputSchema"] as? [String: Any])?["required"],
+                     "a tool with a meaningful default must not declare `required`")
+    }
+
     func testMalformedRequestWithIdGetsInvalidRequest() {
         let server = MCPServer(tools: [])
         // Valid JSON, has an id, but no `method` → -32600 (previously: silent nil, leaving the client hung).
