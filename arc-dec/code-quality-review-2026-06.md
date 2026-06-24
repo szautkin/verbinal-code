@@ -231,13 +231,36 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   malformed request carrying an `id` but no `method` now gets `-32600` instead of silence. The
   *missing-required* half is deferred — it needs a per-tool `required` schema annotation (several tools
   intentionally default omitted params, so it can't be inferred safely from the descriptions).
-- **T3 — in progress.** Shared lexer char-predicates (`isIdentStart`/`isIdentCont`/`isNumberChar`/
-  `firstIsUpper`/`isScreamingCase` — the last duplicated 9× across the package) extracted to
-  `SyntaxCore.LexChars` as the single source of truth; the 6 hand-written highlighters forward to it, with
-  the genuine per-language divergences (C's no-`_`, Python's exponent signs, JS's `$`) as parameters.
-  Behaviour-preserving — ParserKit conformance + fuzz + oracle suite green (82 tests). The
-  `add`/`lineOf`/`diag` token+diag sink (duplicated 5×, incl. the 50-diagnostic cap) is likewise extracted
-  to `SyntaxCore.TokenSink`. The identifier-classification cascade (6×) is unified into
-  `LexChars.classifyWord` (and the then-dead local `firstIsUpper`/`isScreamingCase` forwarders removed).
-  Remaining T3: the script/markup/config predicate variants, and the full `LexCore`/`LanguageProfile` table.
-- **T1, T2, T4, T5 — open** (recommended follow-ups above).
+- **T3 — done.** The full ParserKit dedup: shared char-predicates (`SyntaxCore.LexChars`), the token+diag
+  sink (`SyntaxCore.TokenSink`), the classify cascade (`LexChars.classifyWord`), AND the table-driven scanner
+  core `SyntaxCore.LexCore` (a `LanguageProfile` of flags + verbatim per-language scanner closures) onto
+  which C/C#/Kotlin/Rust now reduce via `LexCore.run`; the script/markup/config/markdown variants route
+  through `LexChars`/`TokenSink`. Behaviour-preserving (the tree-sitter differential oracle + 8000-deep fuzz
+  prove identical tokens/diagnostics); 82 ParserKit tests green. The LexCore step was net **+222** (verbatim
+  scanner closures + Sendable/doc boilerplate offset the ~117-line driver dedup) — the win is **OCP**
+  (a C-family language is now a profile + a few closures) + the scan driver living once, not raw LOC.
+- **T1 — done.** A `@Persisted` property wrapper (static-`subscript(_enclosingInstance:)` → fires
+  `objectWillChange`, same UserDefaults keys, same rebuild trigger) collapses the ~20 setters; collaborators
+  (UserDefaults/clock/MCP/Watcher/ProjectStore) injected through `init`, deleting all 3 `isRunningTests`
+  control-flow branches. Adversarially verified: reactivity preserved, keys byte-identical, seams real. +6 tests.
+- **T4 — done.** `ScenePicker` extracted (pure, GPU-free, unit-tested); the shadow map gated separately from
+  SSAO/reflection (skips only a pure orbit in fixed-light modes — `.headlight` still re-renders, so the old
+  "shadow re-renders on every camera move" T4c finding above is **resolved**); shared `ShaderHelpers` MSL
+  (one PCF core + fog/noise/fill) + a shared `billboardCorner`. RenderSnapshot pixel signatures
+  byte-identical; +6 tests. Renderer 767→720 LOC.
+- **T2 — done.** One `PlateTransformer` (`PlateFootprint` owns the single `margin`/`contains`; `PlateRide`
+  the mappers) — all three rubber-band paths (build rotation, instance preview, overlay preview) route
+  through it; the `BoardScene` golden fingerprint is unchanged (the invariant is now structural).
+- **T5 — done.** Shared `CalloutCard` + `MaterialSlider` + theme tokens (3 card copies + 3 slider builders
+  collapsed; legend logic lifted onto the model), one `GitRunning`/`GitParse` seam (`/usr/bin/git` kept;
+  parsing now unit-testable), and a `TestSupport` target factoring the duplicated test helpers. +14 tests.
+- **Review cleanup — done.** A final 3-lens adversarial review (+ combined test run) found **no behaviour
+  bugs**; the flagged dead code (`PlateRide.instanceModel`, `Persisted` key/default fields, `Font.cadFootnote`,
+  `canRenderOffscreen`, an unused import) was pruned and the `GitMeta` seam + `lastRepoKey` store consistency
+  completed.
+
+**Final state (supersedes the Priority/per-subsystem findings above — most are now resolved):** 28 commits
+on `feat/scene-graph` (B1–B7 + B4/B6 + T1–T5 + cleanup), unpushed. Combined suite: **native 296 / 0
+failures, ParserKit 82 / 0 (1 expected REPO_CORPUS skip)**, build clean. Net 69 files, **+2627 / −1212**.
+Remaining follow-ups: B6's *missing-required* MCP arg validation; wiring the `REPO_CORPUS` soundness corpus
+default-on; and a dedicated test for T4's shadow-gate skip (currently verified by code-reading).
