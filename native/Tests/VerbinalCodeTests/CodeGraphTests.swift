@@ -311,6 +311,30 @@ final class CodeGraphTests: XCTestCase {
         }
     }
 
+    /// Grapheme-vs-byte edge: a combining mark fused onto a token's last character.
+    /// `"Socket\u{0301}"` contains the bytes of "Socket", but the trailing `t` and the combining acute form ONE
+    /// grapheme, so `String.contains("Socket")` is FALSE (no grapheme-aligned substring). A naive byte search
+    /// would (wrongly) report a network effect here; `classify` must agree with `String.contains` — i.e. emit
+    /// NOTHING — because it confirms every byte hit against `String.contains`. This is the exact divergence class
+    /// that a pure byte search introduced; the prefilter+confirm design closes it. (ASCII source never hits this;
+    /// the test exists so the parity bar is honest on ALL inputs, not just the ASCII regime.)
+    func testClassifyMatchesStringContainsOnCombiningMarkBoundary() {
+        let cases: [[String]] = [
+            ["Socket\u{0301}"],                 // network token bytes present, but fused → no grapheme match
+            ["open(\u{0301}path)"],             // storage `open(` … `(` then combining mark
+            ["fetch(\u{0301}u)"],               // network `fetch(`
+            ["URLSession\u{0301}.shared"],      // network `URLSession`
+            ["Socket\u{0301} and a real Socket"], // fused occurrence is rejected; the bare one is a true match
+            ["print(\u{0301}\"x\")"],           // console `print(`
+        ]
+        for lines in cases {
+            let f = fn("u", "a.swift", 1, 1)
+            XCTAssertEqual(ExternalClassifier.classify(f, bodyLines: lines),
+                           referenceRefs(f, bodyLines: lines),
+                           "classify must equal String.contains on combining-mark boundary: \(lines)")
+        }
+    }
+
     // MARK: FP-free masking — the pipeline feeds CallGraph/ExternalClassifier FunctionExtractor.maskedLines
     // (strings + comments blanked), so a token that lives only inside a string/comment can't manufacture a
     // false call edge or external effect.

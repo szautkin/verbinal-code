@@ -365,24 +365,31 @@ enum ImportExtractor {
 /// Classifies a function's external interactions (network, storage, etc.) by
 /// scanning its body for characteristic substrings, plus user-event inference.
 enum ExternalClassifier {
-    /// The characteristic substrings per channel — SAME tokens/order as before, but each token's UTF-8 bytes
-    /// are precomputed ONCE (process-wide) so `classify` can byte-search instead of re-`String.contains`-ing
-    /// every token on every function. These are all ASCII, so a UTF-8 byte search is identical to the old
-    /// `String.contains` (verified by fuzzing 60k Unicode bodies — 0 mismatches), but ~45× cheaper.
-    private static let networkTokenBytes = bytes(["URLSession", "URLRequest", "dataTask", "fetch(",
-                                                  "https://", "http://", "NWConnection", "Socket",
-                                                  "WebSocket", "axios"])
-    private static let storageTokenBytes = bytes(["FileManager", "Data(contentsOf", ".write(to", "FileHandle",
-                                                  "UserDefaults", "fopen", "open(", "SQLite", "CoreData", "fs."])
-    private static let consoleTokenBytes = bytes(["print(", "NSLog", "os_log", "console.log",
-                                                  "Logger(", "logger.", "os.Logger"])
-    private static let timerTokenBytes   = bytes(["Timer(", "asyncAfter", "setTimeout(", "setInterval(",
-                                                  "DispatchSource.makeTimerSource", "sleep("])
+    /// The characteristic substrings per channel — SAME tokens/order as before. Each token is stored as its
+    /// UTF-8 bytes (for a fast first-byte-gated byte prefilter) PAIRED with the original string (for the
+    /// authoritative grapheme-aware confirmation). The byte scan rejects the common "token absent" case without
+    /// touching String machinery; a byte hit is then CONFIRMED with `String.contains`, so the verdict is
+    /// byte-for-byte identical to the original all-`String.contains` classifier — including the pathological case
+    /// where a combining mark fuses onto a token's last character (token bytes present, but no grapheme-aligned
+    /// substring, so `String.contains` is false). `String.contains` runs only on a positive byte hit (rare per
+    /// token), so the bulk of the work stays in fast byte-land — the speed win — while output parity is exact.
+    private struct Token { let bytes: [UInt8]; let string: String }
 
-    private static func bytes(_ tokens: [String]) -> [[UInt8]] { tokens.map { Array($0.utf8) } }
+    private static let networkTokens = tokens(["URLSession", "URLRequest", "dataTask", "fetch(",
+                                               "https://", "http://", "NWConnection", "Socket",
+                                               "WebSocket", "axios"])
+    private static let storageTokens = tokens(["FileManager", "Data(contentsOf", ".write(to", "FileHandle",
+                                               "UserDefaults", "fopen", "open(", "SQLite", "CoreData", "fs."])
+    private static let consoleTokens = tokens(["print(", "NSLog", "os_log", "console.log",
+                                               "Logger(", "logger.", "os.Logger"])
+    private static let timerTokens   = tokens(["Timer(", "asyncAfter", "setTimeout(", "setInterval(",
+                                               "DispatchSource.makeTimerSource", "sleep("])
+
+    private static func tokens(_ ts: [String]) -> [Token] { ts.map { Token(bytes: Array($0.utf8), string: $0) } }
 
     static func classify(_ fn: FunctionSymbol, bodyLines: [String]) -> [ExternalRef] {
-        let bodyBytes = Array(bodyLines.joined(separator: "\n").utf8)   // built once per function
+        let bodyString = bodyLines.joined(separator: "\n")   // built once per function
+        let bodyBytes = Array(bodyString.utf8)               // byte view for the fast prefilter
         var refs: [ExternalRef] = []
         var seenChannels = Set<ExternalChannel>()
 
@@ -396,18 +403,20 @@ enum ExternalClassifier {
             add(.userEvent, outbound: false)
         }
 
-        if containsAny(bodyBytes, networkTokenBytes) { add(.network, outbound: true) }
-        if containsAny(bodyBytes, storageTokenBytes) { add(.storage, outbound: true) }
-        if containsAny(bodyBytes, consoleTokenBytes) { add(.console, outbound: true) }
-        if containsAny(bodyBytes, timerTokenBytes)   { add(.timer,   outbound: true) }
+        if containsAny(bodyBytes, bodyString, networkTokens) { add(.network, outbound: true) }
+        if containsAny(bodyBytes, bodyString, storageTokens) { add(.storage, outbound: true) }
+        if containsAny(bodyBytes, bodyString, consoleTokens) { add(.console, outbound: true) }
+        if containsAny(bodyBytes, bodyString, timerTokens)   { add(.timer,   outbound: true) }
 
         return refs
     }
 
-    /// True if any token's bytes occur contiguously in `body` — one linear byte scan per token (first-byte
-    /// gated), instead of `String.contains` per token. ASCII tokens ⇒ byte-identical to the old substring test.
-    private static func containsAny(_ body: [UInt8], _ tokens: [[UInt8]]) -> Bool {
-        for token in tokens where contains(body, token) { return true }
+    /// True if any token occurs in the body. The first-byte-gated byte scan rejects the common "token absent"
+    /// case cheaply; a byte hit is CONFIRMED with `String.contains`, so the verdict matches the original
+    /// grapheme-aware classifier exactly (a `String.contains` hit always implies the bytes are present, so the
+    /// byte prefilter never rejects a real match — it only skips the expensive String scan on the common miss).
+    private static func containsAny(_ bodyBytes: [UInt8], _ bodyString: String, _ tokens: [Token]) -> Bool {
+        for t in tokens where contains(bodyBytes, t.bytes) && bodyString.contains(t.string) { return true }
         return false
     }
 
