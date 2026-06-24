@@ -151,9 +151,23 @@ final class MCPServer {
 
     /// `nonisolated` so the socket read/send runs OFF the main actor; only `handle` (and the tool invoke
     /// inside it) hops onto the main actor. A tool-triggered re-render therefore can't block the reply.
+    ///
+    /// A clean EOF finishes `incoming` without throwing, so the loop just ends and we close silently — a
+    /// peer that simply hung up is not an error. But a framing/overflow/I-O fault finishes the stream by
+    /// THROWING (`MCPTransportError.framing` on a malformed Content-Length header or buffer overflow,
+    /// `.io` on a read fault), which lands here looking identical to a disconnect unless we inspect it. We
+    /// log those to stderr (the same channel the rest of the lifecycle uses) so a protocol bug is
+    /// debuggable instead of silently dropping the connection.
     nonisolated func serve(on transport: MCPTransport) async {
         do { for try await frame in transport.incoming { if let resp = await handle(frame) { try? await transport.send(resp) } } }
-        catch { /* connection ended */ }
+        catch let error as MCPTransportError {
+            switch error {
+            case .closed: break                                     // peer hung up while we were mid-stream
+            case .framing, .io:
+                FileHandle.standardError.write(Data("[mcp] connection dropped — \(error.localizedDescription)\n".utf8))
+            }
+        }
+        catch { FileHandle.standardError.write(Data("[mcp] connection dropped — \(error.localizedDescription)\n".utf8)) }
         await transport.close()
     }
 
