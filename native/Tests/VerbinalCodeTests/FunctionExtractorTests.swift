@@ -160,6 +160,120 @@ final class FunctionExtractorTests: XCTestCase {
         XCTAssertTrue(names.contains("make"),   "`function …` expression is a function")
     }
 
+    // MARK: - JS/TS: a function literal whose RHS WRAPS to the next line
+
+    // Positive: `const NAME =` with the function literal beginning on the FOLLOWING line. The single-line probe
+    // bails (nothing after `=`), so the multi-line continuation scan must pick these up — all four literal
+    // shapes — and span them correctly.
+    func testJSTSMultilineAssignedFunctionsAreExtracted() {
+        let src = """
+        const handler =
+          async (e) => {
+            await save(e)
+          }
+        const builder =
+          function (opts) {
+            return opts
+          }
+        const dbl =
+          x => x * 2
+        const wrap = (
+          a,
+          b
+        ) => a + b
+        const make =
+          () => ({ ok: true })
+        """
+        let syms = FunctionExtractor.extract(path: "x.ts", content: src)
+        let by = Dictionary(uniqueKeysWithValues: syms.map { ($0.name, $0) })
+        XCTAssertNotNil(by["handler"], "`const handler =` ⏎ `async (e) => {…}` is a function")
+        XCTAssertEqual(by["handler"]?.isAsync, true, "the async sits on the wrapped continuation line")
+        XCTAssertNotNil(by["builder"], "`const builder =` ⏎ `function (opts) {…}` is a function expression")
+        XCTAssertNotNil(by["dbl"], "`const dbl =` ⏎ `x => x*2` is a bare-param arrow")
+        XCTAssertNotNil(by["wrap"], "`const wrap = (` ⏎ params ⏎ `) => …` is an arrow with wrapped params")
+        XCTAssertNotNil(by["make"], "`const make =` ⏎ `() => (…)` is an arrow")
+        // Spans: the body-end finder already crosses lines, so the wrapped header → real body end.
+        XCTAssertEqual(by["handler"].map { $0.startLine...$0.endLine }, 1...4, "spans header line to the arrow block close")
+        XCTAssertEqual(by["builder"].map { $0.startLine...$0.endLine }, 5...8, "spans to the function-expression close")
+    }
+
+    // The continuation line must NOT be counted a SECOND time as its own declaration (e.g. `async (e) => {` on
+    // its own line is not a class method): exactly one symbol per wrapped function.
+    func testJSTSMultilineAssignedFunctionIsNotDoubleCounted() {
+        let src = """
+        const handler =
+          async (e) => {
+            return e
+          }
+        """
+        let names = FunctionExtractor.extract(path: "x.ts", content: src).map { $0.name }
+        XCTAssertEqual(names, ["handler"], "the wrapped function is one symbol, not two")
+    }
+
+    // Adversarial NEGATIVES: a `const NAME =` whose RHS wraps to the next line but is NOT a direct function
+    // literal — an object literal, array, ternary, switch/IIFE/call args, a member chain ending in a callback,
+    // a parenthesised expression. None may become a function (the FP-free bar): they are all values.
+    func testJSTSMultilineNonFunctionRHSNeverBecomesAFunction() {
+        let src = """
+        const objLit =
+          {
+            run: () => doThing(),
+            onTap: (e) => e.preventDefault(),
+          }
+        const arrLit =
+          [
+            (x) => x + 1,
+            (y) => y - 1,
+          ]
+        const ternary =
+          cond
+            ? (a) => a
+            : (b) => b
+        const mapped =
+          items
+            .map((item) => item.id)
+        const memoized =
+          useMemo(() => computeBig(data), [data])
+        const iife =
+          (() => {
+            return 1
+          })()
+        const grouped =
+          (alpha + beta) * gamma
+        const called =
+          factory({
+            handler: (e) => e,
+          })
+        const reassigned =
+          existingValue
+        const numeric =
+          42
+        """
+        let names = Set(FunctionExtractor.extract(path: "x.ts", content: src).map { $0.name })
+        for bad in ["objLit", "arrLit", "ternary", "mapped", "memoized", "iife",
+                    "grouped", "called", "reassigned", "numeric"] {
+            XCTAssertFalse(names.contains(bad), "`const \(bad) =` ⏎ <non-function> is a value, NOT a function")
+        }
+        // And the nested arrows inside those values are callbacks, never top-level functions of these names.
+        XCTAssertFalse(names.contains("run"), "an object property arrow is not a standalone function")
+        XCTAssertFalse(names.contains("onTap"), "an object property arrow is not a standalone function")
+    }
+
+    // A same-line RHS that is NOT whitespace must keep its single-line semantics — the multi-line scan must not
+    // reach across the newline and reinterpret it. `const x = items` ⏎ `.map(...)` is a method chain (a value).
+    func testJSTSNonEmptySameLineRHSIsNotReinterpretedAcrossNewline() {
+        let src = """
+        const list = items
+          .map((x) => x.id)
+        const eq = a === b
+        const ok = isReady ? yes : no
+        """
+        let names = Set(FunctionExtractor.extract(path: "x.ts", content: src).map { $0.name })
+        XCTAssertFalse(names.contains("list"), "`= items` ⏎ `.map(...)` is a value, not a function")
+        XCTAssertFalse(names.contains("eq"), "`= a === b` is a boolean, not a function")
+        XCTAssertFalse(names.contains("ok"), "a ternary value is not a function")
+    }
+
     // MARK: - JS/TS: function spans (start … end) drive the code-viewer selection background
 
     private func jstsSpans(_ src: String) -> [String: ClosedRange<Int>] {

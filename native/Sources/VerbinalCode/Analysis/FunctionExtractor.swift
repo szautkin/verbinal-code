@@ -377,9 +377,15 @@ enum FunctionExtractor {
                 }
             }
 
-            // `const/let/var NAME = (…) =>` | `= async (…) =>` | `= function` — arrow OR function expression.
-            if decl == nil, let assigned = jstsAssignedFunctionName(line) {
-                decl = (assigned.name, line.contains("function*"), assigned.isArrow)
+            // `const/let/var NAME = <function literal>` — arrow OR function expression. The RHS may sit on this
+            // line OR WRAP to following lines (`const h =` ⏎ `async () => {…}`, `const wrap = (` ⏎ params ⏎ `) =>
+            // …`). One mask/position-based scan handles both: it requires the RHS to BEGIN a DIRECT function
+            // literal, so a value that merely contains a nested arrow (an object/array/ternary/call/member-chain)
+            // is never a function — zero false positives. See `jstsAssignedFunctionName`.
+            var continuationIsAsync = false
+            if decl == nil, let assigned = jstsAssignedFunctionName(mask, rawLine: lines[idx], lineIndex: idx) {
+                decl = (assigned.name, false, assigned.isArrow)
+                continuationIsAsync = assigned.isAsync
             }
 
             // Class methods: `NAME(...) {` (best-effort; excludes keywords/calls) — brace-bodied.
@@ -394,7 +400,9 @@ enum FunctionExtractor {
             let end = jstsFunctionEnd(mask: mask, headerIndex: idx, isArrow: d.isArrow)
             let body = bodyText(lines: maskedLines, startIndex: idx, endLine1Based: end)
             let isGenerator = d.isGenerator || body.contains("yield ")
-            let isAsync = line.contains("async")
+            // `async` may sit on the header line (single-line decl) OR on the wrapped continuation (`const h =` ⏎
+            // `async () => …`); take it from whichever the declaration actually came from.
+            let isAsync = line.contains("async") || continuationIsAsync
             let isExported = line.contains("export")
             let returnsJSX = jsx && bodyReturnsJSX(mask: mask, from: idx, toLine1Based: end)
             let kind = jstsKind(name: d.name, jsx: jsx, isGenerator: isGenerator, returnsJSX: returnsJSX)
@@ -404,60 +412,104 @@ enum FunctionExtractor {
         return symbols
     }
 
-    /// Matches `const NAME = (…) =>`, `= x =>`, `= async (…) =>`, or `= function`. Returns NAME + whether the
-    /// body is an ARROW (vs a `function` expression) — the body-end finder needs that to pick its delimiter.
-    private static func jstsAssignedFunctionName(_ line: String) -> (name: String, isArrow: Bool)? {
+    /// Matches `const/let/var NAME = <function literal>` where the literal is `(…) =>`, `x =>`, `async (…) =>`,
+    /// or `function`. The literal may sit on this line OR WRAP to following lines. Returns NAME + whether it is
+    /// an ARROW (vs a `function` expression — the body-end finder needs that) + whether it is `async`.
+    ///
+    /// FP-free contract — the RHS must BEGIN a DIRECT function literal:
+    ///   • `function` / `async function`     → function expression
+    ///   • `async (…) =>` | `async IDENT =>` → arrow
+    ///   • `(…) =>` (matching `)` then `=>`) → arrow
+    ///   • `IDENT =>`                        → arrow
+    /// Anything else — an object `{…}`, array `[…]`, ternary, a call `foo(…)`, a member chain `xs.map(…)`, an
+    /// IIFE `(() => …)()`, a parenthesised expression `(a+b)*c`, or a bare value — is NOT a function. This is the
+    /// guard that stops a `.map(...)`/`useMemo(...)` value (whose nested arrow is a CALLBACK) from being read as
+    /// a function. The arrow's `=>` must be on the SAME line as the `)`/IDENT it follows (a newline there is a JS
+    /// syntax error), keeping the multi-line scan tight.
+    ///
+    /// Crossing the newline to a wrapped RHS is gated on the RAW header line being whitespace-only after `=`:
+    /// otherwise a string/template RHS that the mask BLANKED (`const t = ` + a `\`…\`` → all spaces) would look
+    /// "empty" and the scan would wrongly attribute the NEXT real declaration to this `const`.
+    private static func jstsAssignedFunctionName(_ mask: [[Character]], rawLine: String, lineIndex: Int)
+        -> (name: String, isArrow: Bool, isAsync: Bool)? {
+        let line = String(mask[lineIndex])
         var keyword: String? = nil
         for kw in ["const ", "let ", "var "] where line.range(of: kw).map({ isWordBoundaryBefore(line, $0.lowerBound) }) == true {
             keyword = kw
             break
         }
-        guard let kw = keyword else { return nil }
-        guard let eq = line.range(of: "=") else { return nil }
-        let rhs = line[eq.upperBound...]
-        // The RHS must be a DIRECT function literal. A bare `=>`/`function` ANYWHERE in the RHS is too
-        // loose: `const list = items.map(x => …)` assigns an ARRAY and `const memo = useMemo(() => …, [])`
-        // assigns a value — the arrow is a nested CALLBACK, not the assigned value. Reading those as
-        // functions is what tagged a JSX sub-block (a `.map(...)` over markup) as a bogus "function".
-        guard let kind = Self.rhsFunctionKind(rhs) else { return nil }
+        guard let kw = keyword, let eq = line.range(of: "=") else { return nil }
         guard let name = identifier(in: line, after: String(kw.dropLast()), terminator: "=") else { return nil }
-        return (name, kind == .arrow)
+
+        // First significant token of the RHS in the MASK (skips whitespace + blank lines + blanked strings).
+        let eqCol = line.distance(from: line.startIndex, to: eq.lowerBound)
+        guard let start = firstSignificant(mask, fromLine: lineIndex, fromCol: eqCol + 1) else { return nil }
+        // If that token is on a LATER line, the header line's RAW RHS must be whitespace-only — a non-blank raw
+        // RHS means the value lives here (e.g. a blanked string/template) and the next line is a NEW statement.
+        if start.line != lineIndex {
+            let rawAfterEq = rawLine.range(of: "=").map { rawLine[$0.upperBound...] } ?? Substring(rawLine)
+            guard rawAfterEq.allSatisfy({ $0 == " " || $0 == "\t" }) else { return nil }
+        }
+        guard let kind = rhsFunctionKindAt(mask, line: start.line, col: start.col) else { return nil }
+        return (name, kind.isArrow, kind.isAsync)
     }
 
-    private enum RHSFunc { case arrow, function }
-
-    /// The kind of function literal the assignment RHS IS — `.arrow` (`(…) =>` / `x =>` / `async …`) or
-    /// `.function` (a `function` expression) — or nil when the RHS is an expression that merely CONTAINS a
-    /// nested arrow callback (a value, not a function). Single-line heuristic.
-    private static func rhsFunctionKind(_ rhs: Substring) -> RHSFunc? {
-        let s = rhs.drop(while: { $0 == " " || $0 == "\t" })
-        if hasKeywordPrefix(s, "function") { return .function }
-        if hasKeywordPrefix(s, "async") {
-            let after = s.dropFirst("async".count).drop(while: { $0 == " " || $0 == "\t" })
-            if hasKeywordPrefix(after, "function") { return .function }
-            return (after.hasPrefix("(") || startsWithBareParamArrow(after)) ? .arrow : nil
+    /// Classifies the function-literal kind that BEGINS at (line, col) in the mask, or nil if that position does
+    /// not start a direct function literal (see `jstsAssignedFunctionName` for the grammar + FP contract).
+    private static func rhsFunctionKindAt(_ mask: [[Character]], line: Int, col: Int) -> (isArrow: Bool, isAsync: Bool)? {
+        let word = wordAt(mask, line: line, col: col)
+        if word == "function" { return (false, false) }
+        if word == "async" {
+            // Past `async`, the next significant token must itself start a function literal.
+            let afterCol = col + word.count
+            guard let p = firstSignificant(mask, fromLine: line, fromCol: afterCol) else { return nil }
+            let w2 = wordAt(mask, line: p.line, col: p.col)
+            if w2 == "function" { return (false, true) }
+            if mask[p.line][p.col] == "(" && parenIsArrowHead(mask, line: p.line, col: p.col) { return (true, true) }
+            if identArrowSameLine(mask, line: p.line, col: p.col) { return (true, true) }
+            return nil
         }
-        if s.hasPrefix("(") { return rhs.contains("=>") ? .arrow : nil }   // `(params) => …` — require the arrow
-        return startsWithBareParamArrow(s) ? .arrow : nil                  // `x => …`
+        if mask[line][col] == "(" && parenIsArrowHead(mask, line: line, col: col) { return (true, false) }
+        if identArrowSameLine(mask, line: line, col: col) { return (true, false) }
+        return nil
     }
 
-    /// `IDENT =>` — a single-parameter arrow with no parens (e.g. `x => x * 2`).
-    private static func startsWithBareParamArrow(_ s: Substring) -> Bool {
-        var ident = String()
-        for ch in s {
-            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { ident.append(ch) } else { break }
+    /// The identifier/keyword word at (line, col) — a maximal run of `[A-Za-z0-9_$]`. Empty if (line, col) is
+    /// not an identifier char. (Identifiers never span lines, so a single row suffices.)
+    private static func wordAt(_ mask: [[Character]], line: Int, col: Int) -> String {
+        let row = mask[line]
+        guard col < row.count else { return "" }
+        var i = col, out = String()
+        while i < row.count {
+            let ch = row[i]
+            if ch.isLetter || ch.isNumber || ch == "_" || ch == "$" { out.append(ch); i += 1 } else { break }
         }
+        return out
+    }
+
+    /// A `(` at (line, col) whose matching `)` is immediately followed (same line, spaces only) by `=>` — i.e.
+    /// the parameter list of an arrow, NOT a parenthesised expression / call argument list. Matching across
+    /// lines (wrapped params) is fine; the `=>` adjacency to `)` is required on `)`'s own line (JS forbids a
+    /// newline there).
+    private static func parenIsArrowHead(_ mask: [[Character]], line: Int, col: Int) -> Bool {
+        let close = matchClose(mask, fromLine: line, fromCol: col, open: "(", close: ")")
+        // `matchClose` returns the position JUST AFTER the `)`. Scan spaces on that row to the `=>`.
+        guard close.line < mask.count else { return false }
+        let row = mask[close.line]
+        var i = close.col
+        while i < row.count, row[i] == " " || row[i] == "\t" { i += 1 }
+        return i + 1 < row.count && row[i] == "=" && row[i + 1] == ">"
+    }
+
+    /// A bare-parameter arrow head `IDENT =>` starting at (line, col): an identifier immediately followed (same
+    /// line, spaces only) by `=>`. A member access `x.y`, a call `x(`, or anything else is not.
+    private static func identArrowSameLine(_ mask: [[Character]], line: Int, col: Int) -> Bool {
+        let ident = wordAt(mask, line: line, col: col)
         guard !ident.isEmpty else { return false }
-        let after = s.dropFirst(ident.count).drop(while: { $0 == " " || $0 == "\t" })
-        return after.hasPrefix("=>")
-    }
-
-    /// `s` begins with `kw` as a whole word (the next char isn't an identifier char) — so `function`
-    /// matches the keyword but `functionName(` (a call) does not.
-    private static func hasKeywordPrefix(_ s: Substring, _ kw: String) -> Bool {
-        guard s.hasPrefix(kw) else { return false }
-        guard let after = s.dropFirst(kw.count).first else { return true }   // keyword is the whole RHS
-        return !(after.isLetter || after.isNumber || after == "_" || after == "$")
+        let row = mask[line]
+        var i = col + ident.count
+        while i < row.count, row[i] == " " || row[i] == "\t" { i += 1 }
+        return i + 1 < row.count && row[i] == "=" && row[i + 1] == ">"
     }
 
     /// Best-effort class-method detection: an indented line of the form
