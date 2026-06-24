@@ -45,6 +45,10 @@ final class PeopleSystem {
     private var currentBuffer: MTLBuffer?
     private var currentCount = 0
 
+    // Walker spawn/roam jitter draws from THIS generator, not the global RNG, so a test can seed it and get
+    // deterministic walker behaviour. Defaults to the system RNG → live behaviour is unchanged (still random).
+    private var rng: any RandomNumberGenerator
+
     private var boardTargets: [SIMD2<Float>] = []   // file/function box centres walkers roam between
     private var boardHalf: [Float] = []             // footprint half-extent per target (stand-off distance)
     private var boardY: [Float] = []                // plate-surface Y per target → devnions stand ON the plate
@@ -58,7 +62,8 @@ final class PeopleSystem {
     var hasPeople: Bool { !people.isEmpty }
     private var walkerCount: Int { people.lazy.filter { $0.kind == .walker }.count }
 
-    init?(device: MTLDevice, ringSize: Int) {
+    init?(device: MTLDevice, ringSize: Int, rng: any RandomNumberGenerator = SystemRandomNumberGenerator()) {
+        self.rng = rng
         let mesh = PersonMesh.make()
         guard let vb = device.makeBuffer(bytes: mesh.vertices,
                                          length: MemoryLayout<PersonVertex>.stride * mesh.vertices.count,
@@ -157,12 +162,12 @@ final class PeopleSystem {
     }
 
     private func addWalker(now: CFTimeInterval, target: (c: SIMD2<Float>, half: Float, y: Float, module: String)?) {
-        let seed = Float.random(in: 0..<1)
+        let seed = Float.random(in: 0..<1, using: &rng)
         // start STANDING ON a random box (on its plate, at its elevation) — never popping in at the y=0 origin
-        let si = boardTargets.isEmpty ? 0 : Int.random(in: 0..<boardTargets.count)
+        let si = boardTargets.isEmpty ? 0 : Int.random(in: 0..<boardTargets.count, using: &rng)
         let start = boardTargets.isEmpty ? SIMD2<Float>(0, 0) : boardTargets[si]
         var w = Person(kind: .walker, pos: start, groundY: boardY.isEmpty ? 0 : boardY[si],
-                       yaw: Float.random(in: 0..<(2 * .pi)),
+                       yaw: Float.random(in: 0..<(2 * .pi), using: &rng),
                        skin: Self.skins[Int(seed * 997) % Self.skins.count],
                        cloth: Self.cloths[Int(seed * 131) % Self.cloths.count],
                        glow: Self.glows[Int(seed * 17) % Self.glows.count],
@@ -179,14 +184,14 @@ final class PeopleSystem {
         // between floating plates. Fall back to any box only if that plate has no targets.
         let same = boardModule.indices.filter { boardModule[$0] == w.module }
         let pool = same.isEmpty ? Array(boardTargets.indices) : same
-        let i = pool[Int.random(in: 0..<pool.count)]
+        let i = pool[Int.random(in: 0..<pool.count, using: &rng)]
         retarget(&w, to: boardTargets[i], half: boardHalf[i], y: boardY[i], module: boardModule[i],
-                 now: now, dwell: Double.random(in: 2.0...4.0))
+                 now: now, dwell: Double.random(in: 2.0...4.0, using: &rng))
     }
 
     private func retarget(_ w: inout Person, to boxCenter: SIMD2<Float>, half: Float, y: Float, module: String,
                           now: CFTimeInterval, dwell: Double) {
-        let seed = Float.random(in: 0..<1)
+        let seed = Float.random(in: 0..<1, using: &rng)
         let (stand, _) = standSpot(beside: boxCenter, half: half, seed: seed)
         w.target = stand; w.lookAt = boxCenter; w.targetY = y; w.module = module
         w.state = .walking; w.dwellUntil = now + dwell
@@ -273,15 +278,19 @@ final class PeopleSystem {
                                   indexBuffer: indexBuffer, indexBufferOffset: 0, instanceCount: currentCount)
     }
 
-    // MARK: test seams
+    // MARK: test seams (range-guarded so a stale/empty index returns a neutral value, never traps)
     var spawnedCount: Int { people.count }
-    func spawnedPosition(_ i: Int) -> SIMD3<Float> { SIMD3(people[i].pos.x, people[i].groundY, people[i].pos.y) }
+    func spawnedPosition(_ i: Int) -> SIMD3<Float> {
+        guard people.indices.contains(i) else { return .zero }
+        return SIMD3(people[i].pos.x, people[i].groundY, people[i].pos.y)
+    }
     func spawnedFacing(_ i: Int) -> SIMD3<Float> {
+        guard people.indices.contains(i) else { return SIMD3(0, 0, 1) }
         let m = Self.rotationY(people[i].yaw) * SIMD4<Float>(0, 0, 1, 0); return simd_normalize(SIMD3(m.x, m.y, m.z))
     }
-    func spawnedPhase(_ i: Int) -> Float { people[i].phase }
+    func spawnedPhase(_ i: Int) -> Float { people.indices.contains(i) ? people[i].phase : 0 }
     var walkerCountForTest: Int { walkerCount }
-    func walkerGait(_ i: Int) -> Float { people[i].gait }
+    func walkerGait(_ i: Int) -> Float { people.indices.contains(i) ? people[i].gait : 0 }
     /// Place exactly one figure at a known position + facing for the offscreen art-review.
     func spawnOne(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0) {
         var p = Person(kind: .popIn, pos: SIMD2(pos.x, pos.z), groundY: pos.y, yaw: yaw,
