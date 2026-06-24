@@ -259,8 +259,13 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   `canRenderOffscreen`, an unused import) was pruned and the `GitMeta` seam + `lastRepoKey` store consistency
   completed.
 
-**Final state (supersedes the Priority/per-subsystem findings above — most are now resolved):** 28 commits
-on `feat/scene-graph` (B1–B7 + B4/B6 + T1–T5 + cleanup), unpushed. Combined suite: **native 296 / 0
-failures, ParserKit 82 / 0 (1 expected REPO_CORPUS skip)**, build clean. Net 69 files, **+2627 / −1212**.
-Remaining follow-ups: B6's *missing-required* MCP arg validation; wiring the `REPO_CORPUS` soundness corpus
-default-on; and a dedicated test for T4's shadow-gate skip (currently verified by code-reading).
+- **Follow-ups — done.** The three deferred items also landed: **B6 missing-required** MCP enforcement
+  (40 tools annotated; required = a param with no meaningful `??` default; missing → `-32602`; adversarially
+  verified no defaulted param was over-restricted); the **FP-free soundness bar runs default-on** against a
+  committed 11-language original-snippet corpus (`REPO_CORPUS` kept as the big-external override); and a
+  **device-free `ShadowGateTests`** (the gate decision extracted to a pure `shouldRenderShadow`).
+
+**Final state (supersedes the Priority/per-subsystem findings above — all resolved):** **32 commits** on
+`feat/scene-graph` (B1–B7 + B4/B6 + T1–T5 + cleanup + the 3 follow-ups), unpushed. Combined suite: **native
+308 / 0 failures, ParserKit 82 / 0 (soundness now runs default-on — no skip)**, build clean. Net 93 files,
+**+4062 / −1289**. Nothing outstanding from this review.
