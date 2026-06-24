@@ -54,12 +54,13 @@ enum CycleDetection {
     }
 
     /// Cyclic **function** clusters: call-graph SCCs of size > 1, plus self-recursive functions (a size-1
-    /// SCC with a self-loop is still a real cycle).
+    /// SCC with a self-loop is still a real cycle). Only CONFIDENT edges participate (see `confident(_:)`), so
+    /// the name-only over-linking can't fabricate mutual recursion between coincidentally same-named functions.
     static func functionCycles(callEdges: [CallEdge]) -> [[String]] {
         var nodes = Set<String>()
         var adjacency: [String: [String]] = [:]
         var selfLoops = Set<String>()
-        for e in callEdges {
+        for e in confident(callEdges) {
             nodes.insert(e.fromID); nodes.insert(e.toID)
             if e.fromID == e.toID { selfLoops.insert(e.fromID) }
             else { adjacency[e.fromID, default: []].append(e.toID) }
@@ -71,12 +72,13 @@ enum CycleDetection {
 
     /// Cyclic **file** dependencies: lift cross-file call edges to file→file edges, then take SCCs of size
     /// > 1 — each group is a set of files that mutually depend through calls. (Intra-file recursion is not
-    /// a file cycle, so same-file edges are dropped.)
+    /// a file cycle, so same-file edges are dropped.) Only CONFIDENT edges participate (see `confident(_:)`):
+    /// a file cycle closed solely by an ambiguous 3-char-name link is manufactured, not a real smell.
     static func fileCycles(callEdges: [CallEdge]) -> [[String]] {
         var nodes = Set<String>()
         var adjacency: [String: Set<String>] = [:]
-        for e in callEdges {
-            guard let a = file(of: e.fromID), let b = file(of: e.toID), a != b else { continue }
+        for e in confident(callEdges) {
+            guard let a = SymbolID.file(of: e.fromID), let b = SymbolID.file(of: e.toID), a != b else { continue }
             nodes.insert(a); nodes.insert(b)
             adjacency[a, default: []].insert(b)
         }
@@ -84,9 +86,21 @@ enum CycleDetection {
             .filter { $0.count > 1 }
     }
 
-    /// The repo-relative file path embedded in a raw call-graph id ("path#name#occurrence").
-    private static func file(of id: String) -> String? {
-        let f = id.prefix { $0 != "#" }
-        return f.isEmpty ? nil : String(f)
+    /// Drops the manufactured edges of the name-only over-linking (see `CallGraph`) using only what the edge
+    /// endpoints reveal — no symbol index is passed here. A target NAME is treated as ambiguous when it appears
+    /// on call-target nodes in MORE THAN ONE distinct file; a CROSS-file edge to such a name is untrustworthy
+    /// (one call site fanned out to every same-named function) and is removed. Same-file edges and cross-file
+    /// edges to a uniquely-named target are kept, so genuine recursion / file cycles still surface.
+    static func confident(_ edges: [CallEdge]) -> [CallEdge] {
+        var filesByName: [String: Set<String>] = [:]
+        for e in edges {
+            if let to = SymbolID.parse(e.toID) { filesByName[to.name, default: []].insert(to.file) }
+        }
+        return edges.filter { edge in
+            guard let to = SymbolID.parse(edge.toID) else { return true }
+            let crossFile = SymbolID.file(of: edge.fromID) != to.file
+            let ambiguous = (filesByName[to.name]?.count ?? 0) > 1
+            return !(crossFile && ambiguous)
+        }
     }
 }

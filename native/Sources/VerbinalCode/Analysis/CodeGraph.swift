@@ -4,10 +4,47 @@ import Foundation
 // real call/import/effect structure well enough to be useful and are designed
 // to be replaced by tree-sitter-backed analysis behind the same public seam.
 
+// MARK: - Symbol id parsing
+
+/// Parses a function's stable id, `"<filePath>#<name>#<occurrence>"` (see `FunctionSymbol.id`). The filePath
+/// may itself contain `#` in pathological repos, so the two delimiters are taken from the RIGHT: the last `#`
+/// precedes the occurrence, the one before it precedes the name. Single source of truth for splitting ids out
+/// of call-edge endpoints (used by `CallGraph.confidentEdges` and `CycleDetection`).
+enum SymbolID {
+    /// (file, name) of a raw id, or nil if it isn't in the expected `path#name#occ` shape.
+    static func parse(_ id: String) -> (file: String, name: String)? {
+        guard let lastHash = id.lastIndex(of: "#") else { return nil }
+        let beforeOcc = id[..<lastHash]
+        guard let nameHash = beforeOcc.lastIndex(of: "#") else { return nil }
+        let file = String(beforeOcc[..<nameHash])
+        let name = String(beforeOcc[beforeOcc.index(after: nameHash)...])
+        guard !file.isEmpty, !name.isEmpty else { return nil }
+        return (file, name)
+    }
+
+    /// Just the repo-relative file path embedded in an id (the segment before the FIRST `#`). Tolerant of ids
+    /// that aren't fully well-formed — callers only need the file prefix for file-level grouping.
+    static func file(of id: String) -> String? {
+        let f = id.prefix { $0 != "#" }
+        return f.isEmpty ? nil : String(f)
+    }
+}
+
 // MARK: - Call graph
 
 /// Extracts approximate call edges by scanning each function body for textual
 /// references to known function names followed by an opening parenthesis.
+///
+/// OVER-LINKING APPROXIMATION (important): resolution is name-only. When a call `foo()` has no same-file
+/// `foo`, the edge is linked to EVERY function named `foo` across the repo (`edges(forFile:)`, the
+/// `sameFile.isEmpty ? targets` branch). For a common short name (`run`, `get`, `add`) that fans one call
+/// site out to N targets — manufacturing fan-in/fan-out and even file cycles that don't really exist. These
+/// edges are fine for the board's *visual* arcs (an approximate "calls something named foo" cue), but they
+/// must NOT drive classification. So a downstream **confidence** filter exists — `confidentEdges(_:functionsByFile:)`
+/// — which drops the ambiguous cross-file edges (cross-file + target name shared by >1 function); the
+/// godObject/orchestration scorer (`ConstructClassifier`) and the cycle detector (`CycleDetection`) consume
+/// only the confident subset, so a 3-char-name coincidence can no longer fabricate a god object or a cycle.
+/// Real edges are untouched (a same-file call, or a cross-file call to a UNIQUELY-named function, stays).
 enum CallGraph {
     /// The name index + precompiled matchers, built once from all files. Extracting edges then
     /// becomes a cheap per-file operation against this — which lets the caller drive a progress bar
@@ -61,7 +98,9 @@ enum CallGraph {
                 guard matcher.regex.firstMatch(in: body, range: range) != nil else { continue }
                 guard let targets = index.symbolsByName[matcher.name] else { continue }
 
-                // Prefer same-file targets; otherwise link to all targets of that name.
+                // Prefer same-file targets; otherwise link to ALL targets of that name (the over-linking
+                // approximation documented on `CallGraph` — confident-only consumers gate it out via
+                // `confidentEdges`; the visual arcs keep the full set).
                 let sameFile = targets.filter { $0.filePath == fn.filePath }
                 let resolved = sameFile.isEmpty ? targets : sameFile
                 for target in resolved where target.id != fn.id {
@@ -83,6 +122,26 @@ enum CallGraph {
                                          contentsByFile: contentsByFile, index: index))
         }
         return all
+    }
+
+    /// The high-confidence subset of `edges` for CLASSIFICATION/diagnostics — it drops the manufactured edges
+    /// from the name-only over-linking (see the `CallGraph` doc): a CROSS-file edge whose target NAME is shared
+    /// by more than one function repo-wide. Such an edge can't be trusted to point at a specific function (one
+    /// call site was fanned out to every same-named target), so letting it inflate fan-in/out or close a file
+    /// cycle would be a false positive. Confident edges — same-file calls, and cross-file calls to a UNIQUELY
+    /// named function — are kept verbatim. Real edges are never altered; this only *filters*. The full edge set
+    /// still feeds the board's visual arcs.
+    static func confidentEdges(_ edges: [CallEdge], functionsByFile: [String: [FunctionSymbol]]) -> [CallEdge] {
+        var nameCount: [String: Int] = [:]
+        for (_, symbols) in functionsByFile {
+            for s in symbols { nameCount[s.name, default: 0] += 1 }
+        }
+        return edges.filter { edge in
+            guard let to = SymbolID.parse(edge.toID) else { return true }   // unparseable id → keep (be permissive)
+            let crossFile = SymbolID.file(of: edge.fromID) != to.file
+            let ambiguous = (nameCount[to.name] ?? 0) > 1
+            return !(crossFile && ambiguous)                                 // drop only manufactured cross-file links
+        }
     }
 
     /// Joins a function's body lines into a string, clamping to valid bounds.

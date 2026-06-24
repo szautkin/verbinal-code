@@ -61,8 +61,12 @@ enum ConstructClassifier {
     static func classifyAll(functionsByFile: [String: [FunctionSymbol]],
                             callEdges: [CallEdge],
                             externalRefs: [ExternalRef]) -> [String: Classification] {
+        // Fan-in/out (which drive the orchestration + godObject signals) are counted from the CONFIDENT edge
+        // subset only — the name-only over-linking (`CallGraph` doc) otherwise fabricates fan via a 3-char-name
+        // coincidence and manufactures a god object. Real edges are untouched; this just filters the count.
+        let confident = CallGraph.confidentEdges(callEdges, functionsByFile: functionsByFile)
         var fanOut: [String: Int] = [:], fanIn: [String: Int] = [:]
-        for e in callEdges { fanOut[e.fromID, default: 0] += 1; fanIn[e.toID, default: 0] += 1 }
+        for e in confident { fanOut[e.fromID, default: 0] += 1; fanIn[e.toID, default: 0] += 1 }
         var effectsBy: [String: Set<ExternalChannel>] = [:]
         for r in externalRefs { effectsBy[r.functionID, default: []].insert(r.channel) }
 

@@ -39,6 +39,71 @@ final class CodeGraphTests: XCTestCase {
         XCTAssertEqual(edges.first?.fromID, go.id)
     }
 
+    // MARK: CallGraph — name-only over-linking confidence filter
+
+    // The id parser splits `path#name#occ` from the RIGHT, so a `#` in the (pathological) path is tolerated.
+    func testSymbolIDParse() {
+        XCTAssertEqual(SymbolID.parse("a/b.swift#run#0").map { [$0.file, $0.name] }, ["a/b.swift", "run"])
+        XCTAssertEqual(SymbolID.parse("weird#dir/x.ts#handle#2").map { [$0.file, $0.name] }, ["weird#dir/x.ts", "handle"])
+        XCTAssertNil(SymbolID.parse("nohash"), "an id without the name/occ delimiters is not parseable")
+        XCTAssertEqual(SymbolID.file(of: "a/b.swift#run#0"), "a/b.swift")
+    }
+
+    // `confidentEdges` drops ONLY the manufactured cross-file links to an ambiguous (repo-wide duplicated)
+    // name; same-file edges and cross-file edges to a uniquely-named target are kept verbatim.
+    func testConfidentEdgesDropsAmbiguousCrossFileLinksOnly() {
+        // `run` exists in b/c/d (ambiguous); `solo` exists once (unique).
+        let fns: [String: [FunctionSymbol]] = [
+            "a.swift": [fn("hub", "a.swift", 1, 9)],
+            "b.swift": [fn("run", "b.swift", 1, 2), fn("solo", "b.swift", 3, 4)],
+            "c.swift": [fn("run", "c.swift", 1, 2)],
+            "d.swift": [fn("run", "d.swift", 1, 2)],
+        ]
+        let hub = "a.swift#hub#0"
+        let edges = [
+            CallEdge(fromID: hub, toID: "b.swift#run#0"),   // cross-file, ambiguous → DROP
+            CallEdge(fromID: hub, toID: "c.swift#run#0"),   // cross-file, ambiguous → DROP
+            CallEdge(fromID: hub, toID: "d.swift#run#0"),   // cross-file, ambiguous → DROP
+            CallEdge(fromID: hub, toID: "b.swift#solo#0"),  // cross-file, UNIQUE   → keep
+            CallEdge(fromID: "b.swift#run#0", toID: "b.swift#solo#0"), // same-file → keep
+        ]
+        let confident = Set(CallGraph.confidentEdges(edges, functionsByFile: fns))
+        XCTAssertFalse(confident.contains(CallEdge(fromID: hub, toID: "b.swift#run#0")), "ambiguous cross-file link dropped")
+        XCTAssertFalse(confident.contains(CallEdge(fromID: hub, toID: "c.swift#run#0")), "ambiguous cross-file link dropped")
+        XCTAssertFalse(confident.contains(CallEdge(fromID: hub, toID: "d.swift#run#0")), "ambiguous cross-file link dropped")
+        XCTAssertTrue(confident.contains(CallEdge(fromID: hub, toID: "b.swift#solo#0")), "unique-name cross-file link kept")
+        XCTAssertTrue(confident.contains(CallEdge(fromID: "b.swift#run#0", toID: "b.swift#solo#0")), "same-file link kept")
+        XCTAssertEqual(confident.count, 2, "only the two real edges remain")
+    }
+
+    // A FILE cycle closed solely by an ambiguous 3-char-name link is manufactured — the cycle detector (which
+    // now gates on confident edges) must NOT report it. A cycle via a uniquely-named function still surfaces.
+    func testFileCyclesIgnoreAmbiguousNameManufacturedCycles() {
+        // a.swift and b.swift each define `run`; each "calls" the other's `run` (name-only resolution).
+        let ambiguous = [
+            CallEdge(fromID: "a.swift#run#0", toID: "b.swift#run#0"),
+            CallEdge(fromID: "b.swift#run#0", toID: "a.swift#run#0"),
+        ]
+        XCTAssertTrue(CycleDetection.fileCycles(callEdges: ambiguous).isEmpty,
+                      "a 3-char-name coincidence is not a real file cycle")
+        XCTAssertTrue(CycleDetection.functionCycles(callEdges: ambiguous).isEmpty,
+                      "…nor real mutual recursion")
+
+        // Uniquely-named mutual dependency a.alpha ↔ b.beta IS a genuine cross-file cycle.
+        let genuine = [
+            CallEdge(fromID: "a.swift#alpha#0", toID: "b.swift#beta#0"),
+            CallEdge(fromID: "b.swift#beta#0", toID: "a.swift#alpha#0"),
+        ]
+        XCTAssertEqual(CycleDetection.fileCycles(callEdges: genuine).map { Set($0) },
+                       [Set(["a.swift", "b.swift"])], "unique-name mutual dependency is a real file cycle")
+    }
+
+    // A genuine self-recursion (same-file, so never ambiguous-cross-file) still reports as a function cycle.
+    func testSelfRecursionStillDetectedAfterConfidenceGate() {
+        let edges = [CallEdge(fromID: "a.swift#walk#0", toID: "a.swift#walk#0")]
+        XCTAssertEqual(CycleDetection.functionCycles(callEdges: edges), [["a.swift#walk#0"]])
+    }
+
     // MARK: ExternalClassifier
 
     func testNetworkChannelIsOutbound() {

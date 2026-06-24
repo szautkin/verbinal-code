@@ -90,4 +90,37 @@ final class ConstructClassifierTests: XCTestCase {
                                                 callEdges: edges, externalRefs: [])
         XCTAssertEqual(r["a.swift#run#0"]?.construct, .useCase, "8+ callees, impure → orchestration")
     }
+
+    // The name-only over-linking must NOT manufacture a god object. `hub` "calls" a common name `tick` that
+    // exists in many files, AND many files "call" `hub`'s common name — under raw fan that clears the godObject
+    // bar (fanIn>=6 && fanOut>=6). Classification counts only CONFIDENT edges, so the ambiguous cross-file fan
+    // is discounted and `hub` is NOT a god object.
+    func testGodObjectNotManufacturedByAmbiguousNames() {
+        // `tick` is defined in 6 files (ambiguous); `hub` is defined in 6 files too (so inbound `hub` links are
+        // ambiguous cross-file as well). The real graph here has NO confident hub.
+        var fns: [String: [FunctionSymbol]] = ["core.swift": [fn("hub", file: "core.swift", loc: 120)]]
+        var edges: [CallEdge] = []
+        for i in 0..<6 {
+            let f = "m\(i).swift"
+            fns[f] = [fn("tick", file: f), fn("hub", file: f)]
+            edges.append(CallEdge(fromID: "core.swift#hub#0", toID: "\(f)#tick#0"))   // fanOut blow-up (ambiguous)
+            edges.append(CallEdge(fromID: "\(f)#tick#0", toID: "core.swift#hub#0"))   // fanIn blow-up (hub ambiguous)
+        }
+        let r = ConstructClassifier.classifyAll(functionsByFile: fns, callEdges: edges, externalRefs: [])
+        XCTAssertNotEqual(r["core.swift#hub#0"]?.construct, .godObject,
+                          "ambiguous 3-char-name fan must not fabricate a god object")
+
+        // Control: the SAME shape with uniquely-named callees/callers IS a confident hub → god object.
+        var ufns: [String: [FunctionSymbol]] = ["core.swift": [fn("dispatch", file: "core.swift", loc: 120)]]
+        var uedges: [CallEdge] = []
+        for i in 0..<6 {
+            ufns["out\(i).swift"] = [fn("leaf\(i)", file: "out\(i).swift")]
+            ufns["in\(i).swift"]  = [fn("caller\(i)", file: "in\(i).swift")]
+            uedges.append(CallEdge(fromID: "core.swift#dispatch#0", toID: "out\(i).swift#leaf\(i)#0"))
+            uedges.append(CallEdge(fromID: "in\(i).swift#caller\(i)#0", toID: "core.swift#dispatch#0"))
+        }
+        let ur = ConstructClassifier.classifyAll(functionsByFile: ufns, callEdges: uedges, externalRefs: [])
+        XCTAssertEqual(ur["core.swift#dispatch#0"]?.construct, .godObject,
+                       "uniquely-named high fan-in AND fan-out is a real hub")
+    }
 }
