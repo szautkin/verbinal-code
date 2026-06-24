@@ -1,4 +1,3 @@
-import Foundation
 import simd
 
 /// The single source of truth for the plate rubber-band invariant: a plate's padded footprint (the
@@ -49,11 +48,5 @@ enum PlateRide {
         guard foot.contains(g.posRadius.x, g.posRadius.z) else { return g }
         let p = plateRidePoint(m, SIMD3<Float>(g.posRadius.x, g.posRadius.y, g.posRadius.z))
         return PlateGlow(posRadius: SIMD4<Float>(p.x, p.y, p.z, g.posRadius.w), color: g.color)
-    }
-    /// An instance model matrix rides RIGIDLY: `m * model`. The footprint test is on the model's
-    /// translation column (the build/live both decide membership by the instance's world XZ).
-    static func instanceModel(_ model: simd_float4x4, in foot: PlateFootprint, by m: simd_float4x4) -> simd_float4x4 {
-        let t = model.columns.3
-        return foot.contains(t.x, t.z) ? m * model : model
     }
 }

@@ -26,13 +26,6 @@ public enum TempDir {
 
 /// Offscreen-render helpers shared by the editor render/layer/gutter tests.
 public enum EditorRender {
-    /// True if the platform can produce an offscreen bitmap (false on headless CI) — the probe behind
-    /// each test's `-1`/XCTSkipIf headless guard.
-    @MainActor public static func canRenderOffscreen() -> Bool {
-        let v = NSView(frame: NSRect(x: 0, y: 0, width: 4, height: 4))
-        return v.bitmapImageRepForCachingDisplay(in: v.bounds) != nil
-    }
-
     /// Count pixels brighter than mid-gray (glyphs on the dark editor background) in an already-rendered
     /// bitmap. `step` subsamples both axes; `xStart` skips the gutter column. Luminance: Rec. 601.
     public static func lightPixels(_ rep: NSBitmapImageRep, stride step: Int = 2, xStart: Int = 0) -> Int {

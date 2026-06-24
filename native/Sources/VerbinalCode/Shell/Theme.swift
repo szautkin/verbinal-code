@@ -17,7 +17,6 @@ extension Font {
     static let cadBody     = Font.system(size: 11, design: .monospaced)
     static let cadLabel    = Font.system(size: 10, weight: .medium, design: .monospaced)
     static let cadCaption  = Font.system(size: 10, design: .monospaced)
-    static let cadFootnote = Font.system(size: 9, design: .monospaced)
     // Proportional panel headings (Lighting panel).
     static let panelSectionTitle = Font.system(size: 12, weight: .semibold)
     static let panelControlLabel = Font.system(size: 11, weight: .medium)

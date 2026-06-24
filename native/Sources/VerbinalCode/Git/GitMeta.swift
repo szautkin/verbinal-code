@@ -17,6 +17,9 @@ actor GitMeta {
     static let shared = GitMeta()
     private init() {}
 
+    /// The `git` seam — injectable/stubbable like GitTimeline/RepoLoader. Production runs the real binary.
+    static var git: GitRunning = SystemGitRunner.shared
+
     /// Cache keyed by root + path. The optional value distinguishes a cached
     /// `nil` (we ran git and found nothing) from an absent entry (never looked).
     private var cache: [String: CommitInfo?] = [:]
@@ -38,7 +41,7 @@ actor GitMeta {
     /// any failure (git missing, non-zero exit, empty/short output).
     /// %x1f emits the 0x1F field separator; --date=short gives YYYY-MM-DD.
     private static func runLastCommit(root: String, path: String) -> CommitInfo? {
-        let out = SystemGitRunner.shared.run([
+        let out = Self.git.run([
             "-C", root, "log", "-1", "--format=%h%x1f%an%x1f%ad%x1f%s", "--date=short", "--", path,
         ])
         return out.flatMap(GitParse.lastCommit)

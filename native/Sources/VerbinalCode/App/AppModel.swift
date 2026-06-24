@@ -1134,7 +1134,7 @@ final class AppModel: ObservableObject {
     }
 
     private func lastSavedRoot() -> String? {
-        guard let p = UserDefaults.standard.string(forKey: lastRepoKey) else { return nil }
+        guard let p = self.defaults.string(forKey: lastRepoKey) else { return nil }
         return RepoLoader.gitToplevel(of: p)
     }
 
@@ -1160,7 +1160,7 @@ final class AppModel: ObservableObject {
         loadAuthoredState(validPaths: Set(r.files.map { $0.path }))
         if watch { loadCommits(root: r.root) }   // refresh the timeline on a live load
         sceneVersion += 1
-        UserDefaults.standard.set(r.root, forKey: lastRepoKey)
+        self.defaults.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
         loadGen += 1
         analyze(r, gen: loadGen, contentRoot: contentRoot)

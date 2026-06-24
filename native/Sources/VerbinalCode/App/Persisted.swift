@@ -18,8 +18,6 @@ import Combine
 /// their setter, and nothing external mutates these keys — while removing the seed-from-init duplication.
 @propertyWrapper
 struct Persisted<Value> {
-    let key: String
-    let defaultValue: Value
     /// Read the raw stored value (typed). Defaults follow the existing reads: `object(forKey:) as? Bool`
     /// for Bool, the `object(forKey:) != nil ? float(forKey:) : default` shape for Float (so an unset key
     /// keeps the coded default rather than collapsing to 0), and `Value(rawValue:)` for String enums.
@@ -57,20 +55,20 @@ struct Persisted<Value> {
     // Convenience initializers per stored type so call sites read cleanly.
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
         where Value == Bool {
-        self.key = key; self.defaultValue = wrappedValue; self.onSet = onSet
+        self.onSet = onSet
         self.get = { ($0.object(forKey: key) as? Bool) ?? wrappedValue }
         self.set = { $0.set($1, forKey: key) }
     }
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
         where Value == Float {
-        self.key = key; self.defaultValue = wrappedValue; self.onSet = onSet
+        self.onSet = onSet
         self.get = { $0.object(forKey: key) != nil ? $0.float(forKey: key) : wrappedValue }
         self.set = { $0.set($1, forKey: key) }
     }
     /// RawRepresentable<String> enums (NoiseDisplay / PlateShape / BackgroundStyle / MaterialFinish / LightMode).
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
         where Value: RawRepresentable, Value.RawValue == String {
-        self.key = key; self.defaultValue = wrappedValue; self.onSet = onSet
+        self.onSet = onSet
         self.get = { Value(rawValue: $0.string(forKey: key) ?? "") ?? wrappedValue }
         self.set = { $0.set($1.rawValue, forKey: key) }
     }
