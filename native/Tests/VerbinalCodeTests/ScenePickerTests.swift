@@ -69,6 +69,74 @@ final class ScenePickerTests: XCTestCase {
         XCTAssertEqual(hf.name, "tiny", "a ray through the small box picks IT via the exact OBB, not the big neighbour")
     }
 
+    /// The OBB-true-centre fix for marquee + hover: on a ROTATED plate a pick's LOOSE axis-aligned AABB
+    /// centre `(mn+mx)*0.5` is displaced off the shape, so the marquee membership point and the hover-card
+    /// anchor must be taken from the stored OBB (the un-rotated box's centre mapped back to world via
+    /// `obb.inv.inverse`), exactly as `pickIndex` does for the hit test — NOT from the loose AABB centre.
+    /// Builds a pick whose loose AABB is deliberately offset from its OBB box (the real ballooned-bound case)
+    /// and proves both queries resolve to the TRUE centre and reject the loose one.
+    func testMarqueeAndHoverUseOBBTrueCenterNotLooseAABB() {
+        let q = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(1, 0, 0))   // hard tilt about X
+        let pivot = SIMD3<Float>(0, 1, 0)
+        let R = translationMatrix(pivot) * rotationMatrix(q) * translationMatrix(-pivot)   // rotate-about-centre
+        let inv = R.inverse
+
+        // The pick's TRUE (un-rotated) box, off the pivot so the rotation actually moves its centre.
+        let localMn = SIMD3<Float>(2, 0, -1), localMx = SIMD3<Float>(6, 2, 1)
+        let localCenter = (localMn + localMx) * 0.5
+        let tc4 = R * SIMD4<Float>(localCenter, 1)
+        let trueCenter = SIMD3<Float>(tc4.x, tc4.y, tc4.z)
+
+        // A deliberately LOOSE, asymmetric world AABB (as a big tilted neighbour balloons one) whose centre is
+        // far from the true shape centre — the displaced point the old code used.
+        let looseMn = SIMD3<Float>(-8, 0, -8), looseMx = SIMD3<Float>(8, 7, 4)
+        let looseCenter = (looseMn + looseMx) * 0.5
+        XCTAssertGreaterThan(simd_distance(SIMD3<Float>(looseCenter.x, 0, looseCenter.z),
+                                           SIMD3<Float>(trueCenter.x, 0, trueCenter.z)), 1.0,
+                             "the fixture's loose centre is genuinely displaced from the true centre (test is meaningful)")
+
+        let fn = FunctionSymbol(name: "Tilted", filePath: "app/page.tsx", startLine: 1, endLine: 8,
+                                kind: .pure, isAsync: false, isExported: false)
+        let pick = PickEntry(shape: .prism, local: 0, count: 1, mn: looseMn, mx: looseMx,
+                             target: .function(fn), obb: PickOBB(inv: inv, mn: localMn, mx: localMx))
+        let picker = ScenePicker(picks: [pick])
+
+        // A perpendicular eye ray through the rotated box's true centre (where it is actually visible) hits it.
+        let n = simd_normalize(q.act(SIMD3<Float>(0, 1, 0)))
+        let origin = trueCenter + n * 100, dir = -n
+
+        let size = CGSize(width: 900, height: 650)
+        let view = lookAtRH(eye: SIMD3<Float>(0, 30, 30), center: SIMD3<Float>(0, 1, 0), up: SIMD3<Float>(0, 1, 0))
+        let proj = perspectiveRH(fovyRadians: .pi / 3, aspect: Float(size.width / size.height), near: 0.1, far: 200)
+        let vp = proj * view
+
+        func project(_ p: SIMD3<Float>) -> CGPoint {
+            let clip = vp * SIMD4<Float>(p, 1)
+            return CGPoint(x: (CGFloat(clip.x / clip.w) * 0.5 + 0.5) * size.width,
+                           y: (1 - (CGFloat(clip.y / clip.w) * 0.5 + 0.5)) * size.height)
+        }
+
+        // HOVER: the card anchors at (trueCentre.xz, looseTop.y). It must match the TRUE-centre projection,
+        // and must NOT match the loose-AABB-centre projection.
+        let hoverTrue = project(SIMD3<Float>(trueCenter.x, looseMx.y, trueCenter.z))
+        let hoverLoose = project(SIMD3<Float>(looseCenter.x, looseMx.y, looseCenter.z))
+        let info = picker.hoverInfo(origin: origin, dir: dir, viewProjection: vp, viewSize: size)
+        let anchor = try! XCTUnwrap(info, "the ray hits the rotated box → a hover anchor").point
+        XCTAssertEqual(anchor.x, hoverTrue.x, accuracy: 0.5, "hover card anchors at the OBB true centre (x)")
+        XCTAssertEqual(anchor.y, hoverTrue.y, accuracy: 0.5, "hover card anchors at the OBB true centre (y)")
+        XCTAssertGreaterThan(abs(anchor.x - hoverLoose.x), 5, "…and NOT at the displaced loose-AABB centre")
+
+        // MARQUEE: a tiny rect around the TRUE-centre projection captures the pick; one around the displaced
+        // loose-centre projection does not (membership now tests the true centre).
+        let canonical = NodeID.of(.function(fn))   // marquee speaks canonical NodeIDs ("fn:<symbolID>")
+        let tTrue = project(trueCenter), tLoose = project(looseCenter)
+        func rect(around p: CGPoint) -> CGRect { CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12) }
+        XCTAssertTrue(picker.idsInScreenRect(rect(around: tTrue), viewProjection: vp, viewSize: size).contains(canonical),
+                      "marquee over the TRUE centre selects the rotated pick")
+        XCTAssertFalse(picker.idsInScreenRect(rect(around: tLoose), viewProjection: vp, viewSize: size).contains(canonical),
+                       "marquee over the displaced loose-AABB centre does NOT — the loose centre is off-shape")
+    }
+
     /// A group's bounding box is the union of its members' pick AABBs; an unknown id yields nil. (Mirrors
     /// testGroupBoundingBoxFromPicks.)
     func testBoundingBoxUnionAndMiss() {

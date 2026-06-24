@@ -60,6 +60,19 @@ struct ScenePicker {
         return picks[gi].target
     }
 
+    /// The pick's TRUE world centre. For a rotated plate's element the loose axis-aligned AABB centre
+    /// `(mn+mx)*0.5` is DISPLACED off the shape (the rotated box's corners blow the bound out asymmetrically),
+    /// so a marquee membership test or a hover card anchored there floats off-shape. Recover the real centre
+    /// via the stored OBB exactly as `pickIndex` recovers the exact box: the OBB holds the un-rotated box
+    /// (`obb.mn/mx`) plus `obb.inv` (world→local); its inverse (local→world) maps the local-box centre back
+    /// to the true world point. Falls back to the loose AABB centre when the pick isn't rotated (no OBB).
+    private func trueCenter(_ e: PickEntry) -> SIMD3<Float> {
+        guard let obb = e.obb else { return (e.mn + e.mx) * 0.5 }
+        let lc = (obb.mn + obb.mx) * 0.5
+        let w = obb.inv.inverse * SIMD4<Float>(lc, 1)
+        return SIMD3<Float>(w.x, w.y, w.z)
+    }
+
     // MARK: marquee / hover / bbox
 
     /// Canonical NodeIDs whose pick centre projects inside a screen rectangle (top-left origin, y down) —
@@ -67,7 +80,7 @@ struct ScenePicker {
     func idsInScreenRect(_ rect: CGRect, viewProjection vp: simd_float4x4, viewSize: CGSize) -> Set<String> {
         var ids = Set<String>()
         for p in picks {
-            let c = (p.mn + p.mx) * 0.5
+            let c = trueCenter(p)   // OBB-exact for rotated plates; loose AABB centre otherwise
             let clip = vp * SIMD4<Float>(c, 1)
             guard clip.w > 0 else { continue }
             let sx = (CGFloat(clip.x / clip.w) * 0.5 + 0.5) * viewSize.width
@@ -102,7 +115,11 @@ struct ScenePicker {
                    viewSize: CGSize) -> (target: HoverTarget, point: CGPoint)? {
         guard let i = pickIndex(origin: origin, dir: dir) else { return nil }
         let e = picks[i]
-        let top = SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, e.mx.y, (e.mn.z + e.mx.z) * 0.5)
+        // Anchor the card over the shape's TRUE centre (OBB-exact on a rotated plate, where the loose AABB
+        // centre is displaced off-shape) at the loose AABB's top — `e.mx.y` is the highest visible point, so
+        // the card still floats clear above the silhouette rather than punching through it.
+        let c = trueCenter(e)
+        let top = SIMD3<Float>(c.x, e.mx.y, c.z)
         let clip = vp * SIMD4<Float>(top, 1)
         guard clip.w != 0 else { return nil }
         let nx = clip.x / clip.w, ny = clip.y / clip.w
