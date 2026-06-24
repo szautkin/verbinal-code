@@ -71,46 +71,6 @@ enum FunctionExtractor {
 
     // MARK: - Shared helpers
 
-    /// Strips line comments (`//`) and string/char literal contents from a Swift
-    /// or JS/TS line so a running brace counter isn't fooled by braces inside
-    /// comments or strings. Best-effort: handles `"`, `'`, and backtick strings
-    /// with backslash escapes; does not track multi-line constructs.
-    private static func sanitizedBraceLine(_ line: String) -> String {
-        var out = String()
-        out.reserveCapacity(line.count)
-        var inString = false
-        var quote: Character = "\""
-        var escaped = false
-        var prev: Character = "\0"
-        for ch in line {
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == quote {
-                    inString = false
-                }
-                prev = ch
-                continue   // never emit characters inside a string literal
-            }
-            // Start of a line comment terminates the rest of the line.
-            if ch == "/" && prev == "/" {
-                out.removeLast()   // drop the first '/' already emitted
-                break
-            }
-            if ch == "\"" || ch == "'" || ch == "`" {
-                inString = true
-                quote = ch
-                prev = ch
-                continue
-            }
-            out.append(ch)
-            prev = ch
-        }
-        return out
-    }
-
     /// Leading-whitespace width (tabs counted as 1) for indentation math.
     private static func indentWidth(_ line: String) -> Int {
         var n = 0
@@ -502,11 +462,12 @@ enum FunctionExtractor {
 
     /// Best-effort class-method detection: an indented line of the form
     /// `NAME(...) {` (optionally `async`/`*` prefixed) that is not a control-flow
-    /// keyword or a bare function call.
+    /// keyword or a bare function call. `line` is the ALREADY-MASKED line (strings/comments blanked
+    /// to spaces by `codeMask`), so the `{` test reads only real code — no separate per-line masker.
     private static func jstsMethodName(_ line: String) -> String? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         // Must be indented (inside a class/object) and open a body on this line.
-        guard indentWidth(line) > 0, sanitizedBraceLine(line).contains("{") else { return nil }
+        guard indentWidth(line) > 0, line.contains("{") else { return nil }
 
         var s = Substring(trimmed)
         // Strip leading modifiers/markers commonly preceding a method name.
