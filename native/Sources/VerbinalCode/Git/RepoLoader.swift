@@ -4,6 +4,8 @@ import Foundation
 // no API, no tokens — native's first superpower). Lists tracked + untracked-non-ignored
 // files so the board reflects the working tree, not just what's committed.
 enum RepoLoader {
+    /// Settable for injection in tests; production-identical to the real shell-out.
+    static var git: GitRunning = SystemGitRunner.shared
 
     /// Resolve a repo root from `--repo <path>`, `VERBINAL_REPO`, then the cwd.
     /// Returns nil if none is a git repo (caller may then prompt for a folder).
@@ -21,7 +23,7 @@ enum RepoLoader {
     }
 
     static func gitToplevel(of path: String) -> String? {
-        guard let raw = runGit(["-C", path, "rev-parse", "--show-toplevel"]) else { return nil }
+        guard let raw = git.run(["-C", path, "rev-parse", "--show-toplevel"]) else { return nil }
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
@@ -31,11 +33,10 @@ enum RepoLoader {
     /// board's file set always matches exactly what git would report. Empty if `git` fails / the tree is
     /// empty (callers treat empty as "no repo").
     static func trackedFiles(root: String, maxFiles: Int = 6000) -> [FileEntry] {
-        guard let listing = runGit(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else {
+        guard let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else {
             return []
         }
-        var seen = Set<String>()   // -z → NUL-delimited, never octal-quoted (non-ASCII names survive)
-        let rels = listing.split(separator: "\0", omittingEmptySubsequences: true).map(String.init).filter { seen.insert($0).inserted }
+        let rels = GitParse.nulPaths(listing)   // -z → NUL-delimited, never octal-quoted; dedup preserves order
 
         var files: [FileEntry] = []
         files.reserveCapacity(min(rels.count, maxFiles))
@@ -48,10 +49,8 @@ enum RepoLoader {
     /// Just the working-tree path set (git ls-files), WITHOUT statting/reading each file — the cheap
     /// membership oracle for the incremental watcher diff.
     static func trackedPaths(root: String, maxFiles: Int = 6000) -> [String] {
-        guard let listing = runGit(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else { return [] }
-        var seen = Set<String>()
-        return Array(listing.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
-            .filter { seen.insert($0).inserted }.prefix(maxFiles))
+        guard let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else { return [] }
+        return Array(GitParse.nulPaths(listing).prefix(maxFiles))
     }
 
     /// Stat one repo-relative file → size + LOC, or nil if unreadable (e.g. deleted).
@@ -95,19 +94,5 @@ enum RepoLoader {
         FileHandle.standardError.write(Data("[verbinal] repo=\(root) files=\(files.count)\n".utf8))
         #endif
         return RepoModel(root: root, files: files)
-    }
-
-    private static func runGit(_ args: [String]) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = args
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice   // discard, never a live unread Pipe (deadlock guard)
-        do { try p.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self)   // lossy: one bad byte must not drop the listing
     }
 }

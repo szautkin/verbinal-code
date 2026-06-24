@@ -14,34 +14,29 @@ struct Commit: Sendable, Identifiable, Equatable {
 /// optional "view repo at this commit") extract a commit's tree. Shells to `git`, mirroring `GitMeta`'s
 /// `Process` + 0x1F-delimited idiom. Static + nonisolated so AppModel runs it off the main actor.
 enum GitTimeline {
-    private static let us: Character = "\u{1f}"
+    /// Settable for injection in tests; production-identical to the real shell-out.
+    static var git: GitRunning = SystemGitRunner.shared
 
     /// Newest-first commits on the current branch (capped). Empty if not a git repo / git fails.
     static func commits(root: String, limit: Int = 300) -> [Commit] {
-        guard let out = runGit(["-C", root, "log", "-n", "\(limit)",
-                                "--format=%H\u{1f}%h\u{1f}%an\u{1f}%ad\u{1f}%s", "--date=short"]) else { return [] }
-        return out.split(separator: "\n").compactMap { line in
-            let f = line.split(separator: us, omittingEmptySubsequences: false)
-            guard f.count >= 5 else { return nil }
-            return Commit(sha: String(f[0]), shortSHA: String(f[1]), author: String(f[2]),
-                          date: String(f[3]), subject: String(f[4]))
-        }
+        guard let out = git.run(["-C", root, "log", "-n", "\(limit)",
+                                 "--format=%H\u{1f}%h\u{1f}%an\u{1f}%ad\u{1f}%s", "--date=short"]) else { return [] }
+        return GitParse.commits(out)
     }
 
     /// Repo-relative paths the commit touched. `--root` makes the initial commit list all its files;
     /// `-m` diffs a MERGE against each parent (else merge commits report nothing); `-z` gives NUL-delimited,
     /// never-quoted paths so non-ASCII names survive.
     static func affectedFiles(root: String, sha: String) -> [String] {
-        guard let out = runGit(["-C", root, "diff-tree", "-m", "-z", "--no-commit-id", "--name-only", "-r", "--root", sha]) else { return [] }
-        var seen = Set<String>(), result: [String] = []
-        for p in out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) where seen.insert(p).inserted {
-            result.append(p)
-        }
-        return result
+        guard let out = git.run(["-C", root, "diff-tree", "-m", "-z", "--no-commit-id", "--name-only", "-r", "--root", sha]) else { return [] }
+        return GitParse.nulPaths(out)
     }
 
     /// Extract a commit's tree (tracked files, no `.git`) into a fresh temp dir via `git archive | tar -x`.
     /// Returns the dir (caller deletes it), or nil on failure.
+    ///
+    /// Bypasses the `GitRunning` seam on purpose: this is a two-process `git archive | tar -x` pipe, not a
+    /// single `run(_:) -> String?` call. Same hard-coded /usr/bin/git + /usr/bin/tar, /dev/null stderr.
     static func extractCommit(root: String, sha: String) -> URL? {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("verbinal-commit-\(sha.prefix(12))-\(UUID().uuidString)")
@@ -61,19 +56,5 @@ enum GitTimeline {
             try? FileManager.default.removeItem(at: dir); return nil
         }
         return dir
-    }
-
-    private static func runGit(_ args: [String]) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = args
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice   // discard, never a live unread Pipe (deadlock guard)
-        do { try p.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self)   // lossy: one bad byte must not drop the whole output
     }
 }
