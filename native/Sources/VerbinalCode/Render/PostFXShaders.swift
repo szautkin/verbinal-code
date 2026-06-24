@@ -75,7 +75,7 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     return float4(clamp(m, 0.0, 1.0), 1.0);
 }
 
-// ---- Bloom: soft-threshold the bright HDR, then separable Gaussian (legacy) ----
+// ---- Bloom: soft-threshold the bright HDR (the dual-filter pyramid below does the spread) ----
 
 fragment float4 bloom_threshold_frag(FSOut in [[stage_in]],
                                      texture2d<float> hdr [[texture(0)]],
@@ -135,20 +135,6 @@ fragment float4 bloom_up_tent_frag(FSOut in [[stage_in]],
     sum += tex.sample(s, uv + texel * float2( 0, 1)).rgb * 2.0;
     sum += tex.sample(s, uv + texel * float2( 1, 1)).rgb * 1.0;
     return float4(sum * (1.0 / 16.0), 1.0);
-}
-
-fragment float4 bloom_blur_frag(FSOut in [[stage_in]],
-                                texture2d<float> tex [[texture(0)]],
-                                constant float4& dir [[buffer(0)]]) {
-    constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float2 d = dir.xy;   // texel-scaled blur direction
-    const float w0 = 0.227027, w1 = 0.1945946, w2 = 0.1216216, w3 = 0.054054, w4 = 0.016216;
-    float3 sum = tex.sample(s, in.uv).rgb * w0;
-    sum += (tex.sample(s, in.uv + d * 1.0).rgb + tex.sample(s, in.uv - d * 1.0).rgb) * w1;
-    sum += (tex.sample(s, in.uv + d * 2.0).rgb + tex.sample(s, in.uv - d * 2.0).rgb) * w2;
-    sum += (tex.sample(s, in.uv + d * 3.0).rgb + tex.sample(s, in.uv - d * 3.0).rgb) * w3;
-    sum += (tex.sample(s, in.uv + d * 4.0).rgb + tex.sample(s, in.uv - d * 4.0).rgb) * w4;
-    return float4(sum, 1.0);
 }
 
 // ---- SSAO (depth-only; view P/N reconstructed from the prepass depth) ----

@@ -21,10 +21,6 @@ final class RenderTargets {
     private(set) var aoRaw: MTLTexture?
     private(set) var aoBlur: MTLTexture?
 
-    // Bloom ping-pong (half-res HDR).
-    private(set) var bloomA: MTLTexture?
-    private(set) var bloomB: MTLTexture?
-
     // Depth-of-field output (full-res HDR) — the scene with a tilt-shift focal blur, fed into bloom.
     private(set) var hdrDof: MTLTexture?
 
@@ -125,21 +121,10 @@ final class RenderTargets {
         aoRaw = ao()
         aoBlur = ao()
 
-        // Bloom ping-pong at half resolution.
-        let bw = max(1, w / 2), bh = max(1, h / 2)
-        func bloom() -> MTLTexture? {
-            let b = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat, width: bw, height: bh, mipmapped: false)
-            b.usage = [.renderTarget, .shaderRead]
-            b.storageMode = .private
-            return device.makeTexture(descriptor: b)
-        }
-        bloomA = bloom()
-        bloomB = bloom()
-
         // Dual-filter bloom mip chain: 6 levels from half-res down, each half the previous. Down-then-up
         // with tent filters gives a smooth, very wide, ring-free glow (vs the old fixed-res stair-step).
         var mips: [MTLTexture] = []
-        var mw = bw, mh = bh
+        var mw = max(1, w / 2), mh = max(1, h / 2)
         for _ in 0..<6 {
             let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat, width: mw, height: mh, mipmapped: false)
             md.usage = [.renderTarget, .shaderRead]; md.storageMode = .private
