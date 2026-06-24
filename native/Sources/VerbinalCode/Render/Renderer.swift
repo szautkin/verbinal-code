@@ -492,78 +492,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
               let depthMS = targets.depthMS else { return }
 
         // P0 — shadow map: solids only, depth-only, from the light's POV. (Skipped when static — reused.)
-        if renderShadow, let shadowMap = targets.shadowMap {
-            let sp = MTLRenderPassDescriptor()
-            sp.depthAttachment.texture = shadowMap
-            sp.depthAttachment.loadAction = .clear
-            sp.depthAttachment.clearDepth = 1.0
-            sp.depthAttachment.storeAction = .store
-            if let enc = cmd.makeRenderCommandEncoder(descriptor: sp) {
-                encodeShadow(into: enc, uniformBuffer: ubuf)
-                people.encodeShadow(into: enc, uniformBuffer: ubuf,
-                                    pipeline: context.personShadowPipeline, depth: context.depthState)
-                enc.endEncoding()
-            }
-        }
+        if renderShadow { encodeShadowPass(commandBuffer: cmd, uniformBuffer: ubuf) }
 
         // P1 — depth prepass (single-sample) → P2/P3 SSAO → aoBlur (modulates ambient in the main pass).
-        if renderAux, let sceneDepth = targets.sceneDepth, let aoRaw = targets.aoRaw, let aoBlur = targets.aoBlur {
-            let pp = MTLRenderPassDescriptor()
-            pp.depthAttachment.texture = sceneDepth
-            pp.depthAttachment.loadAction = .clear
-            pp.depthAttachment.clearDepth = 1.0
-            pp.depthAttachment.storeAction = .store
-            if let enc = cmd.makeRenderCommandEncoder(descriptor: pp) {
-                encodePrepass(into: enc, uniformBuffer: ubuf)
-                enc.endEncoding()
-            }
-            ssao.encode(commandBuffer: cmd, depth: sceneDepth, aoRaw: aoRaw, aoBlur: aoBlur,
-                        proj: camera.projection(aspect: aspect), size: targets.size)
-        }
+        if renderAux { encodePrepassAndSSAO(commandBuffer: cmd, uniformBuffer: ubuf) }
 
         // P3.5 — planar reflection: solids mirrored about y=0 into a low-res target the glassy baseplate
-        // samples in the main pass. The low resolution heavily blurs it on upscale (the art-review demand
-        // that the reflection stay soft/dim so it reads premium, not like a cheap mirror).
-        if renderAux, let rMS = targets.reflectionMS, let rTex = targets.reflection, let rDepth = targets.reflectionDepthMS {
-            let rp = MTLRenderPassDescriptor()
-            rp.colorAttachments[0].texture = rMS
-            rp.colorAttachments[0].resolveTexture = rTex
-            rp.colorAttachments[0].loadAction = .clear
-            rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
-            rp.colorAttachments[0].storeAction = .multisampleResolve
-            rp.depthAttachment.texture = rDepth
-            rp.depthAttachment.loadAction = .clear
-            rp.depthAttachment.clearDepth = 1.0
-            rp.depthAttachment.storeAction = .dontCare
-            if let enc = cmd.makeRenderCommandEncoder(descriptor: rp) {
-                enc.setViewport(MTLViewport(originX: 0, originY: 0,
-                                            width: Double(RenderTargets.reflectionW), height: Double(RenderTargets.reflectionH),
-                                            znear: 0, zfar: 1))
-                encodeSolids(into: enc, uniformBuffer: mbuf)   // mirrored VP → boxes/beacons flipped below y=0
-                enc.endEncoding()
-            }
-        }
+        // samples in the main pass.
+        if renderAux { encodeReflectionPass(commandBuffer: cmd, mirrorUniformBuffer: mbuf) }
 
         // P4 — main pass: solids (+ overlays) into the 4× HDR target, resolved to 1× hdrColor.
-        let main = MTLRenderPassDescriptor()
-        main.colorAttachments[0].texture = hdrColorMS
-        main.colorAttachments[0].resolveTexture = hdrColor
-        main.colorAttachments[0].loadAction = .clear
-        main.colorAttachments[0].clearColor = MTLClearColor(red: 0.012, green: 0.015, blue: 0.025, alpha: 1)
-        main.colorAttachments[0].storeAction = .multisampleResolve
-        main.depthAttachment.texture = depthMS
-        main.depthAttachment.loadAction = .clear
-        main.depthAttachment.clearDepth = 1.0
-        main.depthAttachment.storeAction = .dontCare
-        if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
-            sky.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // atmosphere behind everything (no depth write)
-            encodeSolids(into: enc, uniformBuffer: ubuf)
-            people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
-                              depth: context.depthState, shadowMap: targets.shadowMap)
-            dust.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // floating motes (additive, depth-tested) — atmosphere
-            for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf, slot: slot) }
-            enc.endEncoding()
-        }
+        encodeMainPass(commandBuffer: cmd, uniformBuffer: ubuf, slot: slot,
+                       hdrColorMS: hdrColorMS, hdrColor: hdrColor, depthMS: depthMS)
 
         // P4.5 — tilt-shift DoF: a CINEMATIC effect (beauty shots), OFF by default in the live app — when
         // you're inspecting code the whole view must be sharp, not blurred through a film lens.
@@ -586,6 +526,98 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
 
         // P6 — composite/tonemap (+ bloom) into the sRGB destination.
+        encodeCompositePass(commandBuffer: cmd, into: dest, scene: scene, bloom: bloomTex)
+    }
+
+    // MARK: - Per-pass encoders (split out of renderFrame; the emitted command stream is unchanged)
+
+    /// P0 — shadow map: solids + people, depth-only, from the light's POV. No-op when the shadow map
+    /// target isn't allocated. The caller gates this on `renderShadow` (skipped → last frame reused).
+    private func encodeShadowPass(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer) {
+        guard let shadowMap = targets.shadowMap else { return }
+        let sp = MTLRenderPassDescriptor()
+        sp.depthAttachment.texture = shadowMap
+        sp.depthAttachment.loadAction = .clear
+        sp.depthAttachment.clearDepth = 1.0
+        sp.depthAttachment.storeAction = .store
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: sp) {
+            encodeShadow(into: enc, uniformBuffer: ubuf)
+            people.encodeShadow(into: enc, uniformBuffer: ubuf,
+                                pipeline: context.personShadowPipeline, depth: context.depthState)
+            enc.endEncoding()
+        }
+    }
+
+    /// P1–P3 — depth prepass (single-sample) into sceneDepth, then SSAO → aoBlur (modulates ambient in
+    /// the main pass). No-op when any of the aux targets isn't allocated. Caller gates on `renderAux`.
+    private func encodePrepassAndSSAO(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer) {
+        guard let sceneDepth = targets.sceneDepth, let aoRaw = targets.aoRaw, let aoBlur = targets.aoBlur else { return }
+        let pp = MTLRenderPassDescriptor()
+        pp.depthAttachment.texture = sceneDepth
+        pp.depthAttachment.loadAction = .clear
+        pp.depthAttachment.clearDepth = 1.0
+        pp.depthAttachment.storeAction = .store
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: pp) {
+            encodePrepass(into: enc, uniformBuffer: ubuf)
+            enc.endEncoding()
+        }
+        ssao.encode(commandBuffer: cmd, depth: sceneDepth, aoRaw: aoRaw, aoBlur: aoBlur,
+                    proj: camera.projection(aspect: aspect), size: targets.size)
+    }
+
+    /// P3.5 — planar reflection: solids mirrored about y=0 into a low-res target the glassy baseplate
+    /// samples in the main pass. The low resolution heavily blurs it on upscale (the art-review demand
+    /// that the reflection stay soft/dim so it reads premium, not like a cheap mirror). No-op when the
+    /// reflection targets aren't allocated. Caller gates on `renderAux`.
+    private func encodeReflectionPass(commandBuffer cmd: MTLCommandBuffer, mirrorUniformBuffer mbuf: MTLBuffer) {
+        guard let rMS = targets.reflectionMS, let rTex = targets.reflection, let rDepth = targets.reflectionDepthMS else { return }
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = rMS
+        rp.colorAttachments[0].resolveTexture = rTex
+        rp.colorAttachments[0].loadAction = .clear
+        rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        rp.colorAttachments[0].storeAction = .multisampleResolve
+        rp.depthAttachment.texture = rDepth
+        rp.depthAttachment.loadAction = .clear
+        rp.depthAttachment.clearDepth = 1.0
+        rp.depthAttachment.storeAction = .dontCare
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: rp) {
+            enc.setViewport(MTLViewport(originX: 0, originY: 0,
+                                        width: Double(RenderTargets.reflectionW), height: Double(RenderTargets.reflectionH),
+                                        znear: 0, zfar: 1))
+            encodeSolids(into: enc, uniformBuffer: mbuf)   // mirrored VP → boxes/beacons flipped below y=0
+            enc.endEncoding()
+        }
+    }
+
+    /// P4 — main pass: sky, solids, people, dust, then layered overlays into the 4× HDR target, resolved
+    /// to 1× hdrColor. Always runs (the targets are guaranteed by `renderFrame`).
+    private func encodeMainPass(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer, slot: Int,
+                                hdrColorMS: MTLTexture, hdrColor: MTLTexture, depthMS: MTLTexture) {
+        let main = MTLRenderPassDescriptor()
+        main.colorAttachments[0].texture = hdrColorMS
+        main.colorAttachments[0].resolveTexture = hdrColor
+        main.colorAttachments[0].loadAction = .clear
+        main.colorAttachments[0].clearColor = MTLClearColor(red: 0.012, green: 0.015, blue: 0.025, alpha: 1)
+        main.colorAttachments[0].storeAction = .multisampleResolve
+        main.depthAttachment.texture = depthMS
+        main.depthAttachment.loadAction = .clear
+        main.depthAttachment.clearDepth = 1.0
+        main.depthAttachment.storeAction = .dontCare
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
+            sky.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // atmosphere behind everything (no depth write)
+            encodeSolids(into: enc, uniformBuffer: ubuf)
+            people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
+                              depth: context.depthState, shadowMap: targets.shadowMap)
+            dust.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // floating motes (additive, depth-tested) — atmosphere
+            for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf, slot: slot) }
+            enc.endEncoding()
+        }
+    }
+
+    /// P6 — composite/tonemap (+ bloom) into the sRGB destination. Fullscreen pass overwrites every pixel.
+    private func encodeCompositePass(commandBuffer cmd: MTLCommandBuffer, into dest: RenderDestination,
+                                     scene: MTLTexture, bloom bloomTex: MTLTexture) {
         let comp = MTLRenderPassDescriptor()
         comp.colorAttachments[0].texture = dest.colorTexture
         comp.colorAttachments[0].loadAction = .dontCare   // fullscreen pass overwrites every pixel
