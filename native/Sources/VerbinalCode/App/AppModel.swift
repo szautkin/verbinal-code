@@ -1008,113 +1008,46 @@ final class AppModel: ObservableObject {
         let freshOnly = forceFreshAnalysis; forceFreshAnalysis = false   // reanalyze() one-shot: skip the warm cache
         let projID = projectStore.current?.id
         let store = projectStore.fileStore
+        // The heavy computation (parse loop, masked build, call graph, I/O scan, warm-snapshot fast path,
+        // snapshot read/write) now lives in the non-@MainActor `Analyzer`, returning a value. This model
+        // keeps the supersede gate (`loadGen`), the @Published maps, and the @MainActor commit. The
+        // progress-bar hops and the warm path's instant paint stay byte-equivalent: `Analyzer.run` fires
+        // these AppModel closures at exactly the points they ran before, so every objectWillChange /
+        // sceneVersion trigger and the off-main → @MainActor ordering are unchanged.
         analysisTask = Task.detached(priority: .userInitiated) {
-            // Warm fast-path: a valid persisted snapshot paints the board instantly, skipping the heavy
-            // parse + call-graph + I/O scan. The source-line cache the live watcher needs is then refilled by
-            // a plain read (no re-parse) — far cheaper than a full analyze.
-            if live, !freshOnly, let projID, let snap = store.load(RepoSnapshot.self, .snapshot, project: projID),
-               snap.isValid(for: r) {
-                await MainActor.run {
-                    guard gen == self.loadGen else { return }
-                    self.functionsByFile = snap.functionsByFile
-                    self.importsByFile = snap.importsByFile
-                    self.callEdges = snap.callEdges
-                    self.externalRefs = snap.externalRefs
-                    self.sceneVersion += 1
-                    self.buildProgress = nil   // board composes immediately from the cache
-                }
-                var warm: [String: [String]] = [:]
-                for f in r.files {
-                    if Task.isCancelled { return }
-                    let full = readRoot + "/" + f.path
-                    if let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
-                       let s = String(data: data, encoding: .utf8) {
-                        warm[f.path] = s.components(separatedBy: "\n")
+            let outcome = await Analyzer.run(
+                repo: r, readRoot: readRoot, live: live, freshOnly: freshOnly, projID: projID, store: store,
+                progress: { p in
+                    await MainActor.run { if gen == self.loadGen { self.buildProgress = p } }
+                },
+                paintWarm: { snap in
+                    await MainActor.run {
+                        guard gen == self.loadGen else { return }
+                        self.functionsByFile = snap.functionsByFile
+                        self.importsByFile = snap.importsByFile
+                        self.callEdges = snap.callEdges
+                        self.externalRefs = snap.externalRefs
+                        self.sceneVersion += 1
+                        self.buildProgress = nil   // board composes immediately from the cache
                     }
-                }
-                let filled = warm   // immutable snapshot for the concurrent hop (Swift-6 Sendable capture)
+                })
+            switch outcome {
+            case .cancelled:
+                return   // a newer load superseded this analysis mid-flight — commit nothing
+            case .warm(let contents):
+                let filled = contents   // immutable snapshot for the concurrent hop (Swift-6 Sendable capture)
                 await MainActor.run { if gen == self.loadGen { self.contentsByFile = filled } }
-                return
-            }
-
-            var functionsByFile: [String: [FunctionSymbol]] = [:]
-            var importsByFile: [String: [ImportSpec]] = [:]
-            var contentsByFile: [String: [String]] = [:]
-            let total = r.files.count
-            for (i, f) in r.files.enumerated() {
-                if Task.isCancelled { return }   // a newer load superseded this analysis
-                let full = readRoot + "/" + f.path
-                if i % 16 == 0 {
-                    await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .analyzing, done: i, total: total) } }
+            case .full(let result):
+                await MainActor.run {
+                    guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
+                    self.functionsByFile = result.functionsByFile
+                    self.importsByFile = result.importsByFile
+                    self.callEdges = result.callEdges
+                    self.externalRefs = result.externalRefs
+                    self.contentsByFile = result.contentsByFile   // retained for the live watcher's incremental re-parse
+                    self.sceneVersion += 1
+                    self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
                 }
-                guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
-                      let content = String(data: data, encoding: .utf8) else { continue }
-                let syms = FunctionExtractor.extract(path: f.path, content: content)
-                let imps = ImportExtractor.extract(path: f.path, content: content)
-                if !syms.isEmpty { functionsByFile[f.path] = syms }
-                if !imps.isEmpty { importsByFile[f.path] = imps }
-                contentsByFile[f.path] = content.components(separatedBy: "\n")
-            }
-
-            // Strings/comments blanked, once per file with functions — the body scans below (call edges +
-            // effects) run on THIS, not raw source, so a token inside a string or comment ("https://…",
-            // `runTask()`, `# fetch(`) can't manufacture a false edge or effect. Imports stay raw (their
-            // specifiers live in quotes); contentsByFile stays raw (retained for the watcher + display).
-            var maskedByFile: [String: [String]] = [:]
-            for (key, raw) in contentsByFile where functionsByFile[key] != nil {
-                maskedByFile[key] = FunctionExtractor.maskedLines(raw, path: key)
-            }
-
-            // Call graph — the heaviest step (functions×matchers regex scan). Drive it per file so the
-            // bar keeps *moving* through its band instead of freezing, as it used to under one flat 0.96.
-            let fileCount = functionsByFile.count
-            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .linking, done: 0, total: fileCount) } }
-            let index = CallGraph.buildIndex(functionsByFile: functionsByFile)
-            var callEdges: [CallEdge] = []
-            for (li, entry) in functionsByFile.enumerated() {
-                if Task.isCancelled { return }
-                callEdges.append(contentsOf: CallGraph.edges(forFile: entry.key, symbols: entry.value,
-                                                             contentsByFile: maskedByFile, index: index))
-                if li % 16 == 0 {
-                    let done = li
-                    await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .linking, done: done, total: fileCount) } }
-                }
-            }
-
-            // I/O classification — also per file, its own (smaller) band.
-            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .effects, done: 0, total: fileCount) } }
-            var externalRefs: [ExternalRef] = []
-            for (ei, entry) in functionsByFile.enumerated() {
-                if Task.isCancelled { return }
-                let lines = maskedByFile[entry.key] ?? []
-                for s in entry.value {
-                    let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
-                    guard lo < hi else { continue }
-                    externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
-                }
-                if ei % 16 == 0 {
-                    let done = ei
-                    await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .effects, done: done, total: fileCount) } }
-                }
-            }
-            await MainActor.run { if gen == self.loadGen { self.buildProgress = BuildProgress(phase: .composing) } }
-
-            let fbf = functionsByFile, ibf = importsByFile, ce = callEdges, er = externalRefs, cbf = contentsByFile
-            // Persist the derived representation so the next reopen of this repo paints instantly (off-main,
-            // gzipped). Skipped while time-travelling — a historical commit must not overwrite the live cache.
-            if live, let projID {
-                store.save(RepoSnapshot(files: r.files, functionsByFile: fbf, importsByFile: ibf,
-                                        callEdges: ce, externalRefs: er), .snapshot, project: projID)
-            }
-            await MainActor.run {
-                guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
-                self.functionsByFile = fbf
-                self.importsByFile = ibf
-                self.callEdges = ce
-                self.externalRefs = er
-                self.contentsByFile = cbf   // retained for the live watcher's incremental re-parse
-                self.sceneVersion += 1
-                self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
             }
         }
     }
