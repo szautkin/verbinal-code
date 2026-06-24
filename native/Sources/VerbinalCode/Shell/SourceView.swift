@@ -30,13 +30,6 @@ struct SourceView: View {
         .onChange(of: model.selectedPath) { _, _ in syncSelection() }
     }
 
-    // Repo-relative path of the currently-selected file, if it is a real file in the repo.
-    private var currentFilePath: String? {
-        guard let sel = model.selectedPath, let repo = model.repo,
-              repo.files.contains(where: { $0.path == sel }) else { return nil }
-        return sel
-    }
-
     // Line range (1-based, inclusive) to spotlight — only when the selected function is in the
     // file currently open in the editor.
     private var highlightLines: ClosedRange<Int>? {
@@ -44,26 +37,14 @@ struct SourceView: View {
         return fn.startLine...max(fn.startLine, fn.endLine)
     }
 
-    // Load the selected file into the editor, guarding unsaved edits to the previous file.
+    // Drive the editor to the selection. The DECISION (close / no-op / save / discard / revert / load)
+    // lives on the model; the view supplies only the unsaved-changes alert PRESENTATION, shown lazily
+    // (the model calls it just on the dirty-switch path).
     private func syncSelection() {
-        guard let sel = currentFilePath, let repo = model.repo else {
-            if document.path != nil { document.close() }
-            return
-        }
-        if document.path == sel { return }
-        if document.isDirty {
-            switch promptUnsaved(for: document.path ?? "") {
-            case .save:    _ = document.save()
-            case .discard: break
-            case .cancel:  model.selectedPath = document.path; return   // revert the selection
-            }
-        }
-        document.load(path: sel, root: repo.root)
+        model.syncEditor { promptUnsaved(for: document.path ?? "") }
     }
 
-    private enum UnsavedChoice { case save, discard, cancel }
-
-    private func promptUnsaved(for path: String) -> UnsavedChoice {
+    private func promptUnsaved(for path: String) -> AppModel.EditorUnsavedChoice {
         let alert = NSAlert()
         alert.messageText = "Unsaved changes in \(path.pathFileName)"
         alert.informativeText = "Save your edits before switching files?"

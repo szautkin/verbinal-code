@@ -942,6 +942,41 @@ final class AppModel: ObservableObject {
         switch target { case .function, .file: rightTab = .code; default: break }
     }
 
+    // MARK: editor file-switch (decision; SourceView owns the alert PRESENTATION)
+
+    /// The user's answer when the Code editor is about to switch away from a file with unsaved edits.
+    enum EditorUnsavedChoice { case save, discard, cancel }
+
+    /// Repo-relative path of the file the Code editor should show — the current `selectedPath`, but only
+    /// when it names a real file in the open repo (else nil → the editor closes). Pure model state, lifted
+    /// out of SourceView so the switch decision below can be tested without a view.
+    var editorFilePath: String? {
+        guard let sel = selectedPath, let repo,
+              repo.files.contains(where: { $0.path == sel }) else { return nil }
+        return sel
+    }
+
+    /// Sync the Code editor's open document to the current selection, guarding unsaved edits to the file
+    /// it's leaving. This is the DECISION the View used to make inline: nothing selected → close; already
+    /// on it → no-op; dirty → ask (and save / discard / revert-the-selection per the answer); then load.
+    /// The View passes `confirmUnsaved`, which presents the modal and returns the choice — called ONLY on
+    /// the dirty-switch path, so a clean switch never blocks. Behaviour matches the old syncSelection.
+    func syncEditor(confirmUnsaved: () -> EditorUnsavedChoice) {
+        guard let sel = editorFilePath, let repo else {
+            if document.path != nil { document.close() }
+            return
+        }
+        if document.path == sel { return }
+        if document.isDirty {
+            switch confirmUnsaved() {
+            case .save:    _ = document.save()
+            case .discard: break
+            case .cancel:  selectedPath = document.path; return   // revert the selection
+            }
+        }
+        document.load(path: sel, root: repo.root)
+    }
+
     /// Show the folder chooser and load the picked repository.
     func promptAndLoad() {
         NSApp.activate(ignoringOtherApps: true)
