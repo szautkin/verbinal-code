@@ -1,0 +1,32 @@
+{
+  "name": "@acme/widget-kit",
+  "version": "2.4.0",
+  "description": "A toolkit with \"quoted\" words, a tab\tand a unicode star ★.",
+  "private": false,
+  "keywords": ["ui", "widgets", "a/b", "x{y}z"],
+  "exports": {
+    ".": {
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./styles": "./dist/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test",
+    "path": "C:\\builds\\acme\\out"
+  },
+  "engines": { "node": ">=18.0.0" },
+  "numbers": {
+    "int": 42,
+    "negative": -7,
+    "float": 3.14159,
+    "exp": 6.022e23,
+    "small": -1.6e-19,
+    "zero": 0
+  },
+  "flags": [true, false, null],
+  "nested": {
+    "a": { "b": { "c": { "d": [1, [2, [3, [4]]]] } } }
+  }
+}

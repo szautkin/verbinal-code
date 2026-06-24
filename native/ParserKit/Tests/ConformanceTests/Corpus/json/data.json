@@ -1,0 +1,32 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "name": "Ada Lovelace",
+      "email": "ada@example.com",
+      "active": true,
+      "roles": ["admin", "author"],
+      "meta": { "joined": "1843-12-10", "score": 99.5 }
+    },
+    {
+      "id": 2,
+      "name": "Alan — Turing",
+      "email": "alan@example.com",
+      "active": false,
+      "roles": [],
+      "meta": { "joined": "1936-05-28", "score": null }
+    }
+  ],
+  "escapes": {
+    "quote": "she said \"hi\"",
+    "backslash": "a\\b",
+    "slash": "a\/b",
+    "newline": "line1\nline2",
+    "unicode": "éèê",
+    "emoji": "😀"
+  },
+  "matrix": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  "empty_object": {},
+  "empty_array": [],
+  "big": 12345678901234567890
+}

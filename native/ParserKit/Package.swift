@@ -92,6 +92,10 @@ let package = Package(
             "TreeSitterRust",
             "TreeSitterCSharp",
         ]),
-        .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"]),
+        // The committed soundness corpus lives under Tests/ConformanceTests/Corpus and is made up of
+        // real-extension source files (.c/.rs/.cs/…). Declaring it as a copied RESOURCE tells SwiftPM
+        // those are data, not test sources to compile, and ships the tree to Bundle.module at runtime.
+        .testTarget(name: "ConformanceTests", dependencies: ["ParserKit", "Oracle"],
+                    resources: [.copy("Corpus")]),
     ]
 )
