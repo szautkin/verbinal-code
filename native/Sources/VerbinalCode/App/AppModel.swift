@@ -665,6 +665,28 @@ final class AppModel: ObservableObject {
     }
     func resetLegend() { legend = .default; legendChanged() }
 
+    /// The repo's top-level directories (the only ones promotable to a 3D module container). Sorted-unique,
+    /// first-component-of-path; empty when no repo. Lifted out of LegendPanel so it's testable.
+    var topDirs: [String] {
+        guard let repo = repo else { return [] }
+        var seen = Set<String>(); var out: [String] = []
+        for f in repo.files where f.path.contains("/") {
+            let d = String(f.path.prefix(while: { $0 != "/" }))
+            if seen.insert(d).inserted { out.append(d) }
+        }
+        return out.sorted()
+    }
+
+    /// Enable a category with its built-in material (the legend toggle's "on" branch).
+    func enableCategoryStyle(_ c: PrimitiveCategory) { setCategoryStyle(c, BoardLegend.enabledCategoryStyle(c)) }
+
+    /// Toggle a category's colour override on (seed hue) / off (inherit), preserving its other fields.
+    func setCategoryColorEnabled(_ c: PrimitiveCategory, _ on: Bool) {
+        var s = legend.categories[c] ?? PrimitiveStyle()
+        s.color = on ? BoardLegend.categorySeedColor : nil
+        setCategoryStyle(c, s)
+    }
+
     // MARK: groups (scene overlay) — persisted per repo like the legend; mutating bumps sceneVersion
 
     private func overlayChanged() {

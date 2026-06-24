@@ -9,21 +9,18 @@ struct LightingPanel: View {
 
     private func slider(_ title: String, _ value: Float, _ range: ClosedRange<Float>, _ unit: String = "",
                         _ set: @escaping (Float) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title).font(.system(size: 11, weight: .medium))
-                Spacer()
-                Text(String(format: unit == "°" ? "%.0f%@" : "%.2f%@", value, unit))
-                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-            }
-            Slider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }),
-                   in: Double(range.lowerBound)...Double(range.upperBound))
-        }
+        // Reproduce the original readout format: "°" → "%.0f°", everything else → "%.2f<unit>".
+        MaterialSlider(
+            title: title,
+            value: Binding(get: { Double(value) }, set: { set(Float($0)) }),
+            range: Double(range.lowerBound)...Double(range.upperBound),
+            layout: .stacked,
+            format: unit == "°" ? "%.0f°" : "%.2f\(unit)")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Lighting").font(.system(size: 12, weight: .semibold))
+            Text("Lighting").font(.panelSectionTitle)
 
             Picker("Mode", selection: Binding(get: { model.lightMode }, set: { model.setLightMode($0) })) {
                 ForEach(LightMode.allCases, id: \.self) { Text($0.short).tag($0) }

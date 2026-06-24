@@ -14,23 +14,19 @@ struct InfoCard: View {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 12)).foregroundStyle(tagColor)
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .font(.cadTitle)
                     .lineLimit(1).truncationMode(.middle)
             }
             Text(tag)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .font(.cadLabel)
                 .foregroundStyle(tagColor)
             Divider().overlay(Color.white.opacity(0.08))
             Text(detail)
-                .font(.system(size: 10, design: .monospaced))
+                .font(.cadCaption)
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
         }
-        .padding(10)
-        .frame(width: 240, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        .shadow(radius: 8, y: 4)
+        .cadCallout(width: 240)
     }
 
     // Underground package (one resistor per package).

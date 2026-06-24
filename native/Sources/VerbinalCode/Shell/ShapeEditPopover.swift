@@ -28,7 +28,7 @@ struct ShapeEditPopover: View {
 
             HStack(spacing: 8) {
                 Toggle("Color", isOn: Binding(get: { ov.color != nil },
-                                              set: { on in update { $0.color = on ? SIMD3(0.6, 0.6, 0.72) : nil } }))
+                                              set: { on in update { $0.color = on ? BoardLegend.instanceSeedColor : nil } }))
                     .controlSize(.mini).font(.system(size: 11))
                 if let c = ov.color {
                     ColorPicker("", selection: Binding(get: { c.swiftColor }, set: { v in update { $0.color = v.simd3 } })).labelsHidden()
@@ -55,15 +55,13 @@ struct ShapeEditPopover: View {
 
     @ViewBuilder private func slider(_ label: String, _ key: WritableKeyPath<PrimitiveStyle, Float?>,
                                      _ deflt: Float, _ range: ClosedRange<Float>) -> some View {
-        let cur = model.legend.instanceOverrides[id]?[keyPath: key] ?? deflt
-        HStack(spacing: 6) {
-            Text(label).font(.system(size: 10)).frame(width: 62, alignment: .leading)
-            Slider(value: Binding(
+        MaterialSlider(
+            title: label,
+            value: Binding(
                 get: { Double(model.legend.instanceOverrides[id]?[keyPath: key] ?? deflt) },
                 set: { v in model.legend.instanceOverrides[id, default: PrimitiveStyle()][keyPath: key] = Float(v) }),
-                   in: Double(range.lowerBound)...Double(range.upperBound),
-                   onEditingChanged: { editing in if !editing { model.commitLegend() } })
-            Text(String(format: "%.2f", cur)).font(.system(size: 9, design: .monospaced)).frame(width: 30)
-        }
+            range: Double(range.lowerBound)...Double(range.upperBound),
+            labelWidth: 62, readoutWidth: 30,
+            onEditingChanged: { editing in if !editing { model.commitLegend() } })
     }
 }

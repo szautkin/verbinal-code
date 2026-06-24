@@ -94,6 +94,20 @@ struct BoardLegend: Codable, Equatable {
             heightScale: ov?.heightScale ?? cat?.heightScale ?? 1.0)
     }
 
+    // MARK: legend-editor seed values + helpers (lifted out of the SwiftUI @ViewBuilder closures so
+    // they're documented in one place and unit-testable; the panels just call these).
+
+    static let categorySeedColor    = SIMD3<Float>(0.55, 0.6, 0.7)   // LegendPanel category Color toggle
+    static let instanceSeedColor    = SIMD3<Float>(0.6, 0.6, 0.72)   // ShapeEditPopover Color toggle
+    static let subRowSeedColor      = SIMD3<Float>(0.6, 0.62, 0.7)   // subStyleRow "assign a colour" fallback
+    static let subRowSwatchFallback = SIMD3<Float>(0.5, 0.5, 0.55)   // greyed swatch when there's no built-in hue
+
+    /// The style a freshly-enabled category gets: the built-in material + neutral height (shape/colour inherit).
+    static func enabledCategoryStyle(_ c: PrimitiveCategory) -> PrimitiveStyle {
+        let m = builtinMaterial(c)
+        return PrimitiveStyle(roughness: m.roughness, metalness: m.metalness, heightScale: 1)
+    }
+
     /// Functions resolve through FOUR tiers, most-specific first: per-instance override → CONSTRUCT-role
     /// style (only when the function is classified, i.e. construct ≠ .plain) → KIND style → `.function`
     /// category → the built-in shape/colour the scene computed. So broad "all events are spheres" (kind) can

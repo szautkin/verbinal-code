@@ -35,17 +35,7 @@ struct ScreenCard: View {
                 SpraySection(model: model, path: path)
             }
         }
-        .padding(10)
-        .frame(width: 260, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-        )
-        .shadow(radius: 8, y: 4)
+        .cadCallout(width: 260)
         // Re-fetch whenever the hovered path changes; keyed so switching prisms
         // cancels the previous lookup and starts a fresh one.
         .task(id: path) {
@@ -59,11 +49,11 @@ struct ScreenCard: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(fileName)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .font(.cadTitle)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Text(parentDirectory)
-                .font(.system(size: 10, design: .monospaced))
+                .font(.cadCaption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -73,7 +63,7 @@ struct ScreenCard: View {
     /// One compact line: language · LOC · human-readable byte size.
     private func metadataRow(for file: FileEntry) -> some View {
         Text("\(language(for: fileName)) · \(file.loc) LOC · \(humanBytes(file.bytes))")
-            .font(.system(size: 11, design: .monospaced))
+            .font(.cadBody)
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -85,19 +75,19 @@ struct ScreenCard: View {
         if let c = commit {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(c.shortSHA) · \(c.author) · \(c.date)")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.cadCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(c.subject)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.cadBody)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .truncationMode(.tail)
             }
         } else {
             Text("loading commit…")
-                .font(.system(size: 10, design: .monospaced))
+                .font(.cadCaption)
                 .foregroundStyle(.tertiary)
         }
     }

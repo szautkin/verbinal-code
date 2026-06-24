@@ -18,17 +18,7 @@ struct FunctionCard: View {
             fileRow
             linesRow
         }
-        .padding(10)
-        .frame(width: 250, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-        )
-        .shadow(radius: 8, y: 4)
+        .cadCallout(width: 250)
     }
 
     // MARK: - Rows
@@ -40,7 +30,7 @@ struct FunctionCard: View {
                 .fill(kindColor)
                 .frame(width: 8, height: 8)
             Text(symbol.name)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .font(.cadTitle)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if symbol.isAsync {
@@ -53,10 +43,10 @@ struct FunctionCard: View {
     private var kindRow: some View {
         HStack(spacing: 4) {
             Text(symbol.kind.rawValue.uppercased())
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .font(.cadLabel)
                 .foregroundStyle(kindColor)
             Text("· \(symbol.loc) LOC")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .font(.cadLabel)
                 .foregroundStyle(.secondary)
         }
     }
@@ -65,11 +55,11 @@ struct FunctionCard: View {
     private var fileRow: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(fileName)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.cadFile)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Text(parentDirectory)
-                .font(.system(size: 10, design: .monospaced))
+                .font(.cadCaption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -80,7 +70,7 @@ struct FunctionCard: View {
     private var linesRow: some View {
         HStack(spacing: 6) {
             Text("lines \(symbol.startLine)–\(symbol.endLine)")
-                .font(.system(size: 10, design: .monospaced))
+                .font(.cadCaption)
                 .foregroundStyle(.tertiary)
             if symbol.isExported {
                 tag("exported")

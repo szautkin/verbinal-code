@@ -6,16 +6,6 @@ import SwiftUI
 struct LegendPanel: View {
     @ObservedObject var model: AppModel
 
-    private var topDirs: [String] {
-        guard let repo = model.repo else { return [] }
-        var seen = Set<String>(); var out: [String] = []
-        for f in repo.files where f.path.contains("/") {
-            let d = String(f.path.prefix(while: { $0 != "/" }))
-            if seen.insert(d).inserted { out.append(d) }
-        }
-        return out.sorted()
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -42,7 +32,7 @@ struct LegendPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(red: 0.11, green: 0.12, blue: 0.14))
+        .background(Color.panelBackground)
     }
 
     @ViewBuilder private func categoryEditor(_ cat: PrimitiveCategory) -> some View {
@@ -53,12 +43,7 @@ struct LegendPanel: View {
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { style != nil },
-                    set: { on in
-                        if on {
-                            let m = BoardLegend.builtinMaterial(cat)
-                            model.setCategoryStyle(cat, PrimitiveStyle(roughness: m.roughness, metalness: m.metalness, heightScale: 1))
-                        } else { model.clearCategoryStyle(cat) }
-                    }))
+                    set: { on in if on { model.enableCategoryStyle(cat) } else { model.clearCategoryStyle(cat) } }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini)
                     .help("Customize this category")
             }
@@ -74,7 +59,7 @@ struct LegendPanel: View {
                 HStack(spacing: 8) {
                     Toggle("Color", isOn: Binding(
                         get: { s.color != nil },
-                        set: { on in var n = s; n.color = on ? SIMD3(0.55, 0.6, 0.7) : nil; model.setCategoryStyle(cat, n) }))
+                        set: { on in model.setCategoryColorEnabled(cat, on) }))
                         .controlSize(.mini).font(.system(size: 11))
                     if let col = s.color {
                         ColorPicker("", selection: Binding(
@@ -95,29 +80,27 @@ struct LegendPanel: View {
     @ViewBuilder private func matSlider(_ label: String, _ cat: PrimitiveCategory,
                                         _ key: WritableKeyPath<PrimitiveStyle, Float?>, _ deflt: Float,
                                         _ range: ClosedRange<Float>) -> some View {
-        let current = model.legend.categories[cat]?[keyPath: key] ?? deflt
-        HStack(spacing: 6) {
-            Text(label).font(.system(size: 10)).frame(width: 64, alignment: .leading)
-            Slider(value: Binding(
+        MaterialSlider(
+            title: label,
+            value: Binding(
                 get: { Double(model.legend.categories[cat]?[keyPath: key] ?? deflt) },
                 set: { model.legend.categories[cat]?[keyPath: key] = Float($0) }),
-                   in: Double(range.lowerBound)...Double(range.upperBound),
-                   onEditingChanged: { editing in if !editing { model.commitLegend() } })
-            Text(String(format: "%.2f", current)).font(.system(size: 9, design: .monospaced)).frame(width: 32)
-        }
+            range: Double(range.lowerBound)...Double(range.upperBound),
+            labelWidth: 64, readoutWidth: 32,
+            onEditingChanged: { editing in if !editing { model.commitLegend() } })
     }
 
     @ViewBuilder private var modulesSection: some View {
-        if !topDirs.isEmpty {
+        if !model.topDirs.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("3D module containers").font(.system(size: 11, weight: .semibold, design: .monospaced))
+                Text("3D module containers").font(.cadFile)
                 Text("Promote a directory to a tinted platform under its files.")
                     .font(.system(size: 9)).foregroundStyle(.secondary)
-                ForEach(topDirs, id: \.self) { dir in
+                ForEach(model.topDirs, id: \.self) { dir in
                     Toggle(isOn: Binding(
                         get: { model.legend.promotedDirs.contains(dir) },
                         set: { model.setDirectoryPromoted(dir, $0) })) {
-                            Text(dir).font(.system(size: 11, design: .monospaced))
+                            Text(dir).font(.cadBody)
                         }
                         .controlSize(.small)
                 }
@@ -159,7 +142,7 @@ struct LegendPanel: View {
     @ViewBuilder private func subStyleRow(_ title: String, builtinShape: ShapeClass, builtinColor: SIMD3<Float>?,
                                           style: PrimitiveStyle?, set: @escaping (PrimitiveStyle?) -> Void) -> some View {
         HStack(spacing: 6) {
-            Text(title).font(.system(size: 10, design: .monospaced)).frame(width: 88, alignment: .leading).lineLimit(1)
+            Text(title).font(.cadCaption).frame(width: 88, alignment: .leading).lineLimit(1)
             Picker("", selection: Binding(
                 get: { style?.shape },
                 set: { sh in var n = style ?? PrimitiveStyle(); n.shape = sh; set(n) })) {
@@ -177,9 +160,9 @@ struct LegendPanel: View {
                 }.buttonStyle(.borderless).controlSize(.mini).help("Clear color → inherit")
             } else {
                 Button {
-                    var n = style ?? PrimitiveStyle(); n.color = builtinColor ?? SIMD3<Float>(0.6, 0.62, 0.7); set(n)
+                    var n = style ?? PrimitiveStyle(); n.color = builtinColor ?? BoardLegend.subRowSeedColor; set(n)
                 } label: {
-                    Circle().fill((builtinColor ?? SIMD3<Float>(0.5, 0.5, 0.55)).swiftColor)
+                    Circle().fill((builtinColor ?? BoardLegend.subRowSwatchFallback).swiftColor)
                         .frame(width: 13, height: 13)
                         .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
                         .opacity(builtinColor == nil ? 0.4 : 0.75)
@@ -187,15 +170,5 @@ struct LegendPanel: View {
             }
             Spacer(minLength: 0)
         }
-    }
-}
-
-extension SIMD3 where Scalar == Float {
-    var swiftColor: Color { Color(.sRGB, red: Double(x), green: Double(y), blue: Double(z)) }
-}
-extension Color {
-    var simd3: SIMD3<Float> {
-        let ns = NSColor(self).usingColorSpace(.sRGB) ?? NSColor.gray
-        return SIMD3(Float(ns.redComponent), Float(ns.greenComponent), Float(ns.blueComponent))
     }
 }

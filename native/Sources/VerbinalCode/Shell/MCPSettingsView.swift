@@ -29,7 +29,7 @@ struct MCPSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 560, height: 600)
-        .background(Color(red: 0.11, green: 0.12, blue: 0.14))
+        .background(Color.panelBackground)
         .onAppear { hasAccess = svc.hasConfigAccess; refreshProbe() }
     }
 
