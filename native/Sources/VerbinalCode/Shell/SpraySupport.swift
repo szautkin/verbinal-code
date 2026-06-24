@@ -41,13 +41,13 @@ struct SpraySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider().overlay(Color.cardHairline)
             HStack {
                 Text("SPRAY").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
                 Spacer()
                 if model.sprays[path] != nil {
                     Button { model.setSpray(path, nil); text = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                        Image(systemName: "xmark.circle.fill").font(.panelBody)
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear spray")
                 }

@@ -10,7 +10,7 @@ struct LegendPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("How each code primitive is drawn. Edits apply to the whole category and are saved per repo. Click a shape on the board (Edit mode) to override just one.")
-                    .font(.system(size: 10))
+                    .font(.panelCaption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 10)
@@ -39,7 +39,7 @@ struct LegendPanel: View {
         let style = model.legend.categories[cat]
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(cat.label).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                Text(cat.label).font(.cadHeading)
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { style != nil },
@@ -60,7 +60,7 @@ struct LegendPanel: View {
                     Toggle("Color", isOn: Binding(
                         get: { s.color != nil },
                         set: { on in model.setCategoryColorEnabled(cat, on) }))
-                        .controlSize(.mini).font(.system(size: 11))
+                        .controlSize(.mini).font(.panelBody)
                     if let col = s.color {
                         ColorPicker("", selection: Binding(
                             get: { col.swiftColor },
@@ -95,7 +95,7 @@ struct LegendPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("3D module containers").font(.cadFile)
                 Text("Promote a directory to a tinted platform under its files.")
-                    .font(.system(size: 9)).foregroundStyle(.secondary)
+                    .font(.panelFootnote).foregroundStyle(.secondary)
                 ForEach(model.topDirs, id: \.self) { dir in
                     Toggle(isOn: Binding(
                         get: { model.legend.promotedDirs.contains(dir) },
@@ -117,7 +117,7 @@ struct LegendPanel: View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 5) {
                 Text("By KIND — the colour-coded families. Assign a shape and/or colour; blank = the built-in.")
-                    .font(.system(size: 9)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.panelFootnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(FunctionKind.allCases, id: \.self) { k in
                     let g = glyphStyle(for: k)
                     subStyleRow(k.label, builtinShape: g.shape, builtinColor: g.color,
@@ -125,7 +125,7 @@ struct LegendPanel: View {
                 }
                 Divider().padding(.vertical, 4)
                 Text("By CONSTRUCT ROLE — recovered roles (these drive a function's shape when the classifier is confident).")
-                    .font(.system(size: 9)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.panelFootnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(Construct.allCases.filter { $0 != .plain }, id: \.self) { c in
                     subStyleRow(c.label, builtinShape: c.shape, builtinColor: nil,
                                 style: model.legend.constructStyles[c]) { model.setConstructStyle(c, $0) }
@@ -133,7 +133,7 @@ struct LegendPanel: View {
             }
             .padding(.top, 4)
         } label: {
-            Text("Function types").font(.system(size: 12, weight: .semibold, design: .monospaced))
+            Text("Function types").font(.cadHeading)
         }
     }
 

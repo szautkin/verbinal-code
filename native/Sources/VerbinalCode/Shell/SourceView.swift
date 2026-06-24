@@ -80,10 +80,10 @@ struct SourceView: View {
     private var header: some View {
         HStack(spacing: 6) {
             Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 11))
+                .font(.panelBody)
                 .foregroundStyle(.secondary)
             Text(document.path ?? "No file selected")
-                .font(.system(size: 11, design: .monospaced))
+                .font(.cadBody)
                 .foregroundStyle(document.path == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -101,7 +101,7 @@ struct SourceView: View {
             Spacer()
             if let fn = model.selectedFunction, fn.filePath == document.path {
                 Text("\(fn.name)  ·  L\(fn.startLine)–\(fn.endLine)")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.cadCaption)
                     .foregroundStyle(.tertiary)
             }
         }
@@ -115,7 +115,7 @@ struct SourceView: View {
                 Image(systemName: icon)
                 Text("\(count)")
             }
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .font(.cadLabel)
             .foregroundStyle(color)
         }
         .buttonStyle(.plain)
@@ -126,7 +126,7 @@ struct SourceView: View {
         VStack {
             Spacer()
             Text("Select a file to view its source")
-                .font(.system(size: 11, design: .monospaced))
+                .font(.cadBody)
                 .foregroundStyle(.tertiary)
             Spacer()
         }

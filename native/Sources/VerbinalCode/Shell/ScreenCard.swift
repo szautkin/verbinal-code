@@ -29,7 +29,7 @@ struct ScreenCard: View {
             if let file {
                 metadataRow(for: file)
             }
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider().overlay(Color.cardHairline)
             commitSection
             if let model {
                 SpraySection(model: model, path: path)

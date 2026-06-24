@@ -12,7 +12,7 @@ struct InfoCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(tagColor)
+                Image(systemName: icon).font(.panelMeta).foregroundStyle(tagColor)
                 Text(title)
                     .font(.cadTitle)
                     .lineLimit(1).truncationMode(.middle)
@@ -20,7 +20,7 @@ struct InfoCard: View {
             Text(tag)
                 .font(.cadLabel)
                 .foregroundStyle(tagColor)
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider().overlay(Color.cardHairline)
             Text(detail)
                 .font(.cadCaption)
                 .foregroundStyle(.secondary)

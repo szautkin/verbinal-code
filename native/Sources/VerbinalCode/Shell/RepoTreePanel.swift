@@ -9,12 +9,12 @@ struct RepoTreePanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("REPOSITORY")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.cadFile)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let repo = model.repo {
                     Text("\(repo.files.count) files")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.cadCaption)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -27,7 +27,7 @@ struct RepoTreePanel: View {
                 VStack {
                     Spacer()
                     Text("No repository open")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.cadBody)
                         .foregroundStyle(.tertiary)
                     Spacer()
                 }
@@ -53,14 +53,14 @@ struct RepoTreePanel: View {
     private func row(_ node: FileTreeNode) -> some View {
         HStack(spacing: 6) {
             Image(systemName: node.isDir ? "folder" : "doc.text")
-                .font(.system(size: 11))
+                .font(.panelBody)
                 .foregroundStyle(node.isDir ? AnyShapeStyle(.secondary) : AnyShapeStyle(.blue))
             Text(node.name)
                 .font(.system(size: 12, design: .monospaced))
             Spacer()
             if !node.isDir {
                 Text("\(node.loc)")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.cadCaption)
                     .foregroundStyle(.tertiary)
             }
         }

@@ -8,6 +8,10 @@ import SwiftUI
 extension Color {
     /// The flat dark panel background used by the Legend + MCP settings panes.
     static let panelBackground = Color(red: 0.11, green: 0.12, blue: 0.14)
+    /// Faint white hairline the callout cards draw between sections (divider overlays + flag pills).
+    static let cardHairline = Color.white.opacity(0.08)
+    /// Slightly stronger white the callout cards + popovers use for their 1px rounded border.
+    static let cardBorder = Color.white.opacity(0.12)
 }
 
 // Shared `NodeKind` presentation: the SF Symbol + tint each kind shows in chrome (the Selection list,
@@ -40,13 +44,20 @@ extension NodeKind {
 extension Font {
     // Monospaced "CAD callout" ramp (FunctionCard / ScreenCard / InfoCard / Legend rows).
     static let cadTitle    = Font.system(size: 13, weight: .semibold, design: .monospaced)
+    static let cadHeading  = Font.system(size: 12, weight: .semibold, design: .monospaced)
     static let cadFile     = Font.system(size: 11, weight: .semibold, design: .monospaced)
     static let cadBody     = Font.system(size: 11, design: .monospaced)
     static let cadLabel    = Font.system(size: 10, weight: .medium, design: .monospaced)
     static let cadCaption  = Font.system(size: 10, design: .monospaced)
-    // Proportional panel headings (Lighting panel).
+    // Proportional panel ramp (headings, list rows, captions, fine print).
+    static let panelRowTitle     = Font.system(size: 13, weight: .medium)
     static let panelSectionTitle = Font.system(size: 12, weight: .semibold)
+    static let panelRowSubtitle  = Font.system(size: 12, weight: .medium)
+    static let panelMeta         = Font.system(size: 12)
     static let panelControlLabel = Font.system(size: 11, weight: .medium)
+    static let panelBody         = Font.system(size: 11)
+    static let panelCaption      = Font.system(size: 10)
+    static let panelFootnote     = Font.system(size: 9)
 }
 
 /// The dark, translucent "CAD callout" chrome the hover cards share: fixed-width, hairline border,
@@ -56,7 +67,7 @@ struct CalloutCard: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(10).frame(width: width, alignment: .leading)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cardBorder, lineWidth: 1))
             .shadow(radius: 8, y: 4)
     }
 }

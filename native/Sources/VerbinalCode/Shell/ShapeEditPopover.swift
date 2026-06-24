@@ -15,11 +15,11 @@ struct ShapeEditPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(name).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Text(name).font(.cadHeading).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button(action: onClose) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
             }
-            Text("Override · \(category.label)").font(.system(size: 9)).foregroundStyle(.secondary)
+            Text("Override · \(category.label)").font(.panelFootnote).foregroundStyle(.secondary)
 
             Picker("Shape", selection: Binding(get: { ov.shape }, set: { v in update { $0.shape = v } })) {
                 Text("Default").tag(ShapeClass?.none)
@@ -29,7 +29,7 @@ struct ShapeEditPopover: View {
             HStack(spacing: 8) {
                 Toggle("Color", isOn: Binding(get: { ov.color != nil },
                                               set: { on in update { $0.color = on ? BoardLegend.instanceSeedColor : nil } }))
-                    .controlSize(.mini).font(.system(size: 11))
+                    .controlSize(.mini).font(.panelBody)
                 if let c = ov.color {
                     ColorPicker("", selection: Binding(get: { c.swiftColor }, set: { v in update { $0.color = v.simd3 } })).labelsHidden()
                 }
@@ -50,7 +50,7 @@ struct ShapeEditPopover: View {
         .padding(12)
         .frame(width: 250)
         .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.cardBorder))
     }
 
     @ViewBuilder private func slider(_ label: String, _ key: WritableKeyPath<PrimitiveStyle, Float?>,

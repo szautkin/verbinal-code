@@ -35,17 +35,17 @@ struct LightingPanel: View {
             .opacity(model.lightMode == .studio ? 1 : 0.45)
             if model.lightMode == .headlight {
                 Text("Headlight follows the camera — the lit face is always toward you. Switch to Studio to place the key by hand.")
-                    .font(.system(size: 9)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.panelFootnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if model.lightMode == .flat {
                 Text("Flat: directional light off — even, shadowless, everything visible.")
-                    .font(.system(size: 9)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.panelFootnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
             slider("Ambient / fill", model.ambientLevel, 0...3) { model.setAmbientLevel($0) }
             slider("Glow", model.glowLevel, 0...1.5) { model.setGlowLevel($0) }
             Text("Glow = beacons + devnion screens. Set to 0 to remove all bloom / light blobs.")
-                .font(.system(size: 9)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.panelFootnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 
             Divider()
             slider("Label size", model.labelScale, 0.5...3.0, "×") { model.setLabelScale($0) }

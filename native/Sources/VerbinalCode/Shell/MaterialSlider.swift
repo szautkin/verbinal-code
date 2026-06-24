@@ -22,7 +22,7 @@ struct MaterialSlider: View {
         switch layout {
         case .inline:
             HStack(spacing: 6) {
-                Text(title).font(.system(size: 10)).frame(width: labelWidth, alignment: .leading)
+                Text(title).font(.panelCaption).frame(width: labelWidth, alignment: .leading)
                 Slider(value: $value, in: range, onEditingChanged: { onEditingChanged?($0) })
                 Text(String(format: format, value)).font(.system(size: 9, design: .monospaced)).frame(width: readoutWidth)
             }
@@ -31,7 +31,7 @@ struct MaterialSlider: View {
                 HStack {
                     Text(title).font(.panelControlLabel)
                     Spacer()
-                    Text(String(format: format, value)).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(String(format: format, value)).font(.cadCaption).foregroundStyle(.secondary)
                 }
                 Slider(value: $value, in: range, onEditingChanged: { onEditingChanged?($0) })
             }

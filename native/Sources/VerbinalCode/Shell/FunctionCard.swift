@@ -14,7 +14,7 @@ struct FunctionCard: View {
         VStack(alignment: .leading, spacing: 6) {
             titleRow
             kindRow
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider().overlay(Color.cardHairline)
             fileRow
             linesRow
         }
@@ -88,7 +88,7 @@ struct FunctionCard: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(
-                Capsule().fill(Color.white.opacity(0.08))
+                Capsule().fill(Color.cardHairline)
             )
     }
 

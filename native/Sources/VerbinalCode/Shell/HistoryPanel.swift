@@ -11,7 +11,7 @@ struct HistoryPanel: View {
             if model.isTimeTravelling, let c = model.viewingCommit {
                 HStack(spacing: 8) {
                     Image(systemName: "clock.badge.exclamationmark").foregroundStyle(.orange)
-                    Text("Viewing \(c.shortSHA)").font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    Text("Viewing \(c.shortSHA)").font(.cadFile)
                     Spacer()
                     Button("Return to live") { model.returnToLive() }.controlSize(.small)
                 }
@@ -21,7 +21,7 @@ struct HistoryPanel: View {
             }
 
             if model.commits.isEmpty {
-                VStack { Spacer(); Text("No git history").font(.system(size: 12)).foregroundStyle(.secondary); Spacer() }
+                VStack { Spacer(); Text("No git history").font(.panelMeta).foregroundStyle(.secondary); Spacer() }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -38,11 +38,11 @@ struct HistoryPanel: View {
         let selected = model.selectedCommit?.id == c.id
         return Button { model.selectCommit(c) } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(c.subject).font(.system(size: 12)).lineLimit(1)
+                Text(c.subject).font(.panelMeta).lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(c.shortSHA).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                    Text(c.date).font(.system(size: 10)).foregroundStyle(.secondary)
-                    Text(c.author).font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
+                    Text(c.shortSHA).font(.cadCaption).foregroundStyle(.secondary)
+                    Text(c.date).font(.panelCaption).foregroundStyle(.secondary)
+                    Text(c.author).font(.panelCaption).foregroundStyle(.tertiary).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -56,13 +56,13 @@ struct HistoryPanel: View {
     private func detail(_ c: Commit) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(c.shortSHA).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                Text(c.shortSHA).font(.cadFile)
                 Spacer()
                 Button("View repo @ commit") { model.viewRepoAtCommit(c) }.controlSize(.small)
             }
-            Text(c.subject).font(.system(size: 12, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+            Text(c.subject).font(.panelRowSubtitle).fixedSize(horizontal: false, vertical: true)
             Text("\(model.commitAffectedFiles.count) file(s) changed · \(model.highlightedFiles.count) on the map")
-                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .font(.panelCaption).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(model.commitAffectedFiles, id: \.self) { p in
@@ -71,7 +71,7 @@ struct HistoryPanel: View {
                                 Circle()
                                     .fill(model.highlightedFiles.contains(p) ? Color.orange : Color.secondary.opacity(0.35))
                                     .frame(width: 5, height: 5)
-                                Text(p).font(.system(size: 10, design: .monospaced))
+                                Text(p).font(.cadCaption)
                                     .lineLimit(1).truncationMode(.middle)
                                     .foregroundStyle(model.highlightedFiles.contains(p) ? .primary : .secondary)
                             }

@@ -27,7 +27,7 @@ struct SelectionPanel: View {
             if ids.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "cube.transparent").font(.system(size: 28, weight: .thin)).foregroundStyle(.secondary)
-                    Text("Nothing selected").font(.system(size: 13, weight: .medium))
+                    Text("Nothing selected").font(.panelRowTitle)
                     Text("Click a shape on the board. ⇧/⌘-click to add or remove. Drag a box to area-select.")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
@@ -47,8 +47,8 @@ struct SelectionPanel: View {
                 .foregroundStyle(node?.kind.tintColor ?? .secondary)
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(node?.name ?? id).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                if let p = node?.path { Text(p).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
+                Text(node?.name ?? id).font(.panelRowSubtitle).lineLimit(1)
+                if let p = node?.path { Text(p).font(.cadCaption).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer()
             Button { model.selection.remove(id) } label: {
@@ -79,13 +79,13 @@ private struct NotesSection: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "note.text").foregroundStyle(.secondary)
-                Text("Notes — \(title)").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text("Notes — \(title)").font(.panelSectionTitle).lineLimit(1)
                 Spacer()
                 if !items.isEmpty { Text("\(items.count)").font(.caption).foregroundStyle(.secondary) }
             }
             ForEach(items) { note in
                 HStack(alignment: .top, spacing: 6) {
-                    Text(note.body).font(.system(size: 11)).textSelection(.enabled)
+                    Text(note.body).font(.panelBody).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { _ = model.deleteNote(note.id) } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -95,7 +95,7 @@ private struct NotesSection: View {
             }
             HStack(spacing: 6) {
                 TextField("Add a note…", text: $draft).textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11)).onSubmit(commit)
+                    .font(.panelBody).onSubmit(commit)
                 Button("Add", action: commit).controlSize(.small)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

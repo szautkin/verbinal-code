@@ -48,7 +48,7 @@ struct MCPSettingsView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 Toggle(isOn: Binding(get: { model.mcpEnabled }, set: { model.setMCPEnabled($0) })) {
-                    Text("Allow external AI agents").font(.system(size: 13, weight: .medium))
+                    Text("Allow external AI agents").font(.panelRowTitle)
                 }.toggleStyle(.switch)
                 HStack(spacing: 6) {
                     Image(systemName: model.mcpRunning ? "circle.fill" : "circle")
