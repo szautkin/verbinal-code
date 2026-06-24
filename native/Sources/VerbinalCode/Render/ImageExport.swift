@@ -15,17 +15,21 @@ enum ImageExport {
     static func pngData(from tex: MTLTexture) -> Data? {
         let w = tex.width, h = tex.height
         guard w > 0, h > 0 else { return nil }
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let rowBytes = w * 4
         var raw = [UInt8](repeating: 0, count: rowBytes * h)
-        raw.withUnsafeMutableBytes { ptr in
-            tex.getBytes(ptr.baseAddress!, bytesPerRow: rowBytes,
+        let copied = raw.withUnsafeMutableBytes { ptr -> Bool in
+            guard let base = ptr.baseAddress else { return false }
+            tex.getBytes(base, bytesPerRow: rowBytes,
                          from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return true
         }
-        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard copied else { return nil }
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue
                                 | CGBitmapInfo.byteOrder32Little.rawValue)
         return raw.withUnsafeMutableBytes { ptr -> Data? in
-            guard let ctx = CGContext(data: ptr.baseAddress, width: w, height: h, bitsPerComponent: 8,
+            guard let base = ptr.baseAddress,
+                  let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8,
                                       bytesPerRow: rowBytes, space: cs, bitmapInfo: info.rawValue),
                   let img = ctx.makeImage() else { return nil }
             return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
