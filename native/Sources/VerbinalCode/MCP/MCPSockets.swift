@@ -68,6 +68,11 @@ public final class SocketTransport: MCPTransport, @unchecked Sendable {
 
     private func beginReceive() { readTask = Task.detached(priority: .utility) { [weak self] in self?.readLoop() } }
 
+    /// Runs on a detached worker, parked in a blocking `Darwin.read`. A blocked `read` is NOT interrupted
+    /// by Task cancellation — it only returns when the fd reaches EOF or errors. So an orderly shutdown
+    /// (`tearDown`/`finishStream`) must `shutdown(fd, SHUT_RDWR)` before `close(fd)` to force this `read` to
+    /// return 0 promptly; otherwise the worker would stay parked until the *peer* eventually closes. The
+    /// `n == 0` it then sees lands in `finishStream(with: nil)`, a no-op once `closed` is set.
     private func readLoop() {
         var buf = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
@@ -101,14 +106,24 @@ public final class SocketTransport: MCPTransport, @unchecked Sendable {
         stateLock.lock(); guard !closed else { stateLock.unlock(); return }
         closed = true; let closingFD = fd; fd = -1; stateLock.unlock()
         readTask?.cancel(); readTask = nil
-        if closingFD >= 0 { _ = Darwin.close(closingFD) }
+        Self.shutdownAndClose(closingFD)
         continuation.finish()
     }
     private func finishStream(with error: Error?) {
         stateLock.lock(); guard !closed else { stateLock.unlock(); return }
         closed = true; let closingFD = fd; fd = -1; stateLock.unlock()
-        if closingFD >= 0 { _ = Darwin.close(closingFD) }
+        Self.shutdownAndClose(closingFD)
         if let error = error { continuation.finish(throwing: error) } else { continuation.finish() }
+    }
+
+    /// `shutdown(SHUT_RDWR)` then `close`. The shutdown is the part that matters: it forces a `readLoop`
+    /// blocked in `Darwin.read` on this fd to return 0 immediately (Task cancellation can't wake a blocked
+    /// read), so the worker exits promptly instead of lingering until the peer closes. `close` alone is not
+    /// enough — the kernel keeps the underlying socket alive for the in-flight `read` until shutdown/EOF.
+    private static func shutdownAndClose(_ fd: Int32) {
+        guard fd >= 0 else { return }
+        _ = Darwin.shutdown(fd, SHUT_RDWR)
+        _ = Darwin.close(fd)
     }
     private func checkOpen() throws { stateLock.lock(); defer { stateLock.unlock() }; if closed { throw MCPTransportError.closed } }
     private func markStarted() -> Bool { stateLock.lock(); defer { stateLock.unlock() }; if started { return false }; started = true; return true }
