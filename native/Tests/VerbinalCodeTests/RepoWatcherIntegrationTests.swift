@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// End-to-end proof for the live watcher's apply path against a REAL temp git repo (so the git-aware
@@ -7,15 +8,9 @@ import XCTest
 /// prunes cleanly.
 final class RepoWatcherIntegrationTests: XCTestCase {
     @discardableResult
-    private func git(_ args: [String], _ dir: String) -> Int32 {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", dir] + args
-        p.standardOutput = Pipe(); p.standardError = Pipe()
-        try? p.run(); p.waitUntilExit(); return p.terminationStatus
-    }
+    private func git(_ args: [String], _ dir: String) -> Int32 { TestGit.git(args, in: dir) }
     private func makeRepo() throws -> String {
-        let dir = NSTemporaryDirectory() + "verbinal-watch-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let dir = try TempDir.make("verbinal-watch-")
         XCTAssertEqual(git(["init", "-q"], dir), 0, "git must be available")
         return dir   // files left untracked are still listed by `ls-files --others --exclude-standard`
     }
@@ -27,8 +22,7 @@ final class RepoWatcherIntegrationTests: XCTestCase {
     /// stopping it (which frees the object) must never use-after-free a callback in flight. Repeating it
     /// many times with live touches maximises the chance of catching an in-flight callback at stop().
     func testWatcherStartStopUnderLiveEventsDoesNotCrash() throws {
-        let dir = NSTemporaryDirectory() + "verbinal-fsw-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let dir = try TempDir.make("verbinal-fsw-")
         defer { try? FileManager.default.removeItem(atPath: dir) }
         for i in 0..<15 {
             let w = RepoWatcher()
@@ -42,8 +36,7 @@ final class RepoWatcherIntegrationTests: XCTestCase {
     /// The watcher sees a change made by ANOTHER process (the whole point) — a `touch` subprocess, which
     /// `IgnoreSelf` does not drop. Timing-dependent (FSEvents latency), so a generous timeout.
     func testWatcherDetectsExternalChange() throws {
-        let dir = NSTemporaryDirectory() + "verbinal-fsw-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let dir = try TempDir.make("verbinal-fsw-")
         defer { try? FileManager.default.removeItem(atPath: dir) }
 
         let exp = expectation(description: "external change delivered")

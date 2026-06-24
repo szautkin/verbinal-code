@@ -1,24 +1,19 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// The CodeWorld History timeline: commit listing, per-commit affected files, and reconstructing a
 /// commit's tree — against a real temp git repo with a known commit sequence.
 final class HistoryTests: XCTestCase {
     @discardableResult
-    private func git(_ args: [String], _ dir: String) -> Int32 {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", dir] + args
-        p.standardOutput = Pipe(); p.standardError = Pipe()
-        try? p.run(); p.waitUntilExit(); return p.terminationStatus
-    }
+    private func git(_ args: [String], _ dir: String) -> Int32 { TestGit.git(args, in: dir) }
     private func write(_ dir: String, _ rel: String, _ s: String) throws {
         try s.write(toFile: dir + "/" + rel, atomically: true, encoding: .utf8)
     }
 
     /// init → commit "add a" (a.swift) → "add b" (b.swift) → "edit a" (a.swift changed).
     private func makeRepo() throws -> String {
-        let dir = NSTemporaryDirectory() + "verbinal-hist-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let dir = try TempDir.make("verbinal-hist-")
         XCTAssertEqual(git(["init", "-q"], dir), 0, "git must be available")
         git(["config", "user.email", "t@t.test"], dir); git(["config", "user.name", "Tester"], dir)
         try write(dir, "a.swift", "func a() { return 1 }\n"); git(["add", "."], dir); git(["commit", "-q", "-m", "add a"], dir)

@@ -22,9 +22,17 @@ let package = Package(
             ],
             path: "Sources/VerbinalCode"
         ),
+        // Test-only helpers shared across the suite (git shell-out, temp dirs, offscreen-render
+        // pixel counting, JSON-RPC). XCTest is available to library targets on Apple platforms, so
+        // these may use XCTUnwrap. Pure Foundation/AppKit/XCTest — no VerbinalCode symbols, so it
+        // doesn't depend on the (non-importable) executable target. Not in the shipped executable.
+        .target(
+            name: "TestSupport",
+            path: "Sources/TestSupport"
+        ),
         .testTarget(
             name: "VerbinalCodeTests",
-            dependencies: ["VerbinalCode"],
+            dependencies: ["VerbinalCode", "TestSupport"],
             path: "Tests/VerbinalCodeTests"
         ),
     ]

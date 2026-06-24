@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import TestSupport
 @testable import VerbinalCode
 
 /// Guards the MCP tool surface: coverage of the app's features, a description on every tool AND every
@@ -136,14 +137,10 @@ final class MCPToolsTests: XCTestCase {
 
     // MARK: helpers
     @MainActor private func callContent(_ server: MCPServer, tool name: String) throws -> [[String: Any]] {
-        let args: [String: Any] = [:]
-        let params: [String: Any] = ["name": name, "arguments": args]
-        let frame = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params])
-        let result = try resultOf(server.handle(frame))
+        let params: [String: Any] = ["name": name, "arguments": [String: Any]()]
+        let frame = try JSONRPC.request(["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params])
+        let result = try JSONRPC.result(server.handle(frame))
         return try XCTUnwrap(result["content"] as? [[String: Any]])
     }
-    private func resultOf(_ data: Data?) throws -> [String: Any] {
-        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(data)) as? [String: Any])
-        return try XCTUnwrap(obj["result"] as? [String: Any])
-    }
+    private func resultOf(_ data: Data?) throws -> [String: Any] { try JSONRPC.result(data) }
 }

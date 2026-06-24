@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import TestSupport
 @testable import VerbinalCode
 
 /// Regression guard for the "blank Code panel": the line-number gutter (`LineNumberRulerView`) must
@@ -33,14 +34,7 @@ final class EditorGutterCompositeTests: XCTestCase {
               let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return -1 }
         view.cacheDisplay(in: rect, to: rep)
         let xStart = Int(60.0 / rect.width * Double(rep.pixelsWide))
-        var light = 0
-        for x in stride(from: xStart, to: rep.pixelsWide, by: 2) {
-            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
-            }
-        }
-        return light
+        return EditorRender.lightPixels(rep, stride: 2, xStart: xStart)
     }
 
     func testGutterDoesNotBlankTheDocument() throws {

@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import TestSupport
 @testable import VerbinalCode
 
 /// Reproduces the "blank Code panel" symptom headlessly: build a text view the way the editor
@@ -27,15 +28,7 @@ final class EditorRenderTests: XCTestCase {
         tv.layoutManager?.ensureLayout(for: tv.textContainer!)
         guard let rep = tv.bitmapImageRepForCachingDisplay(in: tv.bounds) else { return -1 }
         tv.cacheDisplay(in: tv.bounds, to: rep)
-        var light = 0
-        for x in stride(from: 0, to: Int(size.width), by: 2) {
-            for y in stride(from: 0, to: Int(size.height), by: 2) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                let lum = 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent
-                if lum > 0.5 { light += 1 }
-            }
-        }
-        return light
+        return EditorRender.lightPixels(rep, stride: 2)
     }
 
     private func configure(_ tv: NSTextView) {

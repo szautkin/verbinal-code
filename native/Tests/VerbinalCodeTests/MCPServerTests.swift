@@ -1,14 +1,12 @@
 import XCTest
 import Foundation
+import TestSupport
 @testable import VerbinalCode
 
 @MainActor
 final class MCPServerTests: XCTestCase {
-    private func rpc(_ obj: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: obj) }
-    private func parse(_ data: Data?) -> [String: Any]? {
-        guard let data else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    }
+    private func rpc(_ obj: [String: Any]) -> Data { try! JSONRPC.request(obj) }
+    private func parse(_ data: Data?) -> [String: Any]? { (try? JSONRPC.response(data)) ?? nil }
 
     func testInitialize() {
         let server = MCPServer(tools: VerbinalTools.all())

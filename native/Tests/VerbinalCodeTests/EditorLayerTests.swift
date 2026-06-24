@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import TestSupport
 @testable import VerbinalCode
 
 /// Structural guards for the editor's text stack. NOTE: the actual "blank Code panel" was NOT a
@@ -45,14 +46,7 @@ final class EditorLayerTests: XCTestCase {
                                          bytesPerRow: 0, bitsPerPixel: 0),
               let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return -1 }
         layer.render(in: ctx.cgContext)
-        var light = 0
-        for x in stride(from: 0, to: w, by: 3) {
-            for y in stride(from: 0, to: h, by: 3) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                if 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.5 { light += 1 }
-            }
-        }
-        return light
+        return EditorRender.lightPixels(rep, stride: 3)
     }
 
     /// The offscreen harness can't reproduce the in-app compositing fault, so guard the structural
