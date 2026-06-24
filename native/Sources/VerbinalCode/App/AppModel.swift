@@ -3,6 +3,22 @@ import AppKit
 import UniformTypeIdentifiers
 import simd
 
+/// A tiny version-keyed memo: holds one cached value tagged with the version it was computed at, and
+/// recomputes only when the version moves. Collapses the hand-rolled `(version, x)?` caches AppModel kept
+/// (graph / displayRepo / resolvedGroups / member offsets / elevations) — each repeated the identical
+/// "matches? return : compute + store" dance — into one shape. Stored as a `var` and mutated from the
+/// owning class's getters/methods (legal: a class getter may mutate its stored properties).
+struct Memoized<Value> {
+    private var cache: (version: Int, value: Value)?
+    /// Return the cached value if it was computed at `version`; otherwise run `compute`, store, return it.
+    mutating func value(at version: Int, _ compute: () -> Value) -> Value {
+        if let c = cache, c.version == version { return c.value }
+        let v = compute()
+        cache = (version, v)
+        return v
+    }
+}
+
 // Shared app state both the board and the tree read. A singleton so the menu (⌘O) and
 // the empty-state button can reach the same instance the views observe.
 @MainActor
@@ -209,13 +225,12 @@ final class AppModel: ObservableObject {
     /// Read-only structure graph (canonical NodeIDs) the MCP read tools query — the single source of
     /// truth aggregating files / functions / imported modules / call + external edges. Cached and
     /// rebuilt when `sceneVersion` changes (repo loaded / analysis finished).
-    private var graphCache: (version: Int, graph: CodeGraph)?
+    private var graphMemo = Memoized<CodeGraph>()
     var codeGraph: CodeGraph {
-        if let c = graphCache, c.version == sceneVersion { return c.graph }
-        let g = CodeGraph.build(repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile,
-                                callEdges: callEdges, externalRefs: externalRefs)
-        graphCache = (sceneVersion, g)
-        return g
+        graphMemo.value(at: sceneVersion) {
+            CodeGraph.build(repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile,
+                            callEdges: callEdges, externalRefs: externalRefs)
+        }
     }
 
     // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
@@ -379,22 +394,21 @@ final class AppModel: ObservableObject {
     var plateRotations: [String: simd_quatf] {
         (platesEnabled || galaxyMode) ? overlay.plateRotations.mapValues { simd_quatf(stored: $0) } : [:]
     }
-    private var displayRepoCache: (version: Int, repo: RepoModel?)?
+    private var displayRepoMemo = Memoized<RepoModel?>()
     /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
     /// (BoardScene's treemap + plate / galaxy / onion offsets) reads this, so positions stay consistent; the
     /// Files panel / tree / LOC readouts use the real `repo`. Memoized by sceneVersion (a no-op vs `repo`
     /// when the mode is `.real`).
     var displayRepo: RepoModel? {
-        if let c = displayRepoCache, c.version == sceneVersion { return c.repo }
-        let r: RepoModel? = repo.map { base in
-            switch noiseDisplay {
-            case .real:   return base
-            case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))
-            case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal(path: $0.path, loc: $0.loc) })
+        displayRepoMemo.value(at: sceneVersion) {
+            repo.map { base in
+                switch noiseDisplay {
+                case .real:   return base
+                case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))
+                case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal(path: $0.path, loc: $0.loc) })
+                }
             }
         }
-        displayRepoCache = (sceneVersion, r)
-        return r
     }
 
     // CodeWorld History — the commit timeline (right-panel tab). Selecting a commit shows its affected
@@ -707,105 +721,104 @@ final class AppModel: ObservableObject {
     /// A group resolved for rendering: its concrete member NodeIDs + a color (from its hex, or a stable
     /// default derived from the id). Cached per sceneVersion (which bumps on any overlay change).
     struct ResolvedGroup: Equatable { let id: String; let memberIDs: Set<String>; let color: SIMD3<Float> }
-    private var resolvedGroupsCache: (version: Int, groups: [ResolvedGroup])?
+    private var resolvedGroupsMemo = Memoized<[ResolvedGroup]>()
     func resolvedGroups() -> [ResolvedGroup] {
-        if let c = resolvedGroupsCache, c.version == sceneVersion { return c.groups }
-        let result = overlay.groups.map { g in
-            ResolvedGroup(id: g.id, memberIDs: groupMembers(g.id), color: Self.groupColor(g.colorHex, g.id))
+        resolvedGroupsMemo.value(at: sceneVersion) {
+            overlay.groups.map { g in
+                ResolvedGroup(id: g.id, memberIDs: groupMembers(g.id), color: Self.groupColor(g.colorHex, g.id))
+            }
         }
-        resolvedGroupsCache = (sceneVersion, result)
-        return result
     }
     /// File-path → XZ rearrange offset, combining each group's whole-group translation `(dx,dz)` with its
     /// per-member `scatter` (a spread-about-centroid push, so a dense cluster fans out). Functions map to
     /// their file; a file in several offset groups takes the last.
-    private var memberOffsetsCache: (version: Int, offsets: [String: SIMD2<Float>])?
+    private var memberOffsetsMemo = Memoized<[String: SIMD2<Float>]>()
     func memberFileOffsets() -> [String: SIMD2<Float>] {
         // Memoize by sceneVersion (offsets only change when the overlay bumps it) — `ContentView.body`
         // re-runs on many unrelated @Published changes, and the scatter path rebuilds the whole treemap.
-        if let c = memberOffsetsCache, c.version == sceneVersion { return c.offsets }
-        var offs: [String: SIMD2<Float>] = [:]
-        // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
-        let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && displayRepo != nil)
-            ? Self.treemapCenters(repo: displayRepo!) : [:]
-        for g in overlay.groups where g.dx != 0 || g.dz != 0 || g.scatter != 0 {
-            let translate = SIMD2<Float>(g.dx, g.dz)
-            let files = Set(groupMembers(g.id).compactMap { Self.fileOfNode($0) })
-            guard g.scatter != 0 else {                       // rigid move only
-                for f in files { offs[f] = translate }
-                continue
-            }
-            let pts = files.compactMap { centers[$0] }        // base centres of members we can place
-            guard !pts.isEmpty else { for f in files { offs[f] = translate }; continue }
-            var cx: Float = 0, cz: Float = 0
-            for p in pts { cx += p.x; cz += p.y }
-            let centroid = SIMD2<Float>(cx / Float(pts.count), cz / Float(pts.count))
-            for f in files {
-                // push each member radially out from the centroid by scatter× its distance (centroid fixed).
-                offs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
-            }
-        }
-        // Spatial layout modes (galaxy wins over grid plates): relocate every file into its module's plate;
-        // composes additively with any group nudges above. Layout-only — boxes / links / picks / highlights /
-        // walkers all follow the offset, no renderer change.
-        let plates = galaxyMode
-            ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
-            : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
-        if let plates {
-            for (f, o) in plates { offs[f, default: .zero] += o }
-        }
-        // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout.
-        if (galaxyMode || platesEnabled), !overlay.plateOffsets.isEmpty, let dr = displayRepo {
-            for f in dr.files {
-                if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)] {
-                    offs[f.path, default: .zero] += SIMD2<Float>(po.x, po.z)
+        memberOffsetsMemo.value(at: sceneVersion) {
+            var offs: [String: SIMD2<Float>] = [:]
+            // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
+            let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && displayRepo != nil)
+                ? Self.treemapCenters(repo: displayRepo!) : [:]
+            for g in overlay.groups where g.dx != 0 || g.dz != 0 || g.scatter != 0 {
+                let translate = SIMD2<Float>(g.dx, g.dz)
+                let files = Set(groupMembers(g.id).compactMap { Self.fileOfNode($0) })
+                guard g.scatter != 0 else {                       // rigid move only
+                    for f in files { offs[f] = translate }
+                    continue
+                }
+                let pts = files.compactMap { centers[$0] }        // base centres of members we can place
+                guard !pts.isEmpty else { for f in files { offs[f] = translate }; continue }
+                var cx: Float = 0, cz: Float = 0
+                for p in pts { cx += p.x; cz += p.y }
+                let centroid = SIMD2<Float>(cx / Float(pts.count), cz / Float(pts.count))
+                for f in files {
+                    // push each member radially out from the centroid by scatter× its distance (centroid fixed).
+                    offs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
                 }
             }
+            // Spatial layout modes (galaxy wins over grid plates): relocate every file into its module's plate;
+            // composes additively with any group nudges above. Layout-only — boxes / links / picks / highlights /
+            // walkers all follow the offset, no renderer change.
+            let plates = galaxyMode
+                ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
+                : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
+            if let plates {
+                for (f, o) in plates { offs[f, default: .zero] += o }
+            }
+            // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout.
+            if (galaxyMode || platesEnabled), !overlay.plateOffsets.isEmpty, let dr = displayRepo {
+                for f in dr.files {
+                    if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)] {
+                        offs[f.path, default: .zero] += SIMD2<Float>(po.x, po.z)
+                    }
+                }
+            }
+            return offs
         }
-        memberOffsetsCache = (sceneVersion, offs)
-        return offs
     }
 
-    private var elevationCache: (version: Int, elev: [String: Float])?
+    private var elevationMemo = Memoized<[String: Float]>()
     /// File-path → Y lift so the per-module plates float in 3D (galaxy = by volatility band, pure/stable
     /// core grounded and I/O edge high; grid plates = terraced by index). Read alongside memberFileOffsets
     /// and fed to BoardScene. Layout-only, memoized by sceneVersion; empty unless plates/galaxy is on.
     func memberFileElevations() -> [String: Float] {
-        if let c = elevationCache, c.version == sceneVersion { return c.elev }
-        var elev: [String: Float] = [:]
-        if let dr = displayRepo, dr.files.count > 1, galaxyMode || platesEnabled {
-            var byModule: [String: [FileEntry]] = [:]
-            for f in dr.files {
-                let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"
-                byModule[top, default: []].append(f)
-            }
-            if byModule.count > 1 {
-                let modules = byModule.keys.sorted()
-                if galaxyMode {
-                    // Same smooth-spiral placement as the XZ offsets → elevation rises continuously with rank.
-                    let placement = Self.galaxyPlacement(repo: dr, functionsByFile: functionsByFile, externalRefs: externalRefs)
-                    for (mod, files) in byModule {
-                        let e = placement[mod]?.elevation ?? 0
-                        for f in files { elev[f.path] = e }
-                    }
-                } else {                                   // grid plates: terraced by index
-                    for (i, mod) in modules.enumerated() {
-                        let e = Float(i % 3) * 5
-                        for f in byModule[mod]! { elev[f.path] = e }
-                    }
-                }
-            }
-            // Manual per-plate elevation nudges (move_plate / drag).
-            if !overlay.plateOffsets.isEmpty {
+        elevationMemo.value(at: sceneVersion) {
+            var elev: [String: Float] = [:]
+            if let dr = displayRepo, dr.files.count > 1, galaxyMode || platesEnabled {
+                var byModule: [String: [FileEntry]] = [:]
                 for f in dr.files {
-                    if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)], po.y != 0 {
-                        elev[f.path, default: 0] += po.y
+                    let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"
+                    byModule[top, default: []].append(f)
+                }
+                if byModule.count > 1 {
+                    let modules = byModule.keys.sorted()
+                    if galaxyMode {
+                        // Same smooth-spiral placement as the XZ offsets → elevation rises continuously with rank.
+                        let placement = Self.galaxyPlacement(repo: dr, functionsByFile: functionsByFile, externalRefs: externalRefs)
+                        for (mod, files) in byModule {
+                            let e = placement[mod]?.elevation ?? 0
+                            for f in files { elev[f.path] = e }
+                        }
+                    } else {                                   // grid plates: terraced by index
+                        for (i, mod) in modules.enumerated() {
+                            let e = Float(i % 3) * 5
+                            for f in byModule[mod]! { elev[f.path] = e }
+                        }
+                    }
+                }
+                // Manual per-plate elevation nudges (move_plate / drag).
+                if !overlay.plateOffsets.isEmpty {
+                    for f in dr.files {
+                        if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)], po.y != 0 {
+                            elev[f.path, default: 0] += po.y
+                        }
                     }
                 }
             }
+            return elev
         }
-        elevationCache = (sceneVersion, elev)
-        return elev
     }
     // Board-layout math now lives in the pure `BoardLayout` namespace (Core/BoardLayout.swift). These thin
     // `nonisolated static` forwarders keep the existing `AppModel.xxx` surface byte-identical — the tests
