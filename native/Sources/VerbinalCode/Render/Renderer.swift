@@ -318,9 +318,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     // While dragging a plate, transform ITS instances (full model matrix) directly in the shared buffer
     // each frame — so the plate glides AND spins under the cursor with no per-frame board rebuild (the
-    // buttery RTS feel). The plate's instances are found by footprint (its file-pick AABBs ∪ margin),
-    // matching the build's rotation pass. `previewBounds`/`previewCenter` are exposed so the viewport can
-    // rubber-band the links to the same transform.
+    // buttery RTS feel). The plate's instances are found by `PlateFootprint` — the SAME padded-footprint
+    // SSOT (Scene/PlateTransformer.swift) the build's rotation pass uses, so this path and the build agree
+    // by construction. `previewBounds`/`previewCenter` are exposed so the viewport rubber-bands its
+    // overlays (links/decals/glows) through the same footprint + transform (a new overlay = one PlateRide
+    // call, not a fourth hand-copied membership test).
     private var platePreview: [(shape: ShapeClass, index: Int, base: simd_float4x4)] = []
     private var previewFoot: PlateFootprint?   // the dragged plate's padded footprint (SSOT membership)
     /// The dragged plate's footprint as the 4-field tuple the viewport rubber-bands against (and
