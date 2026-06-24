@@ -238,12 +238,14 @@ final class AppModel: ObservableObject {
     // The incremental apply patches only the changed files, so cost scales with the change, not the repo.
     @Persisted("VerbinalWatchEnabled", onSet: { m in if m.watchEnabled { m.startWatching() } else { m.stopWatching() } })
     var watchEnabled: Bool = true   // explicit type: onSet reads `m.watchEnabled` (would be circular if inferred here)
-    private var repoWatcher: RepoWatcher?
-    private let watchQueue = DispatchQueue(label: "com.codebg.verbinal.watch")
+    /// The FSEvents watcher MECHANISM (queue + RepoWatcher + ChangeBatcher). Owned here; `watchEnabled`
+    /// stays an `@Persisted` on AppModel (Persisted is AppModel-bound). Constructed in `init` (IUO so the
+    /// child can take a `weak` back-reference to a `self` that's only usable once all stored props exist).
+    private var watch: WatchController!
     /// Gated off for watch-triggered rebuilds so the board doesn't replay its "assemble-in" rise on every
     /// save; a real load / manual reopen sets it true. Read by BoardViewport when the scene rebuilds.
     var animateNextReveal = true
-    var watchRunning: Bool { repoWatcher?.isRunning ?? false }
+    var watchRunning: Bool { watch.isRunning }
 
     // "Little developer" minifigs that pop in at the changed files on a watcher rebuild. On by default,
     // toggleable + persisted. `lastChangedFiles` is set on each watch rebuild and consumed once by
@@ -464,31 +466,10 @@ final class AppModel: ObservableObject {
 
     func setWatchEnabled(_ on: Bool) { watchEnabled = on }   // wrapper persists + onSet starts/stops the watcher
 
-    /// (Re)start the FSEvents watcher for the current repo. A `ChangeBatcher` debounces raw events on
-    /// `watchQueue`; each flushed batch hops to the main actor and applies incrementally.
-    func startWatching() {
-        guard watchEnabled, let root = repo?.root else { return }
-        // Never run a live FSEvents stream under tests — the build churn in .build/ would trigger
-        // constant spurious activity. Tests drive `applyRepoChanges` directly instead (liveWatcher = false).
-        guard liveWatcher else { return }
-        stopWatching()
-        let q = watchQueue
-        let batcher = ChangeBatcher(
-            root: root,
-            now: { ProcessInfo.processInfo.systemUptime },
-            schedule: { delay, work in q.asyncAfter(deadline: .now() + delay, execute: work) },
-            onBatch: { [weak self] batch in
-                Task { @MainActor in self?.applyRepoChanges(batch.paths, structural: batch.structural) }
-            })
-        let watcher = makeWatcher()
-        // bookmark: nil — AppModel already holds the repo's security scope process-wide (see holdRepoScope),
-        // so FSEvents can reach the folder without the watcher taking a second, separate scope hold.
-        let ok = watcher.start(root: root, bookmark: nil) { paths in
-            q.async { batcher.ingest(paths) }
-        }
-        if ok { repoWatcher = watcher }
-    }
-    func stopWatching() { repoWatcher?.stop(); repoWatcher = nil }
+    /// (Re)start the FSEvents watcher for the current repo. Delegates to the owned `WatchController`
+    /// (the FSEvents + debounce mechanism); each flushed batch hops back to `applyRepoChanges` here.
+    func startWatching() { watch.start(root: repo?.root, watchEnabled: watchEnabled) }
+    func stopWatching() { watch.stop() }
 
     // Hold the security-scoped resource for the current repo for the WHOLE time it's open — started in
     // `load` (before git reads the folder) and kept until the next load. In the sandboxed .app this is
@@ -528,11 +509,10 @@ final class AppModel: ObservableObject {
     typealias MCPServiceFactory = @MainActor ([VerbinalTool]) -> MCPServerService
     typealias WatcherFactory = @MainActor () -> RepoWatcher
     private let makeMCPService: MCPServiceFactory
-    private let makeWatcher: WatcherFactory
     /// Whether to auto-load a repo at construction (was gated on `isRunningTests`). Default = not-under-tests.
     private let autoLoadOnInit: Bool
-    /// Whether `startWatching` opens a real FSEvents stream (was gated on `isRunningTests`). Default = not-under-tests.
-    private let liveWatcher: Bool
+    // `makeWatcher` / `liveWatcher` are passed straight into the `WatchController` (which owns the watch
+    // mechanism) — no longer stored on AppModel. The init params + the `WatcherFactory` typealias stay.
 
     private let lastRepoKey = "VerbinalLastRepo"
     private var loadGen = 0                       // bumps per load; discriminates analysis results
@@ -559,9 +539,10 @@ final class AppModel: ObservableObject {
         self.projectStore = projectStore ?? .makeDefault()
         self.now = now
         self.makeMCPService = makeMCPService
-        self.makeWatcher = makeWatcher
         self.autoLoadOnInit = autoLoadOnInit
-        self.liveWatcher = liveWatcher
+        // `self` is now usable (all stored props except the IUO `watch` have values) — hand the child a weak
+        // back-reference + the watcher seams. Must precede the `guard` so `watch` is set on every init path.
+        self.watch = WatchController(model: self, makeWatcher: makeWatcher, liveWatcher: liveWatcher)
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
         guard autoLoadOnInit else { return }
