@@ -71,17 +71,21 @@ enum MCPSidecar {
         return paths
     }
 
-    /// A PID-stamped socket path inside `dir`, or nil if it would exceed Darwin's 104-byte `sun_path`.
+    /// A PID-stamped socket path inside `dir`, or nil if it wouldn't fit `sockaddr_un.sun_path`. The length
+    /// budget is `MCPSocketPath` — the SAME limit `bind()` enforces in `withUnixAddr` — so this guard can't
+    /// drift from the real constraint (it previously used a stricter, hand-picked `100`).
     static func socketPath(in dir: URL) -> String? {
         let p = dir.appendingPathComponent("mcp-\(getpid()).sock").path
-        return p.utf8.count <= 100 ? p : nil
+        return MCPSocketPath.fits(p) ? p : nil
     }
 
     /// Best-effort suggested path (first host candidate that fits). Kept for diagnostics/tests; the
-    /// server actually iterates `hostCandidates()` and binds the first that works.
+    /// server actually iterates `hostCandidates()` and binds the first that works. The fallback (only
+    /// reached if no candidate — including temp — fits) uses the SAME temp dir + naming as the candidates,
+    /// not a divergent hard-coded `/tmp`, so a returned path is consistent with what `start()` would bind.
     static func suggestedSocketPath() -> String {
         for dir in hostCandidates() { if let p = socketPath(in: dir) { return p } }
-        return "/tmp/verbinal-mcp-\(getpid()).sock"
+        return FileManager.default.temporaryDirectory.appendingPathComponent("mcp-\(getpid()).sock").path
     }
 
     /// Atomically write the socket path (single line + newline) into `dir` for the bridge to read.

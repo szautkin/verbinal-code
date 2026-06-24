@@ -269,11 +269,22 @@ public final class StdioTransport: MCPTransport, @unchecked Sendable {
 
 // MARK: - POSIX helpers
 
+/// The one source of truth for the unix-domain socket path length budget. `sockaddr_un.sun_path` is a
+/// fixed C buffer (104 bytes on Darwin); a path must fit with room for the NUL terminator, so the usable
+/// limit is `sizeof(sun_path) - 1`. Derived from the type once and shared by every caller (`withUnixAddr`
+/// when binding/connecting, and `MCPSidecar` when picking a path) so the guard can't drift from the real
+/// `bind()` constraint. `path.utf8.count <= maxPathBytes` is the exact predicate `withUnixAddr` enforces.
+public enum MCPSocketPath {
+    public static let maxPathBytes = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
+    /// True iff `path` fits the socket-path budget (UTF-8 byte length, matching the kernel's view).
+    public static func fits(_ path: String) -> Bool { path.utf8.count <= maxPathBytes }
+}
+
 func withUnixAddr(path: String, body: (inout sockaddr_un, socklen_t) throws -> Void) throws {
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let pathBytes = Array(path.utf8)
-    let maxPathLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
+    let maxPathLen = MCPSocketPath.maxPathBytes
     guard pathBytes.count <= maxPathLen else { throw MCPTransportError.io(ENAMETOOLONG, "socket path too long: \(path)") }
     withUnsafeMutablePointer(to: &addr.sun_path) { tuplePtr in
         tuplePtr.withMemoryRebound(to: CChar.self, capacity: maxPathLen + 1) { cptr in
