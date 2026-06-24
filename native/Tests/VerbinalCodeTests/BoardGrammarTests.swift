@@ -49,16 +49,17 @@ final class BoardGrammarTests: XCTestCase {
     @MainActor
     func testMCPClassifyAndPinConstruct() {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let savedFns = m.functionsByFile, savedLegend = m.legend
         defer { m.functionsByFile = savedFns; m.legend = savedLegend }
         let fn = FunctionSymbol(name: "handleTap", filePath: "a.swift", startLine: 1, endLine: 5,
                                 kind: .event, isAsync: false, isExported: false)
         m.functionsByFile = ["a.swift": [fn]]
 
-        XCTAssertTrue(AppActions.classifyNode("fn:a.swift#handleTap#0").contains("handler"))
-        XCTAssertTrue(AppActions.setConstruct("fn:a.swift#handleTap#0", "port").hasPrefix("pinned"))
+        XCTAssertTrue(actions.classifyNode("fn:a.swift#handleTap#0").contains("handler"))
+        XCTAssertTrue(actions.setConstruct("fn:a.swift#handleTap#0", "port").hasPrefix("pinned"))
         XCTAssertEqual(m.legend.instanceOverrides["a.swift#handleTap#0"]?.shape, .torus,
                        "pinning the 'port' construct locks the function's shape to a torus")
-        XCTAssertTrue(AppActions.setConstruct("x", "nonsense").contains("unknown construct"))
+        XCTAssertTrue(actions.setConstruct("x", "nonsense").contains("unknown construct"))
     }
 }

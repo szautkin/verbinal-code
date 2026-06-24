@@ -229,7 +229,7 @@ final class AppModel: ObservableObject {
     }
     func setMCPEnabled(_ on: Bool) { mcpEnabled = on }
     private func ensureMCP() {
-        if mcpService == nil { mcpService = makeMCPService(VerbinalTools.all()) }
+        if mcpService == nil { mcpService = makeMCPService(VerbinalTools.all(model: self)) }
         mcpService?.start()
     }
 

@@ -43,20 +43,22 @@ final class NotesActionsTests: XCTestCase {
     }
 
     func testMCPActionsAddListDelete() throws {
-        XCTAssertTrue(AppActions.addNote("file:a.swift", "from agent", nil).hasPrefix("added note:"))
-        let arr = try JSONSerialization.jsonObject(with: Data(AppActions.listNotes("file:a.swift").utf8)) as? [[String: Any]]
+        let actions = AppActions(model: m)
+        XCTAssertTrue(actions.addNote("file:a.swift", "from agent", nil).hasPrefix("added note:"))
+        let arr = try JSONSerialization.jsonObject(with: Data(actions.listNotes("file:a.swift").utf8)) as? [[String: Any]]
         XCTAssertEqual(arr?.count, 1)
         XCTAssertEqual(arr?.first?["author"] as? String, "agent", "agent-added notes default to author 'agent'")
         XCTAssertEqual(arr?.first?["body"] as? String, "from agent")
         let id = try XCTUnwrap(arr?.first?["id"] as? String)
-        XCTAssertEqual(AppActions.deleteNote(id), "deleted \(id)")
-        XCTAssertEqual(AppActions.listNotes("file:a.swift"), "[]", "deleted → none left")
+        XCTAssertEqual(actions.deleteNote(id), "deleted \(id)")
+        XCTAssertEqual(actions.listNotes("file:a.swift"), "[]", "deleted → none left")
     }
 
     func testMCPAddRejectsEmptyTargetOrBody() {
+        let actions = AppActions(model: m)
         let msg = "target (canonical NodeID) and body are required"
-        XCTAssertEqual(AppActions.addNote("", "body", nil), msg)
-        XCTAssertEqual(AppActions.addNote("file:a.swift", "   ", nil), msg)
-        XCTAssertEqual(AppActions.updateNote("note:x", "  "), "body is required")
+        XCTAssertEqual(actions.addNote("", "body", nil), msg)
+        XCTAssertEqual(actions.addNote("file:a.swift", "   ", nil), msg)
+        XCTAssertEqual(actions.updateNote("note:x", "  "), "body is required")
     }
 }

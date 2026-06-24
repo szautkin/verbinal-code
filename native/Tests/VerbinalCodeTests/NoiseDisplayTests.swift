@@ -67,11 +67,12 @@ final class NoiseDisplayTests: XCTestCase {
     @MainActor
     func testMCPSetNoiseDisplay() {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let saved = m.noiseDisplay; defer { m.setNoiseDisplay(saved) }
-        XCTAssertTrue(AppActions.setNoiseDisplay("hidden").contains("hiding"))
+        XCTAssertTrue(actions.setNoiseDisplay("hidden").contains("hiding"))
         XCTAssertEqual(m.noiseDisplay, .hidden)
-        XCTAssertTrue(AppActions.setNoiseDisplay("real").contains("real LOC"))
-        XCTAssertTrue(AppActions.setNoiseDisplay("bogus").contains("unknown mode"))
+        XCTAssertTrue(actions.setNoiseDisplay("real").contains("real LOC"))
+        XCTAssertTrue(actions.setNoiseDisplay("bogus").contains("unknown mode"))
     }
 
     /// End to end: a giant lockfile gets a far smaller footprint than a modest code file under .shrunk,

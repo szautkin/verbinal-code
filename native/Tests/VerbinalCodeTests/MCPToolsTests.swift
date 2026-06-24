@@ -12,8 +12,9 @@ final class MCPToolsTests: XCTestCase {
     // MARK: coverage
 
     /// Every feature we decided to expose has a tool. A regression that drops one fails here.
+    @MainActor
     func testToolCoverageIncludesEveryExposedFeature() {
-        let names = Set(VerbinalTools.all().map { $0.name })
+        let names = Set(VerbinalTools.all(model: .shared).map { $0.name })
         let expected: Set<String> = [
             // query
             "describe_app", "get_current_view", "get_repo_summary", "list_files", "list_functions", "read_file",
@@ -50,8 +51,9 @@ final class MCPToolsTests: XCTestCase {
     }
 
     /// Code-editing tools appear only when the guard env var is set.
+    @MainActor
     func testEditToolsAreGuarded() {
-        let names = Set(VerbinalTools.all().map { $0.name })
+        let names = Set(VerbinalTools.all(model: .shared).map { $0.name })
         // The test process doesn't set VERBINAL_MCP_ALLOW_EDIT.
         XCTAssertFalse(names.contains("apply_edit"))
         XCTAssertFalse(names.contains("save_file"))
@@ -61,8 +63,9 @@ final class MCPToolsTests: XCTestCase {
 
     /// Every tool has a non-trivial description, and EVERY parameter has a non-empty description — the
     /// user's "every tool has a good description" bar, enforced so it can't silently regress.
+    @MainActor
     func testEveryToolAndParameterIsDescribed() {
-        for t in VerbinalTools.all() {
+        for t in VerbinalTools.all(model: .shared) {
             XCTAssertGreaterThan(t.description.count, 12, "tool \(t.name) needs a fuller description")
             let props = (t.inputSchema["properties"] as? [String: Any]) ?? [:]
             for (param, schema) in props {
@@ -112,7 +115,7 @@ final class MCPToolsTests: XCTestCase {
     @MainActor
     func testCaptureSceneWithoutBoardIsError() {
         AppModel.shared.boardRenderProxy = nil
-        let r = AppActions.captureScene(64, 64, nil)
+        let r = AppActions(model: .shared).captureScene(64, 64, nil)
         XCTAssertTrue(r.isError)
         XCTAssertEqual(r.content.first?["type"] as? String, "text")
     }
@@ -122,6 +125,7 @@ final class MCPToolsTests: XCTestCase {
     @MainActor
     func testReadFileIsConfinedToTheRepo() throws {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let saved = m.repo; defer { m.repo = saved }
         let dir = NSTemporaryDirectory() + "verbinal-confine-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -129,10 +133,10 @@ final class MCPToolsTests: XCTestCase {
         try "in-repo".write(toFile: dir + "/ok.txt", atomically: true, encoding: .utf8)
         m.repo = RepoModel(root: dir, files: [FileEntry(path: "ok.txt", loc: 1, bytes: 7)])
 
-        XCTAssertEqual(AppActions.readFile("ok.txt", nil, nil), "in-repo")
-        XCTAssertTrue(AppActions.readFile("../../../../etc/passwd", nil, nil).hasPrefix("path escapes"))
-        XCTAssertTrue(AppActions.readFile("/etc/passwd", nil, nil).hasPrefix("path escapes"))
-        XCTAssertTrue(AppActions.applyEdit("../escape.txt", "x").hasPrefix("path escapes"))
+        XCTAssertEqual(actions.readFile("ok.txt", nil, nil), "in-repo")
+        XCTAssertTrue(actions.readFile("../../../../etc/passwd", nil, nil).hasPrefix("path escapes"))
+        XCTAssertTrue(actions.readFile("/etc/passwd", nil, nil).hasPrefix("path escapes"))
+        XCTAssertTrue(actions.applyEdit("../escape.txt", "x").hasPrefix("path escapes"))
     }
 
     /// The security boundary itself, tested directly: `confinedURL` is the single gate every file tool

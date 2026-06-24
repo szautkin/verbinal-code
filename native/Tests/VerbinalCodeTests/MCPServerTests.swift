@@ -9,7 +9,7 @@ final class MCPServerTests: XCTestCase {
     private func parse(_ data: Data?) -> [String: Any]? { (try? JSONRPC.response(data)) ?? nil }
 
     func testInitialize() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 1, "method": "initialize",
                                             "params": ["protocolVersion": "2024-11-05"]])))
         let result = resp?["result"] as? [String: Any]
@@ -18,7 +18,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolsList() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])))
         let tools = (resp?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
         let names = Set((tools ?? []).compactMap { $0["name"] as? String })
@@ -28,7 +28,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolCallDescribe() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         let call: [String: Any] = ["jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                    "params": ["name": "describe_app", "arguments": [String: Any]()]]
         let resp = parse(server.handle(rpc(call)))
@@ -56,7 +56,7 @@ final class MCPServerTests: XCTestCase {
         let server = SocketServer(socketPath: path)
         try server.start()
         defer { server.stop() }
-        let mcp = MCPServer(tools: VerbinalTools.all())
+        let mcp = MCPServer(tools: VerbinalTools.all(model: .shared))
         let serveTask = Task { for await t in server.connections { Task { await mcp.serve(on: t) } } }
         defer { serveTask.cancel() }
 
@@ -96,7 +96,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolCallRejectsMistypedArgument() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         // `set_view_mode` wants a string `mode`; passing an array is Invalid params (-32602), not a silent
         // coercion to the default — the exact "array where a string is expected" case the validator guards.
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 5, "method": "tools/call",
@@ -105,7 +105,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolCallAcceptsNumericStringForNumber() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         // The tools coerce numeric strings, so the validator must NOT reject "200" for a number param.
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 6, "method": "tools/call",
             "params": ["name": "list_files", "arguments": ["limit": "200"]]])))
@@ -114,7 +114,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolCallRejectsMissingRequiredArgument() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         // `select_file` requires `path` (its closure has a `?? ""` failure sentinel, not a meaningful
         // default). Omitting it is Invalid params (-32602), and the message names the missing param.
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 10, "method": "tools/call",
@@ -126,7 +126,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolCallRejectsOneMissingOfSeveralRequired() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         // `set_construct` requires both `node` and `construct`. Supplying only `node` still fails (-32602),
         // and the report points at the one that's missing.
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 11, "method": "tools/call",
@@ -137,7 +137,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testExplicitNullForRequiredArgumentIsMissing() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         // An explicit JSON null is treated as omitted (matching the type-validator + the tools' coercion):
         // it must not sneak past the required check as "present".
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 12, "method": "tools/call",
@@ -146,7 +146,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolCallAllowsOmittedOptionalArguments() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         // These tools all give every param a MEANINGFUL default (`?? "function"`, all-optional, `?? 0`), so
         // an empty `arguments` is a valid call — enforcement must NOT over-restrict them.
         for name in ["set_view_mode", "find_nodes", "camera_orbit", "list_files", "capture_scene"] {
@@ -158,7 +158,7 @@ final class MCPServerTests: XCTestCase {
     }
 
     func testToolsListAdvertisesRequired() {
-        let server = MCPServer(tools: VerbinalTools.all())
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 14, "method": "tools/list"])))
         let tools = (resp?["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { t -> (String, [String: Any])? in

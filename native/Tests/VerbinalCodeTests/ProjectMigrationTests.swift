@@ -79,12 +79,13 @@ final class ProjectMigrationTests: XCTestCase {
     /// The MCP project surface: list / current report the activated project; open rejects a bad id.
     func testMCPProjectTools() throws {
         let m = AppModel.shared   // its ProjectStore is temp-rooted under tests
+        let actions = AppActions(model: m)
         let p = m.projectStore.activate(repoRoot: "/tmp/verbinal-mcp-proj", name: "proj-test")
-        let list = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(AppActions.listProjects().utf8)) as? [[String: Any]])
+        let list = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(actions.listProjects().utf8)) as? [[String: Any]])
         XCTAssertTrue(list.contains { ($0["id"] as? String) == p.id && ($0["current"] as? Bool) == true },
                       "the activated project is listed and marked current")
-        let cur = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(AppActions.currentProject().utf8)) as? [String: Any])
+        let cur = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(actions.currentProject().utf8)) as? [String: Any])
         XCTAssertEqual(cur["repoRoot"] as? String, "/tmp/verbinal-mcp-proj")
-        XCTAssertTrue(AppActions.openProject("does-not-exist").contains("no such project"))
+        XCTAssertTrue(actions.openProject("does-not-exist").contains("no such project"))
     }
 }

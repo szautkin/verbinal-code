@@ -55,14 +55,15 @@ final class ParadigmClassifierTests: XCTestCase {
     @MainActor
     func testMCPParadigmSurface() throws {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let savedFns = m.functionsByFile, savedHue = m.paradigmHue
         defer { m.functionsByFile = savedFns; m.setParadigmHue(savedHue) }
         m.functionsByFile = byFile([fn("reduceX", "state/R.swift", kind: .pure), fn("applyY", "state/R.swift", kind: .pure)])
-        let arr = try JSONSerialization.jsonObject(with: Data(AppActions.listParadigms().utf8)) as? [[String: Any]]
+        let arr = try JSONSerialization.jsonObject(with: Data(actions.listParadigms().utf8)) as? [[String: Any]]
         XCTAssertTrue(arr?.contains { ($0["module"] as? String) == "state" && ($0["paradigm"] as? String) == "mvu" } ?? false,
                       "list_paradigms reports the module's paradigm")
-        XCTAssertTrue(AppActions.setParadigmHue(true).contains("paradigm hue on"))
+        XCTAssertTrue(actions.setParadigmHue(true).contains("paradigm hue on"))
         XCTAssertTrue(m.paradigmHue)
-        XCTAssertTrue(AppActions.setParadigmHue(false).contains("off"))
+        XCTAssertTrue(actions.setParadigmHue(false).contains("off"))
     }
 }

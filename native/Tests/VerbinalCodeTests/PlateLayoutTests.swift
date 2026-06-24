@@ -44,6 +44,7 @@ final class PlateLayoutTests: XCTestCase {
     @MainActor
     func testToggleDrivesMemberOffsetsAndMCP() {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let savedRepo = m.repo, savedPlates = m.platesEnabled, savedOverlay = m.overlay
         defer { m.repo = savedRepo; m.setPlatesEnabled(savedPlates); m.overlay = savedOverlay }
         m.overlay = SceneOverlay()
@@ -51,10 +52,10 @@ final class PlateLayoutTests: XCTestCase {
 
         m.setPlatesEnabled(false)
         XCTAssertTrue(m.memberFileOffsets().isEmpty, "off → no offsets (single board)")
-        XCTAssertTrue(AppActions.setPlates(true).contains("plates on"))
+        XCTAssertTrue(actions.setPlates(true).contains("plates on"))
         XCTAssertTrue(m.platesEnabled)
         XCTAssertEqual(m.memberFileOffsets().count, 4, "on → every file relocated into its plate")
-        XCTAssertTrue(AppActions.setPlates(false).contains("plates off"))
+        XCTAssertTrue(actions.setPlates(false).contains("plates off"))
         XCTAssertTrue(m.memberFileOffsets().isEmpty)
     }
 
@@ -80,15 +81,16 @@ final class PlateLayoutTests: XCTestCase {
     @MainActor
     func testMCPGalaxyToggleWinsOverPlates() {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let saved = (m.repo, m.galaxyMode, m.platesEnabled, m.functionsByFile, m.externalRefs, m.overlay)
         defer { m.repo = saved.0; m.setGalaxyMode(saved.1); m.setPlatesEnabled(saved.2)
                 m.functionsByFile = saved.3; m.externalRefs = saved.4; m.overlay = saved.5 }
         m.overlay = SceneOverlay(); m.functionsByFile = [:]; m.externalRefs = []
         m.repo = RepoModel(root: "/r", files: [FileEntry(path: "a/x.swift", loc: 10, bytes: 100),
                                                FileEntry(path: "b/y.swift", loc: 10, bytes: 100)])
-        XCTAssertTrue(AppActions.setGalaxy(true).contains("galaxy on"))
+        XCTAssertTrue(actions.setGalaxy(true).contains("galaxy on"))
         XCTAssertTrue(m.galaxyMode)
         XCTAssertEqual(m.memberFileOffsets().count, 2, "galaxy relocates every file")
-        XCTAssertTrue(AppActions.setGalaxy(false).contains("off"))
+        XCTAssertTrue(actions.setGalaxy(false).contains("off"))
     }
 }

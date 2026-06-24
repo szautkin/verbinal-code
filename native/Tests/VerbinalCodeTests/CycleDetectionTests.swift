@@ -51,9 +51,10 @@ final class CycleDetectionTests: XCTestCase {
     @MainActor
     func testMCPFindCyclesReportsCounts() throws {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let saved = m.callEdges; defer { m.callEdges = saved }
         m.callEdges = [e("a.swift#f#0", "b.swift#g#0"), e("b.swift#g#0", "a.swift#f#0")]
-        let obj = try JSONSerialization.jsonObject(with: Data(AppActions.findCycles().utf8)) as? [String: Any]
+        let obj = try JSONSerialization.jsonObject(with: Data(actions.findCycles().utf8)) as? [String: Any]
         XCTAssertEqual(obj?["functionCycleCount"] as? Int, 1)
         XCTAssertEqual(obj?["fileCycleCount"] as? Int, 1)
         let fileGroups = obj?["fileCycles"] as? [[String]]
@@ -65,6 +66,7 @@ final class CycleDetectionTests: XCTestCase {
     @MainActor
     func testCycleHighlightOverlayTracksToggleAndEdits() {
         let m = AppModel.shared
+        let actions = AppActions(model: m)
         let savedEdges = m.callEdges, savedFlag = m.highlightCycles, savedFiles = m.cycleFiles
         defer { m.callEdges = savedEdges; m.setHighlightCycles(savedFlag); m.cycleFiles = savedFiles }
 
@@ -75,6 +77,6 @@ final class CycleDetectionTests: XCTestCase {
         XCTAssertEqual(m.cycleFiles, ["a.swift", "b.swift"], "on → both cycle files outlined")
         m.callEdges = []; m.sceneVersion += 1   // an edit removing the cycle → didSet recompute
         XCTAssertTrue(m.cycleFiles.isEmpty, "overlay tracks live edits while on")
-        XCTAssertEqual(AppActions.setHighlightCycles(false), "cycle highlight off")
+        XCTAssertEqual(actions.setHighlightCycles(false), "cycle highlight off")
     }
 }
