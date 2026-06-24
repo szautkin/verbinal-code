@@ -13,6 +13,29 @@ import simd
     func walkerVisit(forID id: String)   // an MCP read sends a devnion to that box
 }
 
+/// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
+/// key tint, the flat-mode hemisphere, the shadow bias, height-fog shape, and the cool fill + rim. These
+/// were inline magic literals; naming them documents the look without changing a single value (the GPU
+/// sees byte-identical numbers).
+private enum RenderTuning {
+    // Flat mode: no directional key → a BRIGHT even hemisphere IS the light (clean, shadowless).
+    static let flatSky    = SIMD3<Float>(0.95, 0.96, 1.00)
+    static let flatGround = SIMD3<Float>(0.74, 0.75, 0.80)
+    // Warm directional key tint (the user's intensity rides in .w; rgb is fixed warm daylight).
+    static let keyColor   = SIMD3<Float>(1.0, 0.95, 0.86)
+    // Shadow depth-compare bias (params0.y) — pushes the shadow lookup off the surface to kill acne.
+    static let shadowBias: Float = 0.0015
+    // Height fog (fogParams): x = haze-top height, y = density per unit below it.
+    static let fogHazeTop: Float = 2.5
+    static let fogDensity: Float = 0.03
+    // Cool shadowless fill (~15% of key in rgb terms) + its strength; off in flat mode.
+    static let fillColor:     SIMD3<Float> = SIMD3<Float>(0.50, 0.58, 0.74)
+    static let fillIntensity: Float = 0.55
+    // Barely-there rim: rgb tint (x,y,z) + width/strength (w). Kept low — it once lit cylinder edges
+    // into a false "glow".
+    static let rimParams = SIMD4<Float>(0.45, 0.62, 0.95, 0.05)
+}
+
 // The MTKView delegate: one instanced draw call per shape class plus layered ScenePasses
 // (baseplate, region outlines), triple-buffered uniforms via a semaphore. Owns the dynamic
 // scene — per-class instance buffers, a global pick table, and click highlight.
@@ -739,16 +762,16 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // face crushes to black. The ambient + sky/fog come from the user's chosen BACKGROUND environment.
         let env = backgroundStyle.environment
         if lightMode == .flat {   // no key → the ambient IS the light; use BRIGHT even hemisphere colours
-            u.skyColor = SIMD4<Float>(0.95, 0.96, 1.00, 1)
-            u.groundColor = SIMD4<Float>(0.74, 0.75, 0.80, 1)
+            u.skyColor = SIMD4<Float>(RenderTuning.flatSky, 1)
+            u.groundColor = SIMD4<Float>(RenderTuning.flatGround, 1)
         } else {
             u.skyColor = SIMD4<Float>(env.ambientSky.x, env.ambientSky.y, env.ambientSky.z, 1)
             u.groundColor = SIMD4<Float>(env.ambientGround.x, env.ambientGround.y, env.ambientGround.z, 1)
         }
         // Flat mode = directional key OFF (no shadows), everything carried by the bright even ambient above.
         let key: Float = (lightMode == .flat) ? 0.0 : keyIntensity
-        u.lightColor = SIMD4<Float>(1.0, 0.95, 0.86, key)          // warm key (rgb) + USER intensity(w); 0 in flat
-        u.params0 = SIMD4<Float>(frameTime, 0.0015, 0, focusDim)    // time, shadowBias, reflFlag(set per-pass), focusDim
+        u.lightColor = SIMD4<Float>(RenderTuning.keyColor, key)        // warm key (rgb) + USER intensity(w); 0 in flat
+        u.params0 = SIMD4<Float>(frameTime, RenderTuning.shadowBias, 0, focusDim)   // time, shadowBias, reflFlag(set per-pass), focusDim
         u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
         // Atmosphere from the chosen BACKGROUND: gradient backdrop + light fog tinted to the horizon band so
@@ -757,11 +780,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.skyHorizon = SIMD4<Float>(env.horizon.x, env.horizon.y, env.horizon.z, 1)
         u.skyGround  = SIMD4<Float>(env.ground.x,  env.ground.y,  env.ground.z,  1)
         u.fogColor   = SIMD4<Float>(env.horizon.x, env.horizon.y, env.horizon.z, env.fogMax)   // rgb ≈ horizon, w = MAX fog
-        u.fogParams  = SIMD4<Float>(2.5, 0.03, 0, 0)               // x = haze-top height, y = density/unit below
+        u.fogParams  = SIMD4<Float>(RenderTuning.fogHazeTop, RenderTuning.fogDensity, 0, 0)    // x = haze-top height, y = density/unit below
         // 3-point: a cool shadowless fill at ~15% of the key (lifts the dark side without flattening) + rim.
         u.fillLightDir   = SIMD4<Float>(fillDir.x, fillDir.y, fillDir.z, 0)   // camera-relative in headlight
-        u.fillLightColor = SIMD4<Float>(0.50, 0.58, 0.74, (lightMode == .flat) ? 0.0 : 0.55)   // off in flat
-        u.rimParams      = SIMD4<Float>(0.45, 0.62, 0.95, 0.05)     // barely-there rim — it lit up cylinder edges into a "glow"
+        u.fillLightColor = SIMD4<Float>(RenderTuning.fillColor, (lightMode == .flat) ? 0.0 : RenderTuning.fillIntensity)   // off in flat
+        u.rimParams      = RenderTuning.rimParams                     // barely-there rim — it lit up cylinder edges into a "glow"
         // x = sheen; y = USER ambient level; z = USER glow level (emissive multiplier — 0 kills all bloom).
         u.appearance     = SIMD4<Float>(materialFinish.sheen, ambientLevel, glowLevel, 0)
         return u
