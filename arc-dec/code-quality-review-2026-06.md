@@ -265,7 +265,25 @@ onto the model; one `Git.run(args:)` behind a protocol; a `TestSupport` target f
   committed 11-language original-snippet corpus (`REPO_CORPUS` kept as the big-external override); and a
   **device-free `ShadowGateTests`** (the gate decision extracted to a pure `shouldRenderShadow`).
 
-**Final state (supersedes the Priority/per-subsystem findings above — all resolved):** **32 commits** on
-`feat/scene-graph` (B1–B7 + B4/B6 + T1–T5 + cleanup + the 3 follow-ups), unpushed. Combined suite: **native
-308 / 0 failures, ParserKit 82 / 0 (soundness now runs default-on — no skip)**, build clean. Net 93 files,
-**+4062 / −1289**. Nothing outstanding from this review.
+- **Deep god-function splits — done.** `renderFrame` 109→42 lines (5 per-pass encoders, command-stream
+  byte-identical); `BoardScene.build` 18 args→a `BoardBuildRequest` + ordered steps (golden 44.066 unchanged);
+  **AppModel 1377→1145** via `BoardLayout`/`WatchController`/`HistoryController` + a returns-a-value `Analyzer`
+  (the `loadGen` gate + the `@MainActor` commit stay on AppModel — public surface byte-identical).
+- **Un-deferred — done.** Both items I'd set aside: the `Analyzer` extraction (above) and the
+  `AppActions(model:)` injectable instance seam (~87 tool closures rethreaded via `VerbinalTools.all(model:)`).
+- **Second tier — done.** The Med/Low per-subsystem findings: Analysis FP-hardening (multi-line extractor +
+  adversarial fixtures, shared lexicon, `CallGraph` confidence gate, named `ConstructClassifier` thresholds);
+  MCP robustness (serve error-logging, accept/read-loop fixes, single-sourced `sun_path`, `confinedURL` +
+  timeout tests); Render dedup/robustness (post-FX compiled once + `fullscreenPipeline`, `ImageExport` guard,
+  one `RenderPassError`, seedable `PeopleSystem` RNG, dead-texture deletion, `RenderTuning`); Scene
+  rotated-plate OBB true-center fix + `ShapeClass` OCP + `BoardViewport` graceful-degrade; Shell/App tail
+  (`NodeKind` presentation tokens, theme tokens, `SourceView` decision→model, a `Memoized` helper); and test
+  hardening (non-hollow editor guards, device-free RenderSnapshot value-assertions, fresh-model + seeded-RNG
+  demos).
+
+**Final state (supersedes the Priority/per-subsystem findings above — ALL High→Low resolved):** **69 commits**
+on `feat/scene-graph` (B1–B7, B4/B6, T1–T5, cleanup, the 3 follow-ups, the deep god-function splits, the
+un-deferred items, and the full second tier), unpushed. Combined suite: **native 347 / 0 failures (+83 net new
+tests, 264→347), ParserKit 82 / 0 (soundness default-on — no skip)**, build clean (0 warnings). **AppModel
+1377→1145.** Nothing outstanding from this review — only deliberate-by-design choices remain (the analysis
+STATE stays on AppModel by necessity; a couple of cosmetic efficiency nits).
