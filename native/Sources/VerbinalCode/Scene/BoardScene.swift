@@ -17,6 +17,9 @@ enum BoardScene {
     private static let maxFlowPairs = 4_000
     private static let maxSelectionArcEdges = 40_000
 
+    /// Legacy labelled-argument entry point. Kept as a thin shim so existing call sites (tests + any
+    /// other caller) compile unchanged; it just packs the 18 knobs into a `BoardBuildRequest` and runs the
+    /// real pipeline below. New code should build a `BoardBuildRequest` and call `build(_:)` directly.
     static func build(repo: RepoModel,
                       functionsByFile: [String: [FunctionSymbol]],
                       importsByFile: [String: [ImportSpec]],
@@ -33,34 +36,111 @@ enum BoardScene {
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
                       rotations: [String: simd_quatf] = [:], // module → world-space tumble quaternion (yaw/pitch/roll)
                       mode: ViewMode) -> BuiltBoard {
+        build(BoardBuildRequest(repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile,
+                                callEdges: callEdges, externalRefs: externalRefs, legend: legend, offsets: offsets,
+                                visibleTiers: visibleTiers, paradigmHue: paradigmHue, platesActive: platesActive,
+                                elevations: elevations, plateShape: plateShape, plateShapes: plateShapes,
+                                focusedModule: focusedModule, rotations: rotations, mode: mode))
+    }
 
-        // The selected plate's slab is highlighted (below); the UNSELECTED plates dim via a smooth shader
-        // fade keyed on `focusRect` + `focusDim` (applyFocusDim) — so colours stay full in the build here.
+    /// Assemble the full board from one request. Reads as a short ordered pipeline:
+    ///   1. `computeLayout`        — treemap cells, role/paradigm classification, fan-in, plate datum.
+    ///   2. `classifyAndEmitTiers` — surface glyphs/slabs, plate bases, underground packages, sky, call-flow.
+    ///   3. `applyPlateRotations`  — one post-pass that tumbles each rotated plate's whole column.
+    /// Each step mutates a shared `BuildState` (the accumulators + the add/emit helpers). Pure refactor of
+    /// the former inline body — the produced `BuiltBoard` is byte-for-byte identical (golden-test-locked).
+    static func build(_ request: BoardBuildRequest) -> BuiltBoard {
+        // The selected plate's slab is highlighted (in emitPlateSlabs); the UNSELECTED plates dim via a smooth
+        // shader fade keyed on `focusRect` + `focusDim` (applyFocusDim) — so colours stay full in the build.
+        let layout = computeLayout(request)
+        let state = BuildState()
+        classifyAndEmitTiers(request, layout, into: state)
+        if request.platesActive { applyPlateRotations(request, layout, in: state) }
+        return state.finish(request: request, layout: layout)
+    }
 
+    // MARK: build pipeline
+
+    /// The deterministic per-build inputs derived from the request, computed once up front and shared by
+    /// every tier: the board geometry, treemap cells, tier-visibility flags, role/paradigm classifications,
+    /// call fan-in, and (in plate mode) the per-module plate datum (footprints/elevations/centres + the
+    /// disc-packed cells for round plates). Pure — emits no instances.
+    private struct LayoutPlan {
+        let board: Float
+        let depth: Float
+        let fileCells: [(FileEntry, Rect)]
+        let dirRegions: [(String, Rect, Int)]
+        let showSky: Bool
+        let showSurface: Bool
+        let showUnder: Bool
+        let classifications: [String: Classification]
+        let modulePara: [String: Paradigm]
+        let fanIn: [String: Int]
+        let shapeOf: (String) -> PlateShape
+        var discRects: [String: Rect]       // file path → disc-packed cell (round plates only)
+        var plateRadius: [String: Float]    // module → disc radius (round slab is sized to this)
+        var plateBounds: [String: Rect]     // module → bounding rect of its laid-out files (plate slab)
+        var moduleElevation: [String: Float] // module → Y lift, so its plate slab floats with its files
+        var plateCenters: [String: SIMD3<Float>] // module → plate world centre (camera re-frames here on select)
+    }
+
+    private static func computeLayout(_ r: BoardBuildRequest) -> LayoutPlan {
         let board = Glossary.boardSize
         let depth = Glossary.undergroundDepth
         let boardRect = Rect(x: -board / 2, z: -board / 2, w: board, d: board)
-        let (fileCells, dirRegions) = TreemapLayout.compute(files: repo.files, rect: boardRect)
+        let (fileCells, dirRegions) = TreemapLayout.compute(files: r.repo.files, rect: boardRect)
         // Hidden tiers aren't emitted. Cross-tier links auto-skip: their endpoint positions only exist
         // when both endpoints' tiers are emitted (a riser needs its file; a beam needs its function).
-        let showSky = visibleTiers.contains(.sky)
-        let showSurface = visibleTiers.contains(.surface)
-        let showUnder = visibleTiers.contains(.underground)
+        let showSky = r.visibleTiers.contains(.sky)
+        let showSurface = r.visibleTiers.contains(.surface)
+        let showUnder = r.visibleTiers.contains(.underground)
 
         // Shape grammar (arc-dec/repo-to-3d-shape-grammar.md §3–4): classify each function's architectural
         // role (deterministic) → its base shape; confidence drives a gentle desaturation (faint when
         // unsure). Legend category / per-instance overrides still win over the classifier's defaults.
-        let classifications = ConstructClassifier.classifyAll(functionsByFile: functionsByFile,
-                                                              callEdges: callEdges, externalRefs: externalRefs)
+        let classifications = ConstructClassifier.classifyAll(functionsByFile: r.functionsByFile,
+                                                              callEdges: r.callEdges, externalRefs: r.externalRefs)
         // Hue = paradigm (§5): classify each module's paradigm (only when the tint is on) → a per-function hue.
-        let modulePara: [String: Paradigm] = paradigmHue
-            ? ParadigmClassifier.classifyModules(functionsByFile: functionsByFile, importsByFile: importsByFile,
+        let modulePara: [String: Paradigm] = r.paradigmHue
+            ? ParadigmClassifier.classifyModules(functionsByFile: r.functionsByFile, importsByFile: r.importsByFile,
                                                  classifications: classifications)
             : [:]
         // Scale ∝ √(loc·fanIn) (§4 magnitude): a heavily-depended-on function stands taller.
         var fanIn: [String: Int] = [:]
-        for e in callEdges { fanIn[e.toID, default: 0] += 1 }
+        for e in r.callEdges { fanIn[e.toID, default: 0] += 1 }
 
+        // The shape is per-module: `plateShapes[mod]` overrides the global `plateShape` default, so one
+        // plate can be round while the rest stay square.
+        let plateShapes = r.plateShapes, plateShape = r.plateShape
+        let shapeOf: (String) -> PlateShape = { plateShapes[$0] ?? plateShape }
+
+        var plan = LayoutPlan(board: board, depth: depth, fileCells: fileCells, dirRegions: dirRegions,
+                              showSky: showSky, showSurface: showSurface, showUnder: showUnder,
+                              classifications: classifications, modulePara: modulePara, fanIn: fanIn,
+                              shapeOf: shapeOf, discRects: [:], plateRadius: [:], plateBounds: [:],
+                              moduleElevation: [:], plateCenters: [:])
+
+        // ── Per-module plate datum (the foundation) ─────────────────────────────────────────
+        // Each plate is a module's full vertical territory: its surface boxes ride on the slab, its
+        // imported packages hang below it, its outside-world channels float above it. We fix the
+        // footprint + elevation here, before the tiers, so all three anchor to the same per-plate origin
+        // and travel together when a plate is moved/elevated. Independent of which tiers are visible.
+        // Round plates (circle / octagon) re-pack their files into a DISC so the boxes fill the shape
+        // instead of sitting in a rectangle the round slab merely circumscribes (the empty-corner problem).
+        if r.platesActive {
+            // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
+            // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
+            computePlateDatum(fileCells: fileCells, offsets: r.offsets, elevations: r.elevations, shapeOf: shapeOf,
+                              plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
+                              plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
+        }
+        return plan
+    }
+
+    /// The mutable accumulators (and the add/emit helpers over them) shared across the tier-emit phases and
+    /// the rotation pass. A reference type so the existing `emit*` helpers can keep their closure-based
+    /// `addInstance`/`addPick` parameters unchanged. `finish` packs it into the final `BuiltBoard`.
+    private final class BuildState {
         var byClass: [ShapeClass: [GPUInstance]] = [:]
         var picks: [PickEntry] = []
         var fileRegions: [Rect] = []
@@ -70,10 +150,10 @@ enum BoardScene {
         var filePos: [String: SIMD3<Float>] = [:]       // file path → top centre (file-mode links)
         var fileFaces: [String: FileFace] = [:]         // file path → top-face placement (spray decal)
         var linksBySelectable: [String: [LineSeg]] = [:] // function id / file path → its own links (focus)
-        var plateBounds: [String: Rect] = [:]            // module → bounding rect of its laid-out files (plate slab)
-        var moduleElevation: [String: Float] = [:]       // module → Y lift, so its plate slab floats with its files
-        var plateCenters: [String: SIMD3<Float>] = [:]   // module → plate world centre (camera re-frames here on select)
         var plateGlows: [PlateGlow] = []                 // soft light-pool under each plate (anchors floating plates)
+        var packageLabels: [PackageLabel] = []
+        var afterImports = 0   // [0..<afterImports] = import risers (link-kind tagging)
+        var afterExternal = 0  // [afterImports..<afterExternal] = sky beams; rest = call arcs
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
@@ -94,247 +174,232 @@ enum BoardScene {
             addPick(shape, addInstance(shape, inst), mn, mx, target)
         }
 
-        // ── Per-module plate datum (the foundation) ─────────────────────────────────────────
-        // Each plate is a module's full vertical territory: its surface boxes ride on the slab, its
-        // imported packages hang below it, its outside-world channels float above it. We fix the
-        // footprint + elevation here, before the tiers, so all three anchor to the same per-plate origin
-        // and travel together when a plate is moved/elevated. Independent of which tiers are visible.
-        // Round plates (circle / octagon) re-pack their files into a DISC so the boxes fill the shape
-        // instead of sitting in a rectangle the round slab merely circumscribes (the empty-corner problem).
-        // The shape is per-module: `plateShapes[mod]` overrides the global `plateShape` default, so one
-        // plate can be round while the rest stay square.
-        func shapeOf(_ mod: String) -> PlateShape { plateShapes[mod] ?? plateShape }
-        var discRects: [String: Rect] = [:]     // file path → disc-packed cell (round plates only)
-        var plateRadius: [String: Float] = [:]  // module → disc radius (round slab is sized to this)
-        if platesActive {
-            // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
-            // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
-            computePlateDatum(fileCells: fileCells, offsets: offsets, elevations: elevations, shapeOf: shapeOf,
-                              plateBounds: &plateBounds, moduleElevation: &moduleElevation,
-                              plateCenters: &plateCenters, discRects: &discRects, plateRadius: &plateRadius)
+        func finish(request: BoardBuildRequest, layout: LayoutPlan) -> BuiltBoard {
+            // Tag segments by kind (range-based — avoids threading a kind through every emit site).
+            let segmentsByKind: [LinkKind: [LineSeg]] = [
+                .imports:  Array(segments[0..<afterImports]),
+                .external: Array(segments[afterImports..<afterExternal]),
+                .calls:    Array(segments[afterExternal...]),
+            ]
+            #if DEBUG
+            let skyCount = layout.showSky ? Set(request.externalRefs.map { $0.channel }).count : 0
+            FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount)\n".utf8))
+            #endif
+            return BuiltBoard(instancesByClass: byClass,
+                              picks: picks,
+                              fileRegions: fileRegions,
+                              dirRegions: layout.dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
+                              segments: segments,
+                              segmentsByKind: segmentsByKind,
+                              linksBySelectable: linksBySelectable,
+                              fileFaces: fileFaces,
+                              packageLabels: packageLabels,
+                              plateCenters: layout.plateCenters,
+                              plateBounds: layout.plateBounds,
+                              plateGlows: plateGlows)
         }
+    }
 
+    /// Phases 2: emit every tier into `s`, in the original order (surface glyphs/slabs → plate base slabs →
+    /// promoted-directory containers → underground packages → sky channels → surface call-flow). Records the
+    /// `afterImports`/`afterExternal` segment marks the kind-tagging in `finish` relies on.
+    private static func classifyAndEmitTiers(_ r: BoardBuildRequest, _ layout: LayoutPlan, into s: BuildState) {
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
         // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
         // derive from `fileRect`, so they relocate together. Files on disk are untouched.
-        for (file, rawRect) in fileCells where showSurface {
-            let fileRect = discRects[file.path] ?? offsets[file.path].map {   // round plates: disc-packed cell
+        for (file, rawRect) in layout.fileCells where layout.showSurface {
+            let fileRect = layout.discRects[file.path] ?? r.offsets[file.path].map {   // round plates: disc-packed cell
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
-            let elevation = elevations[file.path] ?? 0
-            fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
+            let elevation = r.elevations[file.path] ?? 0
+            s.fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
 
-            if mode == .file {
+            if r.mode == .file {
                 // File-level: one box per file (height ∝ LOC), striped VERTICALLY by its FUNCTIONS
                 // (kind-colored, width ∝ LOC) — functions collapsed into the file cube. No
                 // functions ⇒ a solid district-tinted box.
-                let fr = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
-                let fileColorOverride = legend.instanceOverrides[file.path]?.color ?? legend.categories[.file]?.color
+                let fr = r.legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
+                let fileColorOverride = r.legend.instanceOverrides[file.path]?.color ?? r.legend.categories[.file]?.color
                 let h = fileHeight(file.loc) * fr.heightScale
                 emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
-                                functions: functionsByFile[file.path] ?? [],
+                                functions: r.functionsByFile[file.path] ?? [],
                                 colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
-                                addInstance: addInstance, addPick: addPick)
-                filePos[file.path] = SIMD3<Float>(fileRect.centerX, elevation + h + 0.2, fileRect.centerZ)
+                                addInstance: s.addInstance, addPick: s.addPick)
+                s.filePos[file.path] = SIMD3<Float>(fileRect.centerX, elevation + h + 0.2, fileRect.centerZ)
                 let fi = innerRect(fileRect)
-                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + h, fileRect.centerZ),
-                                                halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
+                s.fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + h, fileRect.centerZ),
+                                                  halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
                 continue
             }
 
-            let funcs = (functionsByFile[file.path] ?? [])
+            let funcs = (r.functionsByFile[file.path] ?? [])
                 .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.startLine < $1.startLine }
 
             if funcs.isEmpty {
-                let r = legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
-                let (inst, mn, mx) = slab(in: fileRect, color: r.color, rough: r.roughness, metal: r.metalness, originY: elevation)
-                emit(.prism, inst, mn, mx, .file(file.path))
+                let r2 = r.legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
+                let (inst, mn, mx) = slab(in: fileRect, color: r2.color, rough: r2.roughness, metal: r2.metalness, originY: elevation)
+                s.emit(.prism, inst, mn, mx, .file(file.path))
                 let fi = innerRect(fileRect)
-                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + Glossary.slabHeight, fileRect.centerZ),
-                                                halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
+                s.fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + Glossary.slabHeight, fileRect.centerZ),
+                                                  halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))
             } else {
-                fileRegions.append(fileRect)
+                s.fileRegions.append(fileRect)
                 let inner = innerRect(fileRect)
                 var maxH: Float = 0
                 if inner.w > 0.001 && inner.d > 0.001 {
                     let rects = TreemapLayout.squarifyRects(funcs.map { Double($0.loc) }, in: inner)
                     for (k, fn) in funcs.enumerated() {
                         let bi = glyphStyle(for: fn.kind)
-                        let cls = classifications[fn.id]
+                        let cls = layout.classifications[fn.id]
                         // A classified function takes its construct shape; an unclassified one keeps the
                         // familiar kind shape. A pinned (overridden) shape counts as certain → no fade.
                         let roleShape = cls.map { $0.construct != .plain ? $0.construct.shape : bi.shape } ?? bi.shape
-                        let pinned = legend.instanceOverrides[fn.id]?.shape != nil
+                        let pinned = r.legend.instanceOverrides[fn.id]?.shape != nil
                         let conf = Float(pinned ? 1.0 : (cls?.confidence ?? 0.25))
                         // Hue = paradigm (per module) when the tint is on, else the kind color; then a
                         // confidence desaturation. Legend color overrides still win in resolve().
-                        let baseHue = paradigmHue ? (modulePara[ParadigmClassifier.module(of: fn.filePath)] ?? .neutral).hue : bi.color
+                        let baseHue = r.paradigmHue ? (layout.modulePara[ParadigmClassifier.module(of: fn.filePath)] ?? .neutral).hue : bi.color
                         let roleColor = Self.desaturate(baseHue, by: conf)
-                        let r = legend.resolveFunction(id: fn.id, kind: fn.kind, construct: cls?.construct,
-                                                       builtinShape: roleShape, builtinColor: roleColor)
-                        let importance = min(Float(2.2), 0.8 + 0.2 * sqrt(Float(max(1, fanIn[fn.id] ?? 0))))
-                        let h = funcHeight(fn.loc) * r.heightScale * importance
+                        let rf = r.legend.resolveFunction(id: fn.id, kind: fn.kind, construct: cls?.construct,
+                                                          builtinShape: roleShape, builtinColor: roleColor)
+                        let importance = min(Float(2.2), 0.8 + 0.2 * sqrt(Float(max(1, layout.fanIn[fn.id] ?? 0))))
+                        let h = funcHeight(fn.loc) * rf.heightScale * importance
                         maxH = max(maxH, h)
-                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: r.shape, color: r.color,
-                                                           rough: r.roughness, metal: r.metalness, originY: elevation)
-                        emit(r.shape, inst, mn, mx, .function(fn))
-                        positions[fn.id] = SIMD3<Float>(rects[k].centerX, elevation + h + 0.15, rects[k].centerZ)
+                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: rf.shape, color: rf.color,
+                                                           rough: rf.roughness, metal: rf.metalness, originY: elevation)
+                        s.emit(rf.shape, inst, mn, mx, .function(fn))
+                        s.positions[fn.id] = SIMD3<Float>(rects[k].centerX, elevation + h + 0.15, rects[k].centerZ)
                     }
                 }
                 // Function view: float the decal just above the tallest glyph in the cluster.
-                fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + maxH + 0.1, fileRect.centerZ),
-                                                halfX: max(inner.w * 0.5, 0.05), halfZ: max(inner.d * 0.5, 0.05))
+                s.fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + maxH + 0.1, fileRect.centerZ),
+                                                  halfX: max(inner.w * 0.5, 0.05), halfZ: max(inner.d * 0.5, 0.05))
             }
         }
 
         // ── Plate base slabs: a thin tinted platform under each module's laid-out cluster (plates/galaxy).
         //    The slab is PICKABLE (targets a representative file of the module) so clicking the bare platform
         //    selects the plate, not just the boxes on it. ──────────────────────────────────────────────────
-        if platesActive {
-            emitPlateSlabs(repo: repo, plateBounds: plateBounds, plateRadius: plateRadius, moduleElevation: moduleElevation,
-                           focusedModule: focusedModule, shapeOf: shapeOf,
-                           addInstance: addInstance, addPick: addBackdropPick, plateGlows: &plateGlows)
+        if r.platesActive {
+            emitPlateSlabs(repo: r.repo, plateBounds: layout.plateBounds, plateRadius: layout.plateRadius,
+                           moduleElevation: layout.moduleElevation, focusedModule: r.focusedModule, shapeOf: layout.shapeOf,
+                           addInstance: s.addInstance, addPick: s.addBackdropPick, plateGlows: &s.plateGlows)
         }
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
-        for (dirPath, dirRect, dirDepth) in dirRegions where showSurface && dirDepth <= 2 && legend.promotedDirs.contains(dirPath) {
+        for (dirPath, dirRect, dirDepth) in layout.dirRegions where layout.showSurface && dirDepth <= 2 && r.legend.promotedDirs.contains(dirPath) {
             let base = Glossary.districtColor(String(dirPath.prefix(while: { $0 != "/" }))) * 0.55
-            let r = legend.resolve(.module, id: dirPath, builtinShape: .prism, builtinColor: base)
-            let h = 0.1 * r.heightScale
+            let rd = r.legend.resolve(.module, id: dirPath, builtinShape: .prism, builtinColor: base)
+            let h = 0.1 * rd.heightScale
             let model = translationMatrix(SIMD3<Float>(dirRect.centerX, 0, dirRect.centerZ))
                       * scaleMatrix(SIMD3<Float>(dirRect.w * 0.98, h, dirRect.d * 0.98))
-            _ = addInstance(.prism, GPUInstance(model: model,
-                                                color: SIMD4<Float>(r.color.x, r.color.y, r.color.z, 1),
-                                                roughness: r.roughness, metalness: r.metalness))
+            _ = s.addInstance(.prism, GPUInstance(model: model,
+                                                  color: SIMD4<Float>(rd.color.x, rd.color.y, rd.color.z, 1),
+                                                  roughness: rd.roughness, metalness: rd.metalness))
         }
 
         // ── Underground: resistor per package, links from every importing file. In plate mode each
         //    module's packages hang directly beneath ITS plate (a per-plate dependency basement); on the
         //    single board they share one global shelf. ─────────────────────────────────────────────────
-        var packageLabels: [PackageLabel] = []
-        if showUnder {
-            if platesActive {
-                emitPackagesPerPlate(importsByFile: importsByFile, fileCenter: fileCenter,
-                                     plateBounds: plateBounds, moduleElevation: moduleElevation,
-                                     depth: depth, legend: legend, addInstance: addInstance, addPick: addPick,
-                                     segments: &segments, linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+        if layout.showUnder {
+            if r.platesActive {
+                emitPackagesPerPlate(importsByFile: r.importsByFile, fileCenter: s.fileCenter,
+                                     plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
+                                     depth: layout.depth, legend: r.legend, addInstance: s.addInstance, addPick: s.addPick,
+                                     segments: &s.segments, linksByFile: &s.linksBySelectable, packageLabels: &s.packageLabels)
             } else {
-                emitPackages(importsByFile: importsByFile, fileCenter: fileCenter, depth: depth, board: board, legend: legend,
-                             addInstance: addInstance, addPick: addPick, segments: &segments,
-                             linksByFile: &linksBySelectable, packageLabels: &packageLabels)
+                emitPackages(importsByFile: r.importsByFile, fileCenter: s.fileCenter, depth: layout.depth, board: layout.board, legend: r.legend,
+                             addInstance: s.addInstance, addPick: s.addPick, segments: &s.segments,
+                             linksByFile: &s.linksBySelectable, packageLabels: &s.packageLabels)
             }
         }
-        let afterImports = segments.count   // [0..<afterImports] = import risers (link-kind tagging)
+        s.afterImports = s.segments.count   // [0..<afterImports] = import risers (link-kind tagging)
 
         // ── Sky: channel anchors + beams to the outside world. In plate mode each plate gets its OWN
         //    anchors for the channels it touches, floating directly above it (a per-plate heaven); on the
         //    single board the channels share fixed global anchors. ─────────────────────────────────────
-        emitSkyChannels(externalRefs: externalRefs, mode: mode, platesActive: platesActive, showSky: showSky,
-                        plateBounds: plateBounds, moduleElevation: moduleElevation, filePos: filePos, positions: positions,
-                        emitCapsule: { emit(.capsule, $0, $1, $2, $3) },
-                        segments: &segments, linksBySelectable: &linksBySelectable)
+        emitSkyChannels(externalRefs: r.externalRefs, mode: r.mode, platesActive: r.platesActive, showSky: layout.showSky,
+                        plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation, filePos: s.filePos, positions: s.positions,
+                        emitCapsule: { s.emit(.capsule, $0, $1, $2, $3) },
+                        segments: &s.segments, linksBySelectable: &s.linksBySelectable)
 
-        let afterExternal = segments.count   // [afterImports..<afterExternal] = sky beams; rest = call arcs
+        s.afterExternal = s.segments.count   // [afterImports..<afterExternal] = sky beams; rest = call arcs
 
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
-        emitCallFlow(callEdges: callEdges, mode: mode, platesActive: platesActive,
-                     filePos: filePos, positions: positions,
-                     segments: &segments, linksBySelectable: &linksBySelectable)
+        emitCallFlow(callEdges: r.callEdges, mode: r.mode, platesActive: r.platesActive,
+                     filePos: s.filePos, positions: s.positions,
+                     segments: &s.segments, linksBySelectable: &s.linksBySelectable)
+    }
 
-        // ── Plate rotation: tumble each rotated plate's geometry about its 3-D centre (full yaw/pitch/roll).
-        //    Done as ONE post-build pass — a point-in-footprint test maps instances / picks / link endpoints
-        //    to AT MOST ONE plate by their ORIGINAL XZ, so no rotation threads through every emit site, and a
-        //    steep tilt that sweeps a plate's tall geometry into a neighbour's column can't double-rotate it
-        //    (membership is decided once, before any matrix is applied). Plates are spatially separated. ──
-        if platesActive {
-            // Footprint pad + membership now live in PlateFootprint (the SSOT shared with the live-drag
-            // instance/overlay previews) — so the `margin=3` literal exists once, not three times.
-            let rotated: [(R: simd_float4x4, q: simd_quatf, foot: PlateFootprint)] =
-                rotations.compactMap { (mod, q) in
-                    guard q.isMeaningfulRotation, let center = plateCenters[mod], let b = plateBounds[mod] else { return nil }
-                    return (Self.rotationAbout(center, q), q, PlateFootprint(rect: b))
-                }
-            if !rotated.isEmpty {
-                func plate(_ x: Float, _ z: Float) -> (R: simd_float4x4, q: simd_quatf)? {   // first plate whose footprint holds (x,z)
-                    for p in rotated where p.foot.contains(x, z) { return (p.R, p.q) }
-                    return nil
-                }
-                for (shape, insts) in byClass {           // instances (boxes, slab, packages, channels)
-                    var arr = insts
-                    for i in arr.indices {
-                        let t = arr[i].model.columns.3
-                        if let pr = plate(t.x, t.z) { arr[i].model = pr.R * arr[i].model }
-                    }
-                    byClass[shape] = arr
-                }
-                for i in picks.indices {                  // pick AABBs (so rotated boxes/slab stay clickable)
-                    let p = picks[i]
-                    let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
-                    if let pr = plate(cx, cz) {
-                        let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, pr.R)
-                        var np = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target, backdrop: p.backdrop)
-                        np.obb = PickOBB(inv: pr.R.inverse, mn: p.mn, mx: p.mx)   // EXACT oriented box for the hit test
-                        picks[i] = np
-                    }
-                }
-                func rotSeg(_ s: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
-                    // PER-ENDPOINT lookup: the build allows a segment's two endpoints to belong to different
-                    // plates. (The live overlay uses one plate via PlateRide.segment — identical here because
-                    // only one plate is ever active during a drag, and plates are spatially separated.)
-                    let a = plate(s.a.x, s.a.z).map { plateRidePoint($0.R, s.a) } ?? s.a
-                    let b = plate(s.b.x, s.b.z).map { plateRidePoint($0.R, s.b) } ?? s.b
-                    return LineSeg(a: a, b: b, color: s.color)
-                }
-                for i in segments.indices { segments[i] = rotSeg(segments[i]) }
-                for key in linksBySelectable.keys { linksBySelectable[key] = linksBySelectable[key]?.map(rotSeg) }
-                // Decals (package + file captions) ride the plate RIGIDLY: both their anchor AND their
-                // orientation tumble with it (we store the plate's quaternion, applied when the decal is
-                // built), so a caption stays stuck to its package face — not detaching (frozen) nor keeping a
-                // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
-                for i in packageLabels.indices {
-                    if let pr = plate(packageLabels[i].center.x, packageLabels[i].center.z) {
-                        packageLabels[i].center = plateRidePoint(pr.R, packageLabels[i].center)
-                        packageLabels[i].rotation = pr.q.stored
-                    }
-                }
-                for key in fileFaces.keys {
-                    if let c = fileFaces[key]?.center, let pr = plate(c.x, c.z) {
-                        fileFaces[key]?.center = plateRidePoint(pr.R, c)
-                        fileFaces[key]?.rotation = pr.q.stored
-                    }
-                }
-                for i in plateGlows.indices {             // glows are flat ground discs → rotate position only
-                    let pr = plateGlows[i].posRadius
-                    if let m = plate(pr.x, pr.z) {
-                        let p = plateRidePoint(m.R, SIMD3<Float>(pr.x, pr.y, pr.z))
-                        plateGlows[i].posRadius = SIMD4<Float>(p.x, p.y, p.z, pr.w)
-                    }
-                }
+    /// Phase 3 — plate rotation: tumble each rotated plate's geometry about its 3-D centre (full
+    /// yaw/pitch/roll). Done as ONE post-build pass — a point-in-footprint test maps instances / picks / link
+    /// endpoints to AT MOST ONE plate by their ORIGINAL XZ, so no rotation threads through every emit site,
+    /// and a steep tilt that sweeps a plate's tall geometry into a neighbour's column can't double-rotate it
+    /// (membership is decided once, before any matrix is applied). Plates are spatially separated.
+    private static func applyPlateRotations(_ r: BoardBuildRequest, _ layout: LayoutPlan, in s: BuildState) {
+        // Footprint pad + membership now live in PlateFootprint (the SSOT shared with the live-drag
+        // instance/overlay previews) — so the `margin=3` literal exists once, not three times.
+        let rotated: [(R: simd_float4x4, q: simd_quatf, foot: PlateFootprint)] =
+            r.rotations.compactMap { (mod, q) in
+                guard q.isMeaningfulRotation, let center = layout.plateCenters[mod], let b = layout.plateBounds[mod] else { return nil }
+                return (Self.rotationAbout(center, q), q, PlateFootprint(rect: b))
+            }
+        if rotated.isEmpty { return }
+        func plate(_ x: Float, _ z: Float) -> (R: simd_float4x4, q: simd_quatf)? {   // first plate whose footprint holds (x,z)
+            for p in rotated where p.foot.contains(x, z) { return (p.R, p.q) }
+            return nil
+        }
+        for (shape, insts) in s.byClass {           // instances (boxes, slab, packages, channels)
+            var arr = insts
+            for i in arr.indices {
+                let t = arr[i].model.columns.3
+                if let pr = plate(t.x, t.z) { arr[i].model = pr.R * arr[i].model }
+            }
+            s.byClass[shape] = arr
+        }
+        for i in s.picks.indices {                  // pick AABBs (so rotated boxes/slab stay clickable)
+            let p = s.picks[i]
+            let cx = (p.mn.x + p.mx.x) * 0.5, cz = (p.mn.z + p.mx.z) * 0.5
+            if let pr = plate(cx, cz) {
+                let (nmn, nmx) = Self.rotatedBounds(p.mn, p.mx, pr.R)
+                var np = PickEntry(shape: p.shape, local: p.local, count: p.count, mn: nmn, mx: nmx, target: p.target, backdrop: p.backdrop)
+                np.obb = PickOBB(inv: pr.R.inverse, mn: p.mn, mx: p.mx)   // EXACT oriented box for the hit test
+                s.picks[i] = np
             }
         }
-
-        // Tag segments by kind (range-based — avoids threading a kind through every emit site).
-        let segmentsByKind: [LinkKind: [LineSeg]] = [
-            .imports:  Array(segments[0..<afterImports]),
-            .external: Array(segments[afterImports..<afterExternal]),
-            .calls:    Array(segments[afterExternal...]),
-        ]
-        #if DEBUG
-        let skyCount = showSky ? Set(externalRefs.map { $0.channel }).count : 0
-        FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount)\n".utf8))
-        #endif
-        return BuiltBoard(instancesByClass: byClass,
-                          picks: picks,
-                          fileRegions: fileRegions,
-                          dirRegions: dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
-                          segments: segments,
-                          segmentsByKind: segmentsByKind,
-                          linksBySelectable: linksBySelectable,
-                          fileFaces: fileFaces,
-                          packageLabels: packageLabels,
-                          plateCenters: plateCenters,
-                          plateBounds: plateBounds,
-                          plateGlows: plateGlows)
+        func rotSeg(_ seg: LineSeg) -> LineSeg {     // link endpoints (risers / beams / arcs follow)
+            // PER-ENDPOINT lookup: the build allows a segment's two endpoints to belong to different
+            // plates. (The live overlay uses one plate via PlateRide.segment — identical here because
+            // only one plate is ever active during a drag, and plates are spatially separated.)
+            let a = plate(seg.a.x, seg.a.z).map { plateRidePoint($0.R, seg.a) } ?? seg.a
+            let b = plate(seg.b.x, seg.b.z).map { plateRidePoint($0.R, seg.b) } ?? seg.b
+            return LineSeg(a: a, b: b, color: seg.color)
+        }
+        for i in s.segments.indices { s.segments[i] = rotSeg(s.segments[i]) }
+        for key in s.linksBySelectable.keys { s.linksBySelectable[key] = s.linksBySelectable[key]?.map(rotSeg) }
+        // Decals (package + file captions) ride the plate RIGIDLY: both their anchor AND their
+        // orientation tumble with it (we store the plate's quaternion, applied when the decal is
+        // built), so a caption stays stuck to its package face — not detaching (frozen) nor keeping a
+        // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
+        for i in s.packageLabels.indices {
+            if let pr = plate(s.packageLabels[i].center.x, s.packageLabels[i].center.z) {
+                s.packageLabels[i].center = plateRidePoint(pr.R, s.packageLabels[i].center)
+                s.packageLabels[i].rotation = pr.q.stored
+            }
+        }
+        for key in s.fileFaces.keys {
+            if let c = s.fileFaces[key]?.center, let pr = plate(c.x, c.z) {
+                s.fileFaces[key]?.center = plateRidePoint(pr.R, c)
+                s.fileFaces[key]?.rotation = pr.q.stored
+            }
+        }
+        for i in s.plateGlows.indices {             // glows are flat ground discs → rotate position only
+            let pr = s.plateGlows[i].posRadius
+            if let m = plate(pr.x, pr.z) {
+                let p = plateRidePoint(m.R, SIMD3<Float>(pr.x, pr.y, pr.z))
+                s.plateGlows[i].posRadius = SIMD4<Float>(p.x, p.y, p.z, pr.w)
+            }
+        }
     }
 
     // MARK: surface helpers

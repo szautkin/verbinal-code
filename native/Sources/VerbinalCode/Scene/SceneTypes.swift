@@ -82,6 +82,29 @@ struct PackageLabel {
     var rotation: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)   // the plate's tumble (stored quat) → label stays rigid on its package
 }
 
+// The full input to `BoardScene.build` — the 18 knobs that drive scene assembly, collapsed into one
+// value so `build(_:)` reads as a single-argument pipeline. Field names + defaults mirror the original
+// `build(...)` parameters exactly, so the behaviour is unchanged. (The legacy labelled-argument
+// `build(repo:…)` is kept as a thin shim that just packs these fields and delegates.)
+struct BoardBuildRequest {
+    var repo: RepoModel
+    var functionsByFile: [String: [FunctionSymbol]]
+    var importsByFile: [String: [ImportSpec]]
+    var callEdges: [CallEdge]
+    var externalRefs: [ExternalRef]
+    var legend: BoardLegend = .default
+    var offsets: [String: SIMD2<Float>] = [:]            // file path → XZ rearrange offset (groups)
+    var visibleTiers: Set<Tier> = Set(Tier.allCases)
+    var paradigmHue: Bool = false
+    var platesActive: Bool = false                       // plates / galaxy layout → render a base slab per module
+    var elevations: [String: Float] = [:]                // file path → Y lift, so plates float in 3D (galaxy)
+    var plateShape: PlateShape = .rect                   // DEFAULT plate base shape: rect / circle / octagon
+    var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
+    var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
+    var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
+    var mode: ViewMode
+}
+
 // The renderable board: instances grouped by shape class (one draw call each), the pick
 // table, the file/dir region outlines, and the strata connector segments.
 /// A soft additive light-pool hugging a floating plate's base — anchors it in the void (the "grounded"

@@ -421,23 +421,25 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedVersion == version { return }
         coord.appliedVersion = version
 
+        let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
         let board = repo.map {
-            BoardScene.build(repo: $0,
-                             functionsByFile: functionsByFile,
-                             importsByFile: importsByFile,
-                             callEdges: callEdges,
-                             externalRefs: externalRefs,
-                             legend: legend,
-                             offsets: offsets,
-                             visibleTiers: visibleTiers,
-                             paradigmHue: paradigmHue,
-                             platesActive: AppModel.shared.platesEnabled || AppModel.shared.galaxyMode,
-                             elevations: AppModel.shared.memberFileElevations(),
-                             plateShape: AppModel.shared.plateShape,
-                             plateShapes: AppModel.shared.plateShapes,
-                             focusedModule: (AppModel.shared.platesEnabled || AppModel.shared.galaxyMode) ? AppModel.shared.activePlateModule : nil,
-                             rotations: AppModel.shared.plateRotations,
-                             mode: viewMode)
+            BoardScene.build(BoardBuildRequest(
+                repo: $0,
+                functionsByFile: functionsByFile,
+                importsByFile: importsByFile,
+                callEdges: callEdges,
+                externalRefs: externalRefs,
+                legend: legend,
+                offsets: offsets,
+                visibleTiers: visibleTiers,
+                paradigmHue: paradigmHue,
+                platesActive: platesOn,
+                elevations: AppModel.shared.memberFileElevations(),
+                plateShape: AppModel.shared.plateShape,
+                plateShapes: AppModel.shared.plateShapes,
+                focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
+                rotations: AppModel.shared.plateRotations,
+                mode: viewMode))
         } ?? .empty
         // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
@@ -459,8 +461,8 @@ struct BoardViewport: NSViewRepresentable {
         coord.renderer?.setScene(board, animate: animate)
         if animate { AppModel.shared.animateNextReveal = false }
         // Plate focus: the selected plate's footprint feeds the shader dim (the OTHER plates fade out
-        // smoothly via focusDim — no baked muting). Recomputed against the rebuilt picks.
-        let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+        // smoothly via focusDim — no baked muting). Recomputed against the rebuilt picks. (`platesOn`
+        // computed above for the build request — same value, AppModel flags don't change mid-build.)
         coord.renderer?.setFocus(module: platesOn ? AppModel.shared.activePlateModule : nil)
         coord.renderer?.peopleEnabled = AppModel.shared.showPeople   // gates idle/agent walkers too
         coord.renderer?.apply(AppModel.shared.appearance)   // all renderer-bound look settings as one value
