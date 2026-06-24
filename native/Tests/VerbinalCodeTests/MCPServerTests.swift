@@ -61,15 +61,38 @@ final class MCPServerTests: XCTestCase {
         defer { serveTask.cancel() }
 
         let client = SocketTransport.client(socketPath: path)
-        try await client.start()
-        try await client.send(rpc(["jsonrpc": "2.0", "id": 9, "method": "tools/list"]))
+        defer { Task { await client.close() } }
+        let request = rpc(["jsonrpc": "2.0", "id": 9, "method": "tools/list"])   // build off the hot path
 
-        var got: Data?
-        for try await frame in client.incoming { got = frame; break }
-        await client.close()
+        // Bound the whole client exchange (connect → send → first reply): if serve/accept is broken and no
+        // reply ever arrives, the `for try await` would hang forever and stall CI. The timeout converts
+        // that into a fast, explicit failure.
+        let got = try await Self.withTimeout(seconds: 5) {
+            try await client.start()
+            try await client.send(request)
+            for try await frame in client.incoming { return frame }
+            return Data()                        // stream ended with no frame → fails the assert below
+        }
 
         let tools = (parse(got)?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
         XCTAssertGreaterThan(tools?.count ?? 0, 5, "round-tripped tools/list over the socket")
+    }
+
+    struct TimeoutError: Error {}
+    /// Run `op`, failing with `TimeoutError` if it hasn't finished within `seconds` — so a broken serve
+    /// makes the test fail fast instead of hanging the suite. Races the work against a sleep and cancels
+    /// the loser. `nonisolated` so the child tasks run off the main actor.
+    nonisolated static func withTimeout<T: Sendable>(seconds: Double, _ op: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await op() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw TimeoutError()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw TimeoutError() }
+            return first
+        }
     }
 
     func testToolCallRejectsMistypedArgument() {

@@ -77,7 +77,8 @@ enum AppActions {
     /// Resolve `path` under `root` and CONFINE it to the repo — reject absolute paths, `..` traversal, and
     /// symlink escapes. MCP tools are driven by a prompt-injectable agent, so without this `read_file`
     /// is an arbitrary-read primitive (`.env`, `~/.ssh/id_*`, `/etc/passwd`) on an unsandboxed build.
-    private static func confinedURL(root: String, path: String) -> URL? {
+    /// Internal (not private) so the security boundary can be unit-tested directly.
+    static func confinedURL(root: String, path: String) -> URL? {
         if path.hasPrefix("/") || path.split(separator: "/").contains("..") { return nil }
         let rootURL = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath()
         let target = rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()

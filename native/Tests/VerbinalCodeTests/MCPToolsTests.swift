@@ -135,6 +135,47 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(AppActions.applyEdit("../escape.txt", "x").hasPrefix("path escapes"))
     }
 
+    /// The security boundary itself, tested directly: `confinedURL` is the single gate every file tool
+    /// goes through, so each escape vector gets an explicit case. nil == rejected (escape); non-nil ==
+    /// allowed and resolved inside the repo.
+    @MainActor
+    func testConfinedURLRejectsEveryEscapeVector() throws {
+        let fm = FileManager.default
+        // base/ contains: repo/ (the confined root), repo/ok.txt, repo/up -> base (a symlink-to-parent),
+        // outside/secret.txt (the escape target), and repoLink -> repo (root reached via a symlink).
+        let base = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("verbinal-confined-\(UUID().uuidString)", isDirectory: true)
+            .resolvingSymlinksInPath()                       // /tmp is itself a symlink on macOS
+        let repo = base.appendingPathComponent("repo", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: repo, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        try "in-repo".write(to: repo.appendingPathComponent("ok.txt"), atomically: true, encoding: .utf8)
+        try "secret".write(to: outside.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: repo.appendingPathComponent("up"), withDestinationURL: base)
+        let repoLink = base.appendingPathComponent("repoLink")
+        try fm.createSymbolicLink(at: repoLink, withDestinationURL: repo)
+
+        let root = repo.path
+        // A plain in-repo file is allowed and resolves to the real file on disk.
+        XCTAssertEqual(AppActions.confinedURL(root: root, path: "ok.txt")?.path,
+                       repo.appendingPathComponent("ok.txt").path)
+        // Absolute path → rejected.
+        XCTAssertNil(AppActions.confinedURL(root: root, path: "/etc/passwd"))
+        // `..` traversal → rejected (even when it would resolve back inside, the component is banned).
+        XCTAssertNil(AppActions.confinedURL(root: root, path: "../outside/secret.txt"))
+        XCTAssertNil(AppActions.confinedURL(root: root, path: "a/../../outside/secret.txt"))
+        // Symlink-to-parent INSIDE the repo: `up` resolves to base, so `up/...` escapes → rejected.
+        XCTAssertNil(AppActions.confinedURL(root: root, path: "up"))
+        XCTAssertNil(AppActions.confinedURL(root: root, path: "up/outside/secret.txt"))
+        // Repo ROOT reached through a symlink: a legitimate in-repo path must still be ALLOWED (both sides
+        // resolve symlinks consistently), and must NOT be tricked into escaping.
+        XCTAssertEqual(AppActions.confinedURL(root: repoLink.path, path: "ok.txt")?.path,
+                       repo.appendingPathComponent("ok.txt").path)
+        XCTAssertNil(AppActions.confinedURL(root: repoLink.path, path: "up/outside/secret.txt"))
+    }
+
     // MARK: helpers
     @MainActor private func callContent(_ server: MCPServer, tool name: String) throws -> [[String: Any]] {
         let params: [String: Any] = ["name": name, "arguments": [String: Any]()]
