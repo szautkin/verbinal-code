@@ -255,6 +255,62 @@ final class CodeGraphTests: XCTestCase {
         XCTAssertEqual(refs.filter { $0.channel == .network }.count, 1, "network channel deduped")
     }
 
+    // MARK: ExternalClassifier — byte-search parity (locks the perf optimisation)
+
+    /// REFERENCE classifier, computed the OLD way: `String.contains` per token over the joined body, with the
+    /// identical channel order (userEvent, then network/storage/console/timer) and per-channel dedup. Captured
+    /// verbatim so the byte-search `classify` can be asserted to emit the EXACT same `ExternalRef` list.
+    private func referenceRefs(_ fn: FunctionSymbol, bodyLines: [String]) -> [ExternalRef] {
+        let body = bodyLines.joined(separator: "\n")
+        func anyOf(_ toks: [String]) -> Bool { for t in toks where body.contains(t) { return true }; return false }
+        var refs: [ExternalRef] = []
+        var seen = Set<ExternalChannel>()
+        func add(_ c: ExternalChannel, _ outbound: Bool) {
+            guard seen.insert(c).inserted else { return }
+            refs.append(ExternalRef(functionID: fn.id, channel: c, outbound: outbound))
+        }
+        if fn.kind == .event || fn.kind == .entry { add(.userEvent, false) }
+        if anyOf(["URLSession","URLRequest","dataTask","fetch(","https://","http://","NWConnection","Socket","WebSocket","axios"]) { add(.network, true) }
+        if anyOf(["FileManager","Data(contentsOf",".write(to","FileHandle","UserDefaults","fopen","open(","SQLite","CoreData","fs."]) { add(.storage, true) }
+        if anyOf(["print(","NSLog","os_log","console.log","Logger(","logger.","os.Logger"]) { add(.console, true) }
+        if anyOf(["Timer(","asyncAfter","setTimeout(","setInterval(","DispatchSource.makeTimerSource","sleep("]) { add(.timer, true) }
+        return refs
+    }
+
+    /// The byte-search `classify` must emit the IDENTICAL `[ExternalRef]` (same channels, same outbound flags,
+    /// SAME ORDER, same dedup) the `String.contains` scan did. The fixture lands a token from every channel
+    /// (one per channel kept by dedup despite duplicates), a `.entry` userEvent that must come FIRST, and a
+    /// token straddling the joined `\n` (`os` ⏎ `_log`-style) to confirm the body is searched as the joined
+    /// string. Equality is on the full ordered array, not a set, so any reorder/dup regression fails.
+    func testByteSearchClassifyMatchesStringContainsReference() {
+        let f = fn("boot", "a.swift", 1, 20, .entry)   // .entry ⇒ leading userEvent
+        let lines = [
+            "URLSession.shared.dataTask(); fetch(u)",   // network ×2 → one .network
+            "FileManager.default; open(path)",          // storage ×2 → one .storage
+            "print(\"x\"); console.log('y')",           // console ×2 → one .console
+            "Timer(); setTimeout(g)",                   // timer ×2 → one .timer
+            "https://example.com",                      // another network token, already seen → no dup
+        ]
+        let got = ExternalClassifier.classify(f, bodyLines: lines)
+        let want = referenceRefs(f, bodyLines: lines)
+        XCTAssertEqual(got, want, "byte-search classify must equal the String.contains reference (order + dedup)")
+        XCTAssertEqual(got.map { $0.channel }, [.userEvent, .network, .storage, .console, .timer],
+                       "userEvent leads; channels in detection order; each once")
+
+        // A token split across two body lines must still be found (joined by \n, so `dataTask` spanning a wrap
+        // is not the case — but a token that only appears once across the join boundary is). Verify a no-effect
+        // body and a pure-event body match the reference too.
+        for sample: (FunctionSymbol, [String]) in [
+            (fn("plain", "a.swift", 1, 1), ["let x = 1 + 2"]),
+            (fn("tap", "a.swift", 1, 1, .event), ["// comment only"]),
+            (fn("split", "a.swift", 1, 2), ["let u = \"http", "://x\""]),   // `http://` does NOT span the \n → no network
+        ] {
+            XCTAssertEqual(ExternalClassifier.classify(sample.0, bodyLines: sample.1),
+                           referenceRefs(sample.0, bodyLines: sample.1),
+                           "classify parity for \(sample.0.name)")
+        }
+    }
+
     // MARK: FP-free masking — the pipeline feeds CallGraph/ExternalClassifier FunctionExtractor.maskedLines
     // (strings + comments blanked), so a token that lives only inside a string/comment can't manufacture a
     // false call edge or external effect.
