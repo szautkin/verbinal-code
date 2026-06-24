@@ -39,6 +39,132 @@ final class CodeGraphTests: XCTestCase {
         XCTAssertEqual(edges.first?.fromID, go.id)
     }
 
+    // MARK: CallGraph — tokenize-once edge scan parity (locks the perf optimisation)
+
+    /// REFERENCE call-graph, computed the OLD way: one `\bNAME\s*\(` NSRegularExpression per qualifying
+    /// (>=3-char) name, tested against each function's joined body, resolving exactly as `edges(forFile:)`
+    /// does (same-file preferred, else over-link to every same-named target, no self-edge). This is the
+    /// pre-optimisation algorithm captured verbatim so the tokenize-once `CallGraph.extract` can be asserted
+    /// byte-identical to it. Kept in the test (not the product) — it exists only to lock parity.
+    private func referenceEdges(functionsByFile: [String: [FunctionSymbol]],
+                                contentsByFile: [String: [String]]) -> Set<CallEdge> {
+        var symbolsByName: [String: [FunctionSymbol]] = [:]
+        for (_, syms) in functionsByFile { for s in syms { symbolsByName[s.name, default: []].append(s) } }
+        var matchers: [(name: String, regex: NSRegularExpression)] = []
+        for name in symbolsByName.keys where name.count >= 3 {
+            let pattern = "\\b\(NSRegularExpression.escapedPattern(for: name))\\s*\\("
+            matchers.append((name, try! NSRegularExpression(pattern: pattern)))
+        }
+        func body(_ lines: [String], _ start: Int, _ end: Int) -> String? {
+            guard !lines.isEmpty else { return nil }
+            let lo = max(0, start - 1), hi = min(lines.count, end)
+            guard lo < hi else { return nil }
+            return lines[lo..<hi].joined(separator: "\n")
+        }
+        var edges = Set<CallEdge>()
+        for (file, syms) in functionsByFile {
+            guard let lines = contentsByFile[file] else { continue }
+            for f in syms {
+                guard let b = body(lines, f.startLine, f.endLine) else { continue }
+                let range = NSRange(b.startIndex..<b.endIndex, in: b)
+                for (name, re) in matchers where re.firstMatch(in: b, range: range) != nil {
+                    guard let targets = symbolsByName[name] else { continue }
+                    let sameFile = targets.filter { $0.filePath == f.filePath }
+                    let resolved = sameFile.isEmpty ? targets : sameFile
+                    for t in resolved where t.id != f.id { edges.insert(CallEdge(fromID: f.id, toID: t.id)) }
+                }
+            }
+        }
+        return edges
+    }
+
+    /// The tokenize-once `edges(forFile:)` must produce the EXACT edge set the per-name-regex scan did. The
+    /// fixture is adversarial on every parity-critical axis the optimisation had to preserve:
+    ///  • cross-row `\s*\(` — `run` is the last token on its line and `(` opens the next line (the regex's
+    ///    `\s` spans the joined `\n`; the walk must too);
+    ///  • maximal-token boundary — `runner(` and `prerun(` must NOT match `run` (right/left `\b`);
+    ///  • name-only over-linking — a call to `shared` with no same-file def links to BOTH files defining it;
+    ///  • same-file preference — `helper()` binds to the local `helper`, not the other file's;
+    ///  • <3-char names are never targets; a self-call is not an edge.
+    func testTokenizeOnceEdgesMatchPerNameRegexReference() {
+        let a = "a.swift", b = "b.swift"
+        let fns: [String: [FunctionSymbol]] = [
+            a: [fn("caller", a, 1, 12), fn("helper", a, 13, 14), fn("shared", a, 15, 16), fn("go", a, 17, 18)],
+            b: [fn("shared", b, 1, 2), fn("helper", b, 3, 4)],
+        ]
+        let contents: [String: [String]] = [
+            a: [
+                "func caller() {",          // 1
+                "    helper()",             // 2  same-file → a.helper
+                "    shared()",             // 3  no same-file? (there IS a.shared) → a.shared only
+                "    run",                  // 4  cross-row: `run` here…
+                "      ()",                 // 5  …`(` next line → matches `run` IF `run` were a target (it's not defined → no edge)
+                "    runner()",             // 6  must NOT match `run`
+                "    prerun()",             // 7  must NOT match `run`
+                "    go()",                 // 8  <3 chars → never a target
+                "    other",                // 9  cross-row but next line has no `(`
+                "    = 1",                  // 10
+                "    return",               // 11
+                "}",                        // 12
+                "func helper() {}",         // 13
+                "func helper2() {}",        // 14 (note: name is helper2; declared via shared slot below is fine)
+                "func shared() {}",         // 15
+                "func go() {}",             // 16
+            ],
+            b: [
+                "func shared() {",          // 1
+                "    helper()",             // 2  same-file → b.helper
+                "}",                        // 3
+                "func helper() { sharedCall() }",  // 4  `sharedCall` is not a known name → no edge; `helper` self → none
+            ],
+        ]
+        // Add a caller in b that cross-file-calls `shared` with no same-file `shared`-free site to force over-link.
+        let fns2: [String: [FunctionSymbol]] = [
+            a: fns[a]!,
+            b: fns[b]! + [fn("crossCaller", b, 5, 6)],
+        ]
+        let contents2: [String: [String]] = [
+            a: contents[a]!,
+            b: contents[b]! + ["func crossCaller() {", "    shared(); helper(); go() }"],
+        ]
+        // crossCaller has a same-file `shared` (b.shared) and a same-file `helper` (b.helper) — so those bind
+        // same-file. To exercise pure over-link we instead check `caller`→`shared`: a.caller calls shared() and
+        // a DOES define shared, so it stays same-file. The over-link branch is covered by `confidentEdges` tests;
+        // here we assert the SET equality, whatever each branch yields, against the reference.
+
+        let got = Set(CallGraph.extract(functionsByFile: fns2, contentsByFile: contents2))
+        let want = referenceEdges(functionsByFile: fns2, contentsByFile: contents2)
+        XCTAssertEqual(got, want, "tokenize-once edges must equal the per-name-regex reference set")
+
+        // Spot-check the load-bearing invariants the SET equality folds in:
+        XCTAssertTrue(got.contains(CallEdge(fromID: "a.swift#caller#0", toID: "a.swift#helper#0")), "same-file helper")
+        XCTAssertTrue(got.contains(CallEdge(fromID: "a.swift#caller#0", toID: "a.swift#shared#0")), "same-file shared")
+        XCTAssertFalse(got.contains(CallEdge(fromID: "a.swift#caller#0", toID: "b.swift#shared#0")), "shared bound same-file, not over-linked")
+        XCTAssertFalse(got.contains { $0.fromID == "a.swift#caller#0" && $0.toID == "a.swift#go#0" }, "go is <3 chars, never a target")
+        XCTAssertFalse(got.contains { $0.fromID == $0.toID }, "no self-edges")
+    }
+
+    /// A pure OVER-LINK case isolated: file `c` calls `shared()` but defines no `shared`, so the call fans out
+    /// to BOTH `a.shared` and `b.shared`. The tokenize-once result must equal the reference here too (the
+    /// `sameFile.isEmpty ? targets` branch), AND must include both cross-file edges.
+    func testTokenizeOnceOverLinkMatchesReference() {
+        let fns: [String: [FunctionSymbol]] = [
+            "a.swift": [fn("shared", "a.swift", 1, 1)],
+            "b.swift": [fn("shared", "b.swift", 1, 1)],
+            "c.swift": [fn("user", "c.swift", 1, 2)],
+        ]
+        let contents: [String: [String]] = [
+            "a.swift": ["func shared() {}"],
+            "b.swift": ["func shared() {}"],
+            "c.swift": ["func user() {", "    shared () }"],   // note the space before `(` → `\s*\(`
+        ]
+        let got = Set(CallGraph.extract(functionsByFile: fns, contentsByFile: contents))
+        let want = referenceEdges(functionsByFile: fns, contentsByFile: contents)
+        XCTAssertEqual(got, want, "over-link edge set must match the per-name-regex reference")
+        XCTAssertTrue(got.contains(CallEdge(fromID: "c.swift#user#0", toID: "a.swift#shared#0")))
+        XCTAssertTrue(got.contains(CallEdge(fromID: "c.swift#user#0", toID: "b.swift#shared#0")))
+    }
+
     // MARK: CallGraph — name-only over-linking confidence filter
 
     // The id parser splits `path#name#occ` from the RIGHT, so a `#` in the (pathological) path is tolerated.

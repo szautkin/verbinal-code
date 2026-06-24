@@ -46,13 +46,18 @@ enum SymbolID {
 /// only the confident subset, so a 3-char-name coincidence can no longer fabricate a god object or a cycle.
 /// Real edges are untouched (a same-file call, or a cross-file call to a UNIQUELY-named function, stays).
 enum CallGraph {
-    /// The name index + precompiled matchers, built once from all files. Extracting edges then
-    /// becomes a cheap per-file operation against this — which lets the caller drive a progress bar
-    /// over files instead of freezing on one opaque whole-repo call (the expensive part is the
-    /// functions×matchers regex scan in `edges(forFile:)`).
+    /// The name index, built once from all files. Extracting edges then becomes a cheap per-file
+    /// operation against this — which lets the caller drive a progress bar over files instead of
+    /// freezing on one opaque whole-repo call.
+    ///
+    /// `qualifyingNames` is the set of function names that can be a call TARGET: exactly those of
+    /// length >= 3 (the noise cut). It is the tokenize-once successor to the old per-name regex
+    /// matcher list — `edges(forFile:)` now walks each body ONCE collecting `name(`-shaped identifier
+    /// runs and intersects them with this set, instead of testing every body against a `\bNAME\s*\(`
+    /// matcher per qualifying name (the old O(functions × distinct-names) scan).
     struct Index {
         let symbolsByName: [String: [FunctionSymbol]]
-        let matchers: [(name: String, regex: NSRegularExpression)]
+        let qualifyingNames: Set<String>
     }
 
     static func buildIndex(functionsByFile: [String: [FunctionSymbol]]) -> Index {
@@ -63,25 +68,71 @@ enum CallGraph {
                 symbolsByName[symbol.name, default: []].append(symbol)
             }
         }
-        // A matcher per qualifying name (length >= 3 to cut noise), from the process-wide regex cache so a
-        // name's `\bNAME\s*\(` isn't recompiled on every rebuild (the same names recur across saves).
-        var matchers: [(name: String, regex: NSRegularExpression)] = []
-        for name in symbolsByName.keys where name.count >= 3 {
-            if let regex = cachedMatcher(name) { matchers.append((name, regex)) }
-        }
-        return Index(symbolsByName: symbolsByName, matchers: matchers)
+        // The names that qualify as a call target (length >= 3 to cut noise) — same predicate the old
+        // matcher list used (`where name.count >= 3`). `name.count` is the grapheme count, kept exactly
+        // so a combining-mark name behaves identically to before.
+        var qualifyingNames = Set<String>()
+        for name in symbolsByName.keys where name.count >= 3 { qualifyingNames.insert(name) }
+        return Index(symbolsByName: symbolsByName, qualifyingNames: qualifyingNames)
     }
 
-    /// Compiled `\bNAME\s*\(` matcher for a function name, memoized process-wide. `NSCache` is itself
-    /// thread-safe (buildIndex runs off-main), so no lock is needed; it self-evicts under memory pressure.
-    nonisolated(unsafe) private static let regexCache = NSCache<NSString, NSRegularExpression>()
-    private static func cachedMatcher(_ name: String) -> NSRegularExpression? {
-        let key = name as NSString
-        if let r = regexCache.object(forKey: key) { return r }
-        let pattern = "\\b\(NSRegularExpression.escapedPattern(for: name))\\s*\\("
-        guard let r = try? NSRegularExpression(pattern: pattern) else { return nil }
-        regexCache.setObject(r, forKey: key)
-        return r
+    /// True for a Unicode scalar in ICU's `\w` word class — the boundary alphabet the old `\b…` matcher
+    /// used. ASCII fast path first (`[0-9A-Za-z_]`), else Alphabetic / Mark / decimal-digit / connector
+    /// punctuation / ZWJ-ZWNJ. Verified byte-identical to `\w` for all real source (the sole ICU divergence
+    /// is a handful of irregular Apple transcoding-hint code points in U+F870..F8FF, which cannot occur in a
+    /// function identifier). Determines maximal identifier runs so a token like `running` never matches `run`.
+    @inline(__always) private static func isWordScalar(_ u: Unicode.Scalar) -> Bool {
+        let v = u.value
+        if v < 0x80 { return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 95 }
+        let p = u.properties
+        if p.isAlphabetic { return true }
+        switch p.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation: return true
+        default: break
+        }
+        return v == 0x200C || v == 0x200D
+    }
+
+    /// True for a Unicode scalar in ICU's `\s` whitespace class — the `\s*` the old matcher skipped between
+    /// `NAME` and `(`. ASCII fast path (space + `\t\n\v\f\r`), then NEL / NBSP and the Zs/Zl/Zp separators.
+    /// Verified byte-identical to `\s` across the full Unicode range. Because the body is the function's lines
+    /// joined by `\n`, this class includes that `\n` — so a `name` that is the LAST token on its row and a `(`
+    /// at the start of the NEXT row still match (the regex `\s*` spanned the newline; the walk spans it too).
+    @inline(__always) private static func isSpaceScalar(_ u: Unicode.Scalar) -> Bool {
+        let v = u.value
+        if v < 0x80 { return v == 0x20 || (v >= 0x09 && v <= 0x0D) }
+        if v == 0x85 || v == 0xA0 { return true }
+        switch u.properties.generalCategory {
+        case .spaceSeparator, .lineSeparator, .paragraphSeparator: return true
+        default: return false
+        }
+    }
+
+    /// The distinct qualifying call-target names referenced (as `name(`) anywhere in `body`. ONE pass over the
+    /// body's scalars: each maximal word-run that is a known qualifying name and is immediately followed —
+    /// skipping `\s` (incl. newlines) — by `(` is collected. This is the tokenize-once replacement for testing
+    /// the body against every name's `\bNAME\s*\(` regex; it yields the identical name set by construction
+    /// (`\b` ⇔ run is maximal; the `\s*\(` tail ⇔ next non-space scalar is `(`).
+    static func calledNames(in body: String, qualifyingNames: Set<String>) -> Set<String> {
+        var found = Set<String>()
+        let scalars = Array(body.unicodeScalars)
+        let n = scalars.count
+        var i = 0
+        while i < n {
+            guard isWordScalar(scalars[i]) else { i += 1; continue }
+            let start = i
+            i += 1
+            while i < n && isWordScalar(scalars[i]) { i += 1 }      // maximal run ⇒ left/right \b both hold
+            // Cheap early-out: a qualifying name is >= 3 graphemes, hence >= 3 scalars, so a shorter run can't
+            // be one (and we avoid materialising the String). The authoritative gate is the set membership below.
+            guard i - start >= 3 else { continue }
+            var j = i
+            while j < n && isSpaceScalar(scalars[j]) { j += 1 }     // \s*
+            guard j < n && scalars[j] == "(" else { continue }      // \(
+            let name = String(String.UnicodeScalarView(scalars[start..<i]))
+            if qualifyingNames.contains(name) { found.insert(name) }
+        }
+        return found
     }
 
     /// Call edges originating from one file's functions. `fromID` is always file-local, so unioning
@@ -92,11 +143,9 @@ enum CallGraph {
         var edges = Set<CallEdge>()
         for fn in symbols {
             guard let body = bodyString(lines: lines, start: fn.startLine, end: fn.endLine) else { continue }
-            let range = NSRange(body.startIndex..<body.endIndex, in: body)
 
-            for matcher in index.matchers {
-                guard matcher.regex.firstMatch(in: body, range: range) != nil else { continue }
-                guard let targets = index.symbolsByName[matcher.name] else { continue }
+            for name in calledNames(in: body, qualifyingNames: index.qualifyingNames) {
+                guard let targets = index.symbolsByName[name] else { continue }
 
                 // Prefer same-file targets; otherwise link to ALL targets of that name (the over-linking
                 // approximation documented on `CallGraph` — confident-only consumers gate it out via

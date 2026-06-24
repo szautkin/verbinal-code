@@ -144,9 +144,9 @@ final class PerfBenchmarkTests: XCTestCase {
         print(String(format: "[perf] ANALYZE @%d files — total=%.1fms", n, total))
         print(String(format: "[perf]   extract(fns+imports+mask)=%.1fms  callGraph.buildIndex=%.1fms  callGraph.edges=%.1fms  externalClassify=%.1fms",
                      tExtract, tIndex, tEdges, tEffects))
-        print(String(format: "[perf]   shares: extract=%.0f%%  buildIndex=%.0f%%  edges=%.0f%%  effects=%.0f%%  (matchers=%d)",
+        print(String(format: "[perf]   shares: extract=%.0f%%  buildIndex=%.0f%%  edges=%.0f%%  effects=%.0f%%  (qualifyingNames=%d)",
                      100 * tExtract / total, 100 * tIndex / total, 100 * tEdges / total, 100 * tEffects / total,
-                     index.matchers.count))
+                     index.qualifyingNames.count))
         flush()
         XCTAssertGreaterThan(callEdges.count, 0, "no call edges — same-file resolution regression")
     }
