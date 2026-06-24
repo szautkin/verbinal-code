@@ -458,13 +458,25 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         //     re-render the shadow in every mode.
         let revealing = frameTime < riseDuration + 0.6
         let viewMoved = auxDirty || poseChanged || revealing || people.hasPeople              // SSAO + reflection
-        let shadowDirty = auxDirty || revealing || people.hasPeople || (lightMode == .headlight && poseChanged)
+        let shadowDirty = Self.shouldRenderShadow(lightMode: lightMode, auxDirty: auxDirty, revealing: revealing,
+                                                  hasPeople: people.hasPeople, poseChanged: poseChanged)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex],
                     slot: frameIndex, renderAux: viewMoved, renderShadow: shadowDirty)
         auxDirty = false
         cmd.present(drawable)
         cmd.commit()
+    }
+
+    /// The shadow-map gate decision, factored out of `draw` so it can be unit-tested without a GPU.
+    /// The shadow map is view-INDEPENDENT in `.studio`/`.flat` (the key is fixed from keyAzimuth/Elevation
+    /// and computeShadowMatrix re-fits the frustum to the fixed surface bounds), so a pure orbit must NOT
+    /// re-render it there. It IS view-dependent in `.headlight` (updateLighting recomputes keyDir from the
+    /// camera each frame), so there a camera move MUST re-render it. Geometry/scene/light/people/reveal/
+    /// drag/resize all fold into `auxDirty` — those re-render the shadow in every mode.
+    nonisolated static func shouldRenderShadow(lightMode: LightMode, auxDirty: Bool, revealing: Bool,
+                                               hasPeople: Bool, poseChanged: Bool) -> Bool {
+        auxDirty || revealing || hasPeople || (lightMode == .headlight && poseChanged)
     }
 
     /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the
