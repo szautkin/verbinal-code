@@ -37,6 +37,13 @@ final class LegendLogicTests: XCTestCase {
         }
     }
 
+    func testAssignableRolesAreEveryConstructButPlain() {
+        XCTAssertFalse(Construct.assignableRoles.contains(.plain), "plain is the unclassified default box, not a stylable role")
+        XCTAssertEqual(Construct.assignableRoles, Construct.allCases.filter { $0 != .plain },
+                       "assignableRoles = every case except plain, in allCases order")
+        XCTAssertEqual(Construct.assignableRoles.count, Construct.allCases.count - 1)
+    }
+
     func testSeedColorConstants() {
         XCTAssertEqual(BoardLegend.categorySeedColor,    SIMD3<Float>(0.55, 0.6, 0.7))
         XCTAssertEqual(BoardLegend.instanceSeedColor,    SIMD3<Float>(0.6, 0.6, 0.72))

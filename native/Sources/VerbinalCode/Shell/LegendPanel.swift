@@ -126,7 +126,7 @@ struct LegendPanel: View {
                 Divider().padding(.vertical, 4)
                 Text("By CONSTRUCT ROLE — recovered roles (these drive a function's shape when the classifier is confident).")
                     .font(.panelFootnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                ForEach(Construct.allCases.filter { $0 != .plain }, id: \.self) { c in
+                ForEach(Construct.assignableRoles, id: \.self) { c in
                     subStyleRow(c.label, builtinShape: c.shape, builtinColor: nil,
                                 style: model.legend.constructStyles[c]) { model.setConstructStyle(c, $0) }
                 }

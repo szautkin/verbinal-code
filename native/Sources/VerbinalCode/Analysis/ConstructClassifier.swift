@@ -30,6 +30,12 @@ enum Construct: String, Codable, CaseIterable, Sendable {
     }
 
     var label: String { rawValue }
+
+    /// The roles the legend offers a per-construct style row for: every case except `.plain`, which is the
+    /// unclassified default box (styled at the category level, not as a recovered role). Lives here, next to
+    /// the enum, so the Legend panel reads a named list instead of filtering `allCases` inside its body —
+    /// and so the "everything but plain" rule is one testable place.
+    static let assignableRoles: [Construct] = allCases.filter { $0 != .plain }
 }
 
 /// One function's classification: its recovered role + a confidence in [0,1] that drives opacity (the
