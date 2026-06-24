@@ -10,6 +10,33 @@ extension Color {
     static let panelBackground = Color(red: 0.11, green: 0.12, blue: 0.14)
 }
 
+// Shared `NodeKind` presentation: the SF Symbol + tint each kind shows in chrome (the Selection list,
+// and any future kind-keyed list). Lives here, next to the Theme tokens, so the kind→glyph/tint
+// vocabulary is defined once instead of re-spelled inline per panel. `NodeKind` itself stays a pure Core
+// type (no SwiftUI), so this presentation layer is the natural single home. Reproduces the exact glyph
+// names + semantic colours SelectionPanel used, so adopting it is behaviour-preserving.
+extension NodeKind {
+    /// SF Symbol name representing this kind (folder / file / function / module / channel).
+    var glyphName: String {
+        switch self {
+        case .folder:   return "folder"
+        case .file:     return "doc"
+        case .function: return "function"
+        case .module:   return "shippingbox"
+        case .channel:  return "antenna.radiowaves.left.and.right"
+        }
+    }
+    /// Tint colour for this kind in chrome. Functions/files/modules carry a hue; the rest read secondary.
+    var tintColor: Color {
+        switch self {
+        case .function: return .blue
+        case .file:     return .orange
+        case .module:   return .purple
+        default:        return .secondary
+        }
+    }
+}
+
 extension Font {
     // Monospaced "CAD callout" ramp (FunctionCard / ScreenCard / InfoCard / Legend rows).
     static let cadTitle    = Font.system(size: 13, weight: .semibold, design: .monospaced)

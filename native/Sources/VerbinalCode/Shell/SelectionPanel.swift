@@ -41,7 +41,11 @@ struct SelectionPanel: View {
 
     @ViewBuilder private func row(_ id: String, _ node: GraphNode?) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon(node?.kind)).foregroundStyle(color(node?.kind)).frame(width: 16)
+            // Glyph + tint come from the shared `NodeKind` presentation (Theme.swift); an unknown node
+            // (no kind) keeps the original cube/secondary fallback.
+            Image(systemName: node?.kind.glyphName ?? "cube")
+                .foregroundStyle(node?.kind.tintColor ?? .secondary)
+                .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(node?.name ?? id).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 if let p = node?.path { Text(p).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
@@ -57,19 +61,6 @@ struct SelectionPanel: View {
         .padding(.vertical, 2)
     }
 
-    private func icon(_ k: NodeKind?) -> String {
-        switch k {
-        case .folder:   return "folder"
-        case .file:     return "doc"
-        case .function: return "function"
-        case .module:   return "shippingbox"
-        case .channel:  return "antenna.radiowaves.left.and.right"
-        case nil:       return "cube"
-        }
-    }
-    private func color(_ k: NodeKind?) -> Color {
-        switch k { case .function: return .blue; case .file: return .orange; case .module: return .purple; default: return .secondary }
-    }
     private func sortKey(_ id: String, _ g: CodeGraph) -> String {
         let n = g.node(id); return "\(n?.kind.rawValue ?? "z")|\(n?.path ?? n?.name ?? id)"
     }
