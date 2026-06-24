@@ -1,0 +1,262 @@
+import XCTest
+import Metal
+import simd
+@testable import VerbinalCode
+
+/// Synthetic-scale PERFORMANCE BASELINE — the measurement foundation for the CI budgets in
+/// `native/01-architecture.md §6` (orbit ≤ 16 ms, scrub ≤ 8 ms, ≤ 30 draw calls, ≤ 500 MB for 10k files).
+/// There are no perf tests today; this captures where time and memory actually go BEFORE any optimisation,
+/// so future work can be judged against a real number instead of a guess.
+///
+/// ENV-GATED so it never runs in the normal `swift test` (it would add seconds to the 347-test merge
+/// suite and isn't a correctness gate). Mirrors the existing `REPO_CORPUS` opt-in pattern: each method
+/// `XCTSkip`s unless `PERF=1` is set. Run with:
+///
+///     PERF=1 swift test --package-path native --filter PerfBenchmarkTests
+///
+/// It does NOT assert the budgets (that's a follow-up once a baseline is agreed) — it MEASURES and PRINTS,
+/// so the run log is the deliverable. The numbers print under a `[perf]` prefix.
+final class PerfBenchmarkTests: XCTestCase {
+
+    /// Skip-unless-PERF gate. Returns the configured file count (PERF_FILES override, default 5000).
+    private func perfGuard() throws -> Int {
+        guard ProcessInfo.processInfo.environment["PERF"] == "1" else {
+            throw XCTSkip("perf benchmark is opt-in — set PERF=1 to run (keeps the merge suite fast)")
+        }
+        if let raw = ProcessInfo.processInfo.environment["PERF_FILES"], let n = Int(raw), n > 0 { return n }
+        return 5000
+    }
+
+    private func dirCount(forFiles n: Int) -> Int { max(1, n / 25) }   // ≈25 files/dir, like a real tree
+
+    // One corpus shared across the timing methods (building it ≈ a full analyze, so we don't redo it per
+    // test). The build-stage timing test below times its OWN fresh build; everyone else reuses this.
+    private static var shared: PerfFixture.Corpus?
+    private static var sharedFiles = 0
+    private func corpus(files n: Int) -> PerfFixture.Corpus {
+        if let c = Self.shared, Self.sharedFiles == n { return c }
+        let c = PerfFixture.make(files: n, dirs: dirCount(forFiles: n))
+        Self.shared = c; Self.sharedFiles = n
+        return c
+    }
+
+    private func ms(_ block: () -> Void) -> Double {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        block()
+        let t1 = DispatchTime.now().uptimeNanoseconds
+        return Double(t1 - t0) / 1_000_000.0
+    }
+
+    /// XCTest buffers a test method's stdout until the method ends; flushing makes the `[perf]` lines land
+    /// in the log as each stage finishes (and survive an interrupted run). Called at the end of each test.
+    private func flush() { fflush(stdout) }
+
+    // MARK: - (0) Fixture shape sanity + memory delta
+
+    /// Builds the corpus, prints its shape + a rough resident-memory delta around the allocation, and the
+    /// settled-process resident with everything loaded. The delta is the §6 "≤ 500 MB for 10k files" proxy.
+    ///
+    /// The delta is measured around a FRESH build (`PerfFixture.make`), NOT the shared cache: XCTest runs
+    /// methods alphabetically, so by the time this 'F'-named test runs the shared corpus is usually already
+    /// built (by testAnalyze…/testBoard…) and a cache hit would allocate nothing → a meaningless 0 delta.
+    /// Building fresh and measuring around it gives the real cost of one corpus (maps + 40k-instance board +
+    /// source blobs). It's a whole-process number, so it's only a coarse ~MB-granularity guide.
+    func testFixtureShapeAndMemory() throws {
+        let n = try perfGuard()
+        // A fresh build, measured for its resident-memory cost. (Assigned into the shared slot afterwards so
+        // the allocation isn't wasted and a later test can reuse it.)
+        let before = PerfMemory.residentBytes()
+        let c = PerfFixture.make(files: n, dirs: dirCount(forFiles: n))
+        let after = PerfMemory.residentBytes()
+        Self.shared = c; Self.sharedFiles = n
+        let deltaMB = after >= before ? PerfMemory.mb(after - before) : 0
+
+        let instances = c.board.instancesByClass.values.reduce(0) { $0 + $1.count }
+        print(String(format: "[perf] FIXTURE files=%d dirs=%d functions=%d imports=%d callEdges=%d externalRefs=%d",
+                     c.fileCount, dirCount(forFiles: n), c.functionCount, c.importCount,
+                     c.callEdges.count, c.externalRefs.count))
+        print(String(format: "[perf] BOARD instances=%d drawClasses=%d picks=%d segments=%d",
+                     instances, c.board.instancesByClass.filter { !$0.value.isEmpty }.count,
+                     c.board.picks.count, c.board.segments.count))
+        print(String(format: "[perf] MEMORY one-corpus delta≈%.0fMB  (settled resident after build=%.0fMB, whole-process resident_size; §6 budget ≤500MB/10k files)",
+                     deltaMB, PerfMemory.mb(after)))
+
+        flush()
+        XCTAssertGreaterThan(c.fileCount, 0)
+        XCTAssertGreaterThan(c.functionCount, 0, "extractor produced no functions — fixture/parse regression")
+    }
+
+    // MARK: - (a) Analyze CPU pipeline
+
+    /// Times the analyze pipeline over the in-memory blobs (no disk), broken into the three stages
+    /// `Analyzer.run` runs: per-file extract (FunctionExtractor + ImportExtractor + the masked-line build),
+    /// then `CallGraph.extract` (buildIndex + the functions×matchers body scan — the suspected hot path),
+    /// then `ExternalClassifier`. Each stage is re-run from the raw blobs so the timing is independent of the
+    /// shared corpus's pre-computed maps.
+    func testAnalyzePipeline() throws {
+        let n = try perfGuard()
+        let c = corpus(files: n)   // also warms the shared corpus
+
+        // Stage 1: extract functions + imports + build masked lines, exactly as Analyzer.run's first loop.
+        var functionsByFile: [String: [FunctionSymbol]] = [:]
+        var importsByFile: [String: [ImportSpec]] = [:]
+        var contentsByFile: [String: [String]] = [:]
+        var maskedByFile: [String: [String]] = [:]
+        let tExtract = ms {
+            for (path, text) in c.blobs {
+                let syms = FunctionExtractor.extract(path: path, content: text)
+                let imps = ImportExtractor.extract(path: path, content: text)
+                if !syms.isEmpty { functionsByFile[path] = syms }
+                if !imps.isEmpty { importsByFile[path] = imps }
+                contentsByFile[path] = text.components(separatedBy: "\n")
+            }
+            for (key, raw) in contentsByFile where functionsByFile[key] != nil {
+                maskedByFile[key] = FunctionExtractor.maskedLines(raw, path: key)
+            }
+        }
+
+        // Stage 2: call graph. Time buildIndex and the per-file edge scan separately — the scan is the
+        // O(files×matchers) part §6/CallGraph call out as the freeze risk.
+        var index: CallGraph.Index!
+        let tIndex = ms { index = CallGraph.buildIndex(functionsByFile: functionsByFile) }
+        var callEdges: [CallEdge] = []
+        let tEdges = ms {
+            for (file, syms) in functionsByFile {
+                callEdges.append(contentsOf: CallGraph.edges(forFile: file, symbols: syms,
+                                                             contentsByFile: maskedByFile, index: index))
+            }
+        }
+
+        // Stage 3: external-effect classification.
+        var externalRefs: [ExternalRef] = []
+        let tEffects = ms {
+            for (key, syms) in functionsByFile {
+                let lines = maskedByFile[key] ?? []
+                for s in syms {
+                    let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
+                    guard lo < hi else { continue }
+                    externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
+                }
+            }
+        }
+
+        let total = tExtract + tIndex + tEdges + tEffects
+        print(String(format: "[perf] ANALYZE @%d files — total=%.1fms", n, total))
+        print(String(format: "[perf]   extract(fns+imports+mask)=%.1fms  callGraph.buildIndex=%.1fms  callGraph.edges=%.1fms  externalClassify=%.1fms",
+                     tExtract, tIndex, tEdges, tEffects))
+        print(String(format: "[perf]   shares: extract=%.0f%%  buildIndex=%.0f%%  edges=%.0f%%  effects=%.0f%%  (matchers=%d)",
+                     100 * tExtract / total, 100 * tIndex / total, 100 * tEdges / total, 100 * tEffects / total,
+                     index.matchers.count))
+        flush()
+        XCTAssertGreaterThan(callEdges.count, 0, "no call edges — same-file resolution regression")
+    }
+
+    // MARK: - (b) BoardScene.build
+
+    /// Times the scene assembler over the synthetic maps. `BoardScene.build` internally also runs
+    /// `ConstructClassifier.classifyAll` (which calls `CallGraph.confidentEdges`), so this covers the
+    /// build-side graph work too. Measured for both view modes — the function view emits the most glyphs.
+    func testBoardSceneBuild() throws {
+        let n = try perfGuard()
+        let c = corpus(files: n)
+        var fnBoard = BuiltBoard.empty
+        let tFn = ms {
+            fnBoard = BoardScene.build(repo: c.repo, functionsByFile: c.functionsByFile,
+                                       importsByFile: c.importsByFile, callEdges: c.callEdges,
+                                       externalRefs: c.externalRefs, mode: .function)
+        }
+        var fileBoard = BuiltBoard.empty
+        let tFile = ms {
+            fileBoard = BoardScene.build(repo: c.repo, functionsByFile: c.functionsByFile,
+                                         importsByFile: c.importsByFile, callEdges: c.callEdges,
+                                         externalRefs: c.externalRefs, mode: .file)
+        }
+        let fnInst = fnBoard.instancesByClass.values.reduce(0) { $0 + $1.count }
+        let fileInst = fileBoard.instancesByClass.values.reduce(0) { $0 + $1.count }
+        print(String(format: "[perf] BUILD @%d files — function-mode=%.1fms (instances=%d, picks=%d)  file-mode=%.1fms (instances=%d, picks=%d)",
+                     n, tFn, fnInst, fnBoard.picks.count, tFile, fileInst, fileBoard.picks.count))
+        flush()
+        XCTAssertGreaterThan(fnInst, 0)
+    }
+
+    // MARK: - (c) Offscreen frame time + draw-call / instance count
+
+    /// Drives the real renderer headlessly over the large board for ~30 frames and reports the mean frame
+    /// time + the draw-call and instance counts. The draw-call count is computed the way `drawInstancedMeshes`
+    /// issues them — one `drawIndexedPrimitives` per NON-EMPTY `ShapeClass` group — which is the number §6's
+    /// "≤ 30 draw calls" budget governs (the fixed overlay/post passes — baseplate, region lines, sky, dust,
+    /// SSAO, bloom, composite — add a small constant on top, noted in the report).
+    @MainActor
+    func testOffscreenFrameTime() throws {
+        let n = try perfGuard()
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let c = corpus(files: n)
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat,
+                                   depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        let regions = try RegionLinePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate, regions])
+        renderer.setScene(c.board, animate: false)   // no reveal — measure the settled board
+        regions.setRegions(c.board.dirRegions + c.board.fileRegions, device: device)
+
+        // Frame the whole repo (fit-to-extent, as the app does on first load) so the full board is on screen
+        // and the GPU rasterises a realistic pixel/overdraw load rather than a single corner.
+        let extent = boardExtent(c.board)
+        camera.target = SIMD3<Float>(0, 1.5, 0)
+        camera.distance = Camera.frameDistance(forExtent: extent)
+        camera.elevation = 0.5; camera.azimuth = 0.7
+
+        let w = 1280, h = 800
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat,
+                                                            width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        guard let tex = device.makeTexture(descriptor: desc) else { return XCTFail("no target texture") }
+        let size = CGSize(width: w, height: h)
+
+        // Warm-up (pipeline/state/aux-target lazies, first-frame shadow+SSAO) excluded from the mean.
+        renderer.renderFrameForTest(into: tex, size: size)
+
+        let frames = 30
+        var times: [Double] = []; times.reserveCapacity(frames)
+        for f in 0..<frames {
+            // Vary time so the per-frame uniform write / lighting refit isn't trivially cached — closer to a
+            // live orbit where each frame differs. (renderFrameForTest commits+waits, so each is a full GPU frame.)
+            let t = 10 + Float(f) * 0.016
+            times.append(ms { renderer.renderFrameForTest(into: tex, size: size, time: t) })
+        }
+        let mean = times.reduce(0, +) / Double(times.count)
+        let sorted = times.sorted()
+        let p50 = sorted[sorted.count / 2]
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        let mn = sorted.first ?? 0, mx = sorted.last ?? 0
+
+        let drawClasses = c.board.instancesByClass.filter { !$0.value.isEmpty }.count
+        let instances = c.board.instancesByClass.values.reduce(0) { $0 + $1.count }
+        // The renderer issues the instanced-mesh draw set in MULTIPLE passes: shadow, SSAO prepass, the main
+        // solids pass, and the planar-reflection pass — each iterates the same non-empty groups. So instanced
+        // draw CALLS per frame ≈ drawClasses × (those passes); the §6 budget counts the per-CLASS pipelines.
+        print(String(format: "[perf] RENDER @%d files %dx%d — %d frames: mean=%.2fms p50=%.2fms p95=%.2fms min=%.2fms max=%.2fms",
+                     n, w, h, frames, mean, p50, p95, mn, mx))
+        print(String(format: "[perf]   drawClasses(non-empty ShapeClass)=%d  instances=%d  (budget §6: ≤30 draw calls, orbit ≤16ms)",
+                     drawClasses, instances))
+        print(String(format: "[perf]   note: instanced draw set is re-issued across shadow+prepass(SSAO)+main+reflection passes; +fixed overlay/post passes (baseplate, regions, sky, dust, SSAO, bloom, composite)"))
+        flush()
+        XCTAssertGreaterThan(instances, 0)
+    }
+
+    /// The board's reach from the origin in X/Z (max instance translation magnitude), for fit-to-extent framing.
+    private func boardExtent(_ board: BuiltBoard) -> Float {
+        var m: Float = 1
+        for (_, insts) in board.instancesByClass {
+            for inst in insts {
+                let p = inst.model.columns.3
+                m = max(m, max(abs(p.x), abs(p.z)))
+            }
+        }
+        return m
+    }
+}
