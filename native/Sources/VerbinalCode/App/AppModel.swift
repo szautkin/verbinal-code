@@ -300,10 +300,12 @@ final class AppModel: ObservableObject {
     private(set) var noiseDisplay: NoiseDisplay = .shrunk
     func setNoiseDisplay(_ mode: NoiseDisplay) { noiseDisplay = mode }
 
-    // Plate base shape (rect / circle / octagon) — the foundation slab under each module's cluster. This is
-    // the DEFAULT for plates without an explicit per-module override (see `overlay.plateShapes`).
+    // Plate base shape (octagon / rect / circle) — the foundation slab under each module's cluster. The
+    // DEFAULT foundational base is the OCTAGON (the app always passes this into BoardScene.build, see
+    // BoardViewport); rect / circle remain selectable. This is the default for plates without an explicit
+    // per-module override (see `overlay.plateShapes`).
     @Persisted("VerbinalPlateShape", onSet: { $0.sceneVersion += 1 })
-    private(set) var plateShape: PlateShape = .rect
+    private(set) var plateShape: PlateShape = .octagon
     func setPlateShape(_ s: PlateShape) { plateShape = s }
     /// Set ONE plate's foundation shape (right-click a plate → Foundation shape). `module == nil` sets the
     /// global default instead. Picking the shape that equals the current default drops the override, so the

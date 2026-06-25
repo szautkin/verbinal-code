@@ -31,7 +31,7 @@ enum BoardScene {
                       paradigmHue: Bool = false,
                       platesActive: Bool = false,   // plates / galaxy layout → render a base slab per module
                       elevations: [String: Float] = [:],   // file path → Y lift, so plates float in 3D (galaxy)
-                      plateShape: PlateShape = .rect,       // DEFAULT plate base shape: rect / circle / octagon
+                      plateShape: PlateShape = .octagon,    // DEFAULT foundational base shape: octagon; rect / circle still selectable
                       plateShapes: [String: PlateShape] = [:],  // per-module shape override (one plate ≠ the rest)
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
                       rotations: [String: simd_quatf] = [:], // module → world-space tumble quaternion (yaw/pitch/roll)

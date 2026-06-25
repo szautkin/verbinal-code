@@ -36,15 +36,36 @@ final class RenderValueTests: XCTestCase {
         for d in mods { for j in 1...4 { files.append(FileEntry(path: "\(d)/f\(j).swift", loc: 30 + j * 20, bytes: 1500)) } }
         let repo = RepoModel(root: "/tmp/plates", files: files)
         let offs = try XCTUnwrap(AppModel.plateFileOffsets(repo: repo))
+        // Pinned to .rect so the plate slab lands in the `.prism` class this counts; the octagon default
+        // (now the foundational base) puts slabs in `.octagon` and is covered by the octagon render tests.
         let withSlabs = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
-                                         externalRefs: [], offsets: offs, platesActive: true, mode: .file)
+                                         externalRefs: [], offsets: offs, platesActive: true, plateShape: .rect, mode: .file)
         let without = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
-                                       externalRefs: [], offsets: offs, platesActive: false, mode: .file)
+                                       externalRefs: [], offsets: offs, platesActive: false, plateShape: .rect, mode: .file)
         let slabs = (withSlabs.instancesByClass[.prism]?.count ?? 0) - (without.instancesByClass[.prism]?.count ?? 0)
         XCTAssertEqual(slabs, 3, "one base slab per module (alpha/beta/gamma)")
         // The build also anchors a soft glow-pool under each plate (the rubber-band's payload — counted here
         // device-free; the GPU test asserts it rides the live drag).
         XCTAssertEqual(withSlabs.plateGlows.count, mods.count, "one glow-pool per plate")
+    }
+
+    /// The OCTAGON is the default foundational base: a plates build that does NOT specify `plateShape`
+    /// emits one `.octagon` slab per module (the default flipped rect → octagon in Phase A). Asserted at the
+    /// build layer so it's independent of the persisted `VerbinalPlateShape` (covered by PersistedTests).
+    func testOctagonIsDefaultFoundationalBase() throws {
+        var files: [FileEntry] = []
+        let mods = ["alpha", "beta", "gamma"]
+        for d in mods { for j in 1...4 { files.append(FileEntry(path: "\(d)/f\(j).swift", loc: 30 + j * 20, bytes: 1500)) } }
+        let repo = RepoModel(root: "/tmp/oct", files: files)
+        let offs = try XCTUnwrap(AppModel.plateFileOffsets(repo: repo))
+        // No plateShape arg → the foundational-base default (octagon) is used.
+        let withOct = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                       externalRefs: [], offsets: offs, platesActive: true, mode: .file)
+        let plain = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: false, mode: .file)
+        let octSlabs = (withOct.instancesByClass[.octagon]?.count ?? 0) - (plain.instancesByClass[.octagon]?.count ?? 0)
+        XCTAssertEqual(octSlabs, mods.count, "one octagon base slab per module, by default")
+        XCTAssertTrue((plain.instancesByClass[.octagon]?.isEmpty ?? true), "no octagon slabs without plates")
     }
 
     /// The smooth-galaxy placement floats the OUTER module well above the inner one (was inline in

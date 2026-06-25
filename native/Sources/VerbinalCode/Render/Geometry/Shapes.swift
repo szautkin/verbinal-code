@@ -49,10 +49,11 @@ enum ShapeMesh {
         mutating func addRing(y: Float,
                               radius: Float,
                               segments: Int,
+                              startAngle: Float = 0,
                               normalFor: (_ dir: SIMD3<Float>) -> SIMD3<Float>) -> UInt16 {
             let first = UInt16(vertices.count)
             for i in 0...segments {
-                let theta = 2 * Float.pi * Float(i) / Float(segments)
+                let theta = startAngle + 2 * Float.pi * Float(i) / Float(segments)
                 let dir = SIMD3<Float>(cos(theta), 0, sin(theta))
                 let position = SIMD3<Float>(dir.x * radius, y, dir.z * radius)
                 add(position, normalFor(dir))
@@ -82,11 +83,12 @@ enum ShapeMesh {
                              ringFirst: UInt16,
                              segments: Int,
                              normal: SIMD3<Float>,
-                             flip: Bool) {
+                             flip: Bool,
+                             startAngle: Float = 0) {
             let center = add(SIMD3<Float>(0, centerY, 0), normal)
             // A cap needs its own ring vertices carrying the flat cap normal,
             // distinct from the side ring's radial/slanted normals.
-            let capFirst = addRing(y: centerY, radius: ringRadius, segments: segments) { _ in normal }
+            let capFirst = addRing(y: centerY, radius: ringRadius, segments: segments, startAngle: startAngle) { _ in normal }
             for i in 0..<segments {
                 let a = capFirst + UInt16(i)
                 let b = capFirst + UInt16(i + 1)
@@ -204,6 +206,35 @@ enum ShapeMesh {
                  normal: SIMD3<Float>(0, 1, 0), flip: false)
         b.addCap(centerY: 0, ringRadius: r, ringFirst: bottom, segments: segments,
                  normal: SIMD3<Float>(0, -1, 0), flip: true)
+
+        return (b.vertices, b.indices)
+    }
+
+    // MARK: - octagon (default plate base)
+
+    /// A regular octagonal prism, radius 0.5, y ∈ [0, 1], oriented FLAT-EDGE-FORWARD
+    /// (a flat side faces each cardinal direction, not a vertex — the "stop-sign"
+    /// look) so the foundational base reads unambiguously as an octagon rather than
+    /// a coarse circle. Eight side quads + flat octagon caps (the top cap is the
+    /// octagon you look down onto). Kept distinct from `cylinder(segments: 8)` so the
+    /// default base (`PlateShape.octagon`) has a deliberate, stable silhouette.
+    static func octagon() -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var b = MeshBuilder()
+        let r: Float = 0.5
+        let segments = 8
+        let a0 = Float.pi / 8   // 22.5° offset → flat edges face ±X / ±Z (cardinals)
+
+        // Radial side normals (like the cylinder): for a thin, flat plate slab the
+        // side faces are shallow bands; the octagon identity comes from the vertex
+        // positions + the flat caps, so smooth side normals are fine here.
+        let bottom = b.addRing(y: 0, radius: r, segments: segments, startAngle: a0) { $0 }
+        let top = b.addRing(y: 1, radius: r, segments: segments, startAngle: a0) { $0 }
+        b.stitchRings(lower: bottom, upper: top, segments: segments)
+
+        b.addCap(centerY: 1, ringRadius: r, ringFirst: top, segments: segments,
+                 normal: SIMD3<Float>(0, 1, 0), flip: false, startAngle: a0)
+        b.addCap(centerY: 0, ringRadius: r, ringFirst: bottom, segments: segments,
+                 normal: SIMD3<Float>(0, -1, 0), flip: true, startAngle: a0)
 
         return (b.vertices, b.indices)
     }

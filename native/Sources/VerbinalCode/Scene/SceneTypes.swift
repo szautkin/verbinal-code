@@ -98,7 +98,7 @@ struct BoardBuildRequest {
     var paradigmHue: Bool = false
     var platesActive: Bool = false                       // plates / galaxy layout → render a base slab per module
     var elevations: [String: Float] = [:]                // file path → Y lift, so plates float in 3D (galaxy)
-    var plateShape: PlateShape = .rect                   // DEFAULT plate base shape: rect / circle / octagon
+    var plateShape: PlateShape = .octagon                // DEFAULT foundational base shape: octagon (was rect); rect / circle still selectable
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
