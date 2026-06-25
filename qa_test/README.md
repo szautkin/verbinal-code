@@ -1,9 +1,14 @@
 # qa_test — MCP tools QA
 
-Test that **every MCP tool** works, on **any repo**.
+Test that **every MCP tool** works, on **any repo** — and that it stays fast, safe, and unhangable.
 
-- **[`mcp-tools-test-plan.md`](mcp-tools-test-plan.md)** — the authoritative plan: all 99 always-on tools (+2 edit-gated), grouped into phases, each with invocation, expected result, and how the mutation is restored. Use it as the manual/guided checklist and the spec.
-- **[`run_mcp_tools.py`](run_mcp_tools.py)** — a runnable harness that automates the plan: opens one `VerbinalCode mcp` bridge, derives its inputs from the repo under test (first file / function / dir / base / commit), exercises each tool, restores all state, and prints a per-tool PASS/FAIL/SKIP report.
+**Two layers:** *coverage* (every tool once, restore) and *hardness* (budgets, bad input, concurrency, no hangs).
+
+- **[`mcp-tools-test-plan.md`](mcp-tools-test-plan.md)** — the COVERAGE plan: all 99 always-on tools (+2 edit-gated), grouped into phases, each with invocation, expected result, and how the mutation is restored. The manual/guided checklist + spec.
+- **[`run_mcp_tools.py`](run_mcp_tools.py)** — runnable coverage harness: opens one `VerbinalCode mcp` bridge, derives inputs from the repo under test, exercises each tool, restores state, prints PASS/FAIL/SKIP.
+- **[`mcp-tools-hard-test-plan.md`](mcp-tools-hard-test-plan.md)** — the HARD plan: latency budgets (cold vs warm), a liveness-cross-checked hang protocol (20 s ceiling, not a 4-minute guess), an adversarial input matrix, determinism, cross-tool consistency, concurrency/the render-decoupling invariant, full-state restoration diff, capture integrity, and regression guards.
+- **[`run_mcp_hard.py`](run_mcp_hard.py)** — runnable hard harness (two bridges, for liveness + concurrency). Verdicts: PASS / FAIL (app defect) / HBUG (the test is wrong) / SKIP.
+- **[`FINDINGS-2026-06-25.md`](FINDINGS-2026-06-25.md)** — resolution of the "5-tool hang" report (didn't reproduce; the real fixes shipped: classification cache, capture clamp, two harness bugs).
 
 ## Prerequisites
 
@@ -15,12 +20,17 @@ Test that **every MCP tool** works, on **any repo**.
 ## Run
 
 ```bash
+# coverage (debug is fine)
 python3 qa_test/run_mcp_tools.py --bin native/.build/debug/VerbinalCode            # uses the open repo
 python3 qa_test/run_mcp_tools.py --bin native/.build/debug/VerbinalCode --repo ~/some/repo
 python3 qa_test/run_mcp_tools.py --bin native/.build/debug/VerbinalCode --edit     # + edit tools
+
+# hardness (use a RELEASE build for representative latency budgets)
+python3 qa_test/run_mcp_hard.py  --bin native/.build/release/VerbinalCode
+python3 qa_test/run_mcp_hard.py  --bin native/.build/release/VerbinalCode --scale 2.0   # relax budgets for a large repo
 ```
 
-Exit code `0` = all tools PASS or explained SKIP; `1` = at least one FAIL (listed at the end); `2` = couldn't connect (app not running / MCP not enabled / sidecar absent).
+Exit code `0` = GREEN (coverage: all PASS/explained-SKIP; hard: no FAIL/HBUG, baseline restored); `1` = a FAIL (listed at the end); `2` = couldn't connect (app not running / MCP not enabled / sidecar absent). The hard harness needs a release build for the latency budgets to be meaningful.
 
 > The `--bin` is the bridge: `VerbinalCode mcp` splices stdio to the *running* app's socket. So the binary you pass and the app you're driving should be the **same build** (so the catalog matches).
 

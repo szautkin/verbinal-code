@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import simd
 import TestSupport
 @testable import VerbinalCode
 
@@ -118,6 +119,49 @@ final class MCPToolsTests: XCTestCase {
         let r = AppActions(model: .shared).captureScene(64, 64, nil)
         XCTAssertTrue(r.isError)
         XCTAssertEqual(r.content.first?["type"] as? String, "text")
+    }
+
+    /// A stub board proxy that records the dimensions it's asked to render and returns a PNG of a chosen
+    /// size — lets us assert capture_scene's bounds WITHOUT a Metal device.
+    @MainActor private final class CaptureProbeProxy: BoardRenderProxy {
+        var lastWidth = 0, lastHeight = 0
+        let pngBytes: Int
+        init(pngBytes: Int = 8) { self.pngBytes = pngBytes }
+        func snapshotPNG(width: Int, height: Int) -> Data? { lastWidth = width; lastHeight = height; return Data(count: pngBytes) }
+        func focusPoint(forID id: String) -> SIMD3<Float>? { nil }
+        func walkerVisit(forID id: String) {}
+    }
+
+    /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in
+    /// the note. (Regression: it used to pass the raw values to the renderer, so a negative dim reached Metal
+    /// and a 9000×9000 request produced an over-frame-limit PNG that severed the MCP connection.)
+    @MainActor
+    func testCaptureSceneClampsDimensionsBeforeRendering() {
+        let m = AppModel.shared
+        let probe = CaptureProbeProxy()
+        let saved = m.boardRenderProxy; defer { m.boardRenderProxy = saved }
+        m.boardRenderProxy = probe
+        let actions = AppActions(model: m)
+        _ = actions.captureScene(9000, 9000, nil)               // oversize → clamped down
+        XCTAssertEqual(probe.lastWidth, 4096); XCTAssertEqual(probe.lastHeight, 4096)
+        _ = actions.captureScene(-5, 8, nil)                    // negative/tiny → clamped up (never negative to Metal)
+        XCTAssertEqual(probe.lastWidth, 16); XCTAssertEqual(probe.lastHeight, 16)
+        _ = actions.captureScene(800, 600, nil)                 // in range → passes through
+        XCTAssertEqual(probe.lastWidth, 800); XCTAssertEqual(probe.lastHeight, 600)
+    }
+
+    /// A PNG too large to fit one transport frame must come back as a flagged text error (not an inline image
+    /// block that would overflow the frame and drop the connection).
+    @MainActor
+    func testCaptureSceneRefusesOversizedFrameGracefully() {
+        let m = AppModel.shared
+        let probe = CaptureProbeProxy(pngBytes: 20 * 1024 * 1024)   // 20 MB → base64 > the 16 MB frame limit
+        let saved = m.boardRenderProxy; defer { m.boardRenderProxy = saved }
+        m.boardRenderProxy = probe
+        let r = AppActions(model: m).captureScene(2000, 2000, nil)  // no path → can't be delivered any way
+        XCTAssertTrue(r.isError)
+        XCTAssertFalse(r.content.contains { $0["type"] as? String == "image" }, "must not emit an unsendable image frame")
+        XCTAssertTrue((r.content.first?["text"] as? String ?? "").lowercased().contains("too large"))
     }
 
     /// read_file / apply_edit must stay inside the repo — an MCP agent can't `../` out or pass an absolute

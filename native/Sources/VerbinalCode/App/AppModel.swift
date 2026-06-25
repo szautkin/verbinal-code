@@ -255,6 +255,19 @@ final class AppModel: ObservableObject {
         basesMemo.value(at: sceneVersion) { BaseClustering.cluster(codeGraph) }
     }
 
+    /// Every function's recovered architectural construct (the shape grammar, arc-dec/repo-to-3d-shape-
+    /// grammar.md §3–4) — computed once per analysis and cached, like `codeGraph` / `basePartition`. The
+    /// `classify_node` / `list_paradigms` MCP tools read this instead of re-running the full classification
+    /// over every function on EACH call (measured ~320 ms/call on an 855-file repo, recomputed identically
+    /// every time). Keyed on `sceneVersion`, so it rebuilds with the analysis and stays correct after edits.
+    private var classMemo = Memoized<[String: Classification]>()
+    var classifications: [String: Classification] {
+        classMemo.value(at: sceneVersion) {
+            ConstructClassifier.classifyAll(functionsByFile: functionsByFile,
+                                            callEdges: callEdges, externalRefs: externalRefs)
+        }
+    }
+
     // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
     // Settings UI + AppDelegate can start/stop it.
     @Persisted("VerbinalMCPEnabled", onSet: { m in if m.mcpEnabled { m.ensureMCP() } else { m.mcpService?.stop() } })

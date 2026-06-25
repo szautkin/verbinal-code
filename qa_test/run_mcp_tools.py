@@ -141,7 +141,7 @@ class QA:
         self.ctx["FILE"] = files[0] if isinstance(files, list) and files else None
         for kind, key in (("function", "FUNC"), ("folder", "DIR"), ("module", "PKG")):
             ok, res, _ = self.b.call("find_nodes", {"kind": kind, "limit": 3})
-            ms = res.get("matches", []) if isinstance(res, dict) else []
+            ms = res.get("nodes", []) if isinstance(res, dict) else []   # find_nodes returns {"total","returned","nodes"}
             if kind == "function":
                 self.ctx[key] = ms[0]["id"] if ms else None
             else:
@@ -314,7 +314,7 @@ class QA:
         self.t("list_notes", {"target": "file:" + FILE} if FILE else {}, want=lambda p: p is not None)
         self.t("update_note", {"id": nid, "body": "QA note 2"}, skip_if=not nid, skip_note="no note")
         self.t("delete_note", {"id": nid}, skip_if=not nid, skip_note="no note")
-        self.t("set_spray", {"path": FILE, "text": "QA", "color": "#ff8800"}, skip_if=not FILE, skip_note="no file")
+        self.t("set_spray", {"path": FILE, "text": "QA", "color": 1}, skip_if=not FILE, skip_note="no file")  # color = palette index 0..6 (1 = orange), not a hex string
         self.t("clear_spray", {"path": FILE}, skip_if=not FILE, skip_note="no file")
         self.t("list_commits", {"limit": 5}, want=lambda p: isinstance(p, list))
         self.t("get_commit", {"sha": COMMIT}, skip_if=not COMMIT, skip_note="no commit")

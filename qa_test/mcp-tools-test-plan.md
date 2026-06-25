@@ -1,5 +1,11 @@
 # Verbinal Code — MCP tools QA test plan
 
+> **This is the COVERAGE plan** (every tool once, sane result, restore). For the **robustness** pass —
+> latency budgets, an adversarial input matrix, a liveness-cross-checked hang protocol, concurrency, and
+> full-state restoration — see [`mcp-tools-hard-test-plan.md`](mcp-tools-hard-test-plan.md) +
+> [`run_mcp_hard.py`](run_mcp_hard.py). The 2026-06-25 "hang report" resolution is in
+> [`FINDINGS-2026-06-25.md`](FINDINGS-2026-06-25.md).
+
 Exercise **every MCP tool** against **any repository**, confirming each returns a sane result with no error, light semantic checks pass, and every mutation is restored. Repo-agnostic: all inputs are *derived from the repo under test* (first file, first base, first commit, …), so the plan runs unchanged on any checkout.
 
 - **Surface under test:** **99 always-on tools + 2 edit-gated** (`apply_edit`, `save_file`, only present when `VERBINAL_MCP_ALLOW_EDIT` is set) = **101 total**. Authoritative list in [§Appendix A](#appendix-a--full-tool-checklist).
@@ -205,7 +211,7 @@ Record baseline from Phase 1; restore at end (see Cleanup).
 | `delete_note` | `{id: NID}` | **deleted (cleanup)** |
 
 **Spray (mutating → clear):**
-| `set_spray` | `{path: FILE, text:"QA", color:"#ff8800"}` | tag painted |
+| `set_spray` | `{path: FILE, text:"QA", color:1}` | tag painted (`color` = palette index 0–6, **not** a hex string) |
 | `clear_spray` | `{path: FILE}` | **cleared (cleanup)** |
 
 **History (mutating → return_to_live).** *Skip the time-travel rows on a 0/1-commit repo.*

@@ -431,8 +431,7 @@ struct AppActions {
     /// Recover a function's architectural role: its construct + confidence + the shape it maps to.
     func classifyNode(_ id: String) -> String {
         let raw = id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
-        let all = ConstructClassifier.classifyAll(functionsByFile: m.functionsByFile,
-                                                  callEdges: m.callEdges, externalRefs: m.externalRefs)
+        let all = m.classifications   // cached per analysis (see AppModel.classifications) — not recomputed per call
         guard let c = all[raw] else { return json(["error": "no such function: \(id)"]) }
         return json(["node": "fn:" + raw, "construct": c.construct.rawValue,
                      "shape": c.construct.shape.label, "confidence": c.confidence])
@@ -454,8 +453,7 @@ struct AppActions {
 
     /// The detected paradigm of each top-level module (the grammar's hue channel).
     func listParadigms() -> String {
-        let all = ConstructClassifier.classifyAll(functionsByFile: m.functionsByFile,
-                                                  callEdges: m.callEdges, externalRefs: m.externalRefs)
+        let all = m.classifications   // cached per analysis (see AppModel.classifications) — not recomputed per call
         let para = ParadigmClassifier.classifyModules(functionsByFile: m.functionsByFile,
                                                       importsByFile: m.importsByFile, classifications: all)
         return json(para.sorted { $0.key < $1.key }.map { ["module": $0.key, "paradigm": $0.value.rawValue] })
@@ -526,10 +524,18 @@ struct AppActions {
 
     // MARK: capture (rich result: a PNG image block + a text note)
     func captureScene(_ width: Int, _ height: Int, _ path: String?) -> (content: [[String: Any]], isError: Bool) {
-        guard let png = m.boardRenderProxy?.snapshotPNG(width: width, height: height) else {
+        // Clamp to the documented 16–4096 bound BEFORE rendering — not just in the note. Rendering at the raw
+        // size let a negative dimension reach Metal and an oversized one (e.g. 9000×9000) produce a PNG larger
+        // than the transport's frame limit, which drops the frame mid-stream and kills the agent's connection.
+        let w = max(16, min(width, 4096)), h = max(16, min(height, 4096))
+        guard let png = m.boardRenderProxy?.snapshotPNG(width: w, height: h) else {
             return ([["type": "text", "text": "No board to capture — open a repository first."]], true)
         }
-        let w = max(16, min(width, 4096)), h = max(16, min(height, 4096))
+        // Even a clamped capture of a dense board can exceed the inline-frame budget (base64 inflates ~4/3).
+        // An over-budget frame is dropped mid-stream and severs the connection, so we DON'T return it inline;
+        // we still honor a `path` save (disk has no such limit) and explain why the image was omitted.
+        let base64Count = ((png.count + 2) / 3) * 4
+        let tooLargeInline = base64Count + 4_096 > FrameCodec.maxFrameBytes
         var note = "Captured the board at \(w)×\(h) px (\(png.count) bytes)."
         if let path, !path.isEmpty {
             // Saving to disk is a WRITE driven by a prompt-injectable agent, so confine it to the open
@@ -541,6 +547,11 @@ struct AppActions {
             } else {
                 note += " (Not saved: the path must be relative to and inside the open repository.)"
             }
+        }
+        if tooLargeInline {
+            note += " Too large to return inline (limit ~\(FrameCodec.maxFrameBytes / (1024*1024)) MB) — "
+                  + (path?.isEmpty == false ? "see the saved file." : "request a smaller width/height, or pass `path` to save to disk.")
+            return ([["type": "text", "text": note]], path?.isEmpty != false)   // error only if it was delivered no way
         }
         let image: [String: Any] = ["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]
         return ([image, ["type": "text", "text": note]], false)
