@@ -236,6 +236,63 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Phase C: the archipelago layout renders ISOLATED OCTAGON ISLANDS — one per clustering base, spread
+    /// across the plane and joined by cross-island call arcs (writes /tmp/verbinal-bases.png). Mirrors
+    /// AppModel.basesMode: cluster → baseFileOffsets (separation) → build with baseOf (per-base octagon slabs).
+    @MainActor
+    func testArchipelagoRendersOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        // One top-level module `src`: a cohesive store hub + decoupled role/shared subtrees → many islands.
+        let paths = [
+            "src/store/slices/a", "src/store/sagas/b", "src/store/selectors/c",
+            "src/roles/guardian/home", "src/roles/guardian/card",
+            "src/roles/coach/home", "src/roles/coach/list",
+            "src/roles/skater/home",
+            "src/shared/ui", "src/shared/forms",
+        ]
+        let files = paths.map { FileEntry(path: $0 + ".ts", loc: 240, bytes: 5000) }
+        let repo = RepoModel(root: "/tmp/bases", files: files)
+        func fn(_ p: String) -> FunctionSymbol { FunctionSymbol(name: "fn", filePath: p + ".ts", startLine: 1, endLine: 40, kind: .impure, isAsync: false, isExported: true) }
+        let byFile = Dictionary(grouping: paths.map { fn($0) }, by: { $0.filePath })
+        let id: (String) -> String = { "\($0).ts#fn#0" }
+        var calls: [CallEdge] = [
+            CallEdge(fromID: id("src/store/slices/a"), toID: id("src/store/sagas/b")),       // store internal (hub)
+            CallEdge(fromID: id("src/store/sagas/b"), toID: id("src/store/selectors/c")),
+            CallEdge(fromID: id("src/store/selectors/c"), toID: id("src/store/slices/a")),
+            CallEdge(fromID: id("src/roles/guardian/home"), toID: id("src/roles/guardian/card")),  // intra-role cohesion
+            CallEdge(fromID: id("src/roles/coach/home"), toID: id("src/roles/coach/list")),
+            CallEdge(fromID: id("src/shared/ui"), toID: id("src/shared/forms")),
+        ]
+        for r in ["src/roles/guardian/home", "src/roles/coach/home", "src/roles/skater/home", "src/shared/ui"] {
+            calls.append(CallEdge(fromID: id(r), toID: id("src/store/slices/a")))            // every island → store hub
+        }
+        let graph = CodeGraph.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls, externalRefs: [])
+        let partition = BaseClustering.cluster(graph)
+        let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: partition.baseByFile) ?? [:]
+        let board = BoardScene.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls,
+                                     externalRefs: [], offsets: offsets, platesActive: true,
+                                     baseOf: partition.baseByFile, mode: .file)
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        baseplate.shadowMap = renderer.targets.shadowMap
+        renderer.setOverlays([baseplate])
+        renderer.setScene(board)
+        camera.target = SIMD3<Float>(0, 1.0, 0); camera.distance = 80; camera.elevation = 0.6; camera.azimuth = 0.7
+
+        let w = 1200, h = 820
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+        let light = savePNG(tex, to: "/tmp/verbinal-bases.png")
+        print("[snapshot] wrote /tmp/verbinal-bases.png  lightPixels=\(light)  bases=\(partition.bases.count) hubs=\(partition.bases.filter { $0.isHub }.count)")
+        XCTAssertGreaterThan(light, 0)
+        XCTAssertGreaterThanOrEqual(partition.bases.count, 4, "the archipelago has several islands")
+    }
+
     /// RTS-style selection marker: a bright cyan box around a selected shape (writes /tmp/verbinal-selection.png).
     @MainActor
     func testSelectionMarkerRendersOffscreen() throws {
