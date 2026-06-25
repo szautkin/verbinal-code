@@ -225,10 +225,24 @@ final class AppModel: ObservableObject {
     /// Read-only structure graph (canonical NodeIDs) the MCP read tools query — the single source of
     /// truth aggregating files / functions / imported modules / call + external edges. Cached and
     /// rebuilt when `sceneVersion` changes (repo loaded / analysis finished).
+    /// True if `path` lives under a user-skipped directory (`overlay.excludedDirs`) → dropped from the board,
+    /// the code graph, and clustering, so non-code dirs don't become islands. The raw `repo` (Files tree) is
+    /// unaffected. A skipped dir excludes itself + everything beneath it.
+    func isFileExcluded(_ path: String) -> Bool {
+        !overlay.excludedDirs.isEmpty && overlay.excludedDirs.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+    /// The repo with skipped directories removed (REAL loc — no noiseDisplay shrink). Feeds the code graph /
+    /// clustering so they honour the user's exclusions without coupling to the lock/generated display mode.
+    var analysisRepo: RepoModel? {
+        guard let repo else { return nil }
+        guard !overlay.excludedDirs.isEmpty else { return repo }
+        return RepoModel(root: repo.root, files: repo.files.filter { !isFileExcluded($0.path) })
+    }
+
     private var graphMemo = Memoized<CodeGraph>()
     var codeGraph: CodeGraph {
         graphMemo.value(at: sceneVersion) {
-            CodeGraph.build(repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile,
+            CodeGraph.build(repo: analysisRepo, functionsByFile: functionsByFile, importsByFile: importsByFile,
                             callEdges: callEdges, externalRefs: externalRefs)
         }
     }
@@ -324,6 +338,29 @@ final class AppModel: ObservableObject {
     }
     /// The collapsed set fed to the build (empty unless basesMode, so it's inert in every other layout).
     var collapsedBasesForBuild: Set<String> { basesMode ? collapsedBases : [] }
+
+    // Skip directories: drop a dir's files from the board / graph / clustering (e.g. non-code dirs that would
+    // otherwise become islands). Persisted per-repo in the overlay; the raw Files tree still shows them.
+    func setDirExcluded(_ dir: String, _ excluded: Bool) {
+        let changed = excluded ? overlay.excludedDirs.insert(dir).inserted : (overlay.excludedDirs.remove(dir) != nil)
+        if changed { overlayChanged() }
+    }
+    func isDirExcluded(_ dir: String) -> Bool { overlay.excludedDirs.contains(dir) }
+    /// Directories the "Skip directories" UI offers: every top-level dir of the open repo PLUS any already-
+    /// excluded dir (possibly deeper, skipped from a base row) so it can be toggled back on — each with its
+    /// file count from the RAW repo. Sorted by size desc, name asc.
+    func skippableDirs() -> [(dir: String, files: Int, excluded: Bool)] {
+        guard let repo else { return overlay.excludedDirs.sorted().map { (dir: $0, files: 0, excluded: true) } }
+        var counts: [String: Int] = [:]
+        for f in repo.files where f.path.contains("/") {
+            counts[String(f.path.prefix(while: { $0 != "/" })), default: 0] += 1
+        }
+        for ex in overlay.excludedDirs where counts[ex] == nil {   // a deeper dir skipped from a base row
+            counts[ex] = repo.files.filter { $0.path == ex || $0.path.hasPrefix(ex + "/") }.count
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .map { (dir: $0.key, files: $0.value, excluded: overlay.excludedDirs.contains($0.key)) }
+    }
 
     // How low-signal files (lockfiles / generated / minified / sourcemaps) are sized in CodeWorld: shrunk by
     // default so a 20k-line package-lock.json doesn't dwarf real code, with options for real size or hidden.
@@ -434,7 +471,7 @@ final class AppModel: ObservableObject {
     /// when the mode is `.real`).
     var displayRepo: RepoModel? {
         displayRepoMemo.value(at: sceneVersion) {
-            repo.map { base in
+            analysisRepo.map { base in   // skipped dirs already removed; noiseDisplay shrinks/hides on top
                 switch noiseDisplay {
                 case .real:   return base
                 case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))

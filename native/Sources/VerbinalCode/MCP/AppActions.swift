@@ -652,6 +652,15 @@ struct AppActions {
         m.collapseAllBases(on)
         return on ? "collapsed all \(m.collapsedBases.count) base(s) to bare slabs" : "expanded all bases"
     }
+    /// Skip / un-skip a directory: drop its files from the board, graph, and bases (so non-code dirs don't
+    /// become islands). The raw Files tree is unaffected.
+    func setDirExcluded(_ dir: String, _ excluded: Bool) -> String {
+        guard !dir.isEmpty else { return "missing dir" }
+        m.setDirExcluded(dir, excluded)
+        let n = m.overlay.excludedDirs.count
+        return excluded ? "skipping \(dir) — hidden from board + bases (\(n) skipped)" : "no longer skipping \(dir) (\(n) skipped)"
+    }
+    func listSkipped() -> String { json(["excluded": m.overlay.excludedDirs.sorted()]) }
 
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)

@@ -52,5 +52,17 @@ final class RealRepoClusteringTests: XCTestCase {
         // A real code repo should split into a non-trivial, deterministic archipelago.
         XCTAssertGreaterThanOrEqual(p.bases.count, 3, "a real repo clusters into several islands")
         XCTAssertEqual(BaseClustering.cluster(graph), p, "clustering is deterministic on real input")
+
+        // With the "Skip directories" feature applied to the obvious non-code top-level dirs → a cleaner,
+        // code-only archipelago (the same filter AppModel.analysisRepo applies).
+        let skip = ProcessInfo.processInfo.environment["VERBINAL_SKIP_DIRS"]?.split(separator: ",").map(String.init) ?? []
+        if !skip.isEmpty {
+            let kept = RepoModel(root: repo.root, files: repo.files.filter { f in !skip.contains { f.path == $0 || f.path.hasPrefix($0 + "/") } })
+            let pf = BaseClustering.cluster(CodeGraph.build(repo: kept, functionsByFile: functionsByFile, importsByFile: importsByFile, callEdges: callEdges, externalRefs: []))
+            print("=== with \(skip.count) dirs skipped → bases=\(pf.bases.count) hubs=\(pf.bases.filter { $0.isHub }.count) ===")
+            for b in pf.bases.sorted(by: { $0.loc > $1.loc }) {
+                print("  \(b.rootPath ?? b.name)  files=\(b.files.count) loc=\(b.loc)\(b.isHub ? "   <<< HUB" : "")")
+            }
+        }
     }
 }

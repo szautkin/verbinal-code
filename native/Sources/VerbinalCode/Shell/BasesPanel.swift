@@ -93,6 +93,14 @@ struct BasesPanel: View {
             model.focusPlate(base.id)                                  // pop the island + frame the camera
             model.selection = Set(base.files.map { "file:" + $0 })     // glow its members
         }
+        .contextMenu {
+            if let dir = base.rootPath {
+                Button("Skip “\(base.name)” — hide from the board", systemImage: "eye.slash") {
+                    model.setDirExcluded(dir, true)
+                }
+                .help("Drop this directory's files from the board, graph, and bases (toggle back in Settings → Skip directories)")
+            }
+        }
     }
 
     // MARK: link-colour legend

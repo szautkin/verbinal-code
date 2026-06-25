@@ -386,6 +386,20 @@ struct ContentView: View {
                     Toggle("Paradigm hue (tint by module paradigm)", isOn: Binding(get: { model.paradigmHue }, set: { model.setParadigmHue($0) }))
                     Toggle("Volatility galaxy (rings by volatility)", isOn: Binding(get: { model.galaxyMode }, set: { model.setGalaxyMode($0) }))
                     Toggle("Isolated bases (octagon islands)", isOn: Binding(get: { model.basesMode }, set: { model.setBasesMode($0) }))
+                    Menu("Skip directories…") {
+                        let dirs = model.skippableDirs()
+                        if dirs.isEmpty {
+                            Button("Open a repo first") {}.disabled(true)
+                        } else {
+                            Section("Checked dirs are hidden from the board + bases") {
+                                ForEach(dirs, id: \.dir) { d in
+                                    Toggle("\(d.dir)  ·  \(d.files) files",
+                                           isOn: Binding(get: { d.excluded },
+                                                         set: { model.setDirExcluded(d.dir, $0) }))
+                                }
+                            }
+                        }
+                    }
                     Picker("Lock/generated files", selection: Binding(get: { model.noiseDisplay }, set: { model.setNoiseDisplay($0) })) {
                         Text("Shrink").tag(NoiseDisplay.shrunk)
                         Text("Real size").tag(NoiseDisplay.real)
