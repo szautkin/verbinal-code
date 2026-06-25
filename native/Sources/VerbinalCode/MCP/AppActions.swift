@@ -641,6 +641,17 @@ struct AppActions {
         return "clustered into \(p.bases.count) base(s)\(hubs.isEmpty ? "" : "; hub: \(hubs.joined(separator: ", "))"); "
              + "\(p.links.count) inter-base link(s)"
     }
+    /// LOD: collapse one base to its bare octagon slab (member glyphs hidden) or expand it. `base` = a base id.
+    func setBaseCollapsed(_ base: String, _ collapsed: Bool) -> String {
+        guard !base.isEmpty else { return "missing base id (see list_bases)" }
+        m.setBaseCollapsed(base, collapsed)
+        return "\(base) \(collapsed ? "collapsed → bare slab" : "expanded")"
+    }
+    /// LOD: collapse every base to a bare slab (bird's-eye) or expand them all.
+    func collapseAllBases(_ on: Bool) -> String {
+        m.collapseAllBases(on)
+        return on ? "collapsed all \(m.collapsedBases.count) base(s) to bare slabs" : "expanded all bases"
+    }
 
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)

@@ -311,6 +311,19 @@ final class AppModel: ObservableObject {
     /// File → plate KEY for bases mode (empty unless `basesMode`): the clustering's base id per file, fed to
     /// BoardScene so it draws one octagon island slab per base. Matches `baseFileOffsets`' grouping exactly.
     var baseKeyByFile: [String: String] { basesMode ? basePartition.baseByFile : [:] }
+    // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
+    // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
+    private(set) var collapsedBases: Set<String> = []
+    func setBaseCollapsed(_ base: String, _ collapsed: Bool) {
+        if collapsed { collapsedBases.insert(base) } else { collapsedBases.remove(base) }
+        sceneVersion += 1
+    }
+    func collapseAllBases(_ on: Bool) {
+        collapsedBases = on ? Set(basePartition.bases.map { $0.id }) : []
+        sceneVersion += 1
+    }
+    /// The collapsed set fed to the build (empty unless basesMode, so it's inert in every other layout).
+    var collapsedBasesForBuild: Set<String> { basesMode ? collapsedBases : [] }
 
     // How low-signal files (lockfiles / generated / minified / sourcemaps) are sized in CodeWorld: shrunk by
     // default so a 20k-line package-lock.json doesn't dwarf real code, with options for real size or hidden.

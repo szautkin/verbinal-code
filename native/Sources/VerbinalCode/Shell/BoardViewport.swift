@@ -478,6 +478,7 @@ struct BoardViewport: NSViewRepresentable {
                 plateShapes: AppModel.shared.plateShapes,
                 baseOf: AppModel.shared.baseKeyByFile,
                 baseLinks: AppModel.shared.basesMode ? AppModel.shared.basePartition.links : [],
+                collapsedBases: AppModel.shared.collapsedBasesForBuild,
                 focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
                 rotations: AppModel.shared.plateRotations,
                 mode: viewMode))

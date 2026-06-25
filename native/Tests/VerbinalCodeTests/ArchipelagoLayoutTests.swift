@@ -109,4 +109,39 @@ final class ArchipelagoLayoutTests: XCTestCase {
         XCTAssertTrue(hasRed, "the inner→outer hub→baseA link is red (layering violation)")
         XCTAssertTrue(hasCool, "the feature→hub links are cool (inward / healthy)")
     }
+
+    /// Phase E3 — LOD: collapsing a base hides its member file/function glyphs (the geometry win) while its
+    /// octagon slab and the other islands stay intact.
+    func testCollapsedBaseHidesGlyphsButKeepsSlab() {
+        var files: [FileEntry] = []
+        for d in ["src/alpha", "src/beta"] { for j in 1...3 { files.append(FileEntry(path: "\(d)/f\(j).ts", loc: 300, bytes: 6000)) } }
+        let repo = RepoModel(root: "/r", files: files)
+        let byFile = Dictionary(grouping: files.map { mkFn($0.path) }, by: { $0.filePath })
+        let id: (String) -> String = { "\($0)#fn#0" }
+        let calls = [
+            CallEdge(fromID: id("src/alpha/f1.ts"), toID: id("src/alpha/f2.ts")),
+            CallEdge(fromID: id("src/beta/f1.ts"), toID: id("src/beta/f2.ts")),
+        ]
+        let p = BaseClustering.cluster(CodeGraph.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls, externalRefs: []))
+        let offs = BoardLayout.baseFileOffsets(repo: repo, baseByFile: p.baseByFile) ?? [:]
+        func build(_ collapsed: Set<String>) -> BuiltBoard {
+            BoardScene.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls,
+                             externalRefs: [], offsets: offs, platesActive: true,
+                             baseOf: p.baseByFile, collapsedBases: collapsed, mode: .file)
+        }
+        func total(_ b: BuiltBoard) -> Int { b.instancesByClass.values.reduce(0) { $0 + $1.count } }
+        let expanded = build([])
+        let collapsed = build(["base:src/alpha"])
+        // Both islands keep their two octagon slabs…
+        XCTAssertEqual(expanded.plateBounds.count, 2)
+        XCTAssertEqual(collapsed.plateBounds.count, 2)
+        XCTAssertEqual(collapsed.instancesByClass[.octagon]?.count, 2, "both island slabs remain")
+        // …but collapsing alpha drops its file glyphs → strictly fewer instances + no surface picks for alpha files.
+        XCTAssertLessThan(total(collapsed), total(expanded), "collapsed base's member glyphs are hidden")
+        let alphaSurface = collapsed.picks.contains {
+            if case .file(let path) = $0.target, path.hasPrefix("src/alpha/"), !$0.backdrop { return true }
+            return false
+        }
+        XCTAssertFalse(alphaSurface, "no surface pick for a collapsed base's files")
+    }
 }

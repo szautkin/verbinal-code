@@ -35,6 +35,7 @@ enum BoardScene {
                       plateShapes: [String: PlateShape] = [:],  // per-module shape override (one plate ≠ the rest)
                       baseOf: [String: String] = [:],       // file path → plate-key override (bases/archipelago mode)
                       baseLinks: [BaseLink] = [],           // bundled inter-base links (island → island ribbons)
+                      collapsedBases: Set<String> = [],     // LOD: bases whose member glyphs are hidden (bare slab)
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
                       rotations: [String: simd_quatf] = [:], // module → world-space tumble quaternion (yaw/pitch/roll)
                       mode: ViewMode) -> BuiltBoard {
@@ -42,8 +43,8 @@ enum BoardScene {
                                 callEdges: callEdges, externalRefs: externalRefs, legend: legend, offsets: offsets,
                                 visibleTiers: visibleTiers, paradigmHue: paradigmHue, platesActive: platesActive,
                                 elevations: elevations, plateShape: plateShape, plateShapes: plateShapes,
-                                baseOf: baseOf, baseLinks: baseLinks, focusedModule: focusedModule,
-                                rotations: rotations, mode: mode))
+                                baseOf: baseOf, baseLinks: baseLinks, collapsedBases: collapsedBases,
+                                focusedModule: focusedModule, rotations: rotations, mode: mode))
     }
 
     /// Assemble the full board from one request. Reads as a short ordered pipeline:
@@ -215,6 +216,9 @@ enum BoardScene {
         // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
         // derive from `fileRect`, so they relocate together. Files on disk are untouched.
         for (file, rawRect) in layout.fileCells where layout.showSurface {
+            // LOD: a collapsed base shows only its bare octagon slab (sized in computePlateDatum) — skip its
+            // member file/function glyphs. Its inter-base links still anchor to the island.
+            if !r.collapsedBases.isEmpty, let bk = r.baseOf[file.path], r.collapsedBases.contains(bk) { continue }
             let fileRect = layout.discRects[file.path] ?? r.offsets[file.path].map {   // round plates: disc-packed cell
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
