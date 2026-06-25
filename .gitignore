@@ -26,3 +26,6 @@ Package.resolved
 
 # coverage artifacts from `swift test`
 *.profraw
+
+# python bytecode
+__pycache__/
