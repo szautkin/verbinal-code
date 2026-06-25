@@ -65,6 +65,11 @@ struct AppActions {
             let dist = Double(c.distance)
             d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic]
         }
+        // Which instance + build answered this. The liveness probe in a hang investigation calls
+        // get_current_view, so the reached instance is always identifiable: a stale/wedged/duplicate
+        // instance (the recurring "hang" cause) is now visible as a wrong build/buildStamp or a pid that
+        // differs from the one the run started on. See MCPServerIdentity.
+        d["server"] = MCPServerIdentity.dict()
         return json(d)
     }
     func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(limit).map { $0.path })) }

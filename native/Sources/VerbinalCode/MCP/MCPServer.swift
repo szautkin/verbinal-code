@@ -119,6 +119,25 @@ enum MCPSidecar {
     }
 }
 
+/// Runtime identity of THIS server process — surfaced in `initialize` (serverInfo) and `get_current_view`
+/// so an MCP client (or a QA agent) can tell WHICH instance + build it actually reached. Every recurring
+/// "MCP hangs" report has traced to a stale/wedged or DUPLICATE instance owning the App-Group sidecar (two
+/// dev builds racing — e.g. an Xcode Debug run alongside a `swift run -c release` one). Without this, "which
+/// instance did I reach, and is it fresh?" is unanswerable from the client side, so a stale-instance hang
+/// masquerades as a tool defect. `pid` = identity (constant across one instance's calls; a change mid-session
+/// means the client hopped instances); `build` = the executable path (debug / release / .app); `buildStamp`
+/// = its mtime (the freshness signal the §0.1 STALE_BUILD check compares against the MCP-source mtime).
+enum MCPServerIdentity {
+    private static let stampFormatter = ISO8601DateFormatter()
+    static func dict() -> [String: Any] {
+        let path = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "?"
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+        return ["pid": Int(getpid()),
+                "build": path,
+                "buildStamp": mtime.map { stampFormatter.string(from: $0) } ?? "?"]
+    }
+}
+
 /// Minimal MCP JSON-RPC dispatcher: initialize / tools/list / tools/call → the verbinal tools.
 ///
 /// `handle` (and therefore each tool `invoke`) runs on the main actor so tools can mutate the UI safely —
@@ -187,8 +206,10 @@ final class MCPServer {
         let params = obj["params"] as? [String: Any] ?? [:]
         switch method {
         case "initialize":
+            var serverInfo: [String: Any] = ["name": "verbinal-code", "version": "0.1"]
+            serverInfo.merge(MCPServerIdentity.dict()) { a, _ in a }   // + pid / build / buildStamp (instance identity)
             return reply(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2024-11-05",
-                              "serverInfo": ["name": "verbinal-code", "version": "0.1"],
+                              "serverInfo": serverInfo,
                               "instructions": Self.instructions,
                               "capabilities": ["tools": ["listChanged": false]]])
         case "notifications/initialized", "initialized": return nil

@@ -15,7 +15,7 @@ Usage:
 Verdicts: PASS · FAIL (app defect) · HBUG (the test is wrong) · SKIP (explained).
 Exit code 0 only when GREEN (no FAIL/HBUG, baseline restored).
 """
-import argparse, json, os, select, subprocess, sys, time, hashlib, base64, threading
+import argparse, json, os, select, subprocess, sys, time, hashlib, base64, threading, datetime
 
 # ---- one bridge = one VerbinalCode-mcp subprocess = one socket connection to the app ----------
 class Bridge:
@@ -120,10 +120,20 @@ class HardQA:
         msg, timed_out = self.a.recv(rid, HANG_CEILING_MS / 1000.0)
         dt = (time.time() - t0) * 1000
         if timed_out:
-            # §1: liveness cross-check on connection B
+            # §1: liveness AND identity cross-check on connection B. A live probe is NOT enough to blame the
+            # tool (the 2026-06-25 lesson) — disambiguate with the reached instance's pid.
             lv, lto = self.b.rpc("tools/call", {"name": "get_current_view", "arguments": {}}, timeout=2.0)
-            alive = (not lto) and ("repo" in (parse(lv)[2] or ""))
-            verdict = "HANG(tool-specific, server ALIVE)" if alive else "SERVER_WEDGED"
+            _, _, _, lpay, _ = parse(lv)
+            alive = (not lto) and isinstance(lpay, dict) and bool(lpay.get("repo"))
+            if not alive:
+                verdict = "SERVER_WEDGED"
+            else:
+                bpid = (lpay.get("server") or {}).get("pid") if isinstance(lpay, dict) else None
+                opening = self.ctx.get("server_pid")
+                if opening is not None and bpid == opening:
+                    verdict = f"HANG(tool-specific, fresh single instance pid={bpid})"
+                else:
+                    verdict = f"INDETERMINATE: STALE/DUPLICATE INSTANCE (probe pid={bpid} vs opening {opening})"
             return dt, {"hang": verdict}, None, "", None, []
         return (dt, *parse(msg))
 
@@ -142,28 +152,50 @@ class HardQA:
                  f"{len(names)} tools")
         init, _ = self.a.rpc("initialize", {"protocolVersion": "2024-11-05"})
         info = init.get("result", {}).get("serverInfo", {})
-        self.rec("§0", "single server identity", "PASS" if info.get("name") == "verbinal-code" else "FAIL", str(info))
-        # STALE_BUILD tripwire: any MCP source newer than the binary mtime
-        try:
-            bmt = os.path.getmtime(binpath)
-            srcroot = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(binpath))), "")
-            # search the repo's native/Sources/.../MCP for newer files
-            newer = []
-            for root, _, files in os.walk(os.path.join(os.getcwd(), "native", "Sources", "VerbinalCode", "MCP")):
-                for f in files:
-                    if f.endswith(".swift") and os.path.getmtime(os.path.join(root, f)) > bmt + 1:
-                        newer.append(f)
-            self.rec("§0", "STALE_BUILD tripwire", "PASS" if not newer else "FAIL",
-                     "binary current" if not newer else f"MCP sources newer than binary: {newer}")
-        except Exception as e:
-            self.rec("§0", "STALE_BUILD tripwire", "SKIP", f"can't stat ({e})")
-        ok, view, vp = self.call("get_current_view")
+        self.rec("§0", "server name", "PASS" if info.get("name") == "verbinal-code" else "FAIL", str(info)[:60])
+        # §0.2 instance identity — the server self-reports pid/build/buildStamp (in serverInfo AND
+        # get_current_view). Record the opening pid; a change mid-run = a duplicate-instance hop (the #1 cause
+        # of "it hangs for me"). This is what the 2026-06-25 reports couldn't see.
+        _, _, vp = self.call("get_current_view")
         self.ctx["baseline_view"] = vp if isinstance(vp, dict) else {}
+        srv = vp.get("server") if isinstance(vp, dict) else None
+        if isinstance(srv, dict):
+            self.ctx["server_pid"], stamp, build = srv.get("pid"), srv.get("buildStamp"), srv.get("build")
+            print(f"       server: pid={self.ctx['server_pid']}  build={build}  stamp={stamp}")
+            self.rec("§0.2", "server self-identifies", "PASS", f"pid={self.ctx['server_pid']}")
+            # §0.1 STALE_BUILD vs the REACHED instance's buildStamp (authoritative — the running app, not --bin)
+            self._stale_build_check(stamp)
+        else:
+            self.ctx["server_pid"] = None
+            self.rec("§0.2", "server self-identifies", "FAIL",
+                     "no `server` field in get_current_view — STALE build predating instance-identity, or wrong server")
+            self._stale_build_check(None, binpath)
         self.rec("§0", "repo open", "PASS" if isinstance(vp, dict) and vp.get("repo") else "FAIL",
                  f"repo={vp.get('repo') if isinstance(vp, dict) else '?'}")
         ok, _, sp = self.call("get_repo_summary")
         self.ctx["summary"] = sp if isinstance(sp, dict) else {}
         print(f"       summary: {sp}")
+
+    def _stale_build_check(self, server_stamp, binpath=None):
+        """§0.1: any MCP source newer than the RUNNING server's build → STALE. Uses the server-reported
+        buildStamp (the instance actually reached — authoritative) when available, else the --bin mtime."""
+        try:
+            if server_stamp and server_stamp != "?":
+                ref = datetime.datetime.fromisoformat(server_stamp.replace("Z", "+00:00")).timestamp()
+                ref_desc = f"server buildStamp {server_stamp}"
+            elif binpath:
+                ref = os.path.getmtime(binpath); ref_desc = "--bin mtime"
+            else:
+                return self.rec("§0.1", "STALE_BUILD tripwire", "SKIP", "no build reference")
+            newer = []
+            for root, _, files in os.walk(os.path.join(os.getcwd(), "native", "Sources", "VerbinalCode", "MCP")):
+                for f in files:
+                    if f.endswith(".swift") and os.path.getmtime(os.path.join(root, f)) > ref + 1:
+                        newer.append(f)
+            self.rec("§0.1", "STALE_BUILD tripwire", "PASS" if not newer else "FAIL",
+                     f"fresh vs {ref_desc}" if not newer else f"MCP sources newer than the running build: {newer}")
+        except Exception as e:
+            self.rec("§0.1", "STALE_BUILD tripwire", "SKIP", f"can't compare ({e})")
 
     def derive(self):
         print("\n[derive valid, repo-derived inputs]")
@@ -445,6 +477,13 @@ class HardQA:
         for f in ("viewMode", "tab", "background", "material", "people", "watching", "is3D"):
             if f in bvw or f in avw:
                 self.rec("§8", f"view.{f}", "PASS" if bvw.get(f) == avw.get(f) else "FAIL", f"{bvw.get(f)}->{avw.get(f)}")
+        # §0.2 single instance held: the server pid must be the SAME instance from open to close (a change
+        # mid-run = a duplicate-instance hop, which silently invalidates every result).
+        def spid(s):
+            v = s.get("view"); return (v.get("server") or {}).get("pid") if isinstance(v, dict) else None
+        bp, ap = spid(before), spid(after)
+        self.rec("§0.2", "single instance held", "PASS" if bp is not None and bp == ap else "FAIL",
+                 f"pid {bp} -> {ap}" if bp != ap else f"pid={bp} stable")
         # git working tree UNCHANGED by this run (before == after; pre-existing untracked files are fine)
         gb, ga = before.get("git"), after.get("git")
         if gb is None or ga is None:

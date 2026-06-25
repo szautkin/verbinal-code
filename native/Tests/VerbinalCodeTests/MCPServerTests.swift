@@ -13,7 +13,13 @@ final class MCPServerTests: XCTestCase {
         let resp = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 1, "method": "initialize",
                                             "params": ["protocolVersion": "2024-11-05"]])))
         let result = resp?["result"] as? [String: Any]
-        XCTAssertEqual((result?["serverInfo"] as? [String: Any])?["name"] as? String, "verbinal-code")
+        let info = result?["serverInfo"] as? [String: Any]
+        XCTAssertEqual(info?["name"] as? String, "verbinal-code")
+        // Instance identity — lets a client tell WHICH instance/build it reached (stale/duplicate-instance
+        // diagnosis). pid is this process; build/buildStamp identify the binary.
+        XCTAssertEqual(info?["pid"] as? Int, Int(getpid()))
+        XCTAssertNotNil(info?["build"] as? String)
+        XCTAssertNotNil(info?["buildStamp"] as? String)
         XCTAssertEqual(resp?["id"] as? Int, 1)
     }
 

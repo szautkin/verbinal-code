@@ -29,15 +29,23 @@ and that the server **cannot be made to hang or leak state**.
 
 ## 0. Test-environment contract (non-negotiable preconditions)
 
-These exist because violating them is what produced the bogus report.
+These exist because violating them is what produced **both** bogus reports — a stale/duplicate instance owning
+the App-Group sidecar so the client reaches a wedged build. **The server now self-identifies**, so these checks
+are runnable *from any client* (not just the on-machine harness): `initialize`'s `serverInfo` and
+`get_current_view`'s `server` field both carry **`pid`**, **`build`** (the executable path — debug / release /
+`.app`), and **`buildStamp`** (its mtime). Use them:
 
-1. **FRESH BUILD, asserted.** The MCP catalog is compiled in; a stale running instance lies. The harness:
-   - records the binary's mtime and git `HEAD` (+ dirty flag) and **prints them in the header**;
-   - fails fast if `tools/list` count `< 99`, or if `git status` shows the MCP sources changed *after* the
-     binary's mtime (`-32000 STALE_BUILD`). Rebuild + **relaunch the app** before trusting any result.
-2. **Single server.** Exactly one Verbinal Code instance may own the sidecar. The harness reads
-   `serverInfo` + the socket path and prints them; if two apps race the App-Group sidecar, kill one. (Two live
-   instances = nondeterministic target = false positives.)
+1. **FRESH BUILD, asserted.** The MCP catalog is compiled in; a stale running instance lies.
+   - **From any client:** read `server.build` + `server.buildStamp`. Confirm it's the binary you expect (right
+     path, recent stamp). A debug build when you rebuilt release, or a `buildStamp` older than your last
+     rebuild, ⇒ **STALE** — rebuild + **relaunch**, don't trust a single result.
+   - **On-machine (`run_mcp_hard.py`):** additionally fails fast if `tools/list` count `< 99`, or if any MCP
+     source file's mtime is newer than `server.buildStamp` (`-32000 STALE_BUILD`).
+2. **Single server (no duplicate-instance race).** Exactly one instance may own the sidecar; two dev builds
+   (Xcode Debug + `swift run -c release`) racing it is the #1 cause of "it hangs for me." **Assert `server.pid`
+   is identical on every call across the run** (the harness records the opening pid and re-checks it on each
+   liveness probe). A pid (or `build`) that **changes mid-run** ⇒ the client is hopping instances ⇒ **kill all
+   instances, relaunch exactly one**, re-run. (Two live instances = nondeterministic target = false positives.)
 3. **Known repo + known scale.** Record `get_repo_summary` (files/functions/packages) in the header. Budgets in
    §3 are calibrated for a **mid-size repo (~850 files / ~5k functions)**; scale them with `--scale` for larger
    (budgets are ceilings = generous multiples of measured baselines, overridable per-env, like
@@ -61,14 +69,24 @@ PER CALL:
   if response arrives ≤ HANG_CEILING (20 s)    -> SLOW  (record; FAIL only if a repeat is also slow)
   if no response by HANG_CEILING:
       on a SECOND connection B, call get_current_view with a 2 s timeout
-        B responds fast -> the server is ALIVE; the stall is TOOL-SPECIFIC  -> FAIL: HANG(tool)
-        B also stalls   -> the server/main-actor is WEDGED               -> FATAL: SERVER_WEDGED (abort run)
+        B stalls too                  -> the main actor is WEDGED        -> FATAL: SERVER_WEDGED (abort run)
+        B responds fast -> server ALIVE; now DISAMBIGUATE using B's server.{pid,build,buildStamp}:
+            §0.1/§0.2 NOT both green   -> INDETERMINATE: STALE/DUPLICATE INSTANCE  (NOT a tool defect)
+            §0.1/§0.2 BOTH green       -> FAIL: HANG(tool)   (genuine, repro-on-a-verified-fresh-single-instance)
 ```
 
+- **A live liveness probe is NOT enough to blame the tool.** This is the lesson of the 2026-06-25 HARD run:
+  it correctly cross-checked liveness, saw the server answer `get_current_view` instantly, and concluded
+  "tool-specific HANG → APP defect" — but a **retry on a refreshed environment made all five tools instant**.
+  The hang was a stale/duplicate instance the whole time. So a tool-specific stall only escalates to **FAIL:
+  HANG(tool)** once **build freshness (§0.1) and single-instance (§0.2) are CONFIRMED** via `server.{pid,build,
+  buildStamp}`. If those are unverified or inconsistent, the verdict is **INDETERMINATE — STALE/DUPLICATE
+  INSTANCE** (remediation: kill all instances, relaunch one fresh build, re-run). Never a 4-minute guess; also
+  never a premature bug filing.
 - **`HANG_CEILING = 20 s`** (override `HARD_HANG_CEILING_MS`). Twenty seconds is ~25× the slowest legitimate
-  tool measured (`list_bases` cold ≈ 1.6 s); nothing real approaches it, so crossing it is a true defect — and
-  the liveness probe on connection **B** tells you *which kind*: a hung tool (file a bug with the exact args) or
-  a wedged server (the report's actual condition — first action: rebuild + relaunch, then re-run).
+  tool measured (`list_bases` cold ≈ 1.6 s); nothing real approaches it, so crossing it is a true anomaly — the
+  probe + identity tell you *which kind*: wedged main actor, stale/duplicate instance, or (only with §0 green) a
+  genuine tool hang.
 - This is the single most important upgrade over the old plan, which had **no hang definition at all**.
 
 ---
@@ -281,9 +299,12 @@ harness prints a **field-level diff** on any mismatch (so "material left glossy"
 
 Hard, named assertions that would have turned the false report into an immediate, correct verdict — keep them green:
 
-1. **No-hang, liveness-cross-checked (§1):** every one of `classify_node`, `list_paradigms`, `select_file`,
-   `open_file`, `set_material` returns ≤ its budget; if ever not, the §1 probe must show the *server* alive (so the
-   verdict is "this tool", with args) — never an unexplained 4-minute wait.
+1. **No-hang, liveness-AND-identity-cross-checked (§1):** every one of `classify_node`, `list_paradigms`,
+   `select_file`, `open_file`, `set_material` returns ≤ its budget. If ever not, the §1 probe must show the
+   *server* alive **and** `server.{pid,build,buildStamp}` consistent + fresh (§0.1/§0.2) before the verdict can be
+   "this tool" — otherwise it's **INDETERMINATE: STALE/DUPLICATE INSTANCE**. (Both 2026-06-25 reports hit this
+   guard; the first blamed the tools, the retry on a fresh instance made all five instant. A live probe alone is
+   not enough — confirm identity.) Never an unexplained 4-minute wait, never a premature bug filing.
 2. **Grammar cache (warm ≪ cold):** `classify_node(id)` then 9 repeats → repeats' median **< 50 ms** and **< 10 %**
    of the first call. Same for `list_paradigms`. (Catches the "recompute `classifyAll` every call" smell: 320 ms→0.1 ms
    after the fix.)
@@ -293,8 +314,11 @@ Hard, named assertions that would have turned the false report into an immediate
 4. **`find_nodes` schema contract:** the result has keys `total`/`returned`/`nodes` (a list). Any harness that reads
    `matches` is the bug — assert the key so the test can't silently skip. (The original harness skipped 11 tools this
    way.)
-5. **Stale-build tripwire (§0.1):** MCP sources newer than the binary mtime → `STALE_BUILD`, abort. (The root cause
-   of the entire false report.)
+5. **Stale-build + single-instance tripwire (§0.1/§0.2):** the server self-reports `pid`/`build`/`buildStamp` in
+   `initialize` and `get_current_view`. On-machine: MCP sources newer than `buildStamp` → `STALE_BUILD`, abort.
+   Any client: `pid` must be constant across the run (a change = duplicate-instance hop) and `build`/`buildStamp`
+   must be the expected fresh binary. (The root cause of BOTH false reports — and now diagnosable from the client,
+   not just the harness.)
 6. **Coverage floor:** the run must actually **execute** every always-on tool with a *valid, repo-derived* input —
    a SKIP is allowed only for a documented reason (single-commit repo; ungated edit). "Skipped because input
    derivation failed" is a **HARNESS-BUG**, never a pass.
