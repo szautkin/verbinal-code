@@ -108,4 +108,42 @@ final class BaseClusteringTests: XCTestCase {
         let g = CodeGraph.build(repo: nil, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [])
         XCTAssertEqual(BaseClustering.cluster(g), .empty)
     }
+
+    /// E1 — import enrichment: with NO call edges, clustering still detects the hub and splits the roles
+    /// purely from INTERNAL relative imports (resolved file→file). This is the glaciarius reality, where
+    /// components depend on the store via imports/selectors rather than direct fn→fn calls.
+    func testImportEnrichmentDetectsHubAndSplitsFromImportsAlone() {
+        let files = [
+            "src/store/a", "src/store/b", "src/store/c",
+            "src/roles/guardian/home", "src/roles/guardian/card",
+            "src/roles/coach/home", "src/roles/coach/panel",
+            "src/shared/ui", "src/shared/form",
+        ].map { FileEntry(path: $0 + ".ts", loc: 200, bytes: 4000) }
+        let repo = RepoModel(root: "/r", files: files)
+        func imp(_ specs: String...) -> [ImportSpec] { specs.map { ImportSpec(module: $0, isExternal: false) } }
+        let importsByFile: [String: [ImportSpec]] = [
+            "src/store/a.ts": imp("./b"), "src/store/b.ts": imp("./c"),            // store cohesion
+            "src/roles/guardian/home.ts": imp("./card", "../../store/a"),          // intra + hub
+            "src/roles/coach/home.ts": imp("./panel", "../../store/a"),
+            "src/shared/ui.ts": imp("./form", "../store/a"),
+        ]
+        let p = BaseClustering.cluster(CodeGraph.build(repo: repo, functionsByFile: [:], importsByFile: importsByFile, callEdges: [], externalRefs: []))
+        let byPath = Dictionary(uniqueKeysWithValues: p.bases.map { ($0.rootPath ?? "·root", $0) })
+        XCTAssertTrue(byPath["src/store"]?.isHub ?? false, "store detected as the hub from IMPORTS alone (no call edges)")
+        XCTAssertEqual(byPath["src/store"]?.files.count, 3, "store kept whole")
+        XCTAssertNotNil(byPath["src/roles/guardian"], "guardian split out via its import cohesion")
+        XCTAssertNotNil(byPath["src/roles/coach"], "coach split out")
+        XCTAssertTrue(p.links.contains { $0.from == "base:src/roles/guardian" && $0.to == "base:src/store" },
+                      "guardian → store import link")
+    }
+
+    /// E1 — the relative-import resolver handles `.`/`..`, extension inference, and index barrels.
+    func testResolveRelativeImport() {
+        let known: Set<String> = ["src/store/api.ts", "src/store/index.ts", "src/util/x.tsx"]
+        XCTAssertEqual(BaseClustering.resolveRelativeImport(importer: "src/roles/guardian/home.ts", spec: "../../store/api", known: known), "src/store/api.ts")
+        XCTAssertEqual(BaseClustering.resolveRelativeImport(importer: "src/a/b/c.ts", spec: "../../util/x", known: known), "src/util/x.tsx")
+        XCTAssertEqual(BaseClustering.resolveRelativeImport(importer: "src/x/y.ts", spec: "../store", known: known), "src/store/index.ts")  // barrel
+        XCTAssertNil(BaseClustering.resolveRelativeImport(importer: "src/a.ts", spec: "react", known: known), "non-relative → nil")
+        XCTAssertNil(BaseClustering.resolveRelativeImport(importer: "src/a.ts", spec: "./missing", known: known))
+    }
 }

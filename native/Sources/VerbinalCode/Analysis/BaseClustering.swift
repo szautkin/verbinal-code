@@ -74,11 +74,25 @@ enum BaseClustering {
         // and the final inter-base links.
         var coupling: [String: Int] = [:]            // "a\tb" with a<b → Σ weight (undirected)
         var directed: [(from: String, to: String, w: Int)] = []
+        func addCoupling(_ a: String, _ b: String, _ w: Int) {
+            directed.append((a, b, w))
+            coupling[a < b ? a + "\t" + b : b + "\t" + a, default: 0] += w
+        }
         for e in g.edges where e.kind == .calls {
             guard let a = g.node(e.from)?.path, let b = g.node(e.to)?.path, a != b else { continue }
-            directed.append((a, b, e.weight))
-            let key = a < b ? a + "\t" + b : b + "\t" + a
-            coupling[key, default: 0] += e.weight
+            addCoupling(a, b, e.weight)
+        }
+        // Import coupling (E1): resolve INTERNAL relative imports (file → "../foo") to the target file and
+        // count them as coupling too — so a hub depended on by IMPORTS (not just calls) is detected, and
+        // import-cohesive subtrees register. Vendor/external imports (pkg detail ≠ "internal") are ignored.
+        // The call graph alone misses this on repos like glaciarius where components depend on the store via
+        // imports/selectors rather than direct fn→fn calls.
+        let knownFiles = Set(allFiles)
+        for e in g.edges where e.kind == .imports {
+            guard let importer = g.node(e.from)?.path, let pkg = g.node(e.to), pkg.detail == "internal",
+                  let target = Self.resolveRelativeImport(importer: importer, spec: pkg.name, known: knownFiles),
+                  target != importer else { continue }
+            addCoupling(importer, target, e.weight)
         }
 
         // ---- Path helpers ---------------------------------------------------------------------
@@ -224,5 +238,27 @@ enum BaseClustering {
         }.sorted { ($0.from, $0.to) < ($1.from, $1.to) }
 
         return BasePartition(bases: bases, links: links, baseByFile: baseByFile)
+    }
+
+    /// Resolve a relative JS/TS import spec (`"../../store/slices/x"`) against the importing file's directory
+    /// into a known repo-relative file path, trying the usual extension / index-barrel resolutions. Returns
+    /// nil for non-relative specs or ones that don't land on a file we know.
+    static func resolveRelativeImport(importer: String, spec: String, known: Set<String>) -> String? {
+        guard spec.hasPrefix(".") else { return nil }   // only relative specs resolve to in-repo files
+        var parts = importer.split(separator: "/").dropLast().map(String.init)   // the importer's directory
+        for seg in spec.split(separator: "/") {
+            switch seg {
+            case ".":  continue
+            case "..": if !parts.isEmpty { parts.removeLast() }
+            default:   parts.append(String(seg))
+            }
+        }
+        let base = parts.joined(separator: "/")
+        guard !base.isEmpty else { return nil }
+        for ext in ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"] {
+            let cand = base + ext
+            if known.contains(cand) { return cand }
+        }
+        return nil
     }
 }
