@@ -19,6 +19,7 @@ struct RightPanel: View {
                 Label("Code", systemImage: "doc.plaintext").tag(AppModel.RightTab.code)
                 Label("Legend", systemImage: "paintpalette").tag(AppModel.RightTab.legend)
                 Label("Selection", systemImage: "cube.transparent").tag(AppModel.RightTab.selection)
+                Label("Bases", systemImage: "hexagon").tag(AppModel.RightTab.bases)
                 Label("History", systemImage: "clock.arrow.circlepath").tag(AppModel.RightTab.history)
             }
             .pickerStyle(.segmented)
@@ -34,6 +35,7 @@ struct RightPanel: View {
                 case .code:      SourceView(model: model)
                 case .legend:    LegendPanel(model: model)
                 case .selection: SelectionPanel(model: model)
+                case .bases:     BasesPanel(model: model)
                 case .history:   HistoryPanel(model: model)
                 }
             }

@@ -179,7 +179,7 @@ final class AppModel: ObservableObject {
     /// board rebuilds (selected plate pops, others mute) and the camera re-centres its orbit on it (once).
     @Published var activePlateModule: String? {
         didSet {
-            guard oldValue != activePlateModule, platesEnabled || galaxyMode else { return }
+            guard oldValue != activePlateModule, platesEnabled || galaxyMode || basesMode else { return }
             // Rebuild for the focus VISUAL only (selected plate pops, the others mute). Do NOT move the
             // camera: a plain board selection must leave the viewport where the user is working — yanking it
             // to the plate centre on every click felt like a "jerk away" from the clicked element. Only an
@@ -210,7 +210,7 @@ final class AppModel: ObservableObject {
 
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
-    enum RightTab: String { case files, code, legend, selection, history }
+    enum RightTab: String { case files, code, legend, selection, history, bases }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera? {        // set by BoardViewport; MCP camera tools drive it
         didSet {   // on (re)attach, apply the persisted 3D/top-down mode so `is3D` survives relaunch
@@ -313,7 +313,7 @@ final class AppModel: ObservableObject {
     var baseKeyByFile: [String: String] { basesMode ? basePartition.baseByFile : [:] }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
-    private(set) var collapsedBases: Set<String> = []
+    @Published private(set) var collapsedBases: Set<String> = []
     func setBaseCollapsed(_ base: String, _ collapsed: Bool) {
         if collapsed { collapsedBases.insert(base) } else { collapsedBases.remove(base) }
         sceneVersion += 1
