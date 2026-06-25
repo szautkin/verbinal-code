@@ -1,6 +1,6 @@
 # Isolated Octagonal Bases — splitting a repo into an archipelago of linked octagon islands
 
-- **Status:** Proposed (plan only — no code yet). Decisions for sign-off in [§13](#13-open-decisions).
+- **Status:** Phases **A + B + C SHIPPED** on `feat/scene-graph` (2026-06-24; 366 tests green, build clean). D (bundled base-link rendering) + E (LOD/diagnostics) remain. See [Implementation status](#implementation-status). Decisions taken with the §13 defaults.
 - **Date:** 2026-06-24
 - **Branch context:** `feat/scene-graph`
 - **Scope:** the 3D board (`native/Sources/VerbinalCode/Scene/`, `Render/`, `Core/`) + the analysis layer (`Analysis/`, `Core/StructureGraph.swift`) + the MCP control surface (`MCP/`).
@@ -177,6 +177,18 @@ Analysis output is **byte-stable run-to-run** (sorted keys/edges — `Analyzer.s
 - **Phase E — LOD + MCP round-out + diagnostics.** Collapse/expand bases (§7), full MCP verbs (§8), optional layering-violation coloring (§6).
 
 **Smallest valuable slice:** **A + B + C** = octagon default, repo split into deterministic bases, each an isolated octagon island. D adds the wiring; E adds polish. (For a glaciarius *demo before any code ships*, Tier-2 rule-groups + existing `apply_onion_layout` already approximate the picture — companion doc.)
+
+## Implementation status
+
+**A + B + C shipped** on `feat/scene-graph` (2026-06-24). 366 native tests green, build clean, committed per phase:
+
+- **Phase A — `feat(scene): octagon is the default foundational base`** (`74126f6`). Default `PlateShape` flipped `.rect → .octagon` at all three sites (`AppModel.plateShape` — the app-facing default; `BoardBuildRequest`; the build shim). New dedicated `ShapeMesh.octagon()` (flat-edge-forward regular 8-gon prism; `addRing`/`addCap` gained a non-breaking `startAngle`) replacing `cylinder(segments: 8)`. `testOctagonIsDefaultFoundationalBase`.
+- **Phase B — `feat(analysis): Tier-1 base clustering`** (`0a3e4e1`). New `Analysis/BaseClustering.swift` (`Base`/`BaseLink`/`BasePartition`): adaptive-depth directory descent (split only when child dirs are *measurably decoupled* via the call graph) + hub extraction (a high-inbound dir is never split and is excluded from siblings' decoupling test). `AppModel.basePartition` (memoized). MCP `list_bases` + `cluster_into_bases`. `BaseClusteringTests` (hub-stays-whole, roles-split, links, determinism, empty).
+- **Phase C — `feat(scene): archipelago layout`** (`579bf0c`). `BoardBuildRequest.baseOf` (file→plate-key) threaded as a `plateKeyOf` closure into `computePlateDatum`/`emitPlateSlabs` (default-empty ⇒ existing behavior byte-identical). `BoardLayout.baseFileOffsets` (base-keyed island separation; a shrunk-square per island so the octagon disc never overflows into a neighbour). `AppModel.basesMode` (persisted) + the "Isolated bases (octagon islands)" GUI toggle + MCP `set_bases` + `describe_app` Bases tour. `ArchipelagoLayoutTests` + a GPU offscreen hero shot `testArchipelagoRendersOffscreen` (`/tmp/verbinal-bases.png`, **5 islands + 1 hub** from a glaciarius-shaped synthetic repo — `63d9c06`).
+
+**Validation:** offscreen Metal render (no GUI) confirms isolated octagon islands spread across the plane with cross-island call arcs. The running app (PID 17003) is the *prior Xcode build*; to see it live, rebuild via Xcode + relaunch, then toggle **Isolated bases** (or MCP `cluster_into_bases` → `set_bases on`).
+
+**Remaining:** **D** — render the Phase-B `basePartition.links` as *bundled* base-to-base ribbons (one fat link per ordered pair, weight→thickness, routed between octagon perimeter anchors) + the God-module "sun" read + layering-violation coloring; **E** — LOD (collapse/expand a base) + import-edge enrichment of clustering + tuning defaults on the real glaciarius graph.
 
 ---
 
