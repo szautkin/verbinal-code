@@ -48,15 +48,19 @@ enum BaseClustering {
         var bigShare: Double = 0.16
         /// Prune a base below this fraction of the repo (its files fall to the nearest enclosing base).
         var minShare: Double = 0.012
-        /// Split a big dir only when the share of its internal coupling that crosses child boundaries is
-        /// ≤ this (i.e. its children are mutually decoupled). Higher = more eager to split.
-        var coupleThreshold: Double = 0.34
-        /// A big dir whose external inbound coupling ≥ factor × median(big-dir inbound) AND exceeds its
-        /// outbound is a hub (kept whole, placed central).
-        var hubFactor: Double = 2.0
-        /// Cap on descent depth (guarantees termination) and on the number of emitted bases (legibility).
-        var maxDepth: Int = 6
-        var maxBases: Int = 16
+        /// KEEP a big non-hub dir whole only when the share of its (non-hub) internal coupling that crosses
+        /// child boundaries EXCEEDS this — i.e. its children are so interwoven they are one tangled unit.
+        /// High by design: descend by default (directory clustering); hub extraction handles God-modules.
+        var coupleThreshold: Double = 0.85
+        /// A big dir is a HUB (kept whole, placed central) when it is a strong sink: its inbound coupling is
+        /// ≥ `hubSinkRatio` of its total (in + out) coupling AND ≥ `minHubInbound` in absolute terms.
+        var hubSinkRatio: Double = 0.62
+        var minHubInbound: Int = 3
+        /// Don't split a base smaller than this fraction of the repo (keeps small dirs whole).
+        var minSplitShare: Double = 0.03
+        /// Target number of islands (legibility). nil ⇒ auto-scale by file count. The split-biggest loop
+        /// stops once this many bases carry files.
+        var maxBases: Int? = nil
         static let `default` = Options()
     }
 
@@ -72,28 +76,30 @@ enum BaseClustering {
         // ---- File→file coupling from the call graph (function node `.path` = its file) ---------
         // Undirected `coupling` drives the split/decoupling test; `directed` drives hub inbound/outbound
         // and the final inter-base links.
-        var coupling: [String: Int] = [:]            // "a\tb" with a<b → Σ weight (undirected)
-        var directed: [(from: String, to: String, w: Int)] = []
-        func addCoupling(_ a: String, _ b: String, _ w: Int) {
-            directed.append((a, b, w))
-            coupling[a < b ? a + "\t" + b : b + "\t" + a, default: 0] += w
-        }
+        // Prefer IMPORTS for structure (clean), fall back to CALLS (E1/E4). The name-matched call graph is
+        // dense + noisy on big TS/JS repos — hundreds of thousands of fn→fn edges that swamp the structural
+        // signal — so it can't drive the split/hub decisions. Resolved INTERNAL imports are the clean
+        // module-dependency truth. Use imports for `coupling`/`directed` whenever the repo has any; the call
+        // graph is the fallback only for repos with no resolvable imports.
+        var importCoupling: [String: Int] = [:], callCoupling: [String: Int] = [:]
+        var importDirected: [(from: String, to: String, w: Int)] = []
+        var callDirected: [(from: String, to: String, w: Int)] = []
         for e in g.edges where e.kind == .calls {
             guard let a = g.node(e.from)?.path, let b = g.node(e.to)?.path, a != b else { continue }
-            addCoupling(a, b, e.weight)
+            callDirected.append((a, b, e.weight))
+            callCoupling[a < b ? a + "\t" + b : b + "\t" + a, default: 0] += e.weight
         }
-        // Import coupling (E1): resolve INTERNAL relative imports (file → "../foo") to the target file and
-        // count them as coupling too — so a hub depended on by IMPORTS (not just calls) is detected, and
-        // import-cohesive subtrees register. Vendor/external imports (pkg detail ≠ "internal") are ignored.
-        // The call graph alone misses this on repos like glaciarius where components depend on the store via
-        // imports/selectors rather than direct fn→fn calls.
         let knownFiles = Set(allFiles)
-        for e in g.edges where e.kind == .imports {
+        for e in g.edges where e.kind == .imports {   // resolve "../foo" → target file; vendor imports ignored
             guard let importer = g.node(e.from)?.path, let pkg = g.node(e.to), pkg.detail == "internal",
                   let target = Self.resolveRelativeImport(importer: importer, spec: pkg.name, known: knownFiles),
                   target != importer else { continue }
-            addCoupling(importer, target, e.weight)
+            importDirected.append((importer, target, e.weight))
+            importCoupling[importer < target ? importer + "\t" + target : target + "\t" + importer, default: 0] += e.weight
         }
+        let useImports = !importDirected.isEmpty
+        let coupling = useImports ? importCoupling : callCoupling      // undirected → the decoupling test
+        let directed = useImports ? importDirected : callDirected      // → hub inbound/outbound + inter-base links
 
         // ---- Path helpers ---------------------------------------------------------------------
         func under(_ file: String, _ dir: String) -> Bool { file.hasPrefix(dir + "/") }
@@ -121,22 +127,25 @@ enum BaseClustering {
             for d in ancA where !ancB.contains(d) { outbound[d, default: 0] += w }
         }
 
-        // ---- Hub set: big dirs that are depended-upon far more than their peers ----------------
+        // ---- Hub set: big dirs that are strong SINKS (many depend on them; they depend on few) -----
+        // The sink RATIO — inbound / (inbound + outbound) — is what distinguishes a God-module (e.g. a Redux
+        // store: high in, low out) from a busy intermediary (e.g. a components dir: high in AND high out,
+        // since it imports the store/hooks/utils in turn). A median-multiple test fails here because the
+        // intermediary's inbound dilutes the median; the sink ratio does not.
         let folderDirs = g.nodes.values.filter { $0.kind == .folder }.compactMap { $0.path }
         let bigDirs = folderDirs.filter { Double(g.node(NodeID.dir($0))?.loc ?? 0) > bigLOC }.sorted()
-        let bigInbounds = bigDirs.map { inbound[$0] ?? 0 }.sorted()
-        let medianBigInbound: Double = bigInbounds.isEmpty ? 0
-            : Double(bigInbounds[bigInbounds.count / 2])
         let hubSet: Set<String> = Set(bigDirs.filter { d in
-            let inb = inbound[d] ?? 0
-            return Double(inb) >= o.hubFactor * max(1, medianBigInbound) && inb > (outbound[d] ?? 0)
+            let inb = inbound[d] ?? 0, outb = outbound[d] ?? 0
+            return inb >= o.minHubInbound && Double(inb) >= o.hubSinkRatio * Double(inb + outb)
         })
 
-        // ---- Decoupling test: are `dir`'s NON-HUB children mutually independent? ---------------
-        // Coupling that targets a hub subtree is excluded: everyone is expected to depend on a God-module,
-        // so it must not make otherwise-independent siblings look entangled (nor block descent). `total`
-        // counts all non-hub coupling under `dir` (intra- + cross-child) so decoupled siblings that each
-        // have internal cohesion still register evidence; `cross` is the part that crosses child boundaries.
+        // ---- Should `dir` split into its child directories? ------------------------------------
+        // DESCEND BY DEFAULT (directory clustering): a big non-hub dir splits unless its children are so
+        // tightly interwoven they are effectively one tangled unit. A layered app's top dir (components →
+        // hooks → utils → store) is cross-coupled but should still split — otherwise we never descend to the
+        // feature islands buried inside it. Cohesive God-modules are kept whole by HUB extraction (above),
+        // not by this test. Coupling that targets a hub is excluded (everyone depends on the store); `total`
+        // counts all remaining intra-+cross-child coupling, `cross` the part crossing child boundaries.
         func underAnyHub(_ f: String) -> Bool { hubSet.contains { under(f, $0) } }
         func childrenDecoupled(_ dir: String) -> Bool {
             var cross = 0, total = 0
@@ -148,65 +157,64 @@ enum BaseClustering {
                 total += w
                 if bucket(a, in: dir) != bucket(b, in: dir) { cross += w }
             }
-            guard total > 0 else { return false }   // no non-hub evidence → don't split (stay cohesive)
+            guard total > 0 else { return true }   // no non-hub coupling evidence → split by directory structure
             return Double(cross) <= o.coupleThreshold * Double(total)
         }
         func childDirs(_ dir: String) -> [String] {
             g.children(of: NodeID.dir(dir)).filter { $0.kind == .folder }.compactMap { $0.path }.sorted()
         }
 
-        // ---- Adaptive descent: which directories are bases? ------------------------------------
-        // Seed with the top-level folders (always retained as a safety-net "remainder" home), then split a
-        // dir into its children when it is big, multi-child, not a hub, and its children are decoupled.
-        var baseDirs = Set<String>()
-        let topDirs = g.roots.filter { $0.kind == .folder }.compactMap { $0.path }.sorted()
-        var depth: [String: Int] = Dictionary(uniqueKeysWithValues: topDirs.map { ($0, 0) })
-        var queue = topDirs
-        var qi = 0
-        while qi < queue.count {
-            let d = queue[qi]; qi += 1
-            baseDirs.insert(d)
-            let dl = Double(g.node(NodeID.dir(d))?.loc ?? 0)
-            guard (depth[d] ?? 0) < o.maxDepth, dl > bigLOC, !hubSet.contains(d) else { continue }
-            let kids = childDirs(d)
-            guard kids.count >= 2, childrenDecoupled(d) else { continue }
-            for k in kids where depth[k] == nil { depth[k] = (depth[d] ?? 0) + 1; queue.append(k) }
-        }
-
         // ---- Assign every file to the deepest base dir that contains it ------------------------
         let rootBaseID = "base:·root"
         func owner(_ file: String, _ dirs: Set<String>) -> String {
             var best: String? = nil
-            for d in dirs where under(file, d) {
-                if best == nil || d.count > best!.count { best = d }
-            }
+            for d in dirs where under(file, d) { if best == nil || d.count > best!.count { best = d } }
             return best.map { "base:" + $0 } ?? rootBaseID
         }
-
-        // ---- Prune tiny bases + cap the count (files fall to the nearest enclosing base) -------
-        // Top-level dirs are never pruned (they are the safety net). One removal per pass, smallest first
-        // (ties by path), so the result is order-independent.
         func locByBaseDir(_ dirs: Set<String>) -> [String: Int] {
             var loc: [String: Int] = [:]
             for f in allFiles { loc[owner(f, dirs), default: 0] += locByFile[f] ?? 0 }
             return loc
         }
-        let topSet = Set(topDirs)
+
+        // ---- Build the partition: SPLIT THE BIGGEST base until we have `maxBases` islands -------
+        // Start from the top-level folders, then repeatedly take the LARGEST base that is splittable (big
+        // enough, not a hub, has ≥2 still-unsplit child dirs, children not extremely interwoven) and add its
+        // child directories (the parent stays for its direct-file remainder). Growing the count by splitting
+        // biggest-first yields a balanced partition of the N largest cohesive units — and never collapses a
+        // parent by stripping its children (the old remove-smallest cap's bug). For a layered app this
+        // surfaces the top layers as islands; the deep feature folders inside them appear on LOD expand.
+        let topDirs = g.roots.filter { $0.kind == .folder }.compactMap { $0.path }.sorted()
+        var baseDirs = Set(topDirs)
+        let maxBases = o.maxBases ?? max(12, min(24, allFiles.count / 40))
+        let minSplitLOC = Double(totalLOC) * o.minSplitShare
+        while true {
+            let loc = locByBaseDir(baseDirs)
+            if loc.values.filter({ $0 > 0 }).count >= maxBases { break }
+            let splittable = baseDirs.filter { d in
+                let kids = childDirs(d)
+                return !hubSet.contains(d) && kids.count >= 2 && !Set(kids).isSubset(of: baseDirs)
+                    && Double(loc["base:" + d] ?? 0) >= minSplitLOC && childrenDecoupled(d)
+            }
+            guard let B = splittable.sorted(by: {
+                let la = loc["base:" + $0] ?? 0, lb = loc["base:" + $1] ?? 0
+                return la != lb ? la > lb : $0 < $1       // biggest loc first; ties by path asc (deterministic)
+            }).first else { break }
+            baseDirs.formUnion(childDirs(B))
+        }
+
+        // ---- Prune tiny bases (their files fall to the nearest enclosing base) -----------------
         var removable = true
         while removable {
             removable = false
             let loc = locByBaseDir(baseDirs)
-            // candidates: emitted base dirs that are prunable (below minShare, or over the count cap), never top.
-            let emitted = baseDirs.filter { (loc["base:" + $0] ?? 0) > 0 && !topSet.contains($0) }.sorted()
-            let overCap = baseDirs.count - max(o.maxBases, topSet.count)
-            let small = emitted.filter { Double(loc["base:" + $0] ?? 0) < Double(totalLOC) * o.minShare }
-            let pick: String?
-            if !small.isEmpty {
-                pick = small.min { (loc["base:" + $0] ?? 0, $0) < (loc["base:" + $1] ?? 0, $1) }
-            } else if overCap > 0, !emitted.isEmpty {
-                pick = emitted.min { (loc["base:" + $0] ?? 0, $0) < (loc["base:" + $1] ?? 0, $1) }
-            } else { pick = nil }
-            if let pick { baseDirs.remove(pick); removable = true }
+            let small = baseDirs.filter { d -> Bool in
+                guard !topDirs.contains(d) else { return false }   // top-level dirs are the safety net
+                let l = loc["base:" + d] ?? 0
+                return l > 0 && Double(l) < Double(totalLOC) * o.minShare
+            }
+            guard let pick = small.min(by: { (loc["base:" + $0] ?? 0, $0) < (loc["base:" + $1] ?? 0, $1) }) else { continue }
+            baseDirs.remove(pick); removable = true
         }
 
         // ---- Materialize bases ----------------------------------------------------------------
