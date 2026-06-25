@@ -23,3 +23,6 @@ DerivedData/
 .swiftpm/
 Package.resolved
 *.dSYM/
+
+# coverage artifacts from `swift test`
+*.profraw
