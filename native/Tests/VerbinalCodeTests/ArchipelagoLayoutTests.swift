@@ -86,4 +86,27 @@ final class ArchipelagoLayoutTests: XCTestCase {
         // The base bundle did NOT leak into the .calls slice — the file-level arcs are unchanged.
         XCTAssertEqual(withLinks.segmentsByKind[.calls]?.count, noLinks.segmentsByKind[.calls]?.count)
     }
+
+    /// Phase E2 — layering diagnostic: an inner→outer link (the hub depending on a feature) renders RED as a
+    /// layering violation, while the healthy feature→hub links render cool.
+    func testBaseLinkLayeringColors() {
+        let files = ["baseA/f", "baseB/f", "hub/f"].map { FileEntry(path: $0 + ".ts", loc: 100, bytes: 2000) }
+        let repo = RepoModel(root: "/r", files: files)
+        let baseOf = ["baseA/f.ts": "base:baseA", "baseB/f.ts": "base:baseB", "hub/f.ts": "base:hub"]
+        let links = [
+            BaseLink(from: "base:baseA", to: "base:hub", weight: 3),   // inward → core (healthy)
+            BaseLink(from: "base:baseB", to: "base:hub", weight: 2),   // inward → core (healthy)
+            BaseLink(from: "base:hub", to: "base:baseA", weight: 1),   // inner → outer (VIOLATION)
+        ]
+        let offs = BoardLayout.baseFileOffsets(repo: repo, baseByFile: baseOf) ?? [:]
+        let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offs, platesActive: true,
+                                     baseOf: baseOf, baseLinks: links, mode: .file)
+        let segs = board.segmentsByKind[.base] ?? []
+        XCTAssertFalse(segs.isEmpty)
+        let hasRed = segs.contains { $0.color.x > 0.6 && $0.color.y < 0.4 && $0.color.z < 0.4 }
+        let hasCool = segs.contains { $0.color.z > $0.color.x }   // teal: blue dominates red
+        XCTAssertTrue(hasRed, "the inner→outer hub→baseA link is red (layering violation)")
+        XCTAssertTrue(hasCool, "the feature→hub links are cool (inward / healthy)")
+    }
 }

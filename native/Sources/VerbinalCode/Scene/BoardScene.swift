@@ -181,7 +181,7 @@ enum BoardScene {
 
         func finish(request: BoardBuildRequest, layout: LayoutPlan) -> BuiltBoard {
             // Tag segments by kind (range-based — avoids threading a kind through every emit site).
-            let callsEnd = afterCalls > afterExternal ? afterCalls : segments.count
+            let callsEnd = afterCalls >= afterExternal ? afterCalls : segments.count
             let segmentsByKind: [LinkKind: [LineSeg]] = [
                 .imports:  Array(segments[0..<afterImports]),
                 .external: Array(segments[afterImports..<afterExternal]),
@@ -770,8 +770,9 @@ enum BoardScene {
     /// Inter-base bundles (archipelago mode): one arched ribbon-bundle per `BaseLink`, from the source
     /// island's perimeter (facing the target) to the target island's perimeter, lifted over the gap.
     /// Thickness = a small fan of parallel arcs whose count grows with the link weight, so heavier
-    /// dependency bundles read as fatter; warm-amber so they stand apart from the cooler file-level arcs.
-    /// The hub island — which every other base links into — becomes the visual centre by fan-in alone.
+    /// dependency bundles read as fatter. Colour = the layering diagnostic (E2): inward/toward-core = cool
+    /// teal (healthy), inner→outer = red (a layering violation), lateral peers = faint amber. The hub island
+    /// — which every other base links into — becomes the visual centre by fan-in, ringed by cool inward links.
     private static func emitBaseLinks(baseLinks: [BaseLink], plateCenters: [String: SIMD3<Float>],
                                       plateBounds: [String: Rect], plateRadius: [String: Float],
                                       segments: inout [LineSeg]) {
@@ -781,6 +782,12 @@ enum BoardScene {
             if let b = plateBounds[id] { return max(b.w, b.d) * 0.5 }
             return 1
         }
+        // Layering (E2): a base's net OUTWARD flow ranks it from core (low — depended-upon by many) to
+        // volatile edge (high — depends on many). A link toward a MORE-core base is inward/healthy (cool); a
+        // link toward a MORE-outer base is a layering violation (red); equal rank is a lateral peer (faint).
+        var inbound: [String: Int] = [:], outbound: [String: Int] = [:]
+        for l in baseLinks { outbound[l.from, default: 0] += l.weight; inbound[l.to, default: 0] += l.weight }
+        func rank(_ b: String) -> Int { (outbound[b] ?? 0) - (inbound[b] ?? 0) }
         let up = SIMD3<Float>(0, 1, 0)
         for link in baseLinks {
             guard let ca = plateCenters[link.from], let cb = plateCenters[link.to] else { continue }
@@ -794,8 +801,16 @@ enum BoardScene {
             let span = simd_length(b - a)
             let ctrlLift = up * (span * 0.18 + 1.2)     // arc height over the gap
             let n = max(1, min(5, 1 + Int((log2(Double(max(1, link.weight)) + 1)).rounded(.down))))  // thickness ∝ weight
-            let warmth = Float(min(1.0, 0.45 + Double(link.weight) * 0.04))
-            let color = SIMD3<Float>(0.98, 0.55 + 0.30 * warmth, 0.28)   // warm amber, hotter with weight
+            let intensity = Float(min(1.0, 0.5 + Double(link.weight) * 0.05))
+            let ru = rank(link.from), rv = rank(link.to)
+            let color: SIMD3<Float>
+            if rv < ru {        // toward the core — healthy (cool teal)
+                color = SIMD3<Float>(0.30, 0.55 + 0.30 * intensity, 0.88)
+            } else if rv > ru { // inner → outer — a layering violation (red)
+                color = SIMD3<Float>(0.96, 0.26, 0.22) * (0.7 + 0.3 * intensity)
+            } else {            // peer / lateral (faint amber)
+                color = SIMD3<Float>(0.85, 0.70, 0.42) * 0.7
+            }
             let steps = 7
             for k in 0..<n {
                 let off = perp * (Float(k) - Float(n - 1) * 0.5) * 0.28
