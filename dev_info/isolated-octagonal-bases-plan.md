@@ -1,6 +1,6 @@
 # Isolated Octagonal Bases — splitting a repo into an archipelago of linked octagon islands
 
-- **Status:** Phases **A + B + C + D SHIPPED** on `feat/scene-graph` (2026-06-24; 367 tests green, build clean). E (LOD / import-edge enrichment / diagnostics) remains. See [Implementation status](#implementation-status). Decisions taken with the §13 defaults.
+- **Status:** Phases **A + B + C + D + E (E1–E3) SHIPPED** on `feat/scene-graph` (2026-06-25; 371 tests green, build clean). Only E4 (tuning clustering defaults on the real glaciarius graph — needs the live app) remains. See [Implementation status](#implementation-status). Decisions taken with the §13 defaults.
 - **Date:** 2026-06-24
 - **Branch context:** `feat/scene-graph`
 - **Scope:** the 3D board (`native/Sources/VerbinalCode/Scene/`, `Render/`, `Core/`) + the analysis layer (`Analysis/`, `Core/StructureGraph.swift`) + the MCP control surface (`MCP/`).
@@ -189,7 +189,11 @@ Analysis output is **byte-stable run-to-run** (sorted keys/edges — `Analyzer.s
 
 **Validation:** offscreen Metal render (no GUI) — `/tmp/verbinal-bases.png` — confirms isolated octagon islands spread across the plane with **amber inter-base ribbons converging on the hub island**. The running app (PID 17003) is the *prior Xcode build*; to see it live, rebuild via Xcode + relaunch, then toggle **Isolated bases** (or MCP `cluster_into_bases` → `set_bases on`).
 
-**Remaining (E):** LOD (collapse/expand a base → one slab + aggregated links) + import-edge enrichment of clustering (resolve glaciarius's relative imports to files so the store hub is detected from imports, not only calls) + layering-violation coloring (order bases into layers; red outward bundles) + tuning the clustering defaults on the real glaciarius call graph.
+- **Phase E1 — `feat(analysis): enrich clustering with internal import edges`** (`e563e5a`). Clustering coupling + hub detection now also use INTERNAL relative imports (`resolveRelativeImport`: resolves `./`/`../`, extension inference, index barrels → target file), not just the call graph — so a God-module depended on by imports (glaciarius `store`) is detected as a hub, and import-cohesive subtrees register for the split. Tested: hub + role split from imports ALONE.
+- **Phase E2 — `feat(scene): layering-violation coloring of inter-base links`** (`4ad2bd1`). Each ribbon is colored by the layering diagnostic: a base's net outward flow ranks it core↔edge; inward/toward-core = cool teal (healthy), inner→outer = **red** (a layering violation), lateral = faint amber. Also fixed a latent `.calls`/`.base` slice boundary bug (`>` → `>=`) that mislabeled base links on repos with no call edges.
+- **Phase E3 — `feat(scene): LOD, collapse a base to its bare octagon slab`** (`59abaf2`). `BoardBuildRequest.collapsedBases` — a collapsed base hides its member glyphs (the surface emit skips them; `computePlateDatum` still sizes the slab) while keeping its octagon + links. `AppModel.collapsedBases` + MCP `set_base_collapsed` / `collapse_all_bases` (bird's-eye overview).
+
+**Remaining (E4 — needs the live app):** tune the clustering defaults (`bigShare` / `coupleThreshold` / `hubFactor` / `minShare` / `maxBases`) on the real glaciarius graph once it can be analyzed live (rebuild Xcode + relaunch, or a headless analyze harness), plus an optional GUI "collapse all bases" toggle. The defaults are reasoned + validated on the glaciarius-shaped synthetic graphs; tuning is a polish pass on real data.
 
 ---
 
