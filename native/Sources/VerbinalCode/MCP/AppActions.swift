@@ -33,14 +33,14 @@ struct AppActions {
         • Structure — get_structure, get_node, find_nodes, get_dependencies, select_node. The canonical code graph (folders, files, functions, imported modules, channels) with stable NodeIDs: dir:/file:/fn:/pkg:/ch:.
         • Shape grammar — classify_node (a function's recovered construct + confidence), set_construct (pin its shape), list_paradigms (per-module paradigm), set_paradigm_hue (tint by paradigm).
         • Layout — set_plates (separate modules onto spatial plates — the ground/foundation per module), set_galaxy (Volatility Galaxy — plates float on a spiral at staggered heights), set_plate_shape (rect | circle | octagon), move_plate (nudge a plate in 3D: dx/dz on the ground, dy lifts it) / rotate_plate (tumble it on any axis — yaw/pitch/roll) / reset_plates, focus_plate (select a plate — it pops, others dim, camera centres on it), apply_onion_layout, scatter_group, move_group, reset_layout.
-        • Bases — list_bases (the repo split into ISOLATED BASES — cohesive clusters — + the bundled links between them; hubs flagged), cluster_into_bases (tag each base as a group), set_bases (ARCHIPELAGO layout: render each base as an octagon island spread across the plane and joined by its dependency links).
+        • Bases — list_bases (the repo split into ISOLATED BASES — cohesive clusters — + the bundled links between them; hubs flagged), cluster_into_bases (tag each base as a group), set_bases (ARCHIPELAGO layout: render each base as an octagon island spread across the plane and joined by its dependency links), focus_base (pop an island + frame it + select its files), set_base_collapsed / collapse_all_bases (LOD: islands as bare slabs), set_dir_excluded / list_skipped (skip non-code dirs so they don't become islands).
         • Diagnostics — find_cycles (dependency cycles, file + function level), highlight_cycles (outline them on the map).
         • Notes — add_note, list_notes, update_note, delete_note. Persistent note-comments attached to code nodes (live in the project's MetaRepo; never edit source).
         • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
         • Navigation — select_function, select_file, clear_selection, open_file, set_view_mode, set_panel_tab, show_info, hide_info, load_repo, set_watch, set_people.
         • History — list_commits, get_commit, highlight_commit (outline a commit's changed files on the map), clear_commit_highlight, view_repo_at_commit (time-travel), return_to_live.
         • Capture — capture_scene (returns a PNG image of CodeWorld).
-        • Legend/shape — promote_directory, set_category_style, set_instance_override, clear_override, reset_legend.
+        • Legend/shape — promote_directory, set_category_style / clear_category_style, set_instance_override, clear_override, reset_legend.
         • Groups — create_group / create_group_from_selection, list_groups, select_group, add_to_group / remove_from_group, rename_group, delete_group. Saved logical groupings (explicit + rule-based) that never move files on disk.
         • Spray — set_spray, clear_spray (graffiti tags on file boxes).
         • Code edit (present only with VERBINAL_MCP_ALLOW_EDIT) — apply_edit, save_file.
@@ -318,13 +318,19 @@ struct AppActions {
         default: return "unknown light param: \(name) — use key | ambient | glow | azimuth | elevation | label"
         }
     }
-    func setPlateShape(_ s: String, module: String? = nil) -> String {
+    func setPlateShape(_ s: String, module: String? = nil, all: Bool = false) -> String {
         guard let shape = PlateShape(rawValue: s) else { return "unknown shape: \(s) — use rect | circle | octagon" }
+        if all, module?.isEmpty != false {   // "All plates → this shape": set the default AND drop per-plate overrides
+            m.setAllPlateShapes(shape)
+            return "ALL plates → \(shape.rawValue) (per-plate overrides cleared)"
+        }
         let mod = (module?.isEmpty == false) ? module : nil
-        m.setPlateShape(shape, for: mod)   // module → just that plate; nil → the default for all un-overridden plates
+        m.setPlateShape(shape, for: mod)   // module → just that plate; nil → the default for un-overridden plates
         if let mod { noteReading("dir:" + mod); return "plate '\(mod)' base shape = \(shape.rawValue)" }
         return "default plate base shape = \(shape.rawValue)"
     }
+    /// Restore all scene-light values (key/ambient/glow/azimuth/elevation/label) to their defaults.
+    func resetLights() -> String { m.resetLights(); return "lights reset to defaults" }
     /// Nudge a plate (top-level module) in 3D, layered on the auto plate/galaxy layout. dy lifts it.
     func movePlate(_ module: String, _ dx: Double, _ dz: Double, _ dy: Double) -> String {
         guard !module.isEmpty else { return "module is required (a top-level directory — see list_files)" }
@@ -535,6 +541,13 @@ struct AppActions {
         m.setCategoryStyle(category, s)
         return "ok"
     }
+    /// Drop a category's style override so it inherits the built-in look again (the per-category "disable" the
+    /// Legend panel offers; reset_legend clears EVERY category at once).
+    func clearCategoryStyle(_ cat: String) -> String {
+        guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat) — use function | file | module | package" }
+        m.clearCategoryStyle(category)
+        return "cleared \(cat) category style — inherits the default"
+    }
     func setInstanceOverride(_ id: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
         guard !id.isEmpty else { return "no id" }
         var s = m.legend.instanceOverrides[id] ?? PrimitiveStyle()
@@ -661,6 +674,14 @@ struct AppActions {
         return excluded ? "skipping \(dir) — hidden from board + bases (\(n) skipped)" : "no longer skipping \(dir) (\(n) skipped)"
     }
     func listSkipped() -> String { json(["excluded": m.overlay.excludedDirs.sorted()]) }
+    /// Focus a base island (the Bases-panel tap): pop it, frame the camera on it, and select its files.
+    /// `id` is a base id from list_bases. Only meaningful in the bases/archipelago layout.
+    func focusBase(_ id: String) -> String {
+        guard let base = m.basePartition.bases.first(where: { $0.id == id }) else { return "unknown base \(id) — see list_bases" }
+        m.focusPlate(base.id)
+        m.selection = Set(base.files.map { NodeID.file($0) })
+        return "focused \(base.name) — island framed, \(base.files.count) file(s) selected"
+    }
 
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)

@@ -1,0 +1,52 @@
+import XCTest
+@testable import VerbinalCode
+
+/// The MCP tools added to reach full parity with GUI-only interactions: reset_lights, clear_category_style,
+/// set_plate_shape(all:), and focus_base (the Bases-panel click). Each uses a fresh ephemeral model.
+@MainActor
+final class MCPParityTests: XCTestCase {
+    private func freshModel() -> AppModel { AppModel(defaults: UserDefaults(suiteName: "parity-\(UUID().uuidString)")!) }
+
+    func testSetPlateShapeAllClearsOverrides() {
+        let m = freshModel(); let a = AppActions(model: m)
+        m.setPlateShape(.circle, for: "alpha")                       // a per-plate override
+        XCTAssertEqual(m.overlay.plateShapes["alpha"], .circle)
+        XCTAssertTrue(a.setPlateShape("octagon", module: nil, all: true).contains("ALL plates"))
+        XCTAssertEqual(m.plateShape, .octagon)
+        XCTAssertTrue(m.overlay.plateShapes.isEmpty, "‘all plates → shape’ cleared the per-plate override")
+    }
+
+    func testResetLights() {
+        let m = freshModel(); let a = AppActions(model: m)
+        let dflt = m.glowLevel
+        m.setGlowLevel(0.91)
+        XCTAssertEqual(m.glowLevel, 0.91, accuracy: 1e-6)
+        XCTAssertTrue(a.resetLights().contains("reset"))
+        XCTAssertEqual(m.glowLevel, dflt, accuracy: 1e-6, "reset restored the default light values")
+    }
+
+    func testClearCategoryStyle() {
+        let m = freshModel(); let a = AppActions(model: m)
+        _ = a.setCategoryStyle("file", "sphere", nil, nil, nil, nil)
+        XCTAssertNotNil(m.legend.categories[.file])
+        XCTAssertTrue(a.clearCategoryStyle("file").contains("cleared"))
+        XCTAssertNil(m.legend.categories[.file], "the category override is removed → inherits the default")
+        XCTAssertTrue(a.clearCategoryStyle("bogus").contains("unknown"))
+    }
+
+    func testFocusBase() {
+        let m = freshModel(); let a = AppActions(model: m)
+        let paths = ["src/alpha/a", "src/alpha/b", "src/beta/c"]
+        m.repo = RepoModel(root: "/r", files: paths.map { FileEntry(path: $0 + ".ts", loc: 100, bytes: 1000) })
+        m.functionsByFile = Dictionary(grouping: paths.map {
+            FunctionSymbol(name: "fn", filePath: $0 + ".ts", startLine: 1, endLine: 10, kind: .impure, isAsync: false, isExported: true)
+        }, by: { $0.filePath })
+        m.callEdges = [CallEdge(fromID: "src/alpha/a.ts#fn#0", toID: "src/alpha/b.ts#fn#0")]
+        m.setBasesMode(true)
+        let base = try? XCTUnwrap(m.basePartition.bases.first { $0.rootPath == "src/alpha" })
+        XCTAssertTrue(a.focusBase(base!.id).contains("focused"))
+        XCTAssertEqual(m.activePlateModule, base!.id, "the island is focused (camera frames it)")
+        XCTAssertTrue(m.selection.contains("file:src/alpha/a.ts"), "its files are selected")
+        XCTAssertTrue(a.focusBase("base:nope").contains("unknown"))
+    }
+}
