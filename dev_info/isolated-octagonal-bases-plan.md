@@ -1,6 +1,6 @@
 # Isolated Octagonal Bases — splitting a repo into an archipelago of linked octagon islands
 
-- **Status:** Phases **A + B + C + D + E (E1–E4) + a polished GUI — COMPLETE** on `feat/scene-graph` (2026-06-25; 373 tests green, build clean). The full ask is shipped, validated on the real glaciarius graph, and surfaced through a dedicated **Bases inspector panel**. See [Implementation status](#implementation-status). Decisions taken with the §13 defaults. (Remaining optional: source-file filtering so non-code top-level dirs don't become islands.)
+- **Status:** Phases **A + B + C + D + E (E1–E4) + a polished GUI + user file-skip — COMPLETE** on `feat/scene-graph` (2026-06-25; 376 tests green, build clean). The full ask is shipped, validated on the real glaciarius graph, and surfaced through a dedicated **Bases inspector panel** + a **"Skip directories"** control. See [Implementation status](#implementation-status). Decisions taken with the §13 defaults. No blocking follow-ups remain.
 - **Date:** 2026-06-24
 - **Branch context:** `feat/scene-graph`
 - **Scope:** the 3D board (`native/Sources/VerbinalCode/Scene/`, `Render/`, `Core/`) + the analysis layer (`Analysis/`, `Core/StructureGraph.swift`) + the MCP control surface (`MCP/`).
@@ -197,9 +197,11 @@ Analysis output is **byte-stable run-to-run** (sorted keys/edges — `Analyzer.s
 
 - **GUI — `feat(ui): polished Bases panel`** (`cca84b7`). A dedicated **"Bases" tab** in the right inspector (`Shell/BasesPanel.swift` + `RightTab.bases`): the isolated-bases switch + a live "N islands · H hub · L links" stat line + Collapse-all/Expand-all; one row per base with a **sun glyph + orange HUB badge** for God-modules (hexagon otherwise), name + "N files · M loc", and a per-row collapse chevron (E3 LOD); tap a row to focus its island (it pops, the camera frames it, its files glow); a footer **legend** for the E2 link colours. Verified by an offscreen `cacheDisplay` snapshot of the SwiftUI panel (`BasesPanelSnapshotTests` → `/tmp/verbinal-bases-panel.png`).
 
-**Validation:** `RealRepoClusteringTests` clusters the real 855-file glaciarius repo headlessly (skips without `VERBINAL_REAL_REPO`) — 23 sensible islands, one hub, deterministic. The full **A→E + GUI** arc is shipped on `feat/scene-graph` (17 commits, 373 tests). The role islands (guardian/coach/…) live inside the `components` base and surface on LOD-expand (E3).
+- **Skip directories — `feat(ui): skip directories`** (`0969935`). A user-chosen, per-repo exclusion (`overlay.excludedDirs`): a skipped dir is dropped from the board, the code graph, and the bases clustering — so non-code dirs (docs / generated / vendored / agent transcripts) don't become islands — while the raw Files tree is unaffected. `AppModel.analysisRepo` (exclude-only, real LOC) feeds `codeGraph`; `displayRepo` layers `noiseDisplay` on top. UI: **Settings → "Skip directories…"** (every top-level dir + any already-skipped deeper dir, with file counts, checkable) + a right-click **"Skip this directory"** on each Bases-panel row. MCP: `set_dir_excluded` / `list_skipped`. Validated on glaciarius: skipping the 14 non-code dirs takes it from **23 cluttered bases → 10 clean code-only islands**.
 
-**Remaining optional (not blocking):** source-file filtering so non-code top-level dirs (agent transcripts / vision docs in glaciarius) don't become islands; rendering the inter-base links live on the real archipelago (needs the Xcode rebuild + relaunch).
+**Validation:** `RealRepoClusteringTests` clusters the real 855-file glaciarius repo headlessly (skips without `VERBINAL_REAL_REPO`) — 23 islands, one hub, deterministic; with the non-code dirs skipped → **10 clean code islands** (components, store=HUB, pages, hooks, services, utils, i18n). The full **A→E + GUI + file-skip** arc is shipped on `feat/scene-graph` (19 commits, 376 tests). The role islands (guardian/coach/…) live inside the `components` base and surface on LOD-expand (E3).
+
+**No blocking follow-ups remain.** Nice-to-haves only: rendering the live archipelago in the running app (needs an Xcode rebuild + relaunch — the running PID is the prior binary).
 
 ---
 
