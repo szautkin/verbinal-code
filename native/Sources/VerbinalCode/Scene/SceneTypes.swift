@@ -54,6 +54,7 @@ enum LinkKind: String, Codable, CaseIterable, Sendable {
     case imports    // file → package risers (underground)
     case external   // function/file → channel beams (sky)
     case calls      // call-flow arcs (surface)
+    case base       // bundled inter-base links (archipelago mode: island → island)
 }
 
 // The three spatial strata, toggleable on/off (hidden tiers aren't emitted, so they're also unpickable).
@@ -103,6 +104,8 @@ struct BoardBuildRequest {
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
                                                          // groups files into ISOLATED BASES instead of top-level modules.
                                                          // Empty ⇒ key plates by top-level directory (the default).
+    var baseLinks: [BaseLink] = []                       // bundled inter-base dependency links (from/to = base ids =
+                                                         // plate keys, weight) → island-to-island ribbons. Empty ⇒ none.
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var mode: ViewMode

@@ -56,4 +56,34 @@ final class ArchipelagoLayoutTests: XCTestCase {
         XCTAssertEqual(board.plateBounds.count, 1, "no baseOf → one plate for the single top-level module src")
         XCTAssertEqual(Set(board.plateBounds.keys), ["src"])
     }
+
+    /// Phase D: a cross-base dependency renders as a bundled `.base` ribbon between the two islands —
+    /// tagged distinctly from the file-level `.calls` arcs (so it can be decluttered independently), and
+    /// absent when no baseLinks are supplied.
+    func testInterBaseLinksBundleAsBaseSegments() {
+        let files = ["mod_a/f1", "mod_a/f2", "mod_b/f1", "mod_b/f2"].map { FileEntry(path: $0 + ".ts", loc: 300, bytes: 6000) }
+        let repo = RepoModel(root: "/r", files: files)
+        let byFile = Dictionary(grouping: files.map { mkFn($0.path) }, by: { $0.filePath })
+        let id: (String) -> String = { "\($0).ts#fn#0" }
+        let calls = [
+            CallEdge(fromID: id("mod_a/f1"), toID: id("mod_a/f2")),   // intra a
+            CallEdge(fromID: id("mod_b/f1"), toID: id("mod_b/f2")),   // intra b
+            CallEdge(fromID: id("mod_a/f1"), toID: id("mod_b/f1")),   // cross a → b (one inter-base link)
+        ]
+        let graph = CodeGraph.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls, externalRefs: [])
+        let p = BaseClustering.cluster(graph)
+        XCTAssertEqual(p.bases.count, 2)
+        XCTAssertEqual(p.links.count, 1, "one cross-base link a → b")
+        let offs = BoardLayout.baseFileOffsets(repo: repo, baseByFile: p.baseByFile) ?? [:]
+        func build(_ links: [BaseLink]) -> BuiltBoard {
+            BoardScene.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls,
+                             externalRefs: [], offsets: offs, platesActive: true,
+                             baseOf: p.baseByFile, baseLinks: links, mode: .file)
+        }
+        let withLinks = build(p.links), noLinks = build([])
+        XCTAssertGreaterThanOrEqual(withLinks.segmentsByKind[.base]?.count ?? 0, 7, "the link emits a bezier ribbon bundle")
+        XCTAssertTrue((noLinks.segmentsByKind[.base] ?? []).isEmpty, "no baseLinks → no base segments")
+        // The base bundle did NOT leak into the .calls slice — the file-level arcs are unchanged.
+        XCTAssertEqual(withLinks.segmentsByKind[.calls]?.count, noLinks.segmentsByKind[.calls]?.count)
+    }
 }

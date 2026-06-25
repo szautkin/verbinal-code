@@ -243,10 +243,10 @@ struct AppActions {
     }
     func showInfo(_ text: String) -> String { m.mcpInfo = text; return "shown" }
     func hideInfo() -> String { m.mcpInfo = nil; return "hidden" }
-    /// Declutter: show/hide a link kind (imports|calls|external) or all of them (kind: "all").
+    /// Declutter: show/hide a link kind (imports|calls|external|base) or all of them (kind: "all").
     func setLinkVisibility(_ kind: String, _ visible: Bool) -> String {
         if kind == "all" { m.showLinks = visible; return "links \(visible ? "on" : "off")" }
-        guard let k = LinkKind(rawValue: kind) else { return "unknown link kind \(kind) (imports|calls|external|all)" }
+        guard let k = LinkKind(rawValue: kind) else { return "unknown link kind \(kind) (imports|calls|external|base|all)" }
         m.setLinkKind(k, visible: visible)
         return "\(kind) links \(visible ? "shown" : "hidden")"
     }

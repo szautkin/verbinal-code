@@ -271,14 +271,18 @@ final class RenderSnapshotTests: XCTestCase {
         let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: partition.baseByFile) ?? [:]
         let board = BoardScene.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: calls,
                                      externalRefs: [], offsets: offsets, platesActive: true,
-                                     baseOf: partition.baseByFile, mode: .file)
+                                     baseOf: partition.baseByFile, baseLinks: partition.links, mode: .file)
 
         let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
         let camera = Camera()
         let renderer = try Renderer(context: ctx, camera: camera)
         let baseplate = try BaseplatePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         baseplate.shadowMap = renderer.targets.shadowMap
-        renderer.setOverlays([baseplate])
+        // Feed an EdgePass the link segments (call arcs + the bundled inter-base ribbons) so they render.
+        let edges = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat, softGlow: true)
+        edges.brightness = 1.0
+        edges.setSegments(board.segments, device: device)
+        renderer.setOverlays([baseplate, edges])
         renderer.setScene(board)
         camera.target = SIMD3<Float>(0, 1.0, 0); camera.distance = 80; camera.elevation = 0.6; camera.azimuth = 0.7
 

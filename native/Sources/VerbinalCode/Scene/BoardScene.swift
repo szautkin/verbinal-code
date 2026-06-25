@@ -34,6 +34,7 @@ enum BoardScene {
                       plateShape: PlateShape = .octagon,    // DEFAULT foundational base shape: octagon; rect / circle still selectable
                       plateShapes: [String: PlateShape] = [:],  // per-module shape override (one plate ≠ the rest)
                       baseOf: [String: String] = [:],       // file path → plate-key override (bases/archipelago mode)
+                      baseLinks: [BaseLink] = [],           // bundled inter-base links (island → island ribbons)
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
                       rotations: [String: simd_quatf] = [:], // module → world-space tumble quaternion (yaw/pitch/roll)
                       mode: ViewMode) -> BuiltBoard {
@@ -41,7 +42,8 @@ enum BoardScene {
                                 callEdges: callEdges, externalRefs: externalRefs, legend: legend, offsets: offsets,
                                 visibleTiers: visibleTiers, paradigmHue: paradigmHue, platesActive: platesActive,
                                 elevations: elevations, plateShape: plateShape, plateShapes: plateShapes,
-                                baseOf: baseOf, focusedModule: focusedModule, rotations: rotations, mode: mode))
+                                baseOf: baseOf, baseLinks: baseLinks, focusedModule: focusedModule,
+                                rotations: rotations, mode: mode))
     }
 
     /// Assemble the full board from one request. Reads as a short ordered pipeline:
@@ -155,7 +157,8 @@ enum BoardScene {
         var plateGlows: [PlateGlow] = []                 // soft light-pool under each plate (anchors floating plates)
         var packageLabels: [PackageLabel] = []
         var afterImports = 0   // [0..<afterImports] = import risers (link-kind tagging)
-        var afterExternal = 0  // [afterImports..<afterExternal] = sky beams; rest = call arcs
+        var afterExternal = 0  // [afterImports..<afterExternal] = sky beams
+        var afterCalls = 0     // [afterExternal..<afterCalls] = call arcs; [afterCalls...] = inter-base bundles
 
         func addInstance(_ shape: ShapeClass, _ inst: GPUInstance) -> Int {
             let local = byClass[shape]?.count ?? 0
@@ -178,10 +181,12 @@ enum BoardScene {
 
         func finish(request: BoardBuildRequest, layout: LayoutPlan) -> BuiltBoard {
             // Tag segments by kind (range-based — avoids threading a kind through every emit site).
+            let callsEnd = afterCalls > afterExternal ? afterCalls : segments.count
             let segmentsByKind: [LinkKind: [LineSeg]] = [
                 .imports:  Array(segments[0..<afterImports]),
                 .external: Array(segments[afterImports..<afterExternal]),
-                .calls:    Array(segments[afterExternal...]),
+                .calls:    Array(segments[afterExternal..<callsEnd]),
+                .base:     Array(segments[callsEnd...]),
             ]
             #if DEBUG
             let skyCount = layout.showSky ? Set(request.externalRefs.map { $0.channel }).count : 0
@@ -332,6 +337,12 @@ enum BoardScene {
         emitCallFlow(callEdges: r.callEdges, mode: r.mode, platesActive: r.platesActive,
                      filePos: s.filePos, positions: s.positions,
                      segments: &s.segments, linksBySelectable: &s.linksBySelectable)
+
+        // ── Inter-base bundles: fat island→island ribbons over the gaps (archipelago mode). The hub, which
+        //    every island links into, reads as the centre by sheer fan-in — no special-casing needed. ──
+        s.afterCalls = s.segments.count
+        emitBaseLinks(baseLinks: r.baseLinks, plateCenters: layout.plateCenters, plateBounds: layout.plateBounds,
+                      plateRadius: layout.plateRadius, segments: &s.segments)
     }
 
     /// Phase 3 — plate rotation: tumble each rotated plate's geometry about its 3-D centre (full
@@ -753,6 +764,51 @@ enum BoardScene {
             let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)
             plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
                                         color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
+        }
+    }
+
+    /// Inter-base bundles (archipelago mode): one arched ribbon-bundle per `BaseLink`, from the source
+    /// island's perimeter (facing the target) to the target island's perimeter, lifted over the gap.
+    /// Thickness = a small fan of parallel arcs whose count grows with the link weight, so heavier
+    /// dependency bundles read as fatter; warm-amber so they stand apart from the cooler file-level arcs.
+    /// The hub island — which every other base links into — becomes the visual centre by fan-in alone.
+    private static func emitBaseLinks(baseLinks: [BaseLink], plateCenters: [String: SIMD3<Float>],
+                                      plateBounds: [String: Rect], plateRadius: [String: Float],
+                                      segments: inout [LineSeg]) {
+        guard !baseLinks.isEmpty else { return }
+        func radius(_ id: String) -> Float {
+            if let r = plateRadius[id] { return r }
+            if let b = plateBounds[id] { return max(b.w, b.d) * 0.5 }
+            return 1
+        }
+        let up = SIMD3<Float>(0, 1, 0)
+        for link in baseLinks {
+            guard let ca = plateCenters[link.from], let cb = plateCenters[link.to] else { continue }
+            var d = cb - ca; d.y = 0
+            let len = simd_length(d)
+            guard len > 0.001 else { continue }
+            let dir = d / len
+            let a = ca + dir * radius(link.from)        // anchor on the source island's rim, facing the target
+            let b = cb - dir * radius(link.to)          // anchor on the target island's rim
+            let perp = SIMD3<Float>(-dir.z, 0, dir.x)
+            let span = simd_length(b - a)
+            let ctrlLift = up * (span * 0.18 + 1.2)     // arc height over the gap
+            let n = max(1, min(5, 1 + Int((log2(Double(max(1, link.weight)) + 1)).rounded(.down))))  // thickness ∝ weight
+            let warmth = Float(min(1.0, 0.45 + Double(link.weight) * 0.04))
+            let color = SIMD3<Float>(0.98, 0.55 + 0.30 * warmth, 0.28)   // warm amber, hotter with weight
+            let steps = 7
+            for k in 0..<n {
+                let off = perp * (Float(k) - Float(n - 1) * 0.5) * 0.28
+                let aa = a + off, bb = b + off
+                let ctrl = (aa + bb) * 0.5 + ctrlLift
+                var prev = aa
+                for sIdx in 1...steps {                  // quadratic bezier arc over the gap
+                    let t = Float(sIdx) / Float(steps), omt = 1 - Float(sIdx) / Float(steps)
+                    let p = omt * omt * aa + 2 * omt * t * ctrl + t * t * bb
+                    segments.append(LineSeg(a: prev, b: p, color: color))
+                    prev = p
+                }
+            }
         }
     }
 
