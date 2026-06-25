@@ -17,6 +17,7 @@ enum VerbinalTools {
         t += capture(actions)
         t += legend(actions)
         t += group(actions)
+        t += bases(actions)
         t += history(actions)
         t += spray(actions)
         t += notes(actions)
@@ -181,6 +182,13 @@ enum VerbinalTools {
             tool("remove_from_group", "Remove elements from a group by canonical NodeID.", obj(["id": str("group id"), "ids": ["type": "array", "items": ["type": "string"], "description": "canonical NodeIDs to remove"]], required: ["id"])) { a in actions.removeFromGroup(a["id"] as? String ?? "", (a["ids"] as? [String]) ?? []) },
             tool("rename_group", "Rename a group.", obj(["id": str("group id"), "name": str("new name")], required: ["id", "name"])) { a in actions.renameGroup(a["id"] as? String ?? "", a["name"] as? String ?? "") },
             tool("delete_group", "Delete a group (does not touch files or board geometry).", obj(["id": str("group id")], required: ["id"])) { a in actions.deleteGroup(a["id"] as? String ?? "") },
+        ]
+    }
+
+    @MainActor private static func bases(_ actions: AppActions) -> [VerbinalTool] {
+        [
+            tool("list_bases", "List the repo split into ISOLATED BASES — cohesive directory clusters, each shown (in the bases/archipelago layout) as an octagon island — plus the bundled dependency links between them. Per base: id, name, file count, LOC, `hub` (a God-module others depend on, placed central). Deterministic; read-only. Use cluster_into_bases to render them.", obj()) { _ in actions.listBases() },
+            tool("cluster_into_bases", "Auto-split the repo into isolated bases (deterministic adaptive-depth directory clustering + hub extraction) and materialize them as overlay groups (one per base) so they render, persist, and are manageable via the group tools. Idempotent — replaces a prior run's bases. Never moves files on disk.", obj()) { _ in actions.clusterIntoBases() },
         ]
     }
 

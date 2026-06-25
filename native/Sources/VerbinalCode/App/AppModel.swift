@@ -233,6 +233,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The repo split into **isolated bases** (octagon islands) + their bundled inter-base links —
+    /// deterministic Tier-1 clustering over `codeGraph` (adaptive-depth directories + hub extraction).
+    /// Cached + rebuilt with analysis; consumed by the archipelago layout and the `*_bases` MCP tools.
+    private var basesMemo = Memoized<BasePartition>()
+    var basePartition: BasePartition {
+        basesMemo.value(at: sceneVersion) { BaseClustering.cluster(codeGraph) }
+    }
+
     // MCP control surface — opt-in (private until you turn it on), persisted. Server lives here so the
     // Settings UI + AppDelegate can start/stop it.
     @Persisted("VerbinalMCPEnabled", onSet: { m in if m.mcpEnabled { m.ensureMCP() } else { m.mcpService?.stop() } })

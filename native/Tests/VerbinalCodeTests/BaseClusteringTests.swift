@@ -1,0 +1,111 @@
+import XCTest
+@testable import VerbinalCode
+
+/// Tier-1 base clustering: a miniature of the glaciarius shape — a tightly cross-referenced `store/` (a
+/// God-module hub) plus per-role feature folders that never call each other. The clustering must keep the
+/// hub WHOLE (not fragment it into slices/sagas/selectors), split the decoupled roles into separate bases,
+/// derive the inter-base links from the call graph, and be deterministic.
+final class BaseClusteringTests: XCTestCase {
+
+    private func mkFn(_ file: String, _ name: String) -> FunctionSymbol {
+        FunctionSymbol(name: name, filePath: file, startLine: 1, endLine: 30, kind: .impure, isAsync: false, isExported: true)
+    }
+
+    /// Build the synthetic graph (files + functions + call edges) shared by the tests.
+    private func sampleGraph() -> CodeGraph {
+        let files: [FileEntry] = [
+            // store/ — one cohesive module: 3 child folders that cross-reference each other heavily.
+            FileEntry(path: "src/store/slices/sliceA.ts", loc: 200, bytes: 4000),
+            FileEntry(path: "src/store/sagas/sagaB.ts", loc: 200, bytes: 4000),
+            FileEntry(path: "src/store/selectors/selC.ts", loc: 200, bytes: 4000),
+            // roles/ — 3 decoupled feature folders (no cross-role calls); each only depends on store.
+            FileEntry(path: "src/roles/guardian/gHome.ts", loc: 200, bytes: 4000),
+            FileEntry(path: "src/roles/guardian/gCard.ts", loc: 200, bytes: 4000),
+            FileEntry(path: "src/roles/coach/cHome.ts", loc: 200, bytes: 4000),
+            FileEntry(path: "src/roles/skater/sHome.ts", loc: 200, bytes: 4000),
+            // a small cross-cutting util.
+            FileEntry(path: "src/util/format.ts", loc: 100, bytes: 2000),
+        ]
+        let fns = [
+            mkFn("src/store/slices/sliceA.ts", "reduce"),
+            mkFn("src/store/sagas/sagaB.ts", "watch"),
+            mkFn("src/store/selectors/selC.ts", "select"),
+            mkFn("src/roles/guardian/gHome.ts", "GuardianHome"),
+            mkFn("src/roles/guardian/gCard.ts", "GuardianCard"),
+            mkFn("src/roles/coach/cHome.ts", "CoachHome"),
+            mkFn("src/roles/skater/sHome.ts", "SkaterHome"),
+            mkFn("src/util/format.ts", "fmt"),
+        ]
+        let byFile = Dictionary(grouping: fns, by: { $0.filePath })
+        let id: (String, String) -> String = { "\($0)#\($1)#0" }
+        let calls: [CallEdge] = [
+            // store internal: slices ↔ sagas ↔ selectors (cross-child within store → store stays cohesive).
+            CallEdge(fromID: id("src/store/slices/sliceA.ts", "reduce"), toID: id("src/store/sagas/sagaB.ts", "watch")),
+            CallEdge(fromID: id("src/store/sagas/sagaB.ts", "watch"), toID: id("src/store/selectors/selC.ts", "select")),
+            CallEdge(fromID: id("src/store/selectors/selC.ts", "select"), toID: id("src/store/slices/sliceA.ts", "reduce")),
+            // guardian internal cohesion (intra-child evidence so roles registers as splittable, not "empty").
+            CallEdge(fromID: id("src/roles/guardian/gHome.ts", "GuardianHome"), toID: id("src/roles/guardian/gCard.ts", "GuardianCard")),
+            // every role → store (hub inbound). NO role → role edges.
+            CallEdge(fromID: id("src/roles/guardian/gHome.ts", "GuardianHome"), toID: id("src/store/slices/sliceA.ts", "reduce")),
+            CallEdge(fromID: id("src/roles/guardian/gCard.ts", "GuardianCard"), toID: id("src/store/sagas/sagaB.ts", "watch")),
+            CallEdge(fromID: id("src/roles/coach/cHome.ts", "CoachHome"), toID: id("src/store/selectors/selC.ts", "select")),
+            CallEdge(fromID: id("src/roles/skater/sHome.ts", "SkaterHome"), toID: id("src/store/slices/sliceA.ts", "reduce")),
+        ]
+        return CodeGraph.build(repo: RepoModel(root: "/r", files: files), functionsByFile: byFile,
+                               importsByFile: [:], callEdges: calls, externalRefs: [])
+    }
+
+    func testHubStaysWholeAndRolesSplit() {
+        let p = BaseClustering.cluster(sampleGraph())
+        let byPath = Dictionary(uniqueKeysWithValues: p.bases.map { ($0.rootPath ?? "·root", $0) })
+
+        // The store hub is ONE base, kept whole — not fragmented into slices/sagas/selectors.
+        let store = byPath["src/store"]
+        XCTAssertNotNil(store, "store is a single base")
+        XCTAssertTrue(store?.isHub ?? false, "store is detected as the hub (everyone calls it)")
+        XCTAssertEqual(store?.files.count, 3, "store keeps all 3 of its files")
+        XCTAssertNil(byPath["src/store/slices"], "store is NOT split into its child folders")
+        XCTAssertNil(byPath["src/store/sagas"], "store is NOT split into its child folders")
+
+        // The decoupled roles split into separate islands.
+        XCTAssertNotNil(byPath["src/roles/guardian"], "guardian is its own base")
+        XCTAssertNotNil(byPath["src/roles/coach"], "coach is its own base")
+        XCTAssertNotNil(byPath["src/roles/skater"], "skater is its own base")
+        XCTAssertEqual(byPath["src/roles/guardian"]?.files.count, 2)
+        XCTAssertEqual(byPath["src/roles"]?.files.count ?? 0, 0, "no empty roles-remainder base is emitted")
+
+        // Exactly one hub.
+        XCTAssertEqual(p.bases.filter { $0.isHub }.count, 1)
+    }
+
+    func testInterBaseLinksFromCallGraph() {
+        let p = BaseClustering.cluster(sampleGraph())
+        func link(_ from: String, _ to: String) -> BaseLink? {
+            p.links.first { $0.from == from && $0.to == to }
+        }
+        // Every role links INTO the store hub…
+        XCTAssertNotNil(link("base:src/roles/guardian", "base:src/store"))
+        XCTAssertNotNil(link("base:src/roles/coach", "base:src/store"))
+        XCTAssertNotNil(link("base:src/roles/skater", "base:src/store"))
+        // …and the decoupled roles have NO link between each other.
+        XCTAssertNil(link("base:src/roles/guardian", "base:src/roles/coach"))
+        XCTAssertNil(link("base:src/roles/coach", "base:src/roles/guardian"))
+        // baseByFile is consistent with the partition.
+        XCTAssertEqual(p.base(forFile: "src/roles/guardian/gHome.ts"), "base:src/roles/guardian")
+        XCTAssertEqual(p.base(forFile: "src/store/sagas/sagaB.ts"), "base:src/store")
+    }
+
+    func testDeterministic() {
+        let a = BaseClustering.cluster(sampleGraph())
+        let b = BaseClustering.cluster(sampleGraph())
+        XCTAssertEqual(a, b, "same graph in → byte-identical partition out (sorted, no Set-order leak)")
+        // bases + links are emitted in sorted order.
+        XCTAssertEqual(a.bases.map { $0.id }, a.bases.map { $0.id }.sorted())
+        XCTAssertEqual(a.links.map { "\($0.from)|\($0.to)" }, a.links.map { "\($0.from)|\($0.to)" }.sorted())
+    }
+
+    func testEmptyRepo() {
+        let g = CodeGraph.build(repo: nil, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [])
+        XCTAssertEqual(BaseClustering.cluster(g), .empty)
+    }
+}

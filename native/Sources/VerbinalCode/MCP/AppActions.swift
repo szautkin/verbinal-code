@@ -605,6 +605,36 @@ struct AppActions {
         m.setGroupScatter(id, Float(amount))
         return "scattered \(id) → spread factor \(m.groupScatter(id))"
     }
+
+    // MARK: bases (deterministic clustering → isolated octagon islands)
+    /// List the repo's auto-computed isolated bases + the bundled links between them (read-only). Each base
+    /// is a cohesive directory cluster; `hub: true` marks a God-module others depend on (placed central).
+    func listBases() -> String {
+        let p = m.basePartition
+        let bases = p.bases.map { b -> [String: Any] in
+            var d: [String: Any] = ["id": b.id, "name": b.name, "files": b.files.count, "loc": b.loc, "hub": b.isHub]
+            if let r = b.rootPath { d["under"] = r }
+            return d
+        }
+        let links = p.links.map { ["from": $0.from, "to": $0.to, "weight": $0.weight] }
+        return json(["count": p.bases.count, "bases": bases, "links": links])
+    }
+    /// Materialize the auto-computed bases as overlay groups (one per base, explicit file members) so they
+    /// render + persist + are manageable via the group tools. Idempotent: drops the groups from a prior run
+    /// (named "Base: …") first. Never moves files on disk.
+    func clusterIntoBases() -> String {
+        let p = m.basePartition
+        guard !p.bases.isEmpty else { return "no repo / no files to cluster" }
+        for id in m.overlay.groups.filter({ $0.name.hasPrefix("Base: ") }).map({ $0.id }) { m.deleteGroup(id) }
+        for b in p.bases {
+            let name = "Base: " + b.name + (b.isHub ? " (hub)" : "")
+            _ = m.createGroup(name: name, members: Set(b.files.map { NodeID.file($0) }), rule: nil, colorHex: nil)
+        }
+        let hubs = p.bases.filter { $0.isHub }.map { $0.name }
+        return "clustered into \(p.bases.count) base(s)\(hubs.isEmpty ? "" : "; hub: \(hubs.joined(separator: ", "))"); "
+             + "\(p.links.count) inter-base link(s)"
+    }
+
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
         let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)
         return r.isEmpty ? nil : r
