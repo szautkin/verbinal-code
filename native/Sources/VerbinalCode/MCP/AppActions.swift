@@ -331,6 +331,20 @@ struct AppActions {
     }
     /// Restore all scene-light values (key/ambient/glow/azimuth/elevation/label) to their defaults.
     func resetLights() -> String { m.resetLights(); return "lights reset to defaults" }
+    // Board input MODES (the Move / Rotate / Edit toggle buttons): they change how a HUMAN board drag/click is
+    // interpreted. Agents act directly (move_plate / rotate_plate / set_instance_override) so these don't gate
+    // agent actions — exposed for completeness + to set up the board for a human.
+    func setMoveMode(_ on: Bool) -> String { m.moveMode = on; return on ? "move mode on — board drag relocates the active plate/group" : "move mode off" }
+    func setRotateMode(_ on: Bool) -> String { m.rotateMode = on; return on ? "rotate mode on — board drag spins the active plate" : "rotate mode off" }
+    func setEditMode(_ on: Bool) -> String { m.shapeEditMode = on; return on ? "shape-edit mode on — a board click opens the picked shape's style editor" : "shape-edit mode off" }
+    /// Remove ONE element from the current selection (the Selection panel's per-row ✕).
+    func deselectNode(_ id: String) -> String { m.selection.remove(id); return "deselected \(id) (\(m.selection.count) remain)" }
+    /// Toggle a category's COLOUR override on/off (the Legend 'Color' switch) without touching its shape/material.
+    func setCategoryColor(_ cat: String, _ on: Bool) -> String {
+        guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat) — use function | file | module | package" }
+        m.setCategoryColorEnabled(category, on)
+        return on ? "\(cat) shows its category colour" : "\(cat) colour off — inherits the default hue"
+    }
     /// Nudge a plate (top-level module) in 3D, layered on the auto plate/galaxy layout. dy lifts it.
     func movePlate(_ module: String, _ dx: Double, _ dz: Double, _ dy: Double) -> String {
         guard !module.isEmpty else { return "module is required (a top-level directory — see list_files)" }

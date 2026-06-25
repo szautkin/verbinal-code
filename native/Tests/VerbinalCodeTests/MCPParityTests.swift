@@ -49,4 +49,19 @@ final class MCPParityTests: XCTestCase {
         XCTAssertTrue(m.selection.contains("file:src/alpha/a.ts"), "its files are selected")
         XCTAssertTrue(a.focusBase("base:nope").contains("unknown"))
     }
+
+    func testInputModesDeselectAndCategoryColor() {
+        let m = freshModel(); let a = AppActions(model: m)
+        XCTAssertTrue(a.setMoveMode(true).contains("move mode on")); XCTAssertTrue(m.moveMode)
+        XCTAssertTrue(a.setRotateMode(true).contains("rotate mode on")); XCTAssertTrue(m.rotateMode)
+        XCTAssertFalse(m.moveMode, "rotate mode is mutually exclusive with move mode")
+        XCTAssertTrue(a.setEditMode(true).contains("on")); XCTAssertTrue(m.shapeEditMode)
+
+        m.selection = ["file:a.ts", "file:b.ts"]
+        XCTAssertTrue(a.deselectNode("file:a.ts").contains("deselected"))
+        XCTAssertEqual(m.selection, ["file:b.ts"])
+
+        XCTAssertTrue(a.setCategoryColor("file", false).contains("inherit"))
+        XCTAssertTrue(a.setCategoryColor("bogus", true).contains("unknown"))
+    }
 }
