@@ -33,6 +33,7 @@ struct AppActions {
         • Structure — get_structure, get_node, find_nodes, get_dependencies, select_node. The canonical code graph (folders, files, functions, imported modules, channels) with stable NodeIDs: dir:/file:/fn:/pkg:/ch:.
         • Shape grammar — classify_node (a function's recovered construct + confidence), set_construct (pin its shape), list_paradigms (per-module paradigm), set_paradigm_hue (tint by paradigm).
         • Layout — set_plates (separate modules onto spatial plates — the ground/foundation per module), set_galaxy (Volatility Galaxy — plates float on a spiral at staggered heights), set_plate_shape (rect | circle | octagon), move_plate (nudge a plate in 3D: dx/dz on the ground, dy lifts it) / rotate_plate (tumble it on any axis — yaw/pitch/roll) / reset_plates, focus_plate (select a plate — it pops, others dim, camera centres on it), apply_onion_layout, scatter_group, move_group, reset_layout.
+        • Bases — list_bases (the repo split into ISOLATED BASES — cohesive clusters — + the bundled links between them; hubs flagged), cluster_into_bases (tag each base as a group), set_bases (ARCHIPELAGO layout: render each base as an octagon island spread across the plane and joined by its dependency links).
         • Diagnostics — find_cycles (dependency cycles, file + function level), highlight_cycles (outline them on the map).
         • Notes — add_note, list_notes, update_note, delete_note. Persistent note-comments attached to code nodes (live in the project's MetaRepo; never edit source).
         • Camera — camera_orbit (degrees), camera_pan, camera_zoom (percent), camera_reset, camera_set_projection, camera_frame.
@@ -273,6 +274,12 @@ struct AppActions {
         m.setGalaxyMode(on)
         return on ? "volatility galaxy on — modules on concentric rings (pure/stable core inner, I/O edge outer)"
                   : "galaxy off"
+    }
+    func setBasesMode(_ on: Bool) -> String {
+        m.setBasesMode(on)
+        guard on else { return "bases / archipelago layout off — back to the single board" }
+        return "bases / archipelago layout on — \(m.basePartition.bases.count) isolated octagon island(s) "
+             + "(\(m.basePartition.links.count) inter-base link(s)); use cluster_into_bases to also tag them as groups"
     }
     func setNoiseDisplay(_ mode: String) -> String {
         guard let m2 = NoiseDisplay(rawValue: mode) else { return "unknown mode: \(mode) — use shrunk | real | hidden" }

@@ -385,6 +385,7 @@ struct ContentView: View {
                     Toggle("Spatial plates (separate modules)", isOn: Binding(get: { model.platesEnabled }, set: { model.setPlatesEnabled($0) }))
                     Toggle("Paradigm hue (tint by module paradigm)", isOn: Binding(get: { model.paradigmHue }, set: { model.setParadigmHue($0) }))
                     Toggle("Volatility galaxy (rings by volatility)", isOn: Binding(get: { model.galaxyMode }, set: { model.setGalaxyMode($0) }))
+                    Toggle("Isolated bases (octagon islands)", isOn: Binding(get: { model.basesMode }, set: { model.setBasesMode($0) }))
                     Picker("Lock/generated files", selection: Binding(get: { model.noiseDisplay }, set: { model.setNoiseDisplay($0) })) {
                         Text("Shrink").tag(NoiseDisplay.shrunk)
                         Text("Real size").tag(NoiseDisplay.real)

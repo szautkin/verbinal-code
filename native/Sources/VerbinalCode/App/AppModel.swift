@@ -302,6 +302,16 @@ final class AppModel: ObservableObject {
     private(set) var galaxyMode = false
     func setGalaxyMode(_ on: Bool) { galaxyMode = on }
 
+    // Bases / archipelago layout: split the repo into ISOLATED BASES (the clustering's cohesive clusters) and
+    // render each as its own octagon island, spatially separated, instead of one shared board. Re-layout on
+    // toggle (memberFileOffsets memoizes by sceneVersion). The default foundational base is the octagon (Phase A).
+    @Persisted("VerbinalBases", onSet: { $0.sceneVersion += 1 })
+    private(set) var basesMode = false
+    func setBasesMode(_ on: Bool) { basesMode = on }
+    /// File → plate KEY for bases mode (empty unless `basesMode`): the clustering's base id per file, fed to
+    /// BoardScene so it draws one octagon island slab per base. Matches `baseFileOffsets`' grouping exactly.
+    var baseKeyByFile: [String: String] { basesMode ? basePartition.baseByFile : [:] }
+
     // How low-signal files (lockfiles / generated / minified / sourcemaps) are sized in CodeWorld: shrunk by
     // default so a 20k-line package-lock.json doesn't dwarf real code, with options for real size or hidden.
     @Persisted("VerbinalNoiseDisplay", onSet: { $0.sceneVersion += 1 })
@@ -773,7 +783,9 @@ final class AppModel: ObservableObject {
             // walkers all follow the offset, no renderer change.
             let plates = galaxyMode
                 ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
-                : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
+                : basesMode
+                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: basePartition.baseByFile)
+                    : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
             if let plates {
                 for (f, o) in plates { offs[f, default: .zero] += o }
             }

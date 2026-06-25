@@ -33,6 +33,7 @@ enum BoardScene {
                       elevations: [String: Float] = [:],   // file path → Y lift, so plates float in 3D (galaxy)
                       plateShape: PlateShape = .octagon,    // DEFAULT foundational base shape: octagon; rect / circle still selectable
                       plateShapes: [String: PlateShape] = [:],  // per-module shape override (one plate ≠ the rest)
+                      baseOf: [String: String] = [:],       // file path → plate-key override (bases/archipelago mode)
                       focusedModule: String? = nil,         // selected plate → it pops, the others mute (dim & desaturate)
                       rotations: [String: simd_quatf] = [:], // module → world-space tumble quaternion (yaw/pitch/roll)
                       mode: ViewMode) -> BuiltBoard {
@@ -40,7 +41,7 @@ enum BoardScene {
                                 callEdges: callEdges, externalRefs: externalRefs, legend: legend, offsets: offsets,
                                 visibleTiers: visibleTiers, paradigmHue: paradigmHue, platesActive: platesActive,
                                 elevations: elevations, plateShape: plateShape, plateShapes: plateShapes,
-                                focusedModule: focusedModule, rotations: rotations, mode: mode))
+                                baseOf: baseOf, focusedModule: focusedModule, rotations: rotations, mode: mode))
     }
 
     /// Assemble the full board from one request. Reads as a short ordered pipeline:
@@ -131,6 +132,7 @@ enum BoardScene {
             // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
             // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
             computePlateDatum(fileCells: fileCells, offsets: r.offsets, elevations: r.elevations, shapeOf: shapeOf,
+                              plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                               plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
                               plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
         }
@@ -283,6 +285,7 @@ enum BoardScene {
         if r.platesActive {
             emitPlateSlabs(repo: r.repo, plateBounds: layout.plateBounds, plateRadius: layout.plateRadius,
                            moduleElevation: layout.moduleElevation, focusedModule: r.focusedModule, shapeOf: layout.shapeOf,
+                           plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                            addInstance: s.addInstance, addPick: s.addBackdropPick, plateGlows: &s.plateGlows)
         }
 
@@ -677,7 +680,7 @@ enum BoardScene {
     /// anchors to the same per-plate origin. Extracted from `build()` (golden-test-locked).
     private static func computePlateDatum(
         fileCells: [(FileEntry, Rect)], offsets: [String: SIMD2<Float>], elevations: [String: Float],
-        shapeOf: (String) -> PlateShape,
+        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
         plateBounds: inout [String: Rect], moduleElevation: inout [String: Float],
         plateCenters: inout [String: SIMD3<Float>],
         discRects: inout [String: Rect], plateRadius: inout [String: Float]
@@ -687,7 +690,7 @@ enum BoardScene {
             let r = offsets[file.path].map {
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
-            let mod = ParadigmClassifier.module(of: file.path)
+            let mod = plateKeyOf(file.path)   // top-level module by default; a base id in bases/archipelago mode
             plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, r) } ?? r
             moduleElevation[mod] = elevations[file.path] ?? 0
             moduleFiles[mod, default: []].append((file.path, file.loc))
@@ -715,12 +718,12 @@ enum BoardScene {
     /// from `build()` (golden-test-locked).
     private static func emitPlateSlabs(repo: RepoModel, plateBounds: [String: Rect], plateRadius: [String: Float],
                                        moduleElevation: [String: Float], focusedModule: String?,
-                                       shapeOf: (String) -> PlateShape,
+                                       shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow]) {
-        var moduleRepFile: [String: String] = [:]   // module → a file in it (the slab's pick target)
-        for f in repo.files { let mm = ParadigmClassifier.module(of: f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
+        var moduleRepFile: [String: String] = [:]   // plate key → a file in it (the slab's pick target)
+        for f in repo.files { let mm = plateKeyOf(f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
         for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
             let pad: Float = 0.7
             let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)

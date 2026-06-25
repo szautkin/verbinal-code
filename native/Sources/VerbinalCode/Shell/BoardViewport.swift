@@ -460,7 +460,7 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedVersion == version { return }
         coord.appliedVersion = version
 
-        let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+        let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
         let board = repo.map {
             BoardScene.build(BoardBuildRequest(
                 repo: $0,
@@ -476,6 +476,7 @@ struct BoardViewport: NSViewRepresentable {
                 elevations: AppModel.shared.memberFileElevations(),
                 plateShape: AppModel.shared.plateShape,
                 plateShapes: AppModel.shared.plateShapes,
+                baseOf: AppModel.shared.baseKeyByFile,
                 focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
                 rotations: AppModel.shared.plateRotations,
                 mode: viewMode))

@@ -100,6 +100,9 @@ struct BoardBuildRequest {
     var elevations: [String: Float] = [:]                // file path → Y lift, so plates float in 3D (galaxy)
     var plateShape: PlateShape = .octagon                // DEFAULT foundational base shape: octagon (was rect); rect / circle still selectable
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
+    var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
+                                                         // groups files into ISOLATED BASES instead of top-level modules.
+                                                         // Empty ⇒ key plates by top-level directory (the default).
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var mode: ViewMode

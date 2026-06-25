@@ -55,6 +55,48 @@ enum BoardLayout {
         return offs
     }
 
+    /// File-path → XZ offset that relocates each file from its global treemap spot into its **base's
+    /// island** — the same nested-treemap "spatial separation, not one plate but many" as
+    /// `plateFileOffsets`, but grouped by the clustering's **bases** (`baseByFile`) instead of by top-level
+    /// directory. So a repo whose whole tree is one top-level module (e.g. `src/`) still splits into many
+    /// isolated octagon islands. Files without a base entry fall back to their top-level module (matching
+    /// `BoardScene`'s `plateKeyOf` fallback so the slab and the offsets agree). Deterministic (bases sorted);
+    /// wider inter-island gap than plates so the islands read as genuinely separated. nil if ≤1 base.
+    nonisolated static func baseFileOffsets(repo: RepoModel?, baseByFile: [String: String]) -> [String: SIMD2<Float>]? {
+        guard let repo, repo.files.count > 1 else { return nil }
+        var byBase: [String: [FileEntry]] = [:]
+        for f in repo.files {
+            let key = baseByFile[f.path] ?? ParadigmClassifier.module(of: f.path)
+            byBase[key, default: []].append(f)
+        }
+        guard byBase.count > 1 else { return nil }   // one base → nothing to separate
+
+        let global = Self.treemapCenters(repo: repo)
+        let b = Glossary.boardSize * 1.9   // islands want more total room than module plates (1.6) for clear gaps
+        // 1) lay out the BASES as weighted pseudo-cells (area ∝ total LOC), sorted for determinism.
+        let basePseudo = byBase.keys.sorted().map { key in
+            FileEntry(path: key, loc: max(1, byBase[key]!.reduce(0) { $0 + $1.loc }), bytes: 0)
+        }
+        let (baseCells, _) = TreemapLayout.compute(files: basePseudo,
+                                                   rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
+        var offs: [String: SIMD2<Float>] = [:]
+        for (pseudo, rect) in baseCells {
+            guard let files = byBase[pseudo.path] else { continue }
+            // 2) Center a SQUARE island in the cell, shrunk to 0.7 of its narrow axis. Octagon/round plates
+            //    re-pack their files into an area-preserving DISC (~1.26× the file-region side, BoardScene
+            //    `computePlateDatum`), which would overflow an elongated treemap cell and collide with the
+            //    neighbour; a 0.7-square keeps that disc inside the cell's narrow axis, so islands never
+            //    overlap (and the empty long-axis slack reads as the gap between islands).
+            let side = max(min(rect.w, rect.d) * 0.7, 0.5)
+            let island = Rect(x: rect.centerX - side / 2, z: rect.centerZ - side / 2, w: side, d: side)
+            let (cells, _) = TreemapLayout.compute(files: files, rect: island)
+            for (file, r) in cells {
+                offs[file.path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[file.path] ?? .zero)
+            }
+        }
+        return offs
+    }
+
     /// Per-module 3D placement for the Volatility Galaxy: ONE smooth spiral. Modules are sorted by a
     /// continuous volatility score (pure/stable → I/O-heavy) and laid on a golden-angle spiral whose radius
     /// and elevation both rise smoothly with rank — no discrete bands. The single source of truth for both

@@ -189,6 +189,7 @@ enum VerbinalTools {
         [
             tool("list_bases", "List the repo split into ISOLATED BASES — cohesive directory clusters, each shown (in the bases/archipelago layout) as an octagon island — plus the bundled dependency links between them. Per base: id, name, file count, LOC, `hub` (a God-module others depend on, placed central). Deterministic; read-only. Use cluster_into_bases to render them.", obj()) { _ in actions.listBases() },
             tool("cluster_into_bases", "Auto-split the repo into isolated bases (deterministic adaptive-depth directory clustering + hub extraction) and materialize them as overlay groups (one per base) so they render, persist, and are manageable via the group tools. Idempotent — replaces a prior run's bases. Never moves files on disk.", obj()) { _ in actions.clusterIntoBases() },
+            tool("set_bases", "Turn the BASES / ARCHIPELAGO layout on or off. On: the repo is split into ISOLATED OCTAGON ISLANDS — one per base (see list_bases) — spread across the plane with gaps and joined by the dependency links, instead of one shared board. The octagon is the default island foundation. A layout mode (wins over plates); persisted. Pair with cluster_into_bases to also tag the islands as named groups.", obj(["on": boolp("true = archipelago of octagon islands, false = single board")])) { a in actions.setBasesMode((a["on"] as? Bool) ?? true) },
         ]
     }
 
