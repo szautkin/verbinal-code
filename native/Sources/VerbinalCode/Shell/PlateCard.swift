@@ -8,6 +8,7 @@ struct PlateCard: View {
     let base: Base
     let partition: BasePartition
     var onJump: (String) -> Void = { _ in }
+    var yawDegrees: Double = 0   // camera-driven turn, so the card lives in 3-D space
 
     private var tint: Color { base.isHub ? .holoAmber : .holoCyan }
     private var links: (inbound: [BaseLink], outbound: [BaseLink]) { partition.links(forBase: base.id) }
@@ -24,7 +25,7 @@ struct PlateCard: View {
                 linksSection
             }
         }
-        .holoPanel(width: 270, tint: tint)
+        .holoPanel(width: 256, tint: tint, yawDegrees: yawDegrees)
     }
 
     private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }

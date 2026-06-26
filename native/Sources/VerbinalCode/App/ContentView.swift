@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var marqueeRect: CGRect?            // live area-select rectangle
     @State private var showLights = false              // the Lighting controls popover
     @State private var pinnedPlate: String?            // a clicked base island: its info card pins + tracks the island
+    @State private var hoveredBase: String?            // a hovered base island: transient tracked card (no cursor card)
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -72,6 +73,10 @@ struct ContentView: View {
                               },
                               onMarquee: { rect, _ in marqueeRect = rect },
                               onHover: { target, point in
+                                  // A base island uses the 3-D-anchored, island-tracking card (not a cursor card):
+                                  // hovering one shows it transiently above its island; moving off clears it.
+                                  if case .base(let id)? = target { hoveredBase = id; cancelShow(); return }
+                                  if hoveredBase != nil { hoveredBase = nil }
                                   if target?.hoverID != closedID { closedID = nil }   // moved off the closed shape
                                   if let target {
                                       cancelClear()                                    // over a shape: not "away"
@@ -88,7 +93,7 @@ struct ContentView: View {
                               onCameraMove: { dismissCard() })
                     .ignoresSafeArea()
                 hoverCard
-                pinnedPlateCard
+                baseCard
                 if let r = marqueeRect {
                     Rectangle().fill(Color.cyan.opacity(0.12))
                         .overlay(Rectangle().stroke(Color.cyan.opacity(0.9), lineWidth: 1))
@@ -143,32 +148,64 @@ struct ContentView: View {
     // The single card: appears (fading in) once the cursor is still on a box ~250ms, then sticks —
     // anchored to that box — interactive (spray) with a close button, until the cursor is away from
     // both box and card for 350ms, or you close it. It does NOT chase the cursor box-to-box.
-    /// A clicked island's info card, PINNED: it persists until dismissed and TRACKS the island as the camera
-    /// orbits. `TimelineView(.animation)` re-projects the plate's world centre from the live camera each frame
-    /// — the camera + render proxy are exposed on the model, so this needs no viewport plumbing.
-    @ViewBuilder private var pinnedPlateCard: some View {
-        if let id = pinnedPlate, let base = model.basePartition.bases.first(where: { $0.id == id }) {
+    /// The base-island info card, ANCHORED IN 3-D: it floats above its island and TRACKS it as the camera
+    /// orbits (a `TimelineView(.animation)` re-projects the plate's world centre from the live camera each
+    /// frame), tilts/yaws with the view, and is joined to the island by a glowing projection tether — so it
+    /// reads as a hologram standing in the scene, not a flat overlay. Shows on hover (transient) and pins on
+    /// click (`pinnedPlate`, sticky + closable). Camera + render proxy are on the model → no viewport plumbing.
+    @ViewBuilder private var baseCard: some View {
+        if let id = pinnedPlate ?? hoveredBase,
+           let base = model.basePartition.bases.first(where: { $0.id == id }) {
+            let pinned = (pinnedPlate == id)
+            let tint: Color = base.isHub ? .holoAmber : .holoCyan
             GeometryReader { geo in
                 TimelineView(.animation) { _ in
                     if let anchor = plateScreenPoint(id, in: geo.size) {
-                        PlateCard(base: base, partition: model.basePartition, onJump: pinBase)
-                            .overlay(alignment: .topTrailing) {
-                                Button { withAnimation(.easeIn(duration: 0.15)) { pinnedPlate = nil } } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 14)).foregroundStyle(.secondary).padding(5)
-                                }
-                                .buttonStyle(.plain).help("Unpin")
-                            }
-                            .position(x: anchor.x, y: max(124, anchor.y - 118))
+                        ZStack(alignment: .topLeading) {
+                            tether(from: anchor, tint: tint)                 // hologram projection beam from the island
+                            PlateCard(base: base, partition: model.basePartition,
+                                      onJump: pinBase, yawDegrees: cameraYaw())
+                                .overlay(alignment: .topTrailing) { if pinned { closeButton } }
+                                .position(x: anchor.x, y: max(118, anchor.y - 134))
+                        }
                     }
                 }
             }
+            .allowsHitTesting(pinned)        // a transient hover card mustn't eat board clicks; a pinned one is interactive
             .transition(.opacity)
         }
     }
 
+    /// A glowing projection beam from the island up toward the card — what makes the card read as anchored in
+    /// 3-D rather than floating free. A bright node sits ON the island; the line fades as it rises.
+    private func tether(from island: CGPoint, tint: Color) -> some View {
+        ZStack {
+            Path { p in p.move(to: island); p.addLine(to: CGPoint(x: island.x, y: island.y - 96)) }
+                .stroke(LinearGradient(colors: [tint.opacity(0.9), tint.opacity(0)], startPoint: .bottom, endPoint: .top),
+                        lineWidth: 1.5)
+                .shadow(color: tint.opacity(0.6), radius: 2)
+            Circle().fill(tint.opacity(0.22)).frame(width: 17, height: 17).position(island)
+            Circle().fill(tint).frame(width: 6, height: 6).position(island).shadow(color: tint, radius: 5)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var closeButton: some View {
+        Button { withAnimation(.easeIn(duration: 0.15)) { pinnedPlate = nil; hoveredBase = nil } } label: {
+            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(5)
+        }
+        .buttonStyle(.plain).help("Unpin")
+    }
+
+    /// A subtle camera-azimuth-driven yaw so the card turns a few degrees as you orbit — it reads as a plane
+    /// standing in 3-D, while staying legibly toward the viewer.
+    private func cameraYaw() -> Double {
+        guard let cam = model.boardCamera else { return 0 }
+        return Double(sin(cam.azimuth)) * 5
+    }
+
     /// Screen point (board-view space) of a base island's centre, projected through the live camera — drives
-    /// the pinned card's anchor so it follows the island during orbit/zoom. nil if the board/camera isn't ready.
+    /// the card's anchor so it follows the island during orbit/zoom. nil if the board/camera isn't ready.
     private func plateScreenPoint(_ id: String, in size: CGSize) -> CGPoint? {
         guard size.width > 0, size.height > 0,
               let world = model.boardRenderProxy?.focusPoint(forID: id),
@@ -178,21 +215,14 @@ struct ContentView: View {
     }
 
     /// Focus an island (camera frame + select its files, via selectPicked) and pin its card — used by the
-    /// pinned card's tappable dependency rows so you can hop island→island.
+    /// card's tappable dependency rows so you can hop island→island.
     private func pinBase(_ id: String) {
         model.selectPicked(.base(id), additive: false)
         withAnimation(.easeOut(duration: 0.18)) { pinnedPlate = id }
     }
 
-    /// True when this hover target is the already-pinned island — so the transient hover card doesn't
-    /// double up on the pinned one.
-    private func isPinned(_ target: HoverTarget) -> Bool {
-        if case .base(let id) = target { return id == pinnedPlate }
-        return false
-    }
-
     @ViewBuilder private var hoverCard: some View {
-        if let target = hoveredTarget, !isPinned(target) {
+        if let target = hoveredTarget {
             cardView(for: target)
                 .overlay(alignment: .topTrailing) {
                     Button(action: closeCard) {
@@ -264,10 +294,8 @@ struct ContentView: View {
             InfoCard.forPackage(module: m, external: ext, importers: n)
         case .channel(let c):
             InfoCard.forChannel(c)
-        case .base(let id):
-            if let b = model.basePartition.bases.first(where: { $0.id == id }) {
-                PlateCard(base: b, partition: model.basePartition, onJump: { model.focusPlate($0) })
-            }
+        case .base:
+            EmptyView()   // base islands use the 3-D-anchored, island-tracking `baseCard` overlay, not a cursor card
         }
     }
 
