@@ -711,6 +711,7 @@ struct AppActions {
         guard let base = m.basePartition.bases.first(where: { $0.id == id }) else { return "unknown base \(id) — see list_bases" }
         m.focusPlate(base.id)
         m.selection = Set(base.files.map { NodeID.file($0) })
+        m.activeCardBase = base.id          // raise its holographic info billboard
         return "focused \(base.name) — island framed, \(base.files.count) file(s) selected"
     }
 

@@ -24,6 +24,7 @@ struct BoardViewport: NSViewRepresentable {
     let rotateMode: Bool                   // drag spins the active plate instead of orbiting
     let activeGroupID: String?             // the authored group a Move-drag relocates
     let activePlateModule: String?         // the plate (module) a Move-drag relocates when no group is active
+    let activeCardBase: String?            // base island whose holographic info billboard floats in the scene
     let visibleTiers: Set<Tier>            // sky / surface / underground on-off
     let viewMode: ViewMode
     let paradigmHue: Bool                  // tint functions by their module's detected paradigm (hue = paradigm)
@@ -88,7 +89,12 @@ struct BoardViewport: NSViewRepresentable {
             // shadow is the deliberate INVERSE: a subtractive dark disc that grounds each plate. (plateGlow is
             // still built/wired so the drag rubber-band keeps compiling; just not rendered.)
             _ = plateGlow
-            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
+            // The holographic plate-info billboard is its OWN decal pass, registered LAST so it composites on
+            // top of everything (its billboard decals use always-on-top depth — see DecalPass).
+            let cardDecals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
+            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline, cardDecals])
+            context.coordinator.cardPass = cardDecals
+            context.coordinator.cardTexCache = PlateCardTextureCache(device: device)
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -268,6 +274,34 @@ struct BoardViewport: NSViewRepresentable {
         rebuildGroupOutlines(coord)
         rebuildVisibleLinks(coord)
         rebuildDecals(coord)
+        applyCardBillboard(coord)
+    }
+
+    /// Place (or clear) the holographic plate-info billboard: render the active island's card to a texture
+    /// and put a CAMERA-FACING quad at the island's world centre, lifted to float above it. The quad lives in
+    /// the 3-D scene — it faces the camera, scales with zoom, and parallaxes on orbit (the DecalPass shader
+    /// handles facing each frame). Gated by (base id + centre) so it only rebuilds when the island changes,
+    /// not every frame.
+    private func applyCardBillboard(_ coord: Coordinator) {
+        guard let cardPass = coord.cardPass else { return }
+        let partition = AppModel.shared.basePartition
+        guard let id = activeCardBase,
+              let base = partition.bases.first(where: { $0.id == id }),
+              let center = coord.renderer?.focusPoint(forID: id),
+              let cache = coord.cardTexCache,
+              let card = cache.texture(for: base, partition: partition)
+        else {
+            if coord.appliedCardKey != nil { cardPass.setDecals([]); coord.appliedCardKey = nil }
+            return
+        }
+        let key = "\(id)|\(center.x),\(center.y),\(center.z)|\(card.aspect)"
+        if coord.appliedCardKey == key { return }
+        coord.appliedCardKey = key
+        let worldH: Float = 13                                         // height in world units → scales with zoom (real 3-D)
+        let worldW = worldH * Float(card.aspect)
+        let lifted = SIMD3<Float>(center.x, center.y + worldH * 0.42 + 3, center.z)   // float just above the island (always-on-top draws over glyphs)
+        let model = translationMatrix(lifted) * scaleMatrix(SIMD3<Float>(worldW, 1, worldH))
+        cardPass.setDecals([DecalPass.Decal(model: model, texture: card.tex, billboard: true)])
     }
 
     /// Feed the ambient EdgePass only the links whose kind is visible (per-kind declutter), or none when
@@ -591,6 +625,9 @@ struct BoardViewport: NSViewRepresentable {
         var cycleHighlight: EdgePass?
         var appliedCycles: Set<String> = []
         var decalPass: DecalPass?
+        var cardPass: DecalPass?                  // the holographic plate-info billboard (its own decal pass, topmost)
+        var cardTexCache: PlateCardTextureCache?
+        var appliedCardKey: String?               // last (base id + center) we placed, to avoid rebuilding each frame
         var plateGlow: PlateGlowPass?
         var contactShadow: ContactShadowPass?
         var textureCache: SprayTextureCache?

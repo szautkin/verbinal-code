@@ -8,7 +8,8 @@ struct PlateCard: View {
     let base: Base
     let partition: BasePartition
     var onJump: (String) -> Void = { _ in }
-    var yawDegrees: Double = 0   // camera-driven turn, so the card lives in 3-D space
+    var yawDegrees: Double = 0   // camera-driven turn (overlay mode)
+    var flat: Bool = false       // true when rendered to a texture for the in-world billboard (the quad gives the 3-D)
 
     private var tint: Color { base.isHub ? .holoAmber : .holoCyan }
     private var links: (inbound: [BaseLink], outbound: [BaseLink]) { partition.links(forBase: base.id) }
@@ -25,7 +26,7 @@ struct PlateCard: View {
                 linksSection
             }
         }
-        .holoPanel(width: 256, tint: tint, yawDegrees: yawDegrees)
+        .holoPanel(width: 256, tint: tint, tiltDegrees: flat ? 0 : 11, yawDegrees: flat ? 0 : yawDegrees)
     }
 
     private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
