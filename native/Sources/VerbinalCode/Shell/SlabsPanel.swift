@@ -174,7 +174,11 @@ private struct SlabRow: View {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 9)).foregroundStyle(.secondary)
                     .help("Zone size — or drag the island's edge on the board")
-                Slider(value: Binding(get: { Double(zoneRadius) }, set: { model.setSlabRadius(slab.id, Float($0)) }), in: 2...40)
+                Slider(value: Binding<Double>(
+                    get: { if let l = model.liveSlabRadius, l.id == slab.id { return Double(l.radius) }
+                           return Double(zoneRadius) },
+                    set: { (v: Double) in model.setLiveSlabRadius(slab.id, Float(v)) }),   // in-buffer scale during drag (smooth)
+                    in: 2...40, onEditingChanged: { editing in if !editing { model.commitLiveSlabRadius() } })   // commit (persist + re-pack) on release
                 Text("⌀\(Int((zoneRadius * 2).rounded()))").font(.cadCaption).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
             }
             if fileCount == 0 && !active {

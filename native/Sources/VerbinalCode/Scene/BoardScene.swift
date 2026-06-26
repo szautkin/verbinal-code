@@ -755,6 +755,11 @@ enum BoardScene {
         let lightened = mix(baseColor, SIMD3<Float>(0.72, 0.74, 0.80), t: userColored ? 0.05 : 0.45)
         return focused ? lightened * 1.15 : lightened * (userColored ? 1.05 : 0.90)
     }
+    static let platePad: Float = 0.7          // slab footprint padding beyond its packed files
+    static let plateThickness: Float = 0.32   // slab Y thickness (so it doesn't vanish edge-on when tumbling)
+    /// A round (octagon/circle) plate's scale for a given disc radius — SHARED by `emitPlateSlabs` and the
+    /// renderer's incremental `setPlateRadius`, so a live edge-drag can't drift from a full rebuild.
+    static func roundPlateScale(radius R: Float) -> SIMD3<Float> { let d = 2 * R + 2 * platePad; return SIMD3<Float>(d, plateThickness, d) }
 
     /// Plate-base tier: one thick, light, pickable foundation slab under each module's cluster + its faint
     /// anchor light-pool. Round plates size the slab to their disc; rect plates to their footprint. Extracted
@@ -770,7 +775,7 @@ enum BoardScene {
         var moduleRepFile: [String: String] = [:]   // plate key → a file in it (the slab's pick target)
         for f in repo.files { let mm = plateKeyOf(f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
         for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
-            let pad: Float = 0.7
+            let pad: Float = Self.platePad
             let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
             let focused = focusedModule == mod
             // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district hue
@@ -783,9 +788,9 @@ enum BoardScene {
             // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
             // — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate falls back.
             let scale: SIMD3<Float>   // thick enough (0.32) that a plate doesn't vanish edge-on when rotating
-            if cls == .prism { scale = SIMD3<Float>(rect.w, 0.32, rect.d) }
-            else if let R = plateRadius[mod] { let d = 2 * R + 2 * pad; scale = SIMD3<Float>(d, 0.32, d) }
-            else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, 0.32, diag) }
+            if cls == .prism { scale = SIMD3<Float>(rect.w, Self.plateThickness, rect.d) }
+            else if let R = plateRadius[mod] { scale = Self.roundPlateScale(radius: R) }
+            else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, Self.plateThickness, diag) }
             let elev = moduleElevation[mod] ?? 0
             let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
             var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),

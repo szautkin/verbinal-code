@@ -175,7 +175,13 @@ final class AppModel: ObservableObject {
     @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false } } }  // drag a SLAB's edge → its zone radius
     /// Transient zone radius while the user drags a slab's edge — drives a live rebuild (no persist) until release.
     private(set) var liveSlabRadius: (id: String, radius: Float)?
-    func setLiveSlabRadius(_ id: String, _ radius: Float) { liveSlabRadius = (id, max(1, radius)); sceneVersion += 1 }
+    func setLiveSlabRadius(_ id: String, _ radius: Float) {
+        let r = max(1, radius)
+        liveSlabRadius = (id, r)
+        // INCREMENTAL: scale the plate octagon in-buffer (smooth edge-drag / slider) — no ~1s rebuild per tick;
+        // its files re-pack on commit (commitLiveSlabRadius → setSlabRadius → one rebuild). Fallback: rebuild.
+        if boardRenderProxy?.setPlateRadius(id, r) != true { sceneVersion += 1 }
+    }
     func commitLiveSlabRadius() { guard let l = liveSlabRadius else { return }; liveSlabRadius = nil; setSlabRadius(l.id, l.radius); sceneVersion += 1 }
     @Published var activeGroupID: String?
     /// Add a finished drag's total delta to the active group's offset (one rebuild + persist on release).

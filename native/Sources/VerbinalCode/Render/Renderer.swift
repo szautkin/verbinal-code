@@ -14,6 +14,7 @@ import simd
     func viewportCenterOnBoard() -> SIMD2<Float>                                 // board-plane point at the viewport centre (new slab zones spawn here)
     func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)]         // current islands' footprints (so a new slab avoids overlap)
     @discardableResult func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool   // INCREMENTAL: recolour a slab plate in-buffer (no rebuild); false if not found → caller falls back
+    @discardableResult func setPlateRadius(_ module: String, _ radius: Float) -> Bool            // INCREMENTAL: rescale a round slab plate in-buffer (live edge-drag); false if not found → caller falls back
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -728,6 +729,27 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             found = true
         }
         if found { auxDirty = true }   // the plate colour shows in the planar reflection → re-render aux
+        return found
+    }
+
+    /// INCREMENTAL resize: rescale a round slab plate to `radius` in-buffer (keeps its translation; drops any
+    /// tumble — flat slabs only), using the SHARED `roundPlateScale` so a live edge-drag matches a rebuild. The
+    /// files don't re-pack live (only the octagon grows/shrinks); the commit rebuild re-packs them. False if not found.
+    @discardableResult
+    func setPlateRadius(_ module: String, _ radius: Float) -> Bool {
+        let scale = BoardScene.roundPlateScale(radius: radius)
+        let stride = MemoryLayout<GPUInstance>.stride
+        var found = false
+        for p in picks {
+            guard case .base(let bid) = p.target, bid == module,
+                  let buf = groups[p.shape]?.buffer, p.local < (groups[p.shape]?.count ?? 0) else { continue }
+            var inst = buf.contents().advanced(by: stride * p.local).load(as: GPUInstance.self)
+            let t = inst.model.columns.3
+            inst.model = translationMatrix(SIMD3<Float>(t.x, t.y, t.z)) * scaleMatrix(scale)
+            withUnsafeBytes(of: &inst) { buf.contents().advanced(by: stride * p.local).copyMemory(from: $0.baseAddress!, byteCount: stride) }
+            found = true
+        }
+        if found { auxDirty = true }
         return found
     }
 
