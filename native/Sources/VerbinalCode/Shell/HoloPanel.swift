@@ -33,17 +33,13 @@ struct HoloPanel: ViewModifier {
     private static let radius: CGFloat = 11
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.radius, style: .continuous) }
 
-    /// Opaque cool dark glass with a vertical gradient + a faint top cyan wash. OPAQUE on purpose: the card is
-    /// rasterized to a texture and drawn in the linear-HDR scene, where any semi-transparent interior pixel
-    /// would blow out under the premultiplied blend + bloom (the "washed-out blob"). With an opaque interior,
-    /// ImageRenderer flattens the rim/scanlines/text onto it (every inside pixel α=1); only OUTSIDE the
-    /// rounded rect stays transparent, so the quad shows just the card silhouette — crisp, no haze.
+    /// Near-opaque cool dark glass with a vertical gradient + a faint top cyan wash — sharp, not muddy.
     private var glass: some View {
         shape.fill(
-            LinearGradient(colors: [Color(red: 0.06, green: 0.10, blue: 0.15),
-                                    Color(red: 0.02, green: 0.04, blue: 0.07)],
+            LinearGradient(colors: [Color(red: 0.05, green: 0.09, blue: 0.13).opacity(0.93),
+                                    Color(red: 0.02, green: 0.04, blue: 0.07).opacity(0.90)],
                            startPoint: .top, endPoint: .bottom))
-        .overlay(shape.fill(LinearGradient(colors: [tint.opacity(0.16), .clear],
+        .overlay(shape.fill(LinearGradient(colors: [tint.opacity(0.10), .clear],
                                            startPoint: .top, endPoint: .center)))
     }
 

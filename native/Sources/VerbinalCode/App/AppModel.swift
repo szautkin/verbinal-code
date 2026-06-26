@@ -220,9 +220,6 @@ final class AppModel: ObservableObject {
         }
     }
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
-    /// The base island whose holographic info billboard is shown in the 3-D scene (hovered or pinned), or
-    /// nil. Set by ContentView; BoardViewport renders the card to a texture + places the billboard quad.
-    @Published var activeCardBase: String?
     @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
 
     /// Read-only structure graph (canonical NodeIDs) the MCP read tools query — the single source of
