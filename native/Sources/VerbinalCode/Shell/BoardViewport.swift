@@ -493,36 +493,54 @@ struct BoardViewport: NSViewRepresentable {
         coord.currentDecals = decals   // cached so a live plate drag can rubber-band the captions
     }
 
+    private static let buildQueue = DispatchQueue(label: "verbinal.board.build", qos: .userInitiated)   // serial: one build at a time
+
     private func applyScene(to coord: Coordinator) {
         if coord.appliedVersion == version { return }
-        coord.appliedVersion = version
-
+        let v = version
+        // An OFF-MAIN build finished for this version → apply it now (cheap, on main). Skip mid plate-drag (the
+        // live preview owns the buffer); the drag commit re-triggers a fresh build.
+        if coord.pendingBoardVersion == v, let board = coord.pendingBoard, !coord.platePreviewActive {
+            coord.pendingBoard = nil; coord.pendingBoardVersion = -1; coord.appliedVersion = v
+            applyBuiltBoard(board, to: coord); return
+        }
+        if coord.buildingVersion == v { return }   // a build for this version is already in flight
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
-        let board = repo.map {
-            BoardScene.build(BoardBuildRequest(
-                repo: $0,
-                functionsByFile: functionsByFile,
-                importsByFile: importsByFile,
-                callEdges: callEdges,
-                externalRefs: externalRefs,
-                legend: legend,
-                offsets: offsets,
-                visibleTiers: visibleTiers,
-                paradigmHue: paradigmHue,
-                platesActive: platesOn,
-                elevations: AppModel.shared.memberFileElevations(),
-                plateShape: AppModel.shared.plateShape,
-                plateShapes: AppModel.shared.plateShapes,
-                plateColors: AppModel.shared.slabColorsForBuild,
-                plateCaptions: AppModel.shared.plateCaptionsForBuild,
-                slabZones: AppModel.shared.slabZonesForBuild,
-                baseOf: AppModel.shared.baseKeyByFile,
-                baseLinks: AppModel.shared.baseLinksForBuild,
-                collapsedBases: AppModel.shared.collapsedBasesForBuild,
-                focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
-                rotations: AppModel.shared.plateRotations,
-                mode: viewMode))
-        } ?? .empty
+        guard let repo = repo else {                // empty board — no heavy build, apply straight away
+            coord.appliedVersion = v; applyBuiltBoard(.empty, to: coord); return
+        }
+        // Snapshot every build input on the MAIN actor (BoardBuildRequest is a value type), then run the heavy
+        // BoardScene.build OFF the main thread so a structural rebuild (assign / rule / layout toggle / watcher)
+        // never FREEZES the UI. The result is stored + applied next runloop via boardReadyTick. (Colour/resize
+        // already update in-buffer with no build; this covers the rebuilds.) NOTE: capture_scene now reflects an
+        // edit only after the board settles (~the build time) rather than synchronously.
+        let request = BoardBuildRequest(
+            repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile, callEdges: callEdges,
+            externalRefs: externalRefs, legend: legend, offsets: offsets, visibleTiers: visibleTiers,
+            paradigmHue: paradigmHue, platesActive: platesOn,
+            elevations: AppModel.shared.memberFileElevations(),
+            plateShape: AppModel.shared.plateShape, plateShapes: AppModel.shared.plateShapes,
+            plateColors: AppModel.shared.slabColorsForBuild, plateCaptions: AppModel.shared.plateCaptionsForBuild,
+            slabZones: AppModel.shared.slabZonesForBuild, baseOf: AppModel.shared.baseKeyByFile,
+            baseLinks: AppModel.shared.baseLinksForBuild, collapsedBases: AppModel.shared.collapsedBasesForBuild,
+            focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
+            rotations: AppModel.shared.plateRotations, mode: viewMode)
+        coord.buildingVersion = v
+        Self.buildQueue.async {
+            let board = BoardScene.build(request)
+            DispatchQueue.main.async {
+                guard coord.buildingVersion == v else { return }   // a newer version superseded this build → drop
+                coord.buildingVersion = -1
+                coord.pendingBoard = board; coord.pendingBoardVersion = v
+                AppModel.shared.boardBuildFinished()   // re-render → updateNSView → applyScene applies the pending board
+            }
+        }
+    }
+
+    /// Apply a built board to the live renderer (instances + camera recenter + decals / links / glows / regions).
+    /// MAIN actor; called from `applyScene` once a build (empty-sync or off-main) is ready.
+    private func applyBuiltBoard(_ board: BuiltBoard, to coord: Coordinator) {
+        let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
         // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
         if AppModel.shared.pendingPlateRecenter {
@@ -653,5 +671,8 @@ struct BoardViewport: NSViewRepresentable {
         var appliedLinkSig: String?
         var appliedSpraysSig: String?
         var appliedVersion = -1
+        var buildingVersion = -1            // version whose BoardScene.build is running off-main (-1 = none)
+        var pendingBoard: BuiltBoard?       // a finished off-main build awaiting apply on the next updateNSView
+        var pendingBoardVersion = -1
     }
 }

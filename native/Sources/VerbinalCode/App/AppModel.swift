@@ -63,6 +63,10 @@ final class AppModel: ObservableObject {
     // delay the tool's reply). A later mutate-then-capture is safe: the pending rebuild is queued before the
     // next tool call's main-actor hop, so it has already run by the time capture_scene fires.
     @Published private(set) var renderTick = 0
+    /// Bumped (on the main actor) when an OFF-MAIN board build finishes, so the view re-runs `updateNSView` and
+    /// applies the freshly-built scene. Distinct from `renderTick` (which REQUESTS a build); this REPORTS one ready.
+    @Published private(set) var boardReadyTick = 0
+    func boardBuildFinished() { boardReadyTick &+= 1 }
     private var renderPending = false
     private func scheduleRender() {
         guard !renderPending else { return }
