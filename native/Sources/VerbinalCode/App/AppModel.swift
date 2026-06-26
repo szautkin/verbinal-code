@@ -448,7 +448,9 @@ final class AppModel: ObservableObject {
     /// plate tracks the default again — the natural "back to default" path (PlateShape has no `.default`).
     func setPlateShape(_ s: PlateShape, for module: String?) {
         guard let module else { setPlateShape(s); return }
-        if s == plateShape { overlay.plateShapes[module] = nil } else { overlay.plateShapes[module] = s }
+        let newVal: PlateShape? = (s == plateShape) ? nil : s
+        guard overlay.plateShapes[module] != newVal else { return }   // no-op (e.g. a Picker's sync-set during a view update) → don't publish
+        overlay.plateShapes[module] = newVal
         overlayChanged()
     }
     /// Per-module shape overrides the build consumes (over the default). Empty unless a plate layout shows.
@@ -894,7 +896,10 @@ final class AppModel: ObservableObject {
     }
     private func mutateSlab(_ id: String, _ body: (inout Slab) -> Void) {
         guard let i = overlay.slabs.firstIndex(where: { $0.id == id }) else { return }
-        body(&overlay.slabs[i]); overlayChanged()
+        let before = overlay.slabs[i]
+        body(&overlay.slabs[i])
+        guard overlay.slabs[i] != before else { return }   // skip no-op writes — a ColorPicker/Picker can fire its set during a view update; publishing then is the "changes from within view updates" warning
+        overlayChanged()
     }
 
     /// A group resolved for rendering: its concrete member NodeIDs + a color (from its hex, or a stable

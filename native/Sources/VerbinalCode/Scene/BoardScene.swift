@@ -766,7 +766,7 @@ enum BoardScene {
             let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
             var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
                                        roughness: 0.85, metalness: 0)
-            if focused { slabInst.emissive = 0.5 }   // a soft glow marks the selected plate
+            if focused { slabInst.emissive = 0.15 }   // a SUBTLE glow marks the selected plate — focus already reads from the dimmed neighbours + brighter tint + recenter; a strong emissive over a wide plate blooms to a white blob in HDR (esp. a dense/vivid island)
             let local = addInstance(cls, slabInst)
             // The slab's pick target: in the bases/archipelago layout the plate key IS a base id, so picking
             // the bare island resolves to the WHOLE base (→ its info card + focus); otherwise fall back to a
