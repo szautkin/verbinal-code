@@ -165,8 +165,13 @@ final class AppModel: ObservableObject {
 
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
     // the group a drag relocates — set when a group is created or selected.
-    @Published var moveMode = false { didSet { if moveMode { rotateMode = false } } }   // drag relocates the active plate
-    @Published var rotateMode = false { didSet { if rotateMode { moveMode = false } } }  // drag SPINS the active plate
+    @Published var moveMode = false { didSet { if moveMode { rotateMode = false; resizeMode = false } } }   // drag relocates the active plate
+    @Published var rotateMode = false { didSet { if rotateMode { moveMode = false; resizeMode = false } } }  // drag SPINS the active plate
+    @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false } } }  // drag a SLAB's edge → its zone radius
+    /// Transient zone radius while the user drags a slab's edge — drives a live rebuild (no persist) until release.
+    private(set) var liveSlabRadius: (id: String, radius: Float)?
+    func setLiveSlabRadius(_ id: String, _ radius: Float) { liveSlabRadius = (id, max(1, radius)); sceneVersion += 1 }
+    func commitLiveSlabRadius() { guard let l = liveSlabRadius else { return }; liveSlabRadius = nil; setSlabRadius(l.id, l.radius); sceneVersion += 1 }
     @Published var activeGroupID: String?
     /// Add a finished drag's total delta to the active group's offset (one rebuild + persist on release).
     func nudgeActiveGroup(dx: Float, dz: Float) {
@@ -410,9 +415,11 @@ final class AppModel: ObservableObject {
                 let rad = Glossary.boardSize * 0.85
                 center = SIMD2<Float>(cos(ang) * rad, sin(ang) * rad)
             }
-            // Explicit radius wins (the user resized it); otherwise auto-fit to the file count so a fresh
-            // filter-slab isn't cramped (empty → the default size).
-            let radius = s.radius ?? max(Self.defaultSlabRadius, sqrt(Float(counts[s.id] ?? 0)) * 1.2)
+            // Live edge-drag wins; else explicit radius (the user resized it); else auto-fit to the file count
+            // so a fresh filter-slab isn't cramped (empty → the default size).
+            let radius: Float
+            if let live = liveSlabRadius, live.id == s.id { radius = live.radius }
+            else { radius = s.radius ?? max(Self.defaultSlabRadius, sqrt(Float(counts[s.id] ?? 0)) * 1.2) }
             z[s.id] = SlabZone(center: center, radius: radius)
         }
         return z

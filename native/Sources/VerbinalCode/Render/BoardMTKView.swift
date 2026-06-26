@@ -16,8 +16,12 @@ final class BoardMTKView: MTKView {
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
     var onRotateDrag: ((simd_quatf, Bool) -> Void)?   // total tumble (world quaternion) for the active plate, committed-on-release
     var onMarquee: ((CGRect, Bool) -> Void)?          // rect (top-left origin), committed-on-release
+    var resizeMode = false                            // drag a slab's edge → its zone radius (the Resize button)
+    var slabCenter: SIMD2<Float>?                     // active slab's zone centre (world XZ) — resize = cursor's distance from it
+    var onResizeDrag: ((Float, Bool) -> Void)?        // new radius (world), committed-on-release
 
     private var didDrag = false
+    private var resizing = false
     private var moveStartGround: SIMD3<Float>?
     private var rotateStart: NSPoint?                // drag origin for a plate tumble (rotate mode, or ⌥ in move mode); vertical drag drives pitch
     private var marqueeStart: NSPoint?
@@ -86,7 +90,11 @@ final class BoardMTKView: MTKView {
         didDrag = false
         let p = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
-        if (moveMode || rotateMode) && hasActiveGroup {
+        resizing = false
+        if resizeMode && hasActiveGroup && slabCenter != nil {
+            resizing = true; moveStartGround = nil; rotateStart = nil; marqueeStart = nil   // a drag now grows/shrinks the active slab's zone
+        }
+        else if (moveMode || rotateMode) && hasActiveGroup {
             // Rotate mode (or ⌥ in move mode) TUMBLES the active plate (yaw+pitch, ⇧ rolls); a plain drag in
             // move mode relocates it. Capture the whole start point — vertical drag drives pitch.
             if rotateMode || event.modifierFlags.contains(.option) { rotateStart = p; moveStartGround = nil }
@@ -102,6 +110,10 @@ final class BoardMTKView: MTKView {
         onCameraMove?()   // ANY drag (orbit/pan/plate-move/spin/marquee) hides hover popovers — the early
                           // returns below otherwise leave a card pinned to a now-moving box.
         let p = convert(event.locationInWindow, from: nil)
+        // Resize mode: a slab's zone radius follows the cursor's distance from the zone centre (drag the edge).
+        if resizing, let c = slabCenter, let now = groundPoint(at: p) {
+            onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), false); return
+        }
         // Rotate mode, or move mode + ⌥: TUMBLE the active plate live — horizontal=yaw, vertical=pitch, ⇧=roll
         // (committed on release; no per-frame board rebuild while dragging).
         if (moveMode || rotateMode), hasActiveGroup, let start = rotateStart {
@@ -118,6 +130,13 @@ final class BoardMTKView: MTKView {
 
     override func mouseUp(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        if resizing {
+            resizing = false
+            if didDrag, let c = slabCenter, let now = groundPoint(at: p) {
+                onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), true)   // commit the new radius
+            }
+            moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
+        }
         if (moveMode || rotateMode), hasActiveGroup, didDrag, let start = rotateStart {
             onRotateDrag?(rotationDelta(from: start, to: p, roll: event.modifierFlags.contains(.shift)), true)   // commit the tumble
             rotateStart = nil; moveStartGround = nil; marqueeStart = nil; return

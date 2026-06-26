@@ -51,6 +51,7 @@ struct ContentView: View {
                               hiddenLinkKinds: model.hiddenLinkKinds,
                               moveMode: model.moveMode,
                               rotateMode: model.rotateMode,
+                              resizeMode: model.resizeMode,
                               activeGroupID: model.activeGroupID,
                               activePlateModule: model.activePlateModule,
                               visibleTiers: model.visibleTiers,
@@ -414,6 +415,15 @@ struct ContentView: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.rotateMode ? .accentColor : nil)
                     .help("Rotate mode: drag to tumble the selected plate about its centre on all 3 axes — horizontal = spin (yaw), vertical = tip (pitch), ⇧-drag = roll. Its files, sky beacons, and underground packages all turn with it")
+                    if model.activePlateModule?.hasPrefix("slab:") == true {
+                        Button { model.resizeMode.toggle() } label: {
+                            Label("Resize", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .tint(model.resizeMode ? .accentColor : nil)
+                        .help("Resize mode: drag the slab's edge to grow/shrink its zone — its files re-pack inside")
+                    }
 
                     if model.activeGroupID != nil {
                         // Split-button: click to spread the active group a bit more (repeatable); the menu

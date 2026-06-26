@@ -22,6 +22,7 @@ struct BoardViewport: NSViewRepresentable {
     let hiddenLinkKinds: Set<LinkKind>     // per-kind declutter (imports / calls / external)
     let moveMode: Bool                     // drag relocates the active group/plate instead of orbiting
     let rotateMode: Bool                   // drag spins the active plate instead of orbiting
+    let resizeMode: Bool                   // drag a slab's edge → its zone radius
     let activeGroupID: String?             // the authored group a Move-drag relocates
     let activePlateModule: String?         // the plate (module) a Move-drag relocates when no group is active
     let visibleTiers: Set<Tier>            // sky / surface / underground on-off
@@ -145,8 +146,16 @@ struct BoardViewport: NSViewRepresentable {
             view.buildContextMenu = { [weak renderer] origin, dir in
                 Self.contextMenu(target: renderer?.pick(origin: origin, dir: dir))
             }
+            // Resize-drag: a slab's zone radius follows the cursor (live rebuild, no persist; commit on release).
+            view.onResizeDrag = { radius, committed in
+                let m = AppModel.shared
+                guard let id = m.activePlateModule, id.hasPrefix("slab:") else { return }
+                if committed { m.commitLiveSlabRadius() } else { m.setLiveSlabRadius(id, radius) }
+            }
             view.moveMode = moveMode
             view.rotateMode = rotateMode
+            view.resizeMode = resizeMode
+            view.slabCenter = Self.activeSlabCenter(resizeMode: resizeMode, active: activePlateModule)
             view.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
 
             context.coordinator.device = device
@@ -214,6 +223,8 @@ struct BoardViewport: NSViewRepresentable {
         guard let bv = nsView as? BoardMTKView else { return }
         bv.moveMode = moveMode
         bv.rotateMode = rotateMode
+        bv.resizeMode = resizeMode
+        bv.slabCenter = Self.activeSlabCenter(resizeMode: resizeMode, active: activePlateModule)
         bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
         applyScene(to: context.coordinator)
         let coord = context.coordinator
@@ -300,6 +311,13 @@ struct BoardViewport: NSViewRepresentable {
             }
         }
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
+    }
+
+    /// The active slab's zone centre, for the edge-resize gesture (cursor distance from it = the new radius).
+    /// nil unless Resize mode is on AND the active plate is a slab.
+    @MainActor private static func activeSlabCenter(resizeMode: Bool, active: String?) -> SIMD2<Float>? {
+        guard resizeMode, let id = active, id.hasPrefix("slab:") else { return nil }
+        return AppModel.shared.slabZonesForBuild[id]?.center
     }
 
     /// Drive a live plate drag (move when `rotation` is identity, tumble when dx==dz==0) entirely in-buffer —
