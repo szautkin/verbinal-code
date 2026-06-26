@@ -696,6 +696,15 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         picker.focusPoint(forID: id)
     }
 
+    /// Screen point (SwiftUI, points) of a board element's anchor — its world focus point projected through
+    /// the current camera. Glues a pinned plate info card over its island as the camera orbits. nil if the
+    /// id is unknown or the point is behind the camera.
+    func projectPlateToScreen(forID id: String, screenSize: CGSize) -> CGPoint? {
+        guard screenSize.width > 0, screenSize.height > 0, let world = focusPoint(forID: id) else { return nil }
+        let asp = Float(screenSize.width / screenSize.height)
+        return projectWorldToScreen(world, viewProjection: camera.viewProjection(aspect: asp), screenSize: screenSize)
+    }
+
     private func encodeSolids(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
         enc.setRenderPipelineState(context.pipeline)
         enc.setDepthStencilState(context.depthState)

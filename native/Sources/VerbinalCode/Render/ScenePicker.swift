@@ -138,6 +138,7 @@ struct ScenePicker {
             case .file(let p):          match = p == id
             case .package(let m, _, _): match = "pkg:\(m)" == id
             case .channel(let c):       match = "ch:\(c.rawValue)" == id
+            case .base(let bid):        match = bid == id          // a base island's slab (bases layout)
             }
             if match { return SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, (e.mn.y + e.mx.y) * 0.5, (e.mn.z + e.mx.z) * 0.5) }
         }

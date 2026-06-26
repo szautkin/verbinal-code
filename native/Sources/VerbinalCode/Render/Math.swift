@@ -1,4 +1,18 @@
 import simd
+import CoreGraphics
+
+/// Project a world-space point through a view-projection matrix to a SwiftUI screen point (top-left origin,
+/// y-down), or nil if it's behind the camera. `screenSize` is the view's size in POINTS (Metal's drawable
+/// maps pixels→points internally, so there's no backing-scale factor here). This is the single shared copy
+/// of the projection formula previously inlined in `ScenePicker` (idsInScreenRect / hoverInfo); used to glue
+/// a pinned plate card over its island as the camera orbits.
+func projectWorldToScreen(_ world: SIMD3<Float>, viewProjection vp: simd_float4x4, screenSize: CGSize) -> CGPoint? {
+    let clip = vp * SIMD4<Float>(world, 1)
+    guard clip.w > 0 else { return nil }
+    let x = (CGFloat(clip.x / clip.w) * 0.5 + 0.5) * screenSize.width
+    let y = (1 - (CGFloat(clip.y / clip.w) * 0.5 + 0.5)) * screenSize.height
+    return CGPoint(x: x, y: y)
+}
 
 // Right-handed matrix helpers with Metal's clip space (depth 0...1, y up).
 

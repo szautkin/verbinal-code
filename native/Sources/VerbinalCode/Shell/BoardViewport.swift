@@ -371,6 +371,7 @@ struct BoardViewport: NSViewRepresentable {
             case .file(let p):           module = ParadigmClassifier.module(of: p)
             case .function(let f):       module = ParadigmClassifier.module(of: f.filePath)
             case .package(let mod, _, _): module = mod
+            case .base(let id):          module = id          // bases layout: the plate key IS the base id
             case .channel:               break
             }
         }

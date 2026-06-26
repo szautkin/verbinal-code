@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var showHelp = false                // controls help popover (decluttered off the board)
     @State private var marqueeRect: CGRect?            // live area-select rectangle
     @State private var showLights = false              // the Lighting controls popover
+    @State private var pinnedPlate: String?            // a clicked base island: its info card pins + tracks the island
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -66,6 +67,8 @@ struct ContentView: View {
                                       return
                                   }
                                   model.selectPicked(target, additive: additive)          // single → select (⇧/⌘ add)
+                                  // Pin the info card when a whole island is clicked; any other click dismisses it.
+                                  if case .base(let id)? = target { pinnedPlate = id } else { pinnedPlate = nil }
                               },
                               onMarquee: { rect, _ in marqueeRect = rect },
                               onHover: { target, point in
@@ -85,6 +88,7 @@ struct ContentView: View {
                               onCameraMove: { dismissCard() })
                     .ignoresSafeArea()
                 hoverCard
+                pinnedPlateCard
                 if let r = marqueeRect {
                     Rectangle().fill(Color.cyan.opacity(0.12))
                         .overlay(Rectangle().stroke(Color.cyan.opacity(0.9), lineWidth: 1))
@@ -139,8 +143,56 @@ struct ContentView: View {
     // The single card: appears (fading in) once the cursor is still on a box ~250ms, then sticks —
     // anchored to that box — interactive (spray) with a close button, until the cursor is away from
     // both box and card for 350ms, or you close it. It does NOT chase the cursor box-to-box.
+    /// A clicked island's info card, PINNED: it persists until dismissed and TRACKS the island as the camera
+    /// orbits. `TimelineView(.animation)` re-projects the plate's world centre from the live camera each frame
+    /// — the camera + render proxy are exposed on the model, so this needs no viewport plumbing.
+    @ViewBuilder private var pinnedPlateCard: some View {
+        if let id = pinnedPlate, let base = model.basePartition.bases.first(where: { $0.id == id }) {
+            GeometryReader { geo in
+                TimelineView(.animation) { _ in
+                    if let anchor = plateScreenPoint(id, in: geo.size) {
+                        PlateCard(base: base, partition: model.basePartition, onJump: pinBase)
+                            .overlay(alignment: .topTrailing) {
+                                Button { withAnimation(.easeIn(duration: 0.15)) { pinnedPlate = nil } } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 14)).foregroundStyle(.secondary).padding(5)
+                                }
+                                .buttonStyle(.plain).help("Unpin")
+                            }
+                            .position(x: anchor.x, y: max(124, anchor.y - 118))
+                    }
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// Screen point (board-view space) of a base island's centre, projected through the live camera — drives
+    /// the pinned card's anchor so it follows the island during orbit/zoom. nil if the board/camera isn't ready.
+    private func plateScreenPoint(_ id: String, in size: CGSize) -> CGPoint? {
+        guard size.width > 0, size.height > 0,
+              let world = model.boardRenderProxy?.focusPoint(forID: id),
+              let cam = model.boardCamera else { return nil }
+        return projectWorldToScreen(world, viewProjection: cam.viewProjection(aspect: Float(size.width / size.height)),
+                                    screenSize: size)
+    }
+
+    /// Focus an island (camera frame + select its files, via selectPicked) and pin its card — used by the
+    /// pinned card's tappable dependency rows so you can hop island→island.
+    private func pinBase(_ id: String) {
+        model.selectPicked(.base(id), additive: false)
+        withAnimation(.easeOut(duration: 0.18)) { pinnedPlate = id }
+    }
+
+    /// True when this hover target is the already-pinned island — so the transient hover card doesn't
+    /// double up on the pinned one.
+    private func isPinned(_ target: HoverTarget) -> Bool {
+        if case .base(let id) = target { return id == pinnedPlate }
+        return false
+    }
+
     @ViewBuilder private var hoverCard: some View {
-        if let target = hoveredTarget {
+        if let target = hoveredTarget, !isPinned(target) {
             cardView(for: target)
                 .overlay(alignment: .topTrailing) {
                     Button(action: closeCard) {
@@ -212,6 +264,10 @@ struct ContentView: View {
             InfoCard.forPackage(module: m, external: ext, importers: n)
         case .channel(let c):
             InfoCard.forChannel(c)
+        case .base(let id):
+            if let b = model.basePartition.bases.first(where: { $0.id == id }) {
+                PlateCard(base: b, partition: model.basePartition, onJump: { model.focusPlate($0) })
+            }
         }
     }
 

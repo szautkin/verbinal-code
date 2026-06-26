@@ -1,0 +1,122 @@
+import SwiftUI
+
+/// The plate info card: what a base ISLAND is, WHY it became its own island (the clustering criteria, made
+/// legible per-island), and its dependency links to the other islands. Pure presentation — all data comes
+/// from the in-memory `BasePartition` — wrapped in the spacecraft-glass `HoloPanel`. Shown on hover and
+/// pinned on click (see `ContentView`). Dependency rows call `onJump` to focus that island.
+struct PlateCard: View {
+    let base: Base
+    let partition: BasePartition
+    var onJump: (String) -> Void = { _ in }
+
+    private var tint: Color { base.isHub ? .holoAmber : .holoCyan }
+    private var links: (inbound: [BaseLink], outbound: [BaseLink]) { partition.links(forBase: base.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            header
+            divider
+            stats
+            divider
+            whySection
+            if !links.inbound.isEmpty || !links.outbound.isEmpty {
+                divider
+                linksSection
+            }
+        }
+        .holoPanel(width: 270, tint: tint)
+    }
+
+    private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(systemName: base.isHub ? "sun.max.fill" : "hexagon.fill")
+                .font(.system(size: 12)).foregroundStyle(tint)
+            Text(base.name).font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
+            if base.isHub {
+                Text("HUB").font(.cadLabel).foregroundStyle(tint)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(tint.opacity(0.20), in: Capsule())
+                    .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var stats: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let r = base.rootPath {
+                Text(r).font(.cadCaption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+            Text("\(base.files.count) files · \(base.loc.formatted()) LOC\(sharePct)")
+                .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
+        }
+    }
+
+    private var sharePct: String {
+        let total = partition.totalLOC
+        guard total > 0 else { return "" }
+        let p = Double(base.loc) / Double(total) * 100
+        return p >= 0.5 ? "  ·  \(Int(p.rounded()))% of repo" : ""
+    }
+
+    private var whySection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("WHY THIS IS AN ISLAND").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
+            Text(whyText).font(.cadCaption).foregroundStyle(.primary.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The clustering rationale, from `BaseClustering` (`base.origin`) + the live inbound count.
+    private var whyText: String {
+        let inN = links.inbound.count
+        switch base.origin {
+        case .hub:                    return "HUB — a God-module \(inN) island\(inN == 1 ? "" : "s") import. Kept whole and placed central."
+        case .topLevel:               return "A top-level folder — its own island by default."
+        case .splitFromParent(let p): return "A big, cohesive subtree split out of \(p)."
+        case .rootCatchAll:           return "Loose files at the repo root (manifests, config)."
+        }
+    }
+
+    @ViewBuilder private var linksSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !links.inbound.isEmpty {
+                linkGroup("DEPENDED ON BY", links.inbound, incoming: true)
+            }
+            if !links.outbound.isEmpty {
+                linkGroup("DEPENDS ON", links.outbound, incoming: false)
+            }
+        }
+    }
+
+    @ViewBuilder private func linkGroup(_ title: String, _ all: [BaseLink], incoming: Bool) -> some View {
+        let shown = Array(all.sorted { $0.weight > $1.weight }.prefix(5))
+        Text(title).font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
+        ForEach(shown) { link in   // BaseLink is Identifiable (one link per ordered pair)
+            linkRow(id: incoming ? link.from : link.to, weight: link.weight, incoming: incoming)
+        }
+        if all.count > shown.count {
+            Text("+\(all.count - shown.count) more").font(.cadCaption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func linkRow(id: String, weight: Int, incoming: Bool) -> some View {
+        Button { onJump(id) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: incoming ? "arrow.down.right" : "arrow.up.right")
+                    .font(.system(size: 8)).foregroundStyle(tint.opacity(0.8))
+                Text(name(for: id)).font(.cadCaption).foregroundStyle(.primary.opacity(0.9)).lineLimit(1)
+                Spacer(minLength: 6)
+                Text("\(weight)").font(.cadCaption).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Focus \(name(for: id))")
+    }
+
+    private func name(for baseID: String) -> String {
+        partition.bases.first { $0.id == baseID }?.name ?? baseID.replacingOccurrences(of: "base:", with: "")
+    }
+}

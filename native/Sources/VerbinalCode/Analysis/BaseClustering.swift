@@ -1,5 +1,26 @@
 import Foundation
 
+/// WHY a directory became its own island — surfaced in the plate info card so the clustering criteria are
+/// legible per-island. The clusterer knows each at materialization: a God-module sink everyone depends on
+/// (`hub`), a top-level folder seed (`topLevel`), a big folder the split-biggest loop broke out of its
+/// parent (`splitFromParent`), or the loose repo-root files catch-all (`rootCatchAll`).
+enum BaseOrigin: Equatable, Sendable {
+    case hub
+    case topLevel
+    case splitFromParent(String)   // display name of the parent folder it was split out of
+    case rootCatchAll
+
+    /// Short tag for the plate card + the `list_bases` MCP result.
+    var label: String {
+        switch self {
+        case .hub:                    return "hub"
+        case .topLevel:               return "top-level folder"
+        case .splitFromParent(let p): return "split from \(p)"
+        case .rootCatchAll:           return "root catch-all"
+        }
+    }
+}
+
 /// One **isolated base**: a cohesive cluster of the repo, rendered (archipelago layout) as an octagon
 /// island. A base owns a set of files (its leaf membership) and a directory `rootPath` it covers; `isHub`
 /// marks a God-module that many other bases depend on (the central "sun"), kept whole instead of split.
@@ -10,13 +31,15 @@ struct Base: Equatable, Sendable {
     let files: [String]      // member file paths (repo-relative, sorted)
     let loc: Int             // Σ member-file LOC
     let isHub: Bool          // a high-inbound hub (kept whole; the layout places it central)
+    let origin: BaseOrigin   // why this directory became its own island (for the plate info card)
 }
 
 /// A bundled dependency link between two bases — one fat edge per ordered pair, weight = Σ crossing edges.
-struct BaseLink: Equatable, Sendable {
+struct BaseLink: Equatable, Sendable, Identifiable {
     let from: String         // base id
     let to: String           // base id
     let weight: Int
+    var id: String { from + "\t" + to }   // unique: one link per ordered (from,to) pair
 }
 
 /// A deterministic partition of the repo into bases + the bundled links between them. Same `CodeGraph` in →
@@ -28,6 +51,15 @@ struct BasePartition: Equatable, Sendable {
     static let empty = BasePartition(bases: [], links: [], baseByFile: [:])
 
     func base(forFile path: String) -> String? { baseByFile[path] }
+
+    /// Σ LOC across all bases — the denominator for a base's share of the repo (used by the plate card).
+    var totalLOC: Int { bases.reduce(0) { $0 + $1.loc } }
+
+    /// The inter-base links touching `id`, split by direction. `inbound` = islands that depend ON this one
+    /// (this is a sink for them); `outbound` = islands this one depends on. Both stay sorted (deterministic).
+    func links(forBase id: String) -> (inbound: [BaseLink], outbound: [BaseLink]) {
+        (inbound: links.filter { $0.to == id }, outbound: links.filter { $0.from == id })
+    }
 }
 
 /// **Tier-1 base clustering**: adaptive-depth directory clustering + hub extraction over the `CodeGraph`.
@@ -225,12 +257,22 @@ enum BaseClustering {
             filesByBase[oid, default: []].append(f)
             baseByFile[f] = oid
         }
+        // Why each surviving base dir became an island — hub > top-level seed > split-from-parent (the
+        // split-biggest loop broke a big folder out of its parent) > the loose-root catch-all.
+        func originOf(_ dir: String?) -> BaseOrigin {
+            guard let dir else { return .rootCatchAll }
+            if hubSet.contains(dir) { return .hub }
+            if topDirs.contains(dir) { return .topLevel }
+            let segs = dir.split(separator: "/")
+            let parent = segs.count >= 2 ? String(segs[segs.count - 2]) : String(segs.first ?? Substring(dir))
+            return .splitFromParent(parent)
+        }
         var bases: [Base] = filesByBase.map { (bid, files) in
             let dir = bid == rootBaseID ? nil : String(bid.dropFirst("base:".count))
             let name = dir.map { String($0.split(separator: "/").last ?? Substring($0)) } ?? "·root"
             let loc = files.reduce(0) { $0 + (locByFile[$1] ?? 0) }
             return Base(id: bid, name: name, rootPath: dir, files: files.sorted(), loc: loc,
-                        isHub: dir.map { hubSet.contains($0) } ?? false)
+                        isHub: dir.map { hubSet.contains($0) } ?? false, origin: originOf(dir))
         }
         bases.sort { $0.id < $1.id }
 

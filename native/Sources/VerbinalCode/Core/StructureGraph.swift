@@ -28,6 +28,7 @@ enum NodeID {
         case .file(let p):           return file(p)
         case .package(let m, _, _):  return module(m)
         case .channel(let c):        return channel(c)
+        case .base(let id):          return id          // base ids are already canonical ("base:…")
         }
     }
 }

@@ -760,9 +760,13 @@ enum BoardScene {
                                        roughness: 0.85, metalness: 0)
             if focused { slabInst.emissive = 0.5 }   // a soft glow marks the selected plate
             let local = addInstance(cls, slabInst)
-            if let rep = moduleRepFile[mod] {        // pick the slab → select this plate (boxes on top win first)
+            // The slab's pick target: in the bases/archipelago layout the plate key IS a base id, so picking
+            // the bare island resolves to the WHOLE base (→ its info card + focus); otherwise fall back to a
+            // representative file (plates/galaxy layout, where a plate has no Base record).
+            let slabTarget: HoverTarget? = mod.hasPrefix("base:") ? .base(mod) : moduleRepFile[mod].map { .file($0) }
+            if let slabTarget {                      // pick the slab → select this plate (boxes on top win first)
                 addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
-                        SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), .file(rep), 1)
+                        SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), slabTarget, 1)
             }
             // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the void.
             let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)

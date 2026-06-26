@@ -95,6 +95,32 @@ final class BaseClusteringTests: XCTestCase {
         XCTAssertEqual(p.base(forFile: "src/store/sagas/sagaB.ts"), "base:src/store")
     }
 
+    /// The plate-card data: `origin` (why each island exists) + the `links(forBase:)` / `totalLOC` helpers.
+    func testBaseOriginAndLinkHelpers() {
+        let p = BaseClustering.cluster(sampleGraph())
+        let byPath = Dictionary(uniqueKeysWithValues: p.bases.map { ($0.rootPath ?? "·root", $0) })
+
+        // origin: the hub is flagged .hub; a split feature folder reports the parent it broke out of.
+        XCTAssertEqual(byPath["src/store"]?.origin, .hub)
+        XCTAssertEqual(byPath["src/roles/guardian"]?.origin, .splitFromParent("roles"))
+
+        // links(forBase:): the store hub is a pure SINK — every role depends on it, it depends on none.
+        let store = "base:src/store"
+        let storeLinks = p.links(forBase: store)
+        XCTAssertEqual(storeLinks.outbound.count, 0, "the hub depends on nothing")
+        XCTAssertGreaterThanOrEqual(storeLinks.inbound.count, 3, "every role depends on the hub")
+        XCTAssertTrue(storeLinks.inbound.allSatisfy { $0.to == store })
+
+        // guardian: depends on the store, depended on by none.
+        let g = p.links(forBase: "base:src/roles/guardian")
+        XCTAssertEqual(g.inbound.count, 0)
+        XCTAssertTrue(g.outbound.contains { $0.to == store })
+
+        // totalLOC = Σ base loc.
+        XCTAssertEqual(p.totalLOC, p.bases.reduce(0) { $0 + $1.loc })
+        XCTAssertGreaterThan(p.totalLOC, 0)
+    }
+
     func testDeterministic() {
         let a = BaseClustering.cluster(sampleGraph())
         let b = BaseClustering.cluster(sampleGraph())

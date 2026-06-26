@@ -994,13 +994,23 @@ final class AppModel: ObservableObject {
             if !additive { selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil; activePlateModule = nil }
             return
         }
+        // Clicking a whole base ISLAND (its bare octagon slab): focus it — pop the plate, glide the camera to
+        // frame it, and select its member files (mirrors AppActions.focusBase). Distinct from per-element
+        // selection below, so it returns early.
+        if case .base(let id) = target {
+            focusPlate(id)                                       // sets activePlateModule = id + recenters
+            let ids = Set((basePartition.bases.first { $0.id == id }?.files ?? []).map { NodeID.file($0) })
+            selection = additive ? selection.union(ids) : ids
+            selectedFunction = nil; selectedFocusID = id
+            return
+        }
         // Arm the plate under this pick for a Move-drag (only while a plate/galaxy layout is showing).
         if platesEnabled || galaxyMode {
             switch target {
             case .file(let p):          activePlateModule = ParadigmClassifier.module(of: p)
             case .function(let f):      activePlateModule = ParadigmClassifier.module(of: f.filePath)
             case .package(let m, _, _): activePlateModule = m
-            case .channel:              break
+            case .channel, .base:       break
             }
         } else { activePlateModule = nil }
         let id = NodeID.of(target)
@@ -1015,6 +1025,7 @@ final class AppModel: ObservableObject {
         case .file(let p):           selectedPath = p; selectedFunction = nil; selectedFocusID = p
         case .package(let m, _, _):  selectedFocusID = "pkg:\(m)"
         case .channel(let c):        selectedFocusID = "ch:\(c.rawValue)"
+        case .base(let id):          selectedFocusID = id     // unreachable (handled above); keeps the switch exhaustive
         }
     }
 

@@ -662,7 +662,8 @@ struct AppActions {
     func listBases() -> String {
         let p = m.basePartition
         let bases = p.bases.map { b -> [String: Any] in
-            var d: [String: Any] = ["id": b.id, "name": b.name, "files": b.files.count, "loc": b.loc, "hub": b.isHub]
+            var d: [String: Any] = ["id": b.id, "name": b.name, "files": b.files.count, "loc": b.loc,
+                                    "hub": b.isHub, "origin": b.origin.label]
             if let r = b.rootPath { d["under"] = r }
             return d
         }

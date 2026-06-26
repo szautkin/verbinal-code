@@ -6,6 +6,7 @@ enum HoverTarget {
     case file(String)                                               // surface file slab (path)
     case package(module: String, external: Bool, importers: Int)    // underground (one per package)
     case channel(ExternalChannel)                                   // sky
+    case base(String)                                               // a whole base island's octagon slab (base id) — bases/archipelago layout
 
     // Stable identity for hover coalescing.
     var hoverID: String {
@@ -14,6 +15,7 @@ enum HoverTarget {
         case .file(let p):           return "file:\(p)"
         case .package(let m, _, _):  return "pkg:\(m)"
         case .channel(let c):        return "ch:\(c.rawValue)"
+        case .base(let id):          return id          // already "base:…"
         }
     }
 }
