@@ -385,6 +385,14 @@ final class AppModel: ObservableObject {
     var baseLinksForBuild: [BaseLink] { basesMode ? effectivePartition.links : [] }
     /// Per-key slab tint overrides for the bases build; auto-bases fall back to the hashed district colour.
     var slabColorsForBuild: [String: SIMD3<Float>] { basesMode ? effectivePartition.slabColors : [:] }
+    /// On-board NAME captions, user slabs only (an island that actually holds files) → so you can tell which
+    /// island is which slab. Auto-bases stay uncaptioned, so a NAMED island reads as "this is one of mine".
+    var plateCaptionsForBuild: [String: String] {
+        guard basesMode else { return [:] }
+        var m: [String: String] = [:]
+        for s in overlay.slabs where s.enabled && (effectivePartition.slabFileCount[s.id] ?? 0) > 0 { m[s.id] = s.name }
+        return m
+    }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
     @Published private(set) var collapsedBases: Set<String> = []

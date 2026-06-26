@@ -488,6 +488,7 @@ struct BoardViewport: NSViewRepresentable {
                 plateShape: AppModel.shared.plateShape,
                 plateShapes: AppModel.shared.plateShapes,
                 plateColors: AppModel.shared.slabColorsForBuild,
+                plateCaptions: AppModel.shared.plateCaptionsForBuild,
                 baseOf: AppModel.shared.baseKeyByFile,
                 baseLinks: AppModel.shared.baseLinksForBuild,
                 collapsedBases: AppModel.shared.collapsedBasesForBuild,
@@ -528,8 +529,16 @@ struct BoardViewport: NSViewRepresentable {
         coord.linksBySelectable = board.linksBySelectable
         coord.fileFaces = board.fileFaces
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
+        // Slab name captions ride in the same array (faceUp) so they reuse the text-texture cache + decal pass.
         coord.packageDecals = board.packageLabels.compactMap { label in
             guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
+            if label.faceUp {
+                // A slab's NAME, floating over its island like a MAP PIN so you can tell which island is which
+                // slab. Billboarded (always faces the camera → readable from any orbit) + drawn on top (the
+                // billboard path uses an .always depth state) so the 153-glyph carpet never buries it.
+                return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
+                                       texture: tex, billboard: true)
+            }
             // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
             // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
             // radius, so all labels read the same). Negative X reads upright from below the board.

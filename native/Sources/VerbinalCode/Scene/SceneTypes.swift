@@ -80,9 +80,10 @@ struct FileFace {
 // packages apart). `text` is already abbreviated for long module names.
 struct PackageLabel {
     var center: SIMD3<Float>   // world point just below the resistor (var: rides a tumbled plate)
-    let half: Float            // square half-extent
+    var half: Float            // square half-extent (package: ignored, fixed size; slab caption: the on-board size)
     let text: String
     var rotation: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)   // the plate's tumble (stored quat) → label stays rigid on its package
+    var faceUp: Bool = false   // false = package label under the board (reads from below); true = slab name caption floating ON its island (reads from above)
 }
 
 // The full input to `BoardScene.build` — the 18 knobs that drive scene assembly, collapsed into one
@@ -104,6 +105,7 @@ struct BoardBuildRequest {
     var plateShape: PlateShape = .octagon                // DEFAULT foundational base shape: octagon (was rect); rect / circle still selectable
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
     var plateColors: [String: SIMD3<Float>] = [:]        // per-key slab tint override (user slabs); else the hashed district colour
+    var plateCaptions: [String: String] = [:]            // per-key on-board name caption (user slabs only) → the island shows its name
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
                                                          // groups files into ISOLATED BASES instead of top-level modules.
                                                          // Empty ⇒ key plates by top-level directory (the default).

@@ -295,8 +295,9 @@ enum BoardScene {
             emitPlateSlabs(repo: r.repo, plateBounds: layout.plateBounds, plateRadius: layout.plateRadius,
                            moduleElevation: layout.moduleElevation, focusedModule: r.focusedModule, shapeOf: layout.shapeOf,
                            plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
-                           plateColors: r.plateColors,
-                           addInstance: s.addInstance, addPick: s.addBackdropPick, plateGlows: &s.plateGlows)
+                           plateColors: r.plateColors, plateCaptions: r.plateCaptions,
+                           addInstance: s.addInstance, addPick: s.addBackdropPick,
+                           plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
@@ -401,6 +402,7 @@ enum BoardScene {
         // built), so a caption stays stuck to its package face — not detaching (frozen) nor keeping a
         // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
         for i in s.packageLabels.indices {
+            if s.packageLabels[i].faceUp { continue }   // slab captions float world-flat ABOVE the island (not projected onto the tumbled surface, where glyphs would bury them)
             if let pr = plate(s.packageLabels[i].center.x, s.packageLabels[i].center.z) {
                 s.packageLabels[i].center = plateRidePoint(pr.R, s.packageLabels[i].center)
                 s.packageLabels[i].rotation = pr.q.stored
@@ -735,10 +737,10 @@ enum BoardScene {
     private static func emitPlateSlabs(repo: RepoModel, plateBounds: [String: Rect], plateRadius: [String: Float],
                                        moduleElevation: [String: Float], focusedModule: String?,
                                        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
-                                       plateColors: [String: SIMD3<Float>],
+                                       plateColors: [String: SIMD3<Float>], plateCaptions: [String: String],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
-                                       plateGlows: inout [PlateGlow]) {
+                                       plateGlows: inout [PlateGlow], packageLabels: inout [PackageLabel]) {
         func slabColor(_ mod: String) -> SIMD3<Float> { plateColors[mod] ?? Glossary.districtColor(mod) }
         var moduleRepFile: [String: String] = [:]   // plate key → a file in it (the slab's pick target)
         for f in repo.files { let mm = plateKeyOf(f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
@@ -778,6 +780,14 @@ enum BoardScene {
             let gc = slabColor(mod) * (focused ? 0.30 : 0.18)
             plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
                                         color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
+            // The slab's NAME, lying flat over its island so you can tell which island is which slab. Only user
+            // slabs are captioned (auto-bases stay anonymous → a NAMED island reads as "mine"). It floats a bit
+            // above the glyph carpet and is sized to the island, world-flat (rendered with faceUp in BoardViewport).
+            if let caption = plateCaptions[mod] {
+                let side = min(max(min(scale.x, scale.z) * 0.7, 3.0), 7.0)
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 2.0, rect.centerZ),
+                                                  half: side, text: caption, faceUp: true))
+            }
         }
     }
 
