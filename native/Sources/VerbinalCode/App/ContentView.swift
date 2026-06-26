@@ -427,7 +427,7 @@ struct ContentView: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .tint(model.rotateMode ? .accentColor : nil)
                     .help("Rotate mode: drag to tumble the selected plate about its centre on all 3 axes — horizontal = spin (yaw), vertical = tip (pitch), ⇧-drag = roll. Its files, sky beacons, and underground packages all turn with it")
-                    if model.activePlateModule?.hasPrefix("slab:") == true {
+                    if model.activePlateModule?.isSlabKey == true {
                         Button { model.resizeMode.toggle() } label: {
                             Label("Resize", systemImage: "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))

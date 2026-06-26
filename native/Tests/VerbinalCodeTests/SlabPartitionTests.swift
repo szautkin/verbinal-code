@@ -49,6 +49,20 @@ final class SlabPartitionTests: XCTestCase {
         XCTAssertEqual(eff.keyByFile["src/b.test.ts"], m.basePartition.baseByFile["src/b.test.ts"], "test files return to auto-base")
     } }
 
+    func testMoveSelectionBetweenSlabs() { withModel { m in
+        let tests = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        let custom = m.createSlab(name: "Custom")
+        // Select a rule-claimed file + a loose file, then move BOTH onto the custom slab.
+        m.selection = ["file:src/b.test.ts", "file:src/util.ts"]
+        XCTAssertEqual(m.selectionFileIDs(), ["file:src/b.test.ts", "file:src/util.ts"])
+        XCTAssertEqual(m.assignSelectionToSlab(custom), 2)
+        let eff = m.effectivePartition
+        XCTAssertEqual(eff.keyByFile["src/b.test.ts"], custom, "manual move wins over the Tests rule (moved between slabs)")
+        XCTAssertEqual(eff.keyByFile["src/util.ts"], custom)
+        XCTAssertNotEqual(eff.keyByFile["src/c.test.ts"], custom, "an UNselected test file stays on Tests")
+        XCTAssertEqual(eff.keyByFile["src/c.test.ts"], tests)
+    } }
+
     func testDeterministic() { withModel { m in
         _ = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
         let a = m.effectivePartition

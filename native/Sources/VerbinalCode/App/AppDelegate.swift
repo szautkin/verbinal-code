@@ -29,8 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppModel.shared.flushOverlaySave()   // commit any debounced slab/overlay edit before quitting
         AppModel.shared.mcpService?.stop()
         AppModel.shared.stopWatching()
+    }
+
+    // Losing focus (e.g. switching to Xcode to ⌘R) flushes any pending overlay edit — so a debounced slab
+    // change survives even an abrupt relaunch that never delivers applicationWillTerminate.
+    func applicationDidResignActive(_ notification: Notification) {
+        AppModel.shared.flushOverlaySave()
     }
 
     @MainActor @objc private func showSettings() {

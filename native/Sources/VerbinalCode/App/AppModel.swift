@@ -25,7 +25,7 @@ struct Memoized<Value> {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
-    @Published var repo: RepoModel?
+    @Published var repo: RepoModel? { didSet { analysisVersion += 1 } }   // feeds analysisRepo → codeGraph
     @Published var tree: [FileTreeNode] = []
     @Published var selectedPath: String?
     @Published var selectedFunction: FunctionSymbol?
@@ -38,10 +38,15 @@ final class AppModel: ObservableObject {
 
     // Analysis (filled asynchronously after a repo loads). `sceneVersion` bumps whenever the
     // board needs rebuilding (new repo, or analysis finished).
-    @Published var functionsByFile: [String: [FunctionSymbol]] = [:]
-    @Published var importsByFile: [String: [ImportSpec]] = [:]
-    @Published var callEdges: [CallEdge] = []
-    @Published var externalRefs: [ExternalRef] = []
+    // `analysisVersion` is SEPARATE: it bumps ONLY when the analysis inputs change (these arrays + repo +
+    // excludedDirs), and the expensive graph/clustering/classification memos key on IT — so an overlay edit
+    // (slab colour/move/assign/rule, which bumps only sceneVersion) never re-runs the whole pipeline. This is
+    // the fix for the per-edit ~1.5s stall (the graph was re-analysed on every sceneVersion bump).
+    @Published private(set) var analysisVersion = 0
+    @Published var functionsByFile: [String: [FunctionSymbol]] = [:] { didSet { analysisVersion += 1 } }
+    @Published var importsByFile: [String: [ImportSpec]] = [:] { didSet { analysisVersion += 1 } }
+    @Published var callEdges: [CallEdge] = [] { didSet { analysisVersion += 1 } }
+    @Published var externalRefs: [ExternalRef] = [] { didSet { analysisVersion += 1 } }
     /// Per-file source lines, retained after analysis so the live watcher can re-parse only the files
     /// that changed and rebuild the call graph from memory — never re-reading unchanged files from disk.
     var contentsByFile: [String: [String]] = [:]
@@ -246,7 +251,7 @@ final class AppModel: ObservableObject {
 
     private var graphMemo = Memoized<CodeGraph>()
     var codeGraph: CodeGraph {
-        graphMemo.value(at: sceneVersion) {
+        graphMemo.value(at: analysisVersion) {   // analysis-only — NOT invalidated by overlay/slab/layout edits
             CodeGraph.build(repo: analysisRepo, functionsByFile: functionsByFile, importsByFile: importsByFile,
                             callEdges: callEdges, externalRefs: externalRefs)
         }
@@ -257,7 +262,16 @@ final class AppModel: ObservableObject {
     /// Cached + rebuilt with analysis; consumed by the archipelago layout and the `*_bases` MCP tools.
     private var basesMemo = Memoized<BasePartition>()
     var basePartition: BasePartition {
-        basesMemo.value(at: sceneVersion) { BaseClustering.cluster(codeGraph) }
+        basesMemo.value(at: analysisVersion) { BaseClustering.cluster(codeGraph) }   // clustering is analysis-only — the slab OVERLAY is applied in effectivePartition
+    }
+    private var fileEdgesMemo = Memoized<[(from: String, to: String, w: Int)]>()
+    /// Directed file→file dependency edges — ANALYSIS-only (graph + base file set), so cached on
+    /// analysisVersion. `effectivePartition` reuses this instead of recomputing the graph-wide edges on every
+    /// overlay edit (it was ~150 ms/edit on a big repo).
+    private var directedFileEdges: [(from: String, to: String, w: Int)] {
+        fileEdgesMemo.value(at: analysisVersion) {
+            BaseClustering.fileEdges(codeGraph, knownFiles: Set(basePartition.baseByFile.keys)).directed
+        }
     }
 
     /// The EFFECTIVE archipelago partition once user **slabs** are applied: slab manual members + rules
@@ -294,7 +308,7 @@ final class AppModel: ObservableObject {
             for s in slabs where !(s.rule?.isEmpty ?? true) {  // pass 2 — rule matches for the rest, by order
                 for f in overlay.slabFiles(of: s, in: g) { claim(f, s.id) }
             }
-            let directed = BaseClustering.fileEdges(g, knownFiles: Set(base.baseByFile.keys)).directed
+            let directed = directedFileEdges   // analysis-only, cached on analysisVersion (not recomputed per overlay edit)
             var colors: [String: SIMD3<Float>] = [:]
             for s in slabs { colors[s.id] = BoardLayout.groupColor(s.colorHex, s.id) }
             return EffectivePartition(keyByFile: keyByFile,
@@ -310,7 +324,7 @@ final class AppModel: ObservableObject {
     /// every time). Keyed on `sceneVersion`, so it rebuilds with the analysis and stays correct after edits.
     private var classMemo = Memoized<[String: Classification]>()
     var classifications: [String: Classification] {
-        classMemo.value(at: sceneVersion) {
+        classMemo.value(at: analysisVersion) {   // analysis-only (functions/edges/refs) — overlay edits don't touch it
             ConstructClassifier.classifyAll(functionsByFile: functionsByFile,
                                             callEdges: callEdges, externalRefs: externalRefs)
         }
@@ -400,6 +414,9 @@ final class AppModel: ObservableObject {
     }
     /// Default zone radius for a slab with no explicit size yet (RTS free-zone footprint).
     static let defaultSlabRadius: Float = 4.0
+    /// Auto-fit zone radius for a slab with no explicit size — grows with the file count so a fresh
+    /// filter-slab isn't cramped; an empty slab gets the default. One source for this formula.
+    static func autoFitRadius(forFileCount n: Int) -> Float { max(defaultSlabRadius, sqrt(Float(max(0, n))) * 1.2) }
     /// Free-zone GEOMETRY per slab key for the build: the island renders at THIS centre+radius (not the file
     /// bbox), so an empty slab is still visible and its files pack inside. An unplaced/legacy slab (no centre)
     /// falls on a deterministic golden-angle ring so it's visible and not stacked until the user moves it.
@@ -419,7 +436,7 @@ final class AppModel: ObservableObject {
             // so a fresh filter-slab isn't cramped (empty → the default size).
             let radius: Float
             if let live = liveSlabRadius, live.id == s.id { radius = live.radius }
-            else { radius = s.radius ?? max(Self.defaultSlabRadius, sqrt(Float(counts[s.id] ?? 0)) * 1.2) }
+            else { radius = s.radius ?? Self.autoFitRadius(forFileCount: counts[s.id] ?? 0) }
             z[s.id] = SlabZone(center: center, radius: radius)
         }
         return z
@@ -442,7 +459,7 @@ final class AppModel: ObservableObject {
     // otherwise become islands). Persisted per-repo in the overlay; the raw Files tree still shows them.
     func setDirExcluded(_ dir: String, _ excluded: Bool) {
         let changed = excluded ? overlay.excludedDirs.insert(dir).inserted : (overlay.excludedDirs.remove(dir) != nil)
-        if changed { overlayChanged() }
+        if changed { analysisVersion += 1; overlayChanged() }   // excludedDirs feeds analysisRepo → re-graph (the one overlay field that affects analysis)
     }
     func isDirExcluded(_ dir: String) -> Bool { overlay.excludedDirs.contains(dir) }
     /// Directories the "Skip directories" UI offers: every top-level dir of the open repo PLUS any already-
@@ -541,7 +558,7 @@ final class AppModel: ObservableObject {
     func movePlate(_ module: String, dx: Float, dy: Float, dz: Float) {
         // A slab's position IS its free-zone centre (authored metadata), not an offset on a content-derived
         // spot. First move captures the current effective centre (fallback ring / placed) then shifts it.
-        if module.hasPrefix("slab:"), let i = overlay.slabs.firstIndex(where: { $0.id == module }) {
+        if module.isSlabKey, let i = overlay.slabs.firstIndex(where: { $0.id == module }) {
             let cur = slabZonesForBuild[module]?.center ?? SIMD2<Float>(overlay.slabs[i].centerX ?? 0, overlay.slabs[i].centerZ ?? 0)
             overlay.slabs[i].centerX = cur.x + dx
             overlay.slabs[i].centerZ = cur.y + dz
@@ -827,9 +844,27 @@ final class AppModel: ObservableObject {
 
     // MARK: groups (scene overlay) — persisted per repo like the legend; mutating bumps sceneVersion
 
+    private var overlaySaveWork: DispatchWorkItem?
     private func overlayChanged() {
+        sceneVersion += 1       // immediate: the in-memory overlay drives the rebuild (no wait on disk)
+        scheduleOverlaySave()   // disk persist is DEBOUNCED + off-main, so rapid edits (drag/type/assign) never stall
+    }
+    /// Coalesce rapid overlay edits into a single off-main disk write a short beat after the last change.
+    private func scheduleOverlaySave() {
+        overlaySaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.overlaySaveWork = nil
+            self.projectStore.saveOverlayAsync(self.overlay)   // snapshot on main; encode+write off-main
+        }
+        overlaySaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+    /// Force any pending overlay write to disk now (synchronously) — call on quit so a just-made edit isn't lost.
+    func flushOverlaySave() {
+        guard overlaySaveWork != nil else { return }
+        overlaySaveWork?.cancel(); overlaySaveWork = nil
         projectStore.saveOverlay(overlay)
-        sceneVersion += 1   // groups can affect the scene (containers — later phases)
     }
 
     /// The concrete NodeIDs a group covers right now (explicit ∪ rule matches against the current graph).
@@ -903,12 +938,12 @@ final class AppModel: ObservableObject {
     var slabsOrdered: [Slab] { overlay.slabs.sorted { ($0.order, $0.id) < ($1.order, $1.id) } }
     @discardableResult
     func createSlab(name: String, rule: GroupRule? = nil, members: Set<String> = [], colorHex: String? = nil) -> String {
-        let id = "slab:\(UUID().uuidString)"
+        let id = Slab.keyPrefix + UUID().uuidString
         let nextOrder = (overlay.slabs.map(\.order).max() ?? -1) + 1
         var slab = Slab(id: id, name: name, rule: rule, members: members, colorHex: colorHex, order: nextOrder)
         // RTS placement: drop the zone at the viewport centre, nudged so it doesn't overlap an existing island.
         if let proxy = boardRenderProxy {
-            let r = max(Self.defaultSlabRadius, sqrt(Float(members.count)) * 1.2)   // seeded slabs (Make slab) start bigger
+            let r = Self.autoFitRadius(forFileCount: members.count)   // seeded slabs (Make slab) start bigger
             var occupied = proxy.occupiedFootprints()
             // …plus slabs already placed this session the board may not have rebuilt with yet, so rapid Adds don't stack.
             for s in overlay.slabs {
@@ -964,6 +999,28 @@ final class AppModel: ObservableObject {
         }
         if !basesMode { basesMode = true }
         overlayChanged()
+    }
+    /// The files implied by the current selection — file ids kept as-is, and a function (or any node) mapped
+    /// up its parent chain to the FILE it lives in (slabs are file-granular). Drives "move selection to slab".
+    func selectionFileIDs() -> Set<String> {
+        let g = codeGraph
+        var out = Set<String>()
+        for id in selection {
+            var cur: String? = id, hops = 0
+            while let c = cur, hops < 8 {            // walk file ← function ← … (capped against cycles)
+                if c.hasPrefix("file:") { out.insert(c); break }
+                cur = g.node(c)?.parent; hops += 1
+            }
+        }
+        return out
+    }
+    /// Move the current selection (files + functions) onto a slab by hand. Returns the count moved.
+    @discardableResult
+    func assignSelectionToSlab(_ id: String) -> Int {
+        let files = selectionFileIDs()
+        guard !files.isEmpty else { return 0 }
+        assignToSlab(id, files)
+        return files.count
     }
     /// Kick files off a slab — they return to the next claiming slab or their auto-base.
     func unassignFromSlab(_ id: String, _ fileIDs: Set<String>) {

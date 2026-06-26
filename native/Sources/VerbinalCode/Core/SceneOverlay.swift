@@ -187,4 +187,11 @@ struct Slab: Codable, Equatable, Identifiable {
         centerZ = try c.decodeIfPresent(Float.self, forKey: .centerZ)
         radius = try c.decodeIfPresent(Float.self, forKey: .radius)
     }
+    static let keyPrefix = "slab:"
+}
+
+extension String {
+    /// True if this plate key is a user SLAB (vs an auto "base:" island or a module). One place for the check
+    /// that was scattered across move/resize/focus/toolbar sites.
+    var isSlabKey: Bool { hasPrefix(Slab.keyPrefix) }
 }

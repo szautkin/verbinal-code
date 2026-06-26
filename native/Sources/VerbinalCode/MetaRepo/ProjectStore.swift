@@ -46,6 +46,16 @@ final class ProjectStore: ObservableObject {
         load(.overlay) ?? migrate(SceneOverlay.self, .overlay, legacyKey: "VerbinalOverlay:", defaults: defaults)
     }
     func saveOverlay(_ o: SceneOverlay) { save(o, .overlay) }
+    /// Persist the overlay WITHOUT blocking the main actor: the project id is read on main, then the heavy
+    /// encode+compress+bak+atomic-write runs on a SERIAL background queue (the file backing is a Sendable
+    /// value type — the same off-main pattern the analysis snapshot uses; serial → no two writes interleave).
+    /// Used for the debounced editor saves so dragging/typing on slabs never stalls on disk I/O.
+    func saveOverlayAsync(_ o: SceneOverlay) {
+        guard let id = current?.id else { return }
+        let store = fileStore
+        Self.overlaySaveQueue.async { store.save(o, .overlay, project: id) }
+    }
+    private static let overlaySaveQueue = DispatchQueue(label: "verbinal.overlay.save", qos: .utility)
 
     func loadLegend(legacy defaults: UserDefaults) -> BoardLegend? {
         load(.legend) ?? migrate(BoardLegend.self, .legend, legacyKey: "VerbinalLegend:", defaults: defaults)

@@ -14,6 +14,17 @@ struct SelectionPanel: View {
                 Text("\(ids.count) selected").font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if !ids.isEmpty {
+                    Menu("To slab") {
+                        ForEach(model.slabsOrdered) { s in
+                            Button(s.name.isEmpty ? "Slab" : s.name) { model.assignSelectionToSlab(s.id) }
+                        }
+                        if !model.slabsOrdered.isEmpty { Divider() }
+                        Button("New slab from selection…") {
+                            model.assignSelectionToSlab(model.createSlab(name: "Slab \(model.overlay.slabs.count + 1)"))
+                        }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help("Move the selected files/functions onto a slab (moves them off any other slab)")
                     Button("Group") { _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)") }
                     Button("Clear") { model.selection = [] }
                 }

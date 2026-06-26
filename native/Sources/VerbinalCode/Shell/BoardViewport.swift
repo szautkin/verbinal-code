@@ -149,7 +149,7 @@ struct BoardViewport: NSViewRepresentable {
             // Resize-drag: a slab's zone radius follows the cursor (live rebuild, no persist; commit on release).
             view.onResizeDrag = { radius, committed in
                 let m = AppModel.shared
-                guard let id = m.activePlateModule, id.hasPrefix("slab:") else { return }
+                guard let id = m.activePlateModule, id.isSlabKey else { return }
                 if committed { m.commitLiveSlabRadius() } else { m.setLiveSlabRadius(id, radius) }
             }
             view.moveMode = moveMode
@@ -316,7 +316,7 @@ struct BoardViewport: NSViewRepresentable {
     /// The active slab's zone centre, for the edge-resize gesture (cursor distance from it = the new radius).
     /// nil unless Resize mode is on AND the active plate is a slab.
     @MainActor private static func activeSlabCenter(resizeMode: Bool, active: String?) -> SIMD2<Float>? {
-        guard resizeMode, let id = active, id.hasPrefix("slab:") else { return nil }
+        guard resizeMode, let id = active, id.isSlabKey else { return nil }
         return AppModel.shared.slabZonesForBuild[id]?.center
     }
 
@@ -424,6 +424,14 @@ struct BoardViewport: NSViewRepresentable {
         // Selection-based.
         if !m.selection.isEmpty {
             menu.addItem(ClosureMenuItem("Group selection (\(m.selection.count))") { _ = m.createGroupFromSelection(name: "Group") })
+            // Move the whole selection (files + functions → their files) onto a slab — wins over rules, and
+            // moves them off any other slab. The headline "move selected files/functions to a custom slab".
+            let toSlab = NSMenu()
+            for sl in m.slabsOrdered { toSlab.addItem(ClosureMenuItem(sl.name.isEmpty ? "Slab" : sl.name) { m.assignSelectionToSlab(sl.id) }) }
+            if !m.slabsOrdered.isEmpty { toSlab.addItem(.separator()) }
+            toSlab.addItem(ClosureMenuItem("New slab from selection…") { m.assignSelectionToSlab(m.createSlab(name: "Slab \(m.overlay.slabs.count + 1)")) })
+            let moveSel = NSMenuItem(title: "Move selection (\(m.selection.count)) to slab", action: nil, keyEquivalent: ""); moveSel.submenu = toSlab
+            menu.addItem(moveSel)
             menu.addItem(ClosureMenuItem("Clear selection") { m.selectPicked(nil, additive: false) })
             menu.addItem(.separator())
         }
