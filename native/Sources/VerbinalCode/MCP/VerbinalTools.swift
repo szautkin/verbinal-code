@@ -17,6 +17,7 @@ enum VerbinalTools {
         t += capture(actions)
         t += legend(actions)
         t += group(actions)
+        t += slabs(actions)
         t += bases(actions)
         t += history(actions)
         t += spray(actions)
@@ -189,6 +190,39 @@ enum VerbinalTools {
             tool("remove_from_group", "Remove elements from a group by canonical NodeID.", obj(["id": str("group id"), "ids": ["type": "array", "items": ["type": "string"], "description": "canonical NodeIDs to remove"]], required: ["id"])) { a in actions.removeFromGroup(a["id"] as? String ?? "", (a["ids"] as? [String]) ?? []) },
             tool("rename_group", "Rename a group.", obj(["id": str("group id"), "name": str("new name")], required: ["id", "name"])) { a in actions.renameGroup(a["id"] as? String ?? "", a["name"] as? String ?? "") },
             tool("delete_group", "Delete a group (does not touch files or board geometry).", obj(["id": str("group id")], required: ["id"])) { a in actions.deleteGroup(a["id"] as? String ?? "") },
+        ]
+    }
+
+    /// User SLABS — place files on their own island by a filter rule and/or by hand, overriding the auto
+    /// "base" clustering (unmatched files keep their auto-island). Position/shape reuse the plate tools by id.
+    @MainActor private static func slabs(_ actions: AppActions) -> [VerbinalTool] {
+        [
+            tool("create_slab", "Create a SLAB — a user zone that pulls matching files onto their OWN octagon island, overriding the auto-base clustering for them (everything unmatched keeps its auto-island). Claim files by a rule (kind/query/under/imports — same vocabulary as find_nodes; e.g. query \".test.\" for test files, under \"src/hooks\" for hooks) and/or hand-assign via assign_to_slab. Auto-turns the archipelago layout on. Reposition with move_plate using the returned slab id; reshape with set_plate_shape(module: <slab id>). Returns the slab id.",
+                 obj(["name": str("slab name"),
+                      "kind": str("rule: folder|file|function|module|channel (optional)"),
+                      "query": str("rule: case-insensitive substring on name/path — e.g. \".test.\" (optional)"),
+                      "under": str("rule: repo-relative path prefix — e.g. \"src/hooks\" (optional)"),
+                      "imports": str("rule: module name → its importers (optional)"),
+                      "color": str("#RRGGBB slab tint (optional)"),
+                      "shape": str("octagon | rect | circle (optional)")], required: ["name"]))
+                { a in actions.createSlab(a["name"] as? String ?? "", a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, a["color"] as? String, a["shape"] as? String) },
+            tool("list_slabs", "List the user slabs in priority order: id, name, order, enabled, claimed file count, manual-member count, rule, color.", obj())
+                { _ in actions.listSlabs() },
+            tool("update_slab", "Update a slab's name / rule / color. Passing ANY rule field (kind/query/under/imports) REPLACES the rule; omit all to leave it. Empty color clears it (back to a hashed colour).",
+                 obj(["id": str("slab id"), "name": str("new name (optional)"),
+                      "kind": str("rule (optional)"), "query": str("rule (optional)"), "under": str("rule (optional)"), "imports": str("rule (optional)"),
+                      "color": str("#RRGGBB, or empty to clear (optional)")], required: ["id"]))
+                { a in actions.updateSlab(a["id"] as? String ?? "", a["name"] as? String, a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, a["color"] as? String) },
+            tool("set_slab_color", "Set a slab's fill colour.", obj(["id": str("slab id"), "color": str("#RRGGBB, or empty to clear")], required: ["id", "color"]))
+                { a in actions.setSlabColor(a["id"] as? String ?? "", a["color"] as? String ?? "") },
+            tool("set_slab_order", "Set a slab's priority (ascending — a file lands on the FIRST enabled slab that claims it). Lower = claims first.", obj(["id": str("slab id"), "order": num("priority integer")], required: ["id", "order"]))
+                { a in actions.setSlabOrder(a["id"] as? String ?? "", int(a["order"]) ?? 0) },
+            tool("assign_to_slab", "Move specific files onto a slab BY HAND (wins over rules; also removes them from any other slab). Pass repo-relative file paths or file: NodeIDs.", obj(["id": str("slab id"), "files": ["type": "array", "items": ["type": "string"], "description": "repo-relative file paths or file: NodeIDs"]], required: ["id"]))
+                { a in actions.assignToSlab(a["id"] as? String ?? "", (a["files"] as? [String]) ?? []) },
+            tool("unassign_from_slab", "Remove files from a slab (they return to the next claiming slab or their auto-base).", obj(["id": str("slab id"), "files": ["type": "array", "items": ["type": "string"], "description": "file paths or file: NodeIDs"]], required: ["id"]))
+                { a in actions.unassignFromSlab(a["id"] as? String ?? "", (a["files"] as? [String]) ?? []) },
+            tool("delete_slab", "Delete a slab — its files return to their auto-bases.", obj(["id": str("slab id")], required: ["id"]))
+                { a in actions.deleteSlab(a["id"] as? String ?? "") },
         ]
     }
 

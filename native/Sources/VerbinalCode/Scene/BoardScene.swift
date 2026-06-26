@@ -295,6 +295,7 @@ enum BoardScene {
             emitPlateSlabs(repo: r.repo, plateBounds: layout.plateBounds, plateRadius: layout.plateRadius,
                            moduleElevation: layout.moduleElevation, focusedModule: r.focusedModule, shapeOf: layout.shapeOf,
                            plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
+                           plateColors: r.plateColors,
                            addInstance: s.addInstance, addPick: s.addBackdropPick, plateGlows: &s.plateGlows)
         }
 
@@ -734,9 +735,11 @@ enum BoardScene {
     private static func emitPlateSlabs(repo: RepoModel, plateBounds: [String: Rect], plateRadius: [String: Float],
                                        moduleElevation: [String: Float], focusedModule: String?,
                                        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
+                                       plateColors: [String: SIMD3<Float>],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow]) {
+        func slabColor(_ mod: String) -> SIMD3<Float> { plateColors[mod] ?? Glossary.districtColor(mod) }
         var moduleRepFile: [String: String] = [:]   // plate key → a file in it (the slab's pick target)
         for f in repo.files { let mm = plateKeyOf(f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
         for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
@@ -745,7 +748,7 @@ enum BoardScene {
             let focused = focusedModule == mod
             // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district hue
             // lifted toward a soft light grey, so plates read as bright surfaces. Selected pops brighter.
-            let lightened = mix(Glossary.districtColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: 0.45)
+            let lightened = mix(slabColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: 0.45)
             let tint = focused ? lightened * 1.12 : lightened * 0.90
             let cls = shapeOf(mod).shapeClass
             // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
@@ -763,13 +766,13 @@ enum BoardScene {
             // The slab's pick target: in the bases/archipelago layout the plate key IS a base id, so picking
             // the bare island resolves to the WHOLE base (→ its info card + focus); otherwise fall back to a
             // representative file (plates/galaxy layout, where a plate has no Base record).
-            let slabTarget: HoverTarget? = mod.hasPrefix("base:") ? .base(mod) : moduleRepFile[mod].map { .file($0) }
+            let slabTarget: HoverTarget? = (mod.hasPrefix("base:") || mod.hasPrefix("slab:")) ? .base(mod) : moduleRepFile[mod].map { .file($0) }
             if let slabTarget {                      // pick the slab → select this plate (boxes on top win first)
                 addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
                         SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), slabTarget, 1)
             }
             // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the void.
-            let gc = Glossary.districtColor(mod) * (focused ? 0.30 : 0.18)
+            let gc = slabColor(mod) * (focused ? 0.30 : 0.18)
             plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
                                         color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
         }

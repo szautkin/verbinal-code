@@ -1,0 +1,58 @@
+import XCTest
+@testable import VerbinalCode
+
+/// User slabs override the auto-base placement for the files they claim (by rule or by hand), with manual
+/// assignment winning over rules, first-enabled-slab-by-order winning ties, and everything unmatched keeping
+/// its auto-base (the HYBRID leftover). Exercises `AppModel.effectivePartition`.
+@MainActor
+final class SlabPartitionTests: XCTestCase {
+    private func withModel(_ body: (AppModel) -> Void) {
+        let m = AppModel.shared
+        let savedRepo = m.repo, savedOverlay = m.overlay, savedBases = m.basesMode
+        defer { m.repo = savedRepo; m.overlay = savedOverlay; m.setBasesMode(savedBases); m.sceneVersion += 1 }
+        m.overlay = .default
+        m.repo = RepoModel(root: "/r", files: [
+            FileEntry(path: "src/a.ts", loc: 100, bytes: 1000),
+            FileEntry(path: "src/b.test.ts", loc: 40, bytes: 400),
+            FileEntry(path: "src/c.test.ts", loc: 30, bytes: 300),
+            FileEntry(path: "src/hooks/useX.ts", loc: 80, bytes: 800),
+            FileEntry(path: "src/hooks/useY.ts", loc: 70, bytes: 700),
+            FileEntry(path: "src/util.ts", loc: 50, bytes: 500),
+        ])
+        m.functionsByFile = [:]; m.importsByFile = [:]; m.callEdges = []; m.externalRefs = []
+        m.sceneVersion += 1
+        body(m)
+    }
+
+    func testRuleClaimsAndHybridLeftover() { withModel { m in
+        let tests = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."), colorHex: "#e8c34a")
+        let eff = m.effectivePartition
+        XCTAssertEqual(eff.keyByFile["src/b.test.ts"], tests)
+        XCTAssertEqual(eff.keyByFile["src/c.test.ts"], tests)
+        XCTAssertEqual(eff.slabFileCount[tests], 2)
+        XCTAssertEqual(eff.slabColors[tests]?.x ?? -1, Float(0xe8) / 255, accuracy: 0.02, "honors the #RRGGBB tint")
+        // unmatched files keep their auto-base — HYBRID, not pulled onto the slab
+        XCTAssertEqual(eff.keyByFile["src/util.ts"], m.basePartition.baseByFile["src/util.ts"])
+        XCTAssertTrue(m.basesMode, "creating a slab turns the archipelago layout on")
+    } }
+
+    func testManualWinsThenDeleteReturns() { withModel { m in
+        let hooks = m.createSlab(name: "Hooks", rule: GroupRule(under: "src/hooks"))
+        let tests = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        m.assignToSlab(tests, ["file:src/hooks/useX.ts"])      // hand-place a hooks file onto Tests
+        var eff = m.effectivePartition
+        XCTAssertEqual(eff.keyByFile["src/hooks/useX.ts"], tests, "manual placement wins over the Hooks rule")
+        XCTAssertEqual(eff.keyByFile["src/hooks/useY.ts"], hooks, "the other hook stays on Hooks by rule")
+        m.deleteSlab(tests)                                    // its files return to the next claim / auto-base
+        eff = m.effectivePartition
+        XCTAssertEqual(eff.keyByFile["src/hooks/useX.ts"], hooks, "useX returns to the Hooks rule once Tests is gone")
+        XCTAssertEqual(eff.keyByFile["src/b.test.ts"], m.basePartition.baseByFile["src/b.test.ts"], "test files return to auto-base")
+    } }
+
+    func testDeterministic() { withModel { m in
+        _ = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        let a = m.effectivePartition
+        m.sceneVersion += 1
+        XCTAssertEqual(a, m.effectivePartition)
+    } }
+}

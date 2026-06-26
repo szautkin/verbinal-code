@@ -255,6 +255,49 @@ final class AppModel: ObservableObject {
         basesMemo.value(at: sceneVersion) { BaseClustering.cluster(codeGraph) }
     }
 
+    /// The EFFECTIVE archipelago partition once user **slabs** are applied: slab manual members + rules
+    /// override the auto-base assignment for the files they claim (manual members win, then rules — both by
+    /// slab `order`); unclaimed files keep their auto-base (HYBRID). Identical to `basePartition` when there
+    /// are no slabs. Memoized on `sceneVersion`. Drives the bases-mode build (file→key, links, slab colours).
+    struct EffectivePartition: Equatable {
+        var keyByFile: [String: String]
+        var links: [BaseLink]
+        var slabColors: [String: SIMD3<Float>]
+        var slabFileCount: [String: Int]
+    }
+    private var effectiveMemo = Memoized<EffectivePartition>()
+    var effectivePartition: EffectivePartition {
+        effectiveMemo.value(at: sceneVersion) {
+            let base = basePartition
+            let slabs = overlay.slabs.filter { $0.enabled }.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+            guard !slabs.isEmpty else {
+                return EffectivePartition(keyByFile: base.baseByFile, links: base.links, slabColors: [:], slabFileCount: [:])
+            }
+            let g = codeGraph
+            var keyByFile = base.baseByFile
+            var counts: [String: Int] = [:]
+            var claimed = Set<String>()
+            func claim(_ f: String, _ id: String) {
+                guard keyByFile[f] != nil, !claimed.contains(f) else { return }   // only re-place files on the board
+                claimed.insert(f); keyByFile[f] = id; counts[id, default: 0] += 1
+            }
+            for s in slabs {                                   // pass 1 — manual members win, by order
+                for m in s.members where m.hasPrefix("file:") && !s.excluded.contains(m) {
+                    claim(String(m.dropFirst("file:".count)), s.id)
+                }
+            }
+            for s in slabs where !(s.rule?.isEmpty ?? true) {  // pass 2 — rule matches for the rest, by order
+                for f in overlay.slabFiles(of: s, in: g) { claim(f, s.id) }
+            }
+            let directed = BaseClustering.fileEdges(g, knownFiles: Set(base.baseByFile.keys)).directed
+            var colors: [String: SIMD3<Float>] = [:]
+            for s in slabs { colors[s.id] = BoardLayout.groupColor(s.colorHex, s.id) }
+            return EffectivePartition(keyByFile: keyByFile,
+                                      links: BaseClustering.bundleLinks(directed, assignment: keyByFile),
+                                      slabColors: colors, slabFileCount: counts)
+        }
+    }
+
     /// Every function's recovered architectural construct (the shape grammar, arc-dec/repo-to-3d-shape-
     /// grammar.md §3–4) — computed once per analysis and cached, like `codeGraph` / `basePartition`. The
     /// `classify_node` / `list_paradigms` MCP tools read this instead of re-running the full classification
@@ -337,7 +380,11 @@ final class AppModel: ObservableObject {
     func setBasesMode(_ on: Bool) { basesMode = on }
     /// File → plate KEY for bases mode (empty unless `basesMode`): the clustering's base id per file, fed to
     /// BoardScene so it draws one octagon island slab per base. Matches `baseFileOffsets`' grouping exactly.
-    var baseKeyByFile: [String: String] { basesMode ? basePartition.baseByFile : [:] }
+    var baseKeyByFile: [String: String] { basesMode ? effectivePartition.keyByFile : [:] }
+    /// Inter-island dependency ribbons for the bases build — the EFFECTIVE links (re-bundled when slabs move files).
+    var baseLinksForBuild: [BaseLink] { basesMode ? effectivePartition.links : [] }
+    /// Per-key slab tint overrides for the bases build; auto-bases fall back to the hashed district colour.
+    var slabColorsForBuild: [String: SIMD3<Float>] { basesMode ? effectivePartition.slabColors : [:] }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
     @Published private(set) var collapsedBases: Set<String> = []
@@ -397,7 +444,7 @@ final class AppModel: ObservableObject {
         overlayChanged()
     }
     /// Per-module shape overrides the build consumes (over the default). Empty unless a plate layout shows.
-    var plateShapes: [String: PlateShape] { (platesEnabled || galaxyMode) ? overlay.plateShapes : [:] }
+    var plateShapes: [String: PlateShape] { (platesEnabled || galaxyMode || basesMode) ? overlay.plateShapes : [:] }
     /// The effective foundation shape for a module: its override, else the global default.
     func plateShape(for module: String) -> PlateShape { overlay.plateShapes[module] ?? plateShape }
     // CodeWorld appearance — the backdrop the board floats in + how glossy surfaces are. User-settable
@@ -475,7 +522,7 @@ final class AppModel: ObservableObject {
     /// Per-module plate rotation (world-space quaternion) the board build consumes. Only meaningful while a
     /// plate layout shows.
     var plateRotations: [String: simd_quatf] {
-        (platesEnabled || galaxyMode) ? overlay.plateRotations.mapValues { simd_quatf(stored: $0) } : [:]
+        (platesEnabled || galaxyMode || basesMode) ? overlay.plateRotations.mapValues { simd_quatf(stored: $0) } : [:]
     }
     private var displayRepoMemo = Memoized<RepoModel?>()
     /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
@@ -801,6 +848,47 @@ final class AppModel: ObservableObject {
         overlayChanged()
     }
 
+    // MARK: user slabs — place files on islands by filter rule and/or by hand (see `effectivePartition`)
+    /// Slabs in priority order (lowest `order` first) — the order a file is claimed in.
+    var slabsOrdered: [Slab] { overlay.slabs.sorted { ($0.order, $0.id) < ($1.order, $1.id) } }
+    @discardableResult
+    func createSlab(name: String, rule: GroupRule? = nil, members: Set<String> = [], colorHex: String? = nil) -> String {
+        let id = "slab:\(UUID().uuidString)"
+        let nextOrder = (overlay.slabs.map(\.order).max() ?? -1) + 1
+        overlay.slabs.append(Slab(id: id, name: name, rule: rule, members: members, colorHex: colorHex, order: nextOrder))
+        if !basesMode { basesMode = true }   // slabs render in the archipelago layout — turn it on
+        overlayChanged()
+        return id
+    }
+    func deleteSlab(_ id: String) {
+        overlay.slabs.removeAll { $0.id == id }
+        overlay.plateOffsets[id] = nil; overlay.plateShapes[id] = nil; overlay.plateRotations[id] = nil
+        overlayChanged()
+    }
+    func renameSlab(_ id: String, _ name: String) { mutateSlab(id) { $0.name = name } }
+    func setSlabRule(_ id: String, _ rule: GroupRule?) { mutateSlab(id) { $0.rule = rule } }
+    func setSlabColor(_ id: String, _ colorHex: String?) { mutateSlab(id) { $0.colorHex = colorHex } }
+    func setSlabEnabled(_ id: String, _ on: Bool) { mutateSlab(id) { $0.enabled = on } }
+    func setSlabOrder(_ id: String, _ order: Int) { mutateSlab(id) { $0.order = order } }
+    /// Place files onto a slab by hand — also drops them from every OTHER slab's manual members so a file is
+    /// on exactly one slab. Manual placement wins over rules (see `effectivePartition` pass 1).
+    func assignToSlab(_ id: String, _ fileIDs: Set<String>) {
+        for i in overlay.slabs.indices {
+            if overlay.slabs[i].id == id { overlay.slabs[i].members.formUnion(fileIDs); overlay.slabs[i].excluded.subtract(fileIDs) }
+            else { overlay.slabs[i].members.subtract(fileIDs) }
+        }
+        if !basesMode { basesMode = true }
+        overlayChanged()
+    }
+    /// Kick files off a slab — they return to the next claiming slab or their auto-base.
+    func unassignFromSlab(_ id: String, _ fileIDs: Set<String>) {
+        mutateSlab(id) { $0.members.subtract(fileIDs); $0.excluded.formUnion(fileIDs) }
+    }
+    private func mutateSlab(_ id: String, _ body: (inout Slab) -> Void) {
+        guard let i = overlay.slabs.firstIndex(where: { $0.id == id }) else { return }
+        body(&overlay.slabs[i]); overlayChanged()
+    }
+
     /// A group resolved for rendering: its concrete member NodeIDs + a color (from its hex, or a stable
     /// default derived from the id). Cached per sceneVersion (which bumps on any overlay change).
     struct ResolvedGroup: Equatable { let id: String; let memberIDs: Set<String>; let color: SIMD3<Float> }
@@ -847,15 +935,19 @@ final class AppModel: ObservableObject {
             let plates = galaxyMode
                 ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
                 : basesMode
-                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: basePartition.baseByFile)
+                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile)   // EFFECTIVE: slab files pack into the slab's island, not their auto-base
                     : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
             if let plates {
                 for (f, o) in plates { offs[f, default: .zero] += o }
             }
-            // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout.
-            if (galaxyMode || platesEnabled), !overlay.plateOffsets.isEmpty, let dr = displayRepo {
+            // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout. The plate KEY
+            // is the base/slab id in archipelago mode (so move_plate repositions a base OR a user slab island),
+            // else the top-level module (plates/galaxy).
+            if (galaxyMode || platesEnabled || basesMode), !overlay.plateOffsets.isEmpty, let dr = displayRepo {
+                let eff = basesMode ? effectivePartition.keyByFile : [:]
                 for f in dr.files {
-                    if let po = overlay.plateOffsets[ParadigmClassifier.module(of: f.path)] {
+                    let key = eff[f.path] ?? ParadigmClassifier.module(of: f.path)
+                    if let po = overlay.plateOffsets[key] {
                         offs[f.path, default: .zero] += SIMD2<Float>(po.x, po.z)
                     }
                 }
@@ -997,9 +1089,9 @@ final class AppModel: ObservableObject {
         // Clicking a whole base ISLAND (its bare octagon slab): focus it — pop the plate, glide the camera to
         // frame it, and select its member files (mirrors AppActions.focusBase). Distinct from per-element
         // selection below, so it returns early.
-        if case .base(let id) = target {
+        if case .base(let id) = target {                        // a base OR a user slab island (same plate-key vocabulary)
             focusPlate(id)                                       // sets activePlateModule = id + recenters
-            let ids = Set((basePartition.bases.first { $0.id == id }?.files ?? []).map { NodeID.file($0) })
+            let ids = Set(effectivePartition.keyByFile.compactMap { $0.value == id ? NodeID.file($0.key) : nil })
             selection = additive ? selection.union(ids) : ids
             selectedFunction = nil; selectedFocusID = id
             return

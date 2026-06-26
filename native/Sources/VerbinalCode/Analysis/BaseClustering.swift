@@ -113,25 +113,7 @@ enum BaseClustering {
         // signal — so it can't drive the split/hub decisions. Resolved INTERNAL imports are the clean
         // module-dependency truth. Use imports for `coupling`/`directed` whenever the repo has any; the call
         // graph is the fallback only for repos with no resolvable imports.
-        var importCoupling: [String: Int] = [:], callCoupling: [String: Int] = [:]
-        var importDirected: [(from: String, to: String, w: Int)] = []
-        var callDirected: [(from: String, to: String, w: Int)] = []
-        for e in g.edges where e.kind == .calls {
-            guard let a = g.node(e.from)?.path, let b = g.node(e.to)?.path, a != b else { continue }
-            callDirected.append((a, b, e.weight))
-            callCoupling[a < b ? a + "\t" + b : b + "\t" + a, default: 0] += e.weight
-        }
-        let knownFiles = Set(allFiles)
-        for e in g.edges where e.kind == .imports {   // resolve "../foo" → target file; vendor imports ignored
-            guard let importer = g.node(e.from)?.path, let pkg = g.node(e.to), pkg.detail == "internal",
-                  let target = Self.resolveRelativeImport(importer: importer, spec: pkg.name, known: knownFiles),
-                  target != importer else { continue }
-            importDirected.append((importer, target, e.weight))
-            importCoupling[importer < target ? importer + "\t" + target : target + "\t" + importer, default: 0] += e.weight
-        }
-        let useImports = !importDirected.isEmpty
-        let coupling = useImports ? importCoupling : callCoupling      // undirected → the decoupling test
-        let directed = useImports ? importDirected : callDirected      // → hub inbound/outbound + inter-base links
+        let (directed, coupling) = fileEdges(g, knownFiles: Set(allFiles))
 
         // ---- Path helpers ---------------------------------------------------------------------
         func under(_ file: String, _ dir: String) -> Bool { file.hasPrefix(dir + "/") }
@@ -276,18 +258,49 @@ enum BaseClustering {
         }
         bases.sort { $0.id < $1.id }
 
-        // ---- Bundle inter-base links from the directed call edges ------------------------------
+        let links = bundleLinks(directed, assignment: baseByFile)
+        return BasePartition(bases: bases, links: links, baseByFile: baseByFile)
+    }
+
+    /// Directed file→file dependency edges (imports preferred — the clean module-dependency truth — falling
+    /// back to the name-matched call graph only when there are no resolvable internal imports), plus the
+    /// undirected coupling map the split/decoupling test uses. Extracted so the EFFECTIVE slab partition can
+    /// bundle inter-island links from the same edges (`bundleLinks`).
+    static func fileEdges(_ g: CodeGraph, knownFiles: Set<String>)
+        -> (directed: [(from: String, to: String, w: Int)], coupling: [String: Int]) {
+        var importCoupling: [String: Int] = [:], callCoupling: [String: Int] = [:]
+        var importDirected: [(from: String, to: String, w: Int)] = []
+        var callDirected: [(from: String, to: String, w: Int)] = []
+        for e in g.edges where e.kind == .calls {
+            guard let a = g.node(e.from)?.path, let b = g.node(e.to)?.path, a != b else { continue }
+            callDirected.append((a, b, e.weight))
+            callCoupling[a < b ? a + "\t" + b : b + "\t" + a, default: 0] += e.weight
+        }
+        for e in g.edges where e.kind == .imports {   // resolve "../foo" → target file; vendor imports ignored
+            guard let importer = g.node(e.from)?.path, let pkg = g.node(e.to), pkg.detail == "internal",
+                  let target = Self.resolveRelativeImport(importer: importer, spec: pkg.name, known: knownFiles),
+                  target != importer else { continue }
+            importDirected.append((importer, target, e.weight))
+            importCoupling[importer < target ? importer + "\t" + target : target + "\t" + importer, default: 0] += e.weight
+        }
+        let useImports = !importDirected.isEmpty
+        return (useImports ? importDirected : callDirected, useImports ? importCoupling : callCoupling)
+    }
+
+    /// Bundle directed file→file edges into inter-island links for ANY file→key `assignment` (one fat edge
+    /// per crossing ordered pair, weight = Σ). Reused by `cluster` (auto bases) AND the effective slab
+    /// partition, so user slabs get correct dependency ribbons.
+    static func bundleLinks(_ directed: [(from: String, to: String, w: Int)],
+                            assignment: [String: String]) -> [BaseLink] {
         var linkW: [String: Int] = [:]   // "from\tto" → Σ weight
         for (a, b, w) in directed {
-            guard let fa = baseByFile[a], let fb = baseByFile[b], fa != fb else { continue }
+            guard let fa = assignment[a], let fb = assignment[b], fa != fb else { continue }
             linkW[fa + "\t" + fb, default: 0] += w
         }
-        let links: [BaseLink] = linkW.map { (key, w) in
+        return linkW.map { (key, w) in
             let t = key.firstIndex(of: "\t")!
             return BaseLink(from: String(key[key.startIndex..<t]), to: String(key[key.index(after: t)...]), weight: w)
         }.sorted { ($0.from, $0.to) < ($1.from, $1.to) }
-
-        return BasePartition(bases: bases, links: links, baseByFile: baseByFile)
     }
 
     /// Resolve a relative JS/TS import spec (`"../../store/slices/x"`) against the importing file's directory

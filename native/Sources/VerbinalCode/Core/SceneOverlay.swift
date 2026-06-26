@@ -10,6 +10,10 @@ import simd
 /// (the struct is versioned so they can be added without breaking persisted overlays).
 struct SceneOverlay: Codable, Equatable {
     var groups: [BoardGroup] = []
+    /// User-defined **slabs** — zones that place files on their own island by a filter rule and/or by hand,
+    /// overriding the auto "base" clustering for the files they claim (unmatched files keep their auto-base).
+    /// Order matters: a file lands on the FIRST enabled slab (by `order`) that claims it. Authored & persisted.
+    var slabs: [Slab] = []
     /// Manual per-module plate nudges (module → world offset, x/z on the ground + y elevation), layered on
     /// top of the auto plate / galaxy layout so the user can reposition a plate. Authored & persisted.
     var plateOffsets: [String: SIMD3<Float>] = [:]
@@ -33,10 +37,11 @@ struct SceneOverlay: Codable, Equatable {
     init() {}
     // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
     // (which would silently reset the user's groups). The synthesized encoder is kept.
-    enum CodingKeys: String, CodingKey { case groups, plateOffsets, plateRotations, plateShapes, excludedDirs, version }
+    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, version }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
+        slabs = try c.decodeIfPresent([Slab].self, forKey: .slabs) ?? []
         plateOffsets = try c.decodeIfPresent([String: SIMD3<Float>].self, forKey: .plateOffsets) ?? [:]
         // Quaternion form (current) decodes as [String: SIMD4]; a legacy overlay stored [String: Float] yaw
         // radians — migrate each to a yaw quaternion so old plate spins survive the format change.
@@ -54,6 +59,7 @@ struct SceneOverlay: Codable, Equatable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(groups, forKey: .groups)
+        try c.encode(slabs, forKey: .slabs)
         try c.encode(plateOffsets, forKey: .plateOffsets)
         try c.encode(plateRotations, forKey: .plateRotations)
         try c.encode(plateShapes, forKey: .plateShapes)
@@ -72,6 +78,20 @@ struct SceneOverlay: Codable, Equatable {
             ids.formUnion(matches.map { $0.id })
         }
         return ids
+    }
+
+    /// The FILE paths a slab claims right now: its manually-added `members` ∪ its rule's matched files, minus
+    /// `excluded`. Only `file:` nodes count (a slab is a placement of files). Returns repo-relative paths.
+    func slabFiles(of slab: Slab, in graph: CodeGraph) -> Set<String> {
+        var ids = slab.members
+        if let rule = slab.rule, !rule.isEmpty {
+            let (matches, _) = graph.find(kind: rule.kind, query: rule.query, under: rule.under,
+                                          importsModule: rule.importsModule, limit: 1_000_000)
+            ids.formUnion(matches.map { $0.id })
+        }
+        ids.subtract(slab.excluded)
+        // keep only file nodes → their repo-relative paths
+        return Set(ids.filter { $0.hasPrefix("file:") }.map { String($0.dropFirst("file:".count)) })
     }
 }
 
@@ -120,4 +140,39 @@ struct GroupRule: Codable, Equatable {
     var importsModule: String? = nil  // files importing this module
 
     var isEmpty: Bool { kind == nil && query == nil && under == nil && importsModule == nil }
+}
+
+/// A user-defined **slab**: a zone that places matching files on their own archipelago island. Files are
+/// claimed by a `rule` (the same `GroupRule` vocabulary) and/or by hand (`members`); `excluded` kicks a file
+/// off. The slab id doubles as its **plate key**, so the existing per-plate position (`plateOffsets[id]`),
+/// shape (`plateShapes[id]`), and `move_plate`/`set_plate_shape` tools work on it unchanged. Persisted in the
+/// overlay; never touches disk.
+struct Slab: Codable, Equatable, Identifiable {
+    var id: String                  // canonical "slab:<uuid>" — also the plate key
+    var name: String
+    var rule: GroupRule? = nil      // filter-based claim (kind/query/under/imports)
+    var members: Set<String> = []   // files moved onto this slab by hand (canonical "file:…" ids)
+    var excluded: Set<String> = []  // files removed by hand (a rule match the user kicked off)
+    var colorHex: String? = nil     // slab tint (#RRGGBB); nil → a stable hashed colour
+    var order: Int = 0              // priority: a file lands on the FIRST enabled slab (ascending) that claims it
+    var enabled: Bool = true
+
+    init(id: String, name: String, rule: GroupRule? = nil, members: Set<String> = [],
+         excluded: Set<String> = [], colorHex: String? = nil, order: Int = 0, enabled: Bool = true) {
+        self.id = id; self.name = name; self.rule = rule; self.members = members
+        self.excluded = excluded; self.colorHex = colorHex; self.order = order; self.enabled = enabled
+    }
+    // Tolerant decode (only id/name required) so future fields never invalidate a persisted slab.
+    enum CodingKeys: String, CodingKey { case id, name, rule, members, excluded, colorHex, order, enabled }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        rule = try c.decodeIfPresent(GroupRule.self, forKey: .rule)
+        members = try c.decodeIfPresent(Set<String>.self, forKey: .members) ?? []
+        excluded = try c.decodeIfPresent(Set<String>.self, forKey: .excluded) ?? []
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+        order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
 }

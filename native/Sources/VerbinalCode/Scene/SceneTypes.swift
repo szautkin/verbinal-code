@@ -103,6 +103,7 @@ struct BoardBuildRequest {
     var elevations: [String: Float] = [:]                // file path → Y lift, so plates float in 3D (galaxy)
     var plateShape: PlateShape = .octagon                // DEFAULT foundational base shape: octagon (was rect); rect / circle still selectable
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
+    var plateColors: [String: SIMD3<Float>] = [:]        // per-key slab tint override (user slabs); else the hashed district colour
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
                                                          // groups files into ISOLATED BASES instead of top-level modules.
                                                          // Empty ⇒ key plates by top-level directory (the default).

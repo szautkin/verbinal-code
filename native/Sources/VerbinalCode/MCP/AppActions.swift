@@ -643,6 +643,45 @@ struct AppActions {
         m.setGroupOffset(id, dx: Float(dx), dz: Float(dz))
         return "moved \(id) → offset (\(dx), \(dz))"
     }
+
+    // MARK: user slabs — place files on their own island by filter rule and/or by hand
+    /// Create a slab: matching files (by rule and/or hand-assigned) move onto its own octagon island,
+    /// overriding the auto-base clustering for those files. Auto-enables the archipelago layout.
+    func createSlab(_ name: String, _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?, _ shape: String?) -> String {
+        let id = m.createSlab(name: name.isEmpty ? "Slab" : name, rule: ruleFrom(kind, query, under, imports), colorHex: color)
+        if let shape, let ps = PlateShape(rawValue: shape) { m.setPlateShape(ps, for: id) }
+        let n = m.effectivePartition.slabFileCount[id] ?? 0
+        return "created slab \(id) — claims \(n) file(s); archipelago layout on. Use move_plate/set_plate_shape with this id to position/reshape it."
+    }
+    func listSlabs() -> String {
+        let counts = m.basesMode ? m.effectivePartition.slabFileCount : [:]
+        return json(m.slabsOrdered.map { s -> [String: Any] in
+            var d: [String: Any] = ["id": s.id, "name": s.name, "order": s.order, "enabled": s.enabled,
+                                    "files": counts[s.id] ?? 0, "manualMembers": s.members.count]
+            if let c = s.colorHex { d["color"] = c }
+            if let r = s.rule, !r.isEmpty { d["rule"] = ruleDict(r) }
+            return d
+        })
+    }
+    func updateSlab(_ id: String, _ name: String?, _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?) -> String {
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "unknown slab \(id) — see list_slabs" }
+        if let name, !name.isEmpty { m.renameSlab(id, name) }
+        if kind != nil || query != nil || under != nil || imports != nil { m.setSlabRule(id, ruleFrom(kind, query, under, imports)) }
+        if let color { m.setSlabColor(id, color.isEmpty ? nil : color) }
+        return "updated \(id)"
+    }
+    func setSlabColor(_ id: String, _ hex: String) -> String { m.setSlabColor(id, hex.isEmpty ? nil : hex); return "slab \(id) color = \(hex.isEmpty ? "default" : hex)" }
+    func setSlabOrder(_ id: String, _ order: Int) -> String { m.setSlabOrder(id, order); return "slab \(id) priority = \(order)" }
+    func deleteSlab(_ id: String) -> String { m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases" }
+    func assignToSlab(_ id: String, _ files: [String]) -> String {
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "unknown slab \(id) — see list_slabs" }
+        m.assignToSlab(id, Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 }))
+        return "moved \(files.count) file(s) onto \(id)"
+    }
+    func unassignFromSlab(_ id: String, _ files: [String]) -> String {
+        m.unassignFromSlab(id, Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 }))
+        return "removed \(files.count) file(s) from \(id) (returned to the next slab / auto-base)"
+    }
     /// Arrange all groups as concentric onion rings (group order = inner→outer).
     func applyOnionLayout(_ spacing: Double?) -> String {
         m.applyOnionLayout(spacing: Float(spacing ?? 6))
