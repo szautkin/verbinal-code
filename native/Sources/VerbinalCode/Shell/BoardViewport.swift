@@ -390,6 +390,16 @@ struct BoardViewport: NSViewRepresentable {
             menu.addItem(.separator())
         } else if let t = target, case .file(let p) = t {
             menu.addItem(ClosureMenuItem("Open in Code") { m.openInCode(.file(p)) })
+            // Move this file onto a slab by hand (wins over slab rules) — pick an existing slab or make one.
+            let fileID = NodeID.file(p)
+            let slabMenu = NSMenu()
+            for sl in m.slabsOrdered { slabMenu.addItem(ClosureMenuItem(sl.name) { m.assignToSlab(sl.id, [fileID]) }) }
+            if !m.slabsOrdered.isEmpty { slabMenu.addItem(.separator()) }
+            slabMenu.addItem(ClosureMenuItem("New slab from this file…") {
+                m.assignToSlab(m.createSlab(name: (p as NSString).lastPathComponent), [fileID])
+            })
+            let move = NSMenuItem(title: "Move to slab", action: nil, keyEquivalent: ""); move.submenu = slabMenu
+            menu.addItem(move)
             menu.addItem(.separator())
         }
 
