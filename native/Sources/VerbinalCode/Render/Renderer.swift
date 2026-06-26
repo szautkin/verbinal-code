@@ -13,6 +13,7 @@ import simd
     func walkerVisit(forID id: String)   // an MCP read sends a devnion to that box
     func viewportCenterOnBoard() -> SIMD2<Float>                                 // board-plane point at the viewport centre (new slab zones spawn here)
     func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)]         // current islands' footprints (so a new slab avoids overlap)
+    @discardableResult func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool   // INCREMENTAL: recolour a slab plate in-buffer (no rebuild); false if not found → caller falls back
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -705,6 +706,29 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Every current island's footprint (centre + radius) so `createSlab` can place a new zone without overlap.
     func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] {
         plateBoundsByModule.values.map { (center: SIMD2<Float>($0.centerX, $0.centerZ), radius: max($0.w, $0.d) * 0.5) }
+    }
+
+    /// INCREMENTAL recolour: rewrite a slab plate instance's colour in its class buffer (+ the base-colour
+    /// cache) directly — no `BoardScene.build`. Uses the SHARED tint fn so it matches a full rebuild. Returns
+    /// false if the plate isn't found (caller falls back to a rebuild). Non-focused tint only; a focused slab
+    /// recolour rebuilds (it also carries emissive). The MTKView redraws every frame, so the change shows next frame.
+    @discardableResult
+    func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool {
+        let tint = BoardScene.slabPlateTint(baseColor, focused: false, userColored: true)
+        let c = SIMD4<Float>(tint.x, tint.y, tint.z, 1)
+        let stride = MemoryLayout<GPUInstance>.stride
+        var found = false
+        for p in picks {
+            guard case .base(let bid) = p.target, bid == module,
+                  let buf = groups[p.shape]?.buffer, p.local < (groups[p.shape]?.count ?? 0) else { continue }
+            var inst = buf.contents().advanced(by: stride * p.local).load(as: GPUInstance.self)
+            inst.color = c
+            withUnsafeBytes(of: &inst) { buf.contents().advanced(by: stride * p.local).copyMemory(from: $0.baseAddress!, byteCount: stride) }
+            if baseColorsByClass[p.shape]?.indices.contains(p.local) == true { baseColorsByClass[p.shape]![p.local] = c }
+            found = true
+        }
+        if found { auxDirty = true }   // the plate colour shows in the planar reflection → re-render aux
+        return found
     }
 
     /// Screen point (SwiftUI, points) of a board element's anchor — its world focus point projected through

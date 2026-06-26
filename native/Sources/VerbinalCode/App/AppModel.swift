@@ -984,7 +984,15 @@ final class AppModel: ObservableObject {
     }
     func renameSlab(_ id: String, _ name: String) { mutateSlab(id) { $0.name = name } }
     func setSlabRule(_ id: String, _ rule: GroupRule?) { mutateSlab(id) { $0.rule = rule } }
-    func setSlabColor(_ id: String, _ colorHex: String?) { mutateSlab(id) { $0.colorHex = colorHex } }
+    func setSlabColor(_ id: String, _ colorHex: String?) {
+        guard let i = overlay.slabs.firstIndex(where: { $0.id == id }), overlay.slabs[i].colorHex != colorHex else { return }
+        overlay.slabs[i].colorHex = colorHex
+        scheduleOverlaySave()   // persist (debounced) — the colour lives in the overlay, so any later rebuild reflects it
+        // INCREMENTAL: recolour the plate in-buffer (instant — no ~1s rebuild), so a ColorPicker DRAG is smooth.
+        // A focused slab (different tint + emissive) or a missing plate falls back to a full rebuild.
+        if activePlateModule != id, boardRenderProxy?.setPlateColor(id, BoardLayout.groupColor(colorHex, id)) == true { return }
+        sceneVersion += 1
+    }
     func setSlabEnabled(_ id: String, _ on: Bool) { mutateSlab(id) { $0.enabled = on } }
     func setSlabOrder(_ id: String, _ order: Int) { mutateSlab(id) { $0.order = order } }
     /// Free-zone geometry (RTS): the slab's own footprint, independent of its content.

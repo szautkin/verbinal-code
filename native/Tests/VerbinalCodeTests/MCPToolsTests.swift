@@ -132,6 +132,7 @@ final class MCPToolsTests: XCTestCase {
         func walkerVisit(forID id: String) {}
         func viewportCenterOnBoard() -> SIMD2<Float> { .zero }
         func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] { [] }
+        func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool { false }
     }
 
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in

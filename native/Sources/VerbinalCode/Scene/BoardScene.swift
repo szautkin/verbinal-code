@@ -748,6 +748,14 @@ enum BoardScene {
         }
     }
 
+    /// The plate-slab fill colour: a district/slab hue lifted toward soft grey (user slabs barely, so they stay
+    /// VIVID; auto-bases a lot, so they read as light surfaces), brightened when focused. SHARED by the full
+    /// build (`emitPlateSlabs`) and the renderer's incremental `setPlateColor` fast-path, so they never drift.
+    static func slabPlateTint(_ baseColor: SIMD3<Float>, focused: Bool, userColored: Bool) -> SIMD3<Float> {
+        let lightened = mix(baseColor, SIMD3<Float>(0.72, 0.74, 0.80), t: userColored ? 0.05 : 0.45)
+        return focused ? lightened * 1.15 : lightened * (userColored ? 1.05 : 0.90)
+    }
+
     /// Plate-base tier: one thick, light, pickable foundation slab under each module's cluster + its faint
     /// anchor light-pool. Round plates size the slab to their disc; rect plates to their footprint. Extracted
     /// from `build()` (golden-test-locked).
@@ -770,8 +778,7 @@ enum BoardScene {
             // A USER-coloured slab keeps its colour VIVID (barely lifted) so it stands out from the muted
             // auto-base islands — the whole point of a user slab is "I can spot it".
             let userColored = plateColors[mod] != nil
-            let lightened = mix(slabColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: userColored ? 0.05 : 0.45)
-            let tint = focused ? lightened * 1.15 : lightened * (userColored ? 1.05 : 0.90)   // user slabs pop (brighter, undimmed)
+            let tint = slabPlateTint(slabColor(mod), focused: focused, userColored: userColored)
             let cls = shapeOf(mod).shapeClass
             // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
             // — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate falls back.
