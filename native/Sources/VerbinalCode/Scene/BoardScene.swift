@@ -420,10 +420,9 @@ enum BoardScene {
         // built), so a caption stays stuck to its package face — not detaching (frozen) nor keeping a
         // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
         for i in s.packageLabels.indices {
-            if s.packageLabels[i].faceUp { continue }   // slab captions float world-flat ABOVE the island (not projected onto the tumbled surface, where glyphs would bury them)
             if let pr = plate(s.packageLabels[i].center.x, s.packageLabels[i].center.z) {
                 s.packageLabels[i].center = plateRidePoint(pr.R, s.packageLabels[i].center)
-                s.packageLabels[i].rotation = pr.q.stored
+                s.packageLabels[i].rotation = pr.q.stored   // slab captions ride the plate too → the name sits FLAT on the island, tumbling with it
             }
         }
         for key in s.fileFaces.keys {
@@ -802,8 +801,10 @@ enum BoardScene {
             // slabs are captioned (auto-bases stay anonymous → a NAMED island reads as "mine"). It floats a bit
             // above the glyph carpet and is sized to the island, world-flat (rendered with faceUp in BoardViewport).
             if let caption = plateCaptions[mod] {
-                let side = min(max(min(scale.x, scale.z) * 0.7, 3.0), 7.0)
-                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 2.0, rect.centerZ),
+                // The slab's NAME sprayed FLAT on its island floor (a graffiti decal painted on the surface,
+                // not a 3-D billboard) — sized to fill most of the octagon, a hair above the top face.
+                let side = min(scale.x, scale.z) * 0.62
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.20, rect.centerZ),
                                                   half: side, text: caption, faceUp: true))
             }
         }

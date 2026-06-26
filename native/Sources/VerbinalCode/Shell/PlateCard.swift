@@ -121,3 +121,51 @@ struct PlateCard: View {
         partition.bases.first { $0.id == baseID }?.name ?? baseID.replacingOccurrences(of: "base:", with: "")
     }
 }
+
+/// The info card for a user SLAB (a free zone) — shown on hover/click like the base card, but for slabs:
+/// its name (tinted with the slab's colour), how many files it claims, its filter rule, and how to place/size
+/// it. Wrapped in the same spacecraft-glass `HoloPanel`.
+struct SlabCard: View {
+    let slab: Slab
+    let fileCount: Int
+    var yawDegrees: Double = 0
+
+    private var tint: Color { BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor }
+    private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "square.stack.3d.up.fill").font(.system(size: 12)).foregroundStyle(tint)
+                Text(slab.name.isEmpty ? "Slab" : slab.name).font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
+                Text("SLAB").font(.cadLabel).foregroundStyle(tint)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(tint.opacity(0.20), in: Capsule())
+                    .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+                Spacer(minLength: 0)
+            }
+            divider
+            Text("\(fileCount) file\(fileCount == 1 ? "" : "s") on this slab")
+                .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
+            if let rule = ruleText {
+                divider
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("CLAIMS").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
+                    Text(rule).font(.cadCaption).foregroundStyle(.primary.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            divider
+            Text("Drag to move · “Resize” then drag the edge to size · edit the filter in the Slabs tab")
+                .font(.cadCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .holoPanel(width: 240, tint: tint, yawDegrees: yawDegrees)
+    }
+
+    private var ruleText: String? {
+        var parts: [String] = []
+        if let q = slab.rule?.query, !q.isEmpty { parts.append("contains “\(q)”") }
+        if let u = slab.rule?.under, !u.isEmpty { parts.append("under “\(u)”") }
+        if !slab.members.isEmpty { parts.append("\(slab.members.count) hand-placed") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}

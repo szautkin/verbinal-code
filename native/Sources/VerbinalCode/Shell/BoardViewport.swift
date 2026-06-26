@@ -552,11 +552,12 @@ struct BoardViewport: NSViewRepresentable {
         coord.packageDecals = board.packageLabels.compactMap { label in
             guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
             if label.faceUp {
-                // A slab's NAME, floating over its island like a MAP PIN so you can tell which island is which
-                // slab. Billboarded (always faces the camera → readable from any orbit) + drawn on top (the
-                // billboard path uses an .always depth state) so the 153-glyph carpet never buries it.
-                return DecalPass.Decal(model: translationMatrix(label.center) * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
-                                       texture: tex, billboard: true)
+                // A slab's NAME sprayed FLAT on its island floor (graffiti decal, NOT a 3-D billboard): +side
+                // reads upright from above (like a spray tag, so it's not mirrored), rotated with the plate
+                // tumble so it stays painted on the surface as the island moves/tilts.
+                return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
+                                              * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
+                                       texture: tex)
             }
             // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
             // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package

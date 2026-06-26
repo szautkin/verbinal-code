@@ -155,26 +155,38 @@ struct ContentView: View {
     /// reads as a hologram standing in the scene, not a flat overlay. Shows on hover (transient) and pins on
     /// click (`pinnedPlate`, sticky + closable). Camera + render proxy are on the model → no viewport plumbing.
     @ViewBuilder private var baseCard: some View {
-        if let id = pinnedPlate ?? hoveredBase,
-           let base = model.basePartition.bases.first(where: { $0.id == id }) {
+        if let id = pinnedPlate ?? hoveredBase {
             let pinned = (pinnedPlate == id)
-            let tint: Color = base.isHub ? .holoAmber : .holoCyan
-            GeometryReader { geo in
-                TimelineView(.animation) { _ in
-                    if let anchor = plateScreenPoint(id, in: geo.size) {
-                        ZStack(alignment: .topLeading) {
-                            tether(from: anchor, tint: tint)                 // hologram projection beam from the island
-                            PlateCard(base: base, partition: model.basePartition,
-                                      onJump: pinBase, yawDegrees: cameraYaw())
-                                .overlay(alignment: .topTrailing) { if pinned { closeButton } }
-                                .position(x: anchor.x, y: max(118, anchor.y - 134))
-                        }
+            if let base = model.basePartition.bases.first(where: { $0.id == id }) {
+                anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
+                    PlateCard(base: base, partition: model.basePartition, onJump: pinBase, yawDegrees: cameraYaw())
+                }
+            } else if let slab = model.overlay.slabs.first(where: { $0.id == id }) {   // a user slab island gets its own card
+                anchoredCard(id: id, tint: BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor, pinned: pinned) {
+                    SlabCard(slab: slab, fileCount: model.effectivePartition.slabFileCount[slab.id] ?? 0, yawDegrees: cameraYaw())
+                }
+            }
+        }
+    }
+
+    /// The 3-D-anchored card chrome (tether + island-tracking position + pin/close), shared by the base and
+    /// slab cards. `card` is the panel that floats over the island `id`.
+    @ViewBuilder private func anchoredCard<Card: View>(id: String, tint: Color, pinned: Bool,
+                                                       @ViewBuilder card: @escaping () -> Card) -> some View {
+        GeometryReader { geo in
+            TimelineView(.animation) { _ in
+                if let anchor = plateScreenPoint(id, in: geo.size) {
+                    ZStack(alignment: .topLeading) {
+                        tether(from: anchor, tint: tint)                 // hologram projection beam from the island
+                        card()
+                            .overlay(alignment: .topTrailing) { if pinned { closeButton } }
+                            .position(x: anchor.x, y: max(118, anchor.y - 134))
                     }
                 }
             }
-            .allowsHitTesting(pinned)        // a transient hover card mustn't eat board clicks; a pinned one is interactive
-            .transition(.opacity)
         }
+        .allowsHitTesting(pinned)        // a transient hover card mustn't eat board clicks; a pinned one is interactive
+        .transition(.opacity)
     }
 
     /// A glowing projection beam from the island up toward the card — what makes the card read as anchored in
