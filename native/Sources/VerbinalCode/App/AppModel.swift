@@ -153,6 +153,10 @@ final class AppModel: ObservableObject {
     func setLinkKind(_ kind: LinkKind, visible: Bool) {
         if visible { hiddenLinkKinds.remove(kind) } else { hiddenLinkKinds.insert(kind) }
     }
+    /// Islands/archipelago view: show ONLY the inter-island bundles, hiding the per-file links (imports/calls/
+    /// external) that converge on a dense island and bloom into a white blob. Default on; render-side (no rebuild).
+    @Persisted("VerbinalDeclutterBaseLinks") private(set) var declutterBaseLinks = true
+    func setDeclutterBaseLinks(_ on: Bool) { declutterBaseLinks = on }
 
     // Tier visibility (sky / surface / underground). Hiding a tier rebuilds the board without it, so its
     // shapes vanish AND become unpickable.

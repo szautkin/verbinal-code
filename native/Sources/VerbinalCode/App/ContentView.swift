@@ -483,6 +483,8 @@ struct ContentView: View {
                         Toggle("Imports", isOn: linkBinding(.imports))
                         Toggle("Calls", isOn: linkBinding(.calls))
                         Toggle("External I/O", isOn: linkBinding(.external))
+                        Toggle("Islands: bundles only", isOn: Binding(get: { model.declutterBaseLinks }, set: { model.setDeclutterBaseLinks($0) }))
+                            .help("In the islands view, show only inter-island bundles — hide the per-file links that bloom into a blob on dense islands")
                     }
                     Divider()
                     Toggle("3D view (off = top-down)", isOn: Binding(get: { model.is3D }, set: { model.setThreeD($0) }))

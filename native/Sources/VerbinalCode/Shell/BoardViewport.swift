@@ -284,12 +284,17 @@ struct BoardViewport: NSViewRepresentable {
     /// Feed the ambient EdgePass only the links whose kind is visible (per-kind declutter), or none when
     /// links are globally off. Visibility-only — no scene rebuild. Signature-gated.
     private func rebuildVisibleLinks(_ coord: Coordinator) {
-        let sig = "\(showLinks)|" + hiddenLinkKinds.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
+        // ISLANDS view: per-file links (imports/calls/external) converge on a dense island and bloom into a
+        // white blob; the meaningful link there is the inter-island BUNDLE (`.base`). Default to bundles-only
+        // (toggle: declutterBaseLinks) — kills the blob, keeps the archipelago dependency story.
+        var hidden = hiddenLinkKinds
+        if AppModel.shared.basesMode, AppModel.shared.declutterBaseLinks { hidden.formUnion([.imports, .calls, .external]) }
+        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
         if coord.appliedLinkSig == sig { return }
         coord.appliedLinkSig = sig
         var segs: [LineSeg] = []
         if showLinks {
-            for k in LinkKind.allCases where !hiddenLinkKinds.contains(k) { segs += coord.segmentsByKind[k] ?? [] }
+            for k in LinkKind.allCases where !hidden.contains(k) { segs += coord.segmentsByKind[k] ?? [] }
         }
         if let dev = coord.device { coord.edgePass?.setSegments(segs, device: dev) }
     }
