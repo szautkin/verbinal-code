@@ -748,8 +748,11 @@ enum BoardScene {
             let focused = focusedModule == mod
             // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district hue
             // lifted toward a soft light grey, so plates read as bright surfaces. Selected pops brighter.
-            let lightened = mix(slabColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: 0.45)
-            let tint = focused ? lightened * 1.12 : lightened * 0.90
+            // A USER-coloured slab keeps its colour VIVID (barely lifted) so it stands out from the muted
+            // auto-base islands — the whole point of a user slab is "I can spot it".
+            let userColored = plateColors[mod] != nil
+            let lightened = mix(slabColor(mod), SIMD3<Float>(0.72, 0.74, 0.80), t: userColored ? 0.05 : 0.45)
+            let tint = focused ? lightened * 1.15 : lightened * (userColored ? 1.05 : 0.90)   // user slabs pop (brighter, undimmed)
             let cls = shapeOf(mod).shapeClass
             // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
             // — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate falls back.
