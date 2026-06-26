@@ -672,6 +672,14 @@ struct AppActions {
     }
     func setSlabColor(_ id: String, _ hex: String) -> String { m.setSlabColor(id, hex.isEmpty ? nil : hex); return "slab \(id) color = \(hex.isEmpty ? "default" : hex)" }
     func setSlabOrder(_ id: String, _ order: Int) -> String { m.setSlabOrder(id, order); return "slab \(id) priority = \(order)" }
+    func setSlabGeometry(_ id: String, _ x: Double?, _ z: Double?, _ radius: Double?) -> String {
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "no slab \(id)" }
+        let cur = m.slabZonesForBuild[id]?.center ?? .zero
+        if x != nil || z != nil { m.setSlabCenter(id, x: Float(x ?? Double(cur.x)), z: Float(z ?? Double(cur.y))) }
+        if let radius { m.setSlabRadius(id, Float(radius)) }
+        let nx = Int((x ?? Double(cur.x)).rounded()), nz = Int((z ?? Double(cur.y)).rounded())
+        return "slab \(id): centre=(\(nx),\(nz)) radius=\(radius.map { String(Int($0.rounded())) } ?? "unchanged")"
+    }
     func deleteSlab(_ id: String) -> String { m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases" }
     func assignToSlab(_ id: String, _ files: [String]) -> String {
         guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "unknown slab \(id) — see list_slabs" }

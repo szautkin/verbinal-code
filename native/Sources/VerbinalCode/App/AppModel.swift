@@ -390,8 +390,32 @@ final class AppModel: ObservableObject {
     var plateCaptionsForBuild: [String: String] {
         guard basesMode else { return [:] }
         var m: [String: String] = [:]
-        for s in overlay.slabs where s.enabled && (effectivePartition.slabFileCount[s.id] ?? 0) > 0 { m[s.id] = s.name }
+        for s in overlay.slabs where s.enabled { m[s.id] = s.name }   // every enabled slab renders a zone now → caption it even when empty
         return m
+    }
+    /// Default zone radius for a slab with no explicit size yet (RTS free-zone footprint).
+    static let defaultSlabRadius: Float = 4.0
+    /// Free-zone GEOMETRY per slab key for the build: the island renders at THIS centre+radius (not the file
+    /// bbox), so an empty slab is still visible and its files pack inside. An unplaced/legacy slab (no centre)
+    /// falls on a deterministic golden-angle ring so it's visible and not stacked until the user moves it.
+    var slabZonesForBuild: [String: SlabZone] {
+        guard basesMode else { return [:] }
+        var z: [String: SlabZone] = [:]
+        let counts = effectivePartition.slabFileCount
+        for (i, s) in slabsOrdered.enumerated() where s.enabled {
+            let center: SIMD2<Float>
+            if let cx = s.centerX, let cz = s.centerZ { center = SIMD2<Float>(cx, cz) }
+            else {
+                let ang = Float(i) * 2.399963267   // golden angle → spread legacy/unplaced slabs apart
+                let rad = Glossary.boardSize * 0.85
+                center = SIMD2<Float>(cos(ang) * rad, sin(ang) * rad)
+            }
+            // Explicit radius wins (the user resized it); otherwise auto-fit to the file count so a fresh
+            // filter-slab isn't cramped (empty → the default size).
+            let radius = s.radius ?? max(Self.defaultSlabRadius, sqrt(Float(counts[s.id] ?? 0)) * 1.2)
+            z[s.id] = SlabZone(center: center, radius: radius)
+        }
+        return z
     }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
@@ -508,6 +532,15 @@ final class AppModel: ObservableObject {
     // Manual plate moves (module → world nudge: x/z on the ground + y elevation), layered on the auto
     // plate/galaxy layout. Persisted in the overlay (authored). Reset clears them.
     func movePlate(_ module: String, dx: Float, dy: Float, dz: Float) {
+        // A slab's position IS its free-zone centre (authored metadata), not an offset on a content-derived
+        // spot. First move captures the current effective centre (fallback ring / placed) then shifts it.
+        if module.hasPrefix("slab:"), let i = overlay.slabs.firstIndex(where: { $0.id == module }) {
+            let cur = slabZonesForBuild[module]?.center ?? SIMD2<Float>(overlay.slabs[i].centerX ?? 0, overlay.slabs[i].centerZ ?? 0)
+            overlay.slabs[i].centerX = cur.x + dx
+            overlay.slabs[i].centerZ = cur.y + dz
+            overlayChanged()
+            return
+        }
         overlay.plateOffsets[module, default: .zero] += SIMD3<Float>(dx, dy, dz)
         overlayChanged()
     }
@@ -865,10 +898,42 @@ final class AppModel: ObservableObject {
     func createSlab(name: String, rule: GroupRule? = nil, members: Set<String> = [], colorHex: String? = nil) -> String {
         let id = "slab:\(UUID().uuidString)"
         let nextOrder = (overlay.slabs.map(\.order).max() ?? -1) + 1
-        overlay.slabs.append(Slab(id: id, name: name, rule: rule, members: members, colorHex: colorHex, order: nextOrder))
+        var slab = Slab(id: id, name: name, rule: rule, members: members, colorHex: colorHex, order: nextOrder)
+        // RTS placement: drop the zone at the viewport centre, nudged so it doesn't overlap an existing island.
+        if let proxy = boardRenderProxy {
+            let r = max(Self.defaultSlabRadius, sqrt(Float(members.count)) * 1.2)   // seeded slabs (Make slab) start bigger
+            var occupied = proxy.occupiedFootprints()
+            // …plus slabs already placed this session the board may not have rebuilt with yet, so rapid Adds don't stack.
+            for s in overlay.slabs {
+                if let cx = s.centerX, let cz = s.centerZ {
+                    occupied.append((center: SIMD2<Float>(cx, cz), radius: s.radius ?? Self.defaultSlabRadius))
+                }
+            }
+            let c = Self.nonOverlappingCenter(start: proxy.viewportCenterOnBoard(), radius: r, occupied: occupied)
+            slab.centerX = c.x; slab.centerZ = c.y
+        }
+        overlay.slabs.append(slab)
         if !basesMode { basesMode = true }   // slabs render in the archipelago layout — turn it on
         overlayChanged()
         return id
+    }
+    /// Find a zone centre near `start` that doesn't overlap any `occupied` footprint — `start` if it's already
+    /// clear, else step outward on a golden-angle spiral (RTS "can't place here" nudge).
+    static func nonOverlappingCenter(start: SIMD2<Float>, radius: Float,
+                                     occupied: [(center: SIMD2<Float>, radius: Float)]) -> SIMD2<Float> {
+        let gap: Float = 1.5
+        func clear(_ c: SIMD2<Float>) -> Bool {
+            !occupied.contains { simd_distance($0.center, c) < $0.radius + radius + gap }
+        }
+        if clear(start) { return start }
+        let step = radius + gap
+        for k in 1..<400 {
+            let ang = Float(k) * 2.399963267
+            let rad = step * sqrt(Float(k))
+            let c = start + SIMD2<Float>(cos(ang) * rad, sin(ang) * rad)
+            if clear(c) { return c }
+        }
+        return start
     }
     func deleteSlab(_ id: String) {
         overlay.slabs.removeAll { $0.id == id }
@@ -880,6 +945,9 @@ final class AppModel: ObservableObject {
     func setSlabColor(_ id: String, _ colorHex: String?) { mutateSlab(id) { $0.colorHex = colorHex } }
     func setSlabEnabled(_ id: String, _ on: Bool) { mutateSlab(id) { $0.enabled = on } }
     func setSlabOrder(_ id: String, _ order: Int) { mutateSlab(id) { $0.order = order } }
+    /// Free-zone geometry (RTS): the slab's own footprint, independent of its content.
+    func setSlabRadius(_ id: String, _ radius: Float) { mutateSlab(id) { $0.radius = max(1.0, radius) } }
+    func setSlabCenter(_ id: String, x: Float, z: Float) { mutateSlab(id) { $0.centerX = x; $0.centerZ = z } }
     /// Place files onto a slab by hand — also drops them from every OTHER slab's manual members so a file is
     /// on exactly one slab. Manual placement wins over rules (see `effectivePartition` pass 1).
     func assignToSlab(_ id: String, _ fileIDs: Set<String>) {
@@ -948,7 +1016,7 @@ final class AppModel: ObservableObject {
             let plates = galaxyMode
                 ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
                 : basesMode
-                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile)   // EFFECTIVE: slab files pack into the slab's island, not their auto-base
+                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile, slabZones: slabZonesForBuild)   // EFFECTIVE: slab files pack into the slab's free zone (centre/radius), auto-bases cluster by content
                     : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
             if let plates {
                 for (f, o) in plates { offs[f, default: .zero] += o }

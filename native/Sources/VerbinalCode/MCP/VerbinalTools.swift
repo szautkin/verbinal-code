@@ -217,6 +217,9 @@ enum VerbinalTools {
                 { a in actions.setSlabColor(a["id"] as? String ?? "", a["color"] as? String ?? "") },
             tool("set_slab_order", "Set a slab's priority (ascending — a file lands on the FIRST enabled slab that claims it). Lower = claims first.", obj(["id": str("slab id"), "order": num("priority integer")], required: ["id", "order"]))
                 { a in actions.setSlabOrder(a["id"] as? String ?? "", int(a["order"]) ?? 0) },
+            tool("set_slab_geometry", "Set a slab's free-zone GEOMETRY directly (RTS-style): its centre (world x,z) and/or radius (zone size — its files pack inside, and an EMPTY slab still renders at this size). The island sits exactly here regardless of its content. Omit a field to leave it. (move_plate also nudges a slab's centre relatively.)",
+                 obj(["id": str("slab id"), "x": num("zone centre X (optional)"), "z": num("zone centre Z (optional)"), "radius": num("zone radius — files pack within (optional)")], required: ["id"]))
+                { a in actions.setSlabGeometry(a["id"] as? String ?? "", dbl(a["x"]), dbl(a["z"]), dbl(a["radius"])) },
             tool("assign_to_slab", "Move specific files onto a slab BY HAND (wins over rules; also removes them from any other slab). Pass repo-relative file paths or file: NodeIDs.", obj(["id": str("slab id"), "files": ["type": "array", "items": ["type": "string"], "description": "repo-relative file paths or file: NodeIDs"]], required: ["id"]))
                 { a in actions.assignToSlab(a["id"] as? String ?? "", (a["files"] as? [String]) ?? []) },
             tool("unassign_from_slab", "Remove files from a slab (they return to the next claiming slab or their auto-base).", obj(["id": str("slab id"), "files": ["type": "array", "items": ["type": "string"], "description": "file paths or file: NodeIDs"]], required: ["id"]))

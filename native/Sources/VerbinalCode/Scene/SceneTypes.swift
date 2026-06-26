@@ -86,6 +86,13 @@ struct PackageLabel {
     var faceUp: Bool = false   // false = package label under the board (reads from below); true = slab name caption floating ON its island (reads from above)
 }
 
+// A custom slab's free-zone footprint (RTS-style): the island renders at THIS centre + radius regardless of
+// how many files it claims, and its files pack inside. Decouples a slab's geometry from its content.
+struct SlabZone: Equatable {
+    var center: SIMD2<Float>
+    var radius: Float
+}
+
 // The full input to `BoardScene.build` — the 18 knobs that drive scene assembly, collapsed into one
 // value so `build(_:)` reads as a single-argument pipeline. Field names + defaults mirror the original
 // `build(...)` parameters exactly, so the behaviour is unchanged. (The legacy labelled-argument
@@ -106,6 +113,7 @@ struct BoardBuildRequest {
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
     var plateColors: [String: SIMD3<Float>] = [:]        // per-key slab tint override (user slabs); else the hashed district colour
     var plateCaptions: [String: String] = [:]            // per-key on-board name caption (user slabs only) → the island shows its name
+    var slabZones: [String: SlabZone] = [:]              // free-zone GEOMETRY per slab key: the footprint is THIS (centre+radius), not the file bbox — so an empty slab still renders + files pack inside
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
                                                          // groups files into ISOLATED BASES instead of top-level modules.
                                                          // Empty ⇒ key plates by top-level directory (the default).

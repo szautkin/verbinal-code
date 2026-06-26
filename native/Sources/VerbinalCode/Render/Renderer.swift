@@ -11,6 +11,8 @@ import simd
     func snapshotPNG(width: Int, height: Int) -> Data?
     func focusPoint(forID id: String) -> SIMD3<Float>?
     func walkerVisit(forID id: String)   // an MCP read sends a devnion to that box
+    func viewportCenterOnBoard() -> SIMD2<Float>                                 // board-plane point at the viewport centre (new slab zones spawn here)
+    func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)]         // current islands' footprints (so a new slab avoids overlap)
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -694,6 +696,15 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// "ch:…"), so the camera can frame it. nil when no current pick matches.
     func focusPoint(forID id: String) -> SIMD3<Float>? {
         picker.focusPoint(forID: id)
+    }
+
+    /// The board-plane (y=0) point at the centre of the viewport — the camera's orbit target projected down.
+    /// A new slab zone spawns here (RTS placement), then nudges off any island it would overlap.
+    func viewportCenterOnBoard() -> SIMD2<Float> { SIMD2<Float>(camera.target.x, camera.target.z) }
+
+    /// Every current island's footprint (centre + radius) so `createSlab` can place a new zone without overlap.
+    func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] {
+        plateBoundsByModule.values.map { (center: SIMD2<Float>($0.centerX, $0.centerZ), radius: max($0.w, $0.d) * 0.5) }
     }
 
     /// Screen point (SwiftUI, points) of a board element's anchor — its world focus point projected through

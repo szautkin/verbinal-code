@@ -138,6 +138,24 @@ enum BoardScene {
                               plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                               plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
                               plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
+            // Slab FREE-ZONES override the content-derived footprint: the island sits at the slab's OWN
+            // centre/radius (so an empty slab is still visible and a populated one is exactly the user's size),
+            // and its files re-pack inside that disc. computePlateDatum above sized round plates from the file
+            // bbox — for a slab we replace that with its zone geometry.
+            for (key, zone) in r.slabZones {
+                let R = zone.radius
+                let round = shapeOf(key) != .rect
+                plan.plateBounds[key] = Rect(x: zone.center.x - R, z: zone.center.y - R, w: 2 * R, d: 2 * R)
+                plan.plateRadius[key] = round ? R : nil
+                let elev = plan.moduleElevation[key] ?? 0
+                plan.plateCenters[key] = SIMD3<Float>(zone.center.x, elev + 1.5, zone.center.y)
+                if round {
+                    let files = fileCells.compactMap { (fc, _) -> (path: String, loc: Int)? in
+                        (r.baseOf[fc.path] ?? ParadigmClassifier.module(of: fc.path)) == key ? (fc.path, fc.loc) : nil
+                    }
+                    for (p, rr) in Self.discPack(files, center: zone.center, radius: R) { plan.discRects[p] = rr }
+                }
+            }
         }
         return plan
     }

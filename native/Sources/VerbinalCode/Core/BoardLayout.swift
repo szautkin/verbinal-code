@@ -62,24 +62,38 @@ enum BoardLayout {
     /// isolated octagon islands. Files without a base entry fall back to their top-level module (matching
     /// `BoardScene`'s `plateKeyOf` fallback so the slab and the offsets agree). Deterministic (bases sorted);
     /// wider inter-island gap than plates so the islands read as genuinely separated. nil if ≤1 base.
-    nonisolated static func baseFileOffsets(repo: RepoModel?, baseByFile: [String: String]) -> [String: SIMD2<Float>]? {
+    nonisolated static func baseFileOffsets(repo: RepoModel?, baseByFile: [String: String],
+                                            slabZones: [String: SlabZone] = [:]) -> [String: SIMD2<Float>]? {
         guard let repo, repo.files.count > 1 else { return nil }
         var byBase: [String: [FileEntry]] = [:]
         for f in repo.files {
             let key = baseByFile[f.path] ?? ParadigmClassifier.module(of: f.path)
             byBase[key, default: []].append(f)
         }
-        guard byBase.count > 1 else { return nil }   // one base → nothing to separate
+        guard byBase.count > 1 || !slabZones.isEmpty else { return nil }   // one base, no slabs → nothing to separate
 
         let global = Self.treemapCenters(repo: repo)
+        var offs: [String: SIMD2<Float>] = [:]
+
+        // Slab keys with an explicit free-zone: their files pack into a DISC at the zone centre/radius —
+        // independent of content/folder, so the slab sits exactly where the user placed it (RTS-style).
+        for (key, zone) in slabZones {
+            guard let files = byBase[key] else { continue }
+            for (path, r) in BoardScene.discPack(files.map { ($0.path, $0.loc) }, center: zone.center, radius: zone.radius) {
+                offs[path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[path] ?? .zero)
+            }
+        }
+
+        // Auto-base keys (everything NOT a placed slab): the treemap-island layout as before.
+        let autoKeys = byBase.keys.filter { slabZones[$0] == nil }.sorted()
+        guard autoKeys.count > 1 else { return offs.isEmpty ? nil : offs }   // ≤1 auto-base → leave them at their global spot
         let b = Glossary.boardSize * 1.9   // islands want more total room than module plates (1.6) for clear gaps
         // 1) lay out the BASES as weighted pseudo-cells (area ∝ total LOC), sorted for determinism.
-        let basePseudo = byBase.keys.sorted().map { key in
+        let basePseudo = autoKeys.map { key in
             FileEntry(path: key, loc: max(1, byBase[key]!.reduce(0) { $0 + $1.loc }), bytes: 0)
         }
         let (baseCells, _) = TreemapLayout.compute(files: basePseudo,
                                                    rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
-        var offs: [String: SIMD2<Float>] = [:]
         for (pseudo, rect) in baseCells {
             guard let files = byBase[pseudo.path] else { continue }
             // 2) Center a SQUARE island in the cell, shrunk to 0.7 of its narrow axis. Octagon/round plates

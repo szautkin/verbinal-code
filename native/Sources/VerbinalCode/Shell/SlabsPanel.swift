@@ -49,8 +49,10 @@ struct SlabsPanel: View {
             Text("No custom slabs yet. Tap Add (top-right) to make one, give it a filter (e.g. contains “.test.”), or use “Make slab” on a default island below.")
                 .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
         } else {
+            let zones = model.slabZonesForBuild
             ForEach(Array(slabs.enumerated()), id: \.element.id) { i, slab in
                 SlabRow(model: model, slab: slab, fileCount: counts[slab.id] ?? 0,
+                        zoneRadius: zones[slab.id]?.radius ?? AppModel.defaultSlabRadius,
                         canMoveUp: i > 0, canMoveDown: i < slabs.count - 1,
                         onMoveUp: { swapOrder(i, i - 1) }, onMoveDown: { swapOrder(i, i + 1) })
             }
@@ -128,6 +130,7 @@ private struct SlabRow: View {
     @ObservedObject var model: AppModel
     let slab: Slab
     let fileCount: Int
+    let zoneRadius: Float
     let canMoveUp: Bool
     let canMoveDown: Bool
     let onMoveUp: () -> Void
@@ -168,6 +171,12 @@ private struct SlabRow: View {
                 filesButton(active: active) { IslandFocus.toggle(model, slab.id, active: active) }
             }
             .font(.system(size: 11))
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 9)).foregroundStyle(.secondary)
+                    .help("Zone size — or drag the island's edge on the board")
+                Slider(value: Binding(get: { Double(zoneRadius) }, set: { model.setSlabRadius(slab.id, Float($0)) }), in: 2...40)
+                Text("⌀\(Int((zoneRadius * 2).rounded()))").font(.cadCaption).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+            }
             if fileCount == 0 && !active {
                 Text("0 files — set a filter above (↵) or right-click files on the board → Move to slab.")
                     .font(.cadCaption).foregroundStyle(.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)

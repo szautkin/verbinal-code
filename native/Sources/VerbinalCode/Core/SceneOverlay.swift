@@ -156,14 +156,23 @@ struct Slab: Codable, Equatable, Identifiable {
     var colorHex: String? = nil     // slab tint (#RRGGBB); nil → a stable hashed colour
     var order: Int = 0              // priority: a file lands on the FIRST enabled slab (ascending) that claims it
     var enabled: Bool = true
+    // Free-zone GEOMETRY (RTS-style) — the slab's own footprint, independent of its content / any folder.
+    // The island renders here regardless of how many files it claims (so an empty slab is still visible),
+    // and its files pack INSIDE this footprint. nil center = unplaced (placed at viewport centre on creation);
+    // nil radius = the default zone size.
+    var centerX: Float? = nil       // world-X of the zone centre
+    var centerZ: Float? = nil       // world-Z of the zone centre
+    var radius: Float? = nil        // zone radius (octagon/disc); files pack within it
 
     init(id: String, name: String, rule: GroupRule? = nil, members: Set<String> = [],
-         excluded: Set<String> = [], colorHex: String? = nil, order: Int = 0, enabled: Bool = true) {
+         excluded: Set<String> = [], colorHex: String? = nil, order: Int = 0, enabled: Bool = true,
+         centerX: Float? = nil, centerZ: Float? = nil, radius: Float? = nil) {
         self.id = id; self.name = name; self.rule = rule; self.members = members
         self.excluded = excluded; self.colorHex = colorHex; self.order = order; self.enabled = enabled
+        self.centerX = centerX; self.centerZ = centerZ; self.radius = radius
     }
     // Tolerant decode (only id/name required) so future fields never invalidate a persisted slab.
-    enum CodingKeys: String, CodingKey { case id, name, rule, members, excluded, colorHex, order, enabled }
+    enum CodingKeys: String, CodingKey { case id, name, rule, members, excluded, colorHex, order, enabled, centerX, centerZ, radius }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -174,5 +183,8 @@ struct Slab: Codable, Equatable, Identifiable {
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
         order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        centerX = try c.decodeIfPresent(Float.self, forKey: .centerX)
+        centerZ = try c.decodeIfPresent(Float.self, forKey: .centerZ)
+        radius = try c.decodeIfPresent(Float.self, forKey: .radius)
     }
 }

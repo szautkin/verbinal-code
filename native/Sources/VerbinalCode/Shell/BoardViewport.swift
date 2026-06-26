@@ -489,6 +489,7 @@ struct BoardViewport: NSViewRepresentable {
                 plateShapes: AppModel.shared.plateShapes,
                 plateColors: AppModel.shared.slabColorsForBuild,
                 plateCaptions: AppModel.shared.plateCaptionsForBuild,
+                slabZones: AppModel.shared.slabZonesForBuild,
                 baseOf: AppModel.shared.baseKeyByFile,
                 baseLinks: AppModel.shared.baseLinksForBuild,
                 collapsedBases: AppModel.shared.collapsedBasesForBuild,

@@ -130,6 +130,8 @@ final class MCPToolsTests: XCTestCase {
         func snapshotPNG(width: Int, height: Int) -> Data? { lastWidth = width; lastHeight = height; return Data(count: pngBytes) }
         func focusPoint(forID id: String) -> SIMD3<Float>? { nil }
         func walkerVisit(forID id: String) {}
+        func viewportCenterOnBoard() -> SIMD2<Float> { .zero }
+        func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] { [] }
     }
 
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in
