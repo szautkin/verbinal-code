@@ -1,19 +1,19 @@
 import SwiftUI
 import AppKit
 
-/// The "Slabs" tab — the unified island browser. Lists BOTH the repo's DEFAULT islands (the auto-clustered
-/// bases) AND the user's CUSTOM slabs (filter/hand-placed zones that override placement for the files they
-/// claim). Tap any island — default or custom — to focus it on the board and see its files inline; custom
-/// slabs are also editable here (rule / colour / shape / priority / delete). Placement is resolved in
-/// `AppModel.effectivePartition`; this is its editor + browser.
+/// The "Slabs" tab — the unified island manager. Lists the repo's DEFAULT islands (auto-clustered bases) AND
+/// the user's CUSTOM slabs (filter / hand-placed zones that override placement for the files they claim), with
+/// full management on each: custom slabs are fully CRUD (recolour / rename / re-filter / reshape / reprioritise
+/// / delete); default islands can be hidden (skipped) or promoted to a custom slab; hidden islands restore from
+/// a footer section. Tap "Files" on any row to focus its island on the board and list its files. Placement is
+/// resolved in `AppModel.effectivePartition`.
 struct SlabsPanel: View {
     @ObservedObject var model: AppModel
 
     private var slabs: [Slab] { model.slabsOrdered }
     /// Auto-bases that still hold files after slabs claim theirs (so the list matches the visible islands).
-    private var bases: [Base] {
-        let counts = effectiveCounts
-        return model.basePartition.bases
+    private func liveBases(_ counts: [String: Int]) -> [Base] {
+        model.basePartition.bases
             .filter { (counts[$0.id] ?? 0) > 0 }
             .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.id < $1.id }
     }
@@ -34,17 +34,20 @@ struct SlabsPanel: View {
 
     private var islandList: some View {
         let counts = effectiveCounts
+        let hidden = model.skippableDirs().filter { $0.excluded }
         return List {
             Section("Custom slabs") { customRows(counts) }
             Section("Default islands") { defaultRows(counts) }
+            if !hidden.isEmpty { Section("Hidden islands") { hiddenRows(hidden) } }
         }
         .listStyle(.sidebar)
+        .animation(.default, value: model.activePlateModule)
     }
 
     @ViewBuilder private func customRows(_ counts: [String: Int]) -> some View {
         if slabs.isEmpty {
-            Text("No custom slabs yet — Add one and give it a filter (contains \".test.\", under \"src/hooks\"), or “Make slab” from a default island below.")
-                .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+            Text("No custom slabs yet. Tap Add (top-right) to make one, give it a filter (e.g. contains “.test.”), or use “Make slab” on a default island below.")
+                .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
         } else {
             ForEach(Array(slabs.enumerated()), id: \.element.id) { i, slab in
                 SlabRow(model: model, slab: slab, fileCount: counts[slab.id] ?? 0,
@@ -55,12 +58,27 @@ struct SlabsPanel: View {
     }
 
     @ViewBuilder private func defaultRows(_ counts: [String: Int]) -> some View {
+        let bases = liveBases(counts)
         if bases.isEmpty {
             Text("Open a repo to cluster it into islands.").font(.panelCaption).foregroundStyle(.secondary)
         } else {
             ForEach(bases, id: \.id) { base in
                 DefaultIslandRow(model: model, base: base, fileCount: counts[base.id] ?? 0)
             }
+        }
+    }
+
+    @ViewBuilder private func hiddenRows(_ hidden: [(dir: String, files: Int, excluded: Bool)]) -> some View {
+        ForEach(hidden, id: \.dir) { item in
+            HStack(spacing: 8) {
+                Image(systemName: "eye.slash").foregroundStyle(.secondary).frame(width: 18)
+                Text(item.dir).font(.panelRowSubtitle).lineLimit(1).foregroundStyle(.secondary)
+                Spacer()
+                Text("\(item.files)f").font(.cadCaption).foregroundStyle(.secondary)
+                Button { model.setDirExcluded(item.dir, false) } label: { Image(systemName: "arrow.uturn.left.circle") }
+                    .buttonStyle(.plain).help("Restore this island")
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -75,9 +93,9 @@ struct SlabsPanel: View {
                     .help("Render the repo as an archipelago of islands (required for slabs)")
                 Button { _ = model.createSlab(name: "Slab \(slabs.count + 1)") } label: {
                     Label("Add", systemImage: "plus")
-                }.controlSize(.small).help("Add a custom slab, then give it a filter (e.g. contains \".test.\")")
+                }.controlSize(.small).help("Add a custom slab, then give it a filter (e.g. contains “.test.”)")
             }
-            Text("Tap an island to focus it and see its files. Custom slabs claim matching files first (top→down); everything else stays on its default island.")
+            Text("Custom slabs claim matching files first (top→down); everything else stays on its default island. Type a filter and press ↵.")
                 .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
@@ -94,7 +112,6 @@ struct SlabsPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity).padding()
     }
 
-    /// Reorder by swapping two slabs' `order` (priority = the order a file is claimed in).
     private func swapOrder(_ a: Int, _ b: Int) {
         guard slabs.indices.contains(a), slabs.indices.contains(b) else { return }
         let sa = slabs[a], sb = slabs[b]
@@ -102,11 +119,11 @@ struct SlabsPanel: View {
     }
 }
 
-// MARK: - custom slab row (editable, expands to show its files)
+// MARK: - custom slab row — full CRUD, all controls always visible
 
-/// One editable custom slab. Collapsed: colour, name, file count. Tap → focus its island + expand to the
-/// rule/shape editor and its file list. Rule text is local @State committed on submit (Enter) so typing
-/// doesn't rebuild the board on every keystroke; colour/shape/reorder/delete apply immediately.
+/// One custom slab with every control visible (no hide-behind-expand): recolour, rename, filter (contains /
+/// under), reshape, reprioritise, delete. "Files" focuses its island on the board and lists its files. Rule
+/// text is local @State committed on Enter so typing doesn't rebuild the board on every keystroke.
 private struct SlabRow: View {
     @ObservedObject var model: AppModel
     let slab: Slab
@@ -128,45 +145,43 @@ private struct SlabRow: View {
                 ColorPicker("", selection: Binding(
                     get: { BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor },
                     set: { c in let hex = Self.hex(c); DispatchQueue.main.async { model.setSlabColor(slab.id, hex) } }))
-                    .labelsHidden().frame(width: 30)
-                Text(slab.name.isEmpty ? "Slab" : slab.name).font(.panelRowSubtitle).lineLimit(1)
-                Spacer()
-                Text("\(fileCount)f").font(.cadCaption).foregroundStyle(.secondary)
-                Image(systemName: active ? "chevron.down" : "chevron.right").font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { IslandFocus.toggle(model, slab.id, active: active) }
-
-            if active {
-                TextField("name", text: $name).textFieldStyle(.roundedBorder).controlSize(.small)
+                    .labelsHidden().frame(width: 28)
+                TextField("name", text: $name).textFieldStyle(.plain).font(.panelRowSubtitle)
                     .onSubmit { model.renameSlab(slab.id, name.isEmpty ? slab.name : name) }
-                HStack(spacing: 6) {
-                    field("contains", $contains)
-                    field("under", $under)
-                }
-                HStack(spacing: 8) {
-                    Picker("", selection: Binding(get: { model.plateShape(for: slab.id) },
-                                                  set: { model.setPlateShape($0, for: slab.id) })) {
-                        ForEach(PlateShape.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }.labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 92)
-                    Button(action: onMoveUp) { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(!canMoveUp).help("Higher priority")
-                    Button(action: onMoveDown) { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(!canMoveDown).help("Lower priority")
-                    Spacer()
-                    Button { model.deleteSlab(slab.id) } label: { Image(systemName: "trash").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain).help("Delete — its files return to their auto-islands")
-                }
-                .font(.system(size: 11))
-                IslandFiles(model: model, key: slab.id)
+                Spacer(minLength: 4)
+                Text("\(fileCount)f").font(.cadCaption).foregroundStyle(fileCount == 0 ? Color.orange : .secondary)
+                Button { model.deleteSlab(slab.id) } label: { Image(systemName: "trash") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Delete slab — its files return to their default islands")
             }
+            HStack(spacing: 6) {
+                ruleField("contains", $contains, "e.g. .test.")
+                ruleField("under", $under, "e.g. src/hooks")
+            }
+            HStack(spacing: 8) {
+                Picker("", selection: Binding(get: { model.plateShape(for: slab.id) },
+                                              set: { model.setPlateShape($0, for: slab.id) })) {
+                    ForEach(PlateShape.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }.labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 86)
+                Button(action: onMoveUp) { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(!canMoveUp).help("Higher priority")
+                Button(action: onMoveDown) { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(!canMoveDown).help("Lower priority")
+                Spacer()
+                filesButton(active: active) { IslandFocus.toggle(model, slab.id, active: active) }
+            }
+            .font(.system(size: 11))
+            if fileCount == 0 && !active {
+                Text("0 files — set a filter above (↵) or right-click files on the board → Move to slab.")
+                    .font(.cadCaption).foregroundStyle(.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
+            }
+            if active { IslandFiles(model: model, key: slab.id) }
         }
         .padding(.vertical, 3)
         .onAppear { name = slab.name; contains = slab.rule?.query ?? ""; under = slab.rule?.under ?? "" }
     }
 
-    private func field(_ label: String, _ text: Binding<String>) -> some View {
+    private func ruleField(_ label: String, _ text: Binding<String>, _ hint: String) -> some View {
         HStack(spacing: 3) {
             Text(label).font(.cadCaption).foregroundStyle(.secondary)
-            TextField("…", text: text).textFieldStyle(.roundedBorder).controlSize(.small)
+            TextField(hint, text: text).textFieldStyle(.roundedBorder).controlSize(.small)
                 .onSubmit { commitRule() }
         }
     }
@@ -185,10 +200,10 @@ private struct SlabRow: View {
     }
 }
 
-// MARK: - default (auto-base) island row (read-only, expands to files + "Make slab")
+// MARK: - default (auto-base) island row — read, hide, promote
 
-/// One DEFAULT island (an auto-clustered base). Tap → focus + expand to its file list. "Make slab" promotes
-/// it to a custom slab (seeded with its current files) so it can be recoloured / reshaped / moved.
+/// One DEFAULT island (auto-base). Hide (skip its directory — reversible from "Hidden islands"), or "Make slab"
+/// to promote it to a custom slab seeded with its files. "Files" focuses it on the board and lists its files.
 private struct DefaultIslandRow: View {
     @ObservedObject var model: AppModel
     let base: Base
@@ -207,29 +222,42 @@ private struct DefaultIslandRow: View {
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Color.orange.opacity(0.22)).foregroundStyle(Color.orange).clipShape(Capsule())
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 Text("\(fileCount)f").font(.cadCaption).foregroundStyle(.secondary)
-                Image(systemName: active ? "chevron.down" : "chevron.right").font(.system(size: 10)).foregroundStyle(.secondary)
+                if let dir = base.rootPath {
+                    Button { model.setDirExcluded(dir, true) } label: { Image(systemName: "eye.slash") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Hide this island (skip “\(dir)”) — restore it under “Hidden islands” below")
+                }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { IslandFocus.toggle(model, base.id, active: active) }
-
-            if active {
+            HStack(spacing: 8) {
                 Button {
                     _ = model.createSlab(name: base.name, members: Set(base.files.map { "file:" + $0 }))
                 } label: { Label("Make slab", systemImage: "plus.square.on.square") }
-                    .controlSize(.small).help("Promote this default island to a custom slab you can recolour, reshape and move")
-                IslandFiles(model: model, key: base.id)
+                    .controlSize(.small).help("Promote to a custom slab (seeded with its files) you can recolour, reshape and move")
+                Spacer()
+                filesButton(active: active) { IslandFocus.toggle(model, base.id, active: active) }
+                    .font(.system(size: 11))
             }
+            if active { IslandFiles(model: model, key: base.id) }
         }
         .padding(.vertical, 3)
     }
 }
 
-// MARK: - shared helpers
+// MARK: - shared bits
 
-/// Tap-to-focus behaviour shared by both row kinds: clear any prior selection (so a big island's glow
-/// can't pile into a blown-out bloom blob), then focus the island — or collapse it if already active.
+/// The "Files" focus/expand control shared by both row kinds.
+@ViewBuilder private func filesButton(active: Bool, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Label("Files", systemImage: active ? "chevron.down" : "chevron.right")
+            .labelStyle(.titleAndIcon).foregroundStyle(active ? Color.accentColor : .secondary)
+    }
+    .buttonStyle(.plain).help("Focus this island on the board and list its files")
+}
+
+/// Tap-to-focus shared by both row kinds: clear any prior selection (so a big island's glow can't pile into a
+/// blown-out bloom blob), then focus the island — or collapse it if already active.
 private enum IslandFocus {
     @MainActor static func toggle(_ model: AppModel, _ key: String, active: Bool) {
         model.selection = []
@@ -249,7 +277,7 @@ private struct IslandFiles: View {
         let paths = model.effectivePartition.keyByFile.compactMap { $0.value == key ? $0.key : nil }.sorted()
         VStack(alignment: .leading, spacing: 0) {
             if paths.isEmpty {
-                Text("No files on this island.").font(.cadCaption).foregroundStyle(.secondary).padding(.vertical, 2)
+                Text("No files on this island yet.").font(.cadCaption).foregroundStyle(.secondary).padding(.vertical, 2)
             } else {
                 ForEach(paths.prefix(Self.cap), id: \.self) { path in
                     let id = "file:" + path
