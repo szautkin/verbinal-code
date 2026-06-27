@@ -408,8 +408,10 @@ final class AppModel: ObservableObject {
     // Bases / archipelago layout: split the repo into ISOLATED BASES (the clustering's cohesive clusters) and
     // render each as its own octagon island, spatially separated, instead of one shared board. Re-layout on
     // toggle (memberFileOffsets memoizes by sceneVersion). The default foundational base is the octagon (Phase A).
+    // Defaults ON: the archipelago IS the headline view, so a fresh launch shows islands (not one whole-repo
+    // plate), and creating a slab is then a no-op for this flag — no jarring single-board→archipelago switch.
     @Persisted("VerbinalBases", onSet: { $0.sceneVersion += 1 })
-    private(set) var basesMode = false
+    private(set) var basesMode = true
     func setBasesMode(_ on: Bool) { basesMode = on }
     /// File → plate KEY for bases mode (empty unless `basesMode`): the clustering's base id per file, fed to
     /// BoardScene so it draws one octagon island slab per base. Matches `baseFileOffsets`' grouping exactly.
