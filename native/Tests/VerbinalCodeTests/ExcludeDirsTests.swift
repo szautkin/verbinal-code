@@ -17,29 +17,30 @@ final class ExcludeDirsTests: XCTestCase {
 
     @MainActor func testExcludeDropsDirFromGraph() {
         let m = makeModel()
-        XCTAssertNotNil(m.codeGraph.node("dir:docs"), "present before skipping")
-        XCTAssertNotNil(m.codeGraph.node("dir:.agents"))
+        XCTAssertNotNil(m.codeGraph.node("dir:docs"), "docs present before skipping (not a default-skip)")
+        XCTAssertNil(m.codeGraph.node("dir:.agents"), "dot-dirs are hidden by the built-in default skip-list")
 
         m.setDirExcluded("docs", true)
-        m.setDirExcluded(".agents", true)
         XCTAssertNil(m.codeGraph.node("dir:docs"), "skipped dir is dropped from the code graph")
         XCTAssertNil(m.codeGraph.node("file:docs/x.ts"))
-        XCTAssertNil(m.codeGraph.node("dir:.agents"))
-        XCTAssertTrue(m.isFileExcluded("docs/x.ts"))
+        XCTAssertTrue(m.isFileExcluded("docs/x.ts"), "user-skipped")
+        XCTAssertTrue(m.isFileExcluded(".agents/t1.ts"), "default-skipped")
         XCTAssertFalse(m.isFileExcluded("src/a.ts"))
-        XCTAssertEqual(m.analysisRepo?.files.count, 2, "only src/* remain in the analysis repo")
+        XCTAssertEqual(m.analysisRepo?.files.count, 2, "only src/* remain (docs skipped by user, .agents by default)")
         XCTAssertEqual(m.displayRepo?.files.count, 2, "and on the board")
 
         m.setDirExcluded("docs", false)                       // un-skip restores it
         XCTAssertNotNil(m.codeGraph.node("dir:docs"))
-        XCTAssertEqual(m.analysisRepo?.files.count, 4)
+        XCTAssertEqual(m.analysisRepo?.files.count, 4, ".agents stays hidden (still a default)")
     }
 
     @MainActor func testSkippableDirsListsTopLevelPlusExcludedState() {
         let m = makeModel()
         let before = m.skippableDirs()
         XCTAssertEqual(Set(before.map { $0.dir }), [".agents", "docs", "src"])
-        XCTAssertFalse(before.contains { $0.excluded })
+        XCTAssertEqual(before.first { $0.dir == ".agents" }?.excluded, true, "dot-dir hidden by default")
+        XCTAssertEqual(before.first { $0.dir == "docs" }?.excluded, false)
+        XCTAssertEqual(before.first { $0.dir == "src" }?.excluded, false)
         m.setDirExcluded("docs", true)
         XCTAssertTrue(m.skippableDirs().first { $0.dir == "docs" }?.excluded ?? false)
     }

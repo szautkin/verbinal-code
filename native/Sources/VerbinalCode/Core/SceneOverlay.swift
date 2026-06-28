@@ -30,6 +30,10 @@ struct SceneOverlay: Codable, Equatable {
     /// the clustering (so non-code dirs don't become islands). A path here excludes itself + everything under
     /// it; the raw `repo` (Files tree) is unaffected. Authored & persisted per-repo.
     var excludedDirs: Set<String> = []
+    /// Top-level directories the user chose to SHOW even though the built-in default skip-list
+    /// (`AppModel.isDefaultSkipName` — dot-dirs + vendored/build/cache dirs) would hide them. The override that
+    /// keeps the defaults un-imposing: un-skip `.github` here and it becomes an island again. Authored & persisted.
+    var includedDirs: Set<String> = []
     var version: Int = 1
 
     static let `default` = SceneOverlay()
@@ -37,7 +41,7 @@ struct SceneOverlay: Codable, Equatable {
     init() {}
     // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
     // (which would silently reset the user's groups). The synthesized encoder is kept.
-    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, version }
+    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, version }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
@@ -54,6 +58,7 @@ struct SceneOverlay: Codable, Equatable {
         }
         plateShapes = try c.decodeIfPresent([String: PlateShape].self, forKey: .plateShapes) ?? [:]
         excludedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .excludedDirs) ?? []
+        includedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .includedDirs) ?? []
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
     func encode(to encoder: Encoder) throws {
@@ -64,6 +69,7 @@ struct SceneOverlay: Codable, Equatable {
         try c.encode(plateRotations, forKey: .plateRotations)
         try c.encode(plateShapes, forKey: .plateShapes)
         try c.encode(excludedDirs, forKey: .excludedDirs)
+        try c.encode(includedDirs, forKey: .includedDirs)
         try c.encode(version, forKey: .version)
     }
 

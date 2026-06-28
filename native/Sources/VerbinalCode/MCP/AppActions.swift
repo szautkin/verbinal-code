@@ -744,14 +744,22 @@ struct AppActions {
         return on ? "collapsed all \(m.collapsedBases.count) base(s) to bare slabs" : "expanded all bases"
     }
     /// Skip / un-skip a directory: drop its files from the board, graph, and bases (so non-code dirs don't
-    /// become islands). The raw Files tree is unaffected.
+    /// become islands). Works on both layers — an explicit skip and the built-in default skip-list (un-skipping
+    /// a default-hidden dir records a per-repo override). The raw Files tree is unaffected.
     func setDirExcluded(_ dir: String, _ excluded: Bool) -> String {
         guard !dir.isEmpty else { return "missing dir" }
         m.setDirExcluded(dir, excluded)
-        let n = m.overlay.excludedDirs.count
-        return excluded ? "skipping \(dir) — hidden from board + bases (\(n) skipped)" : "no longer skipping \(dir) (\(n) skipped)"
+        let n = m.skippableDirs().filter { $0.excluded }.count
+        return excluded ? "skipping \(dir) — hidden from board + bases (\(n) dir(s) skipped)"
+                        : "showing \(dir) — restored to the board + bases (\(n) dir(s) skipped)"
     }
-    func listSkipped() -> String { json(["excluded": m.overlay.excludedDirs.sorted()]) }
+    /// The effective skip state: every currently-hidden top-level dir (user OR default), plus the two override
+    /// layers so an agent can tell WHY a dir is hidden and how to reverse it.
+    func listSkipped() -> String {
+        json(["skipped": m.skippableDirs().filter { $0.excluded }.map { $0.dir }.sorted(),
+              "userSkipped": m.overlay.excludedDirs.sorted(),
+              "shownDefaults": m.overlay.includedDirs.sorted()])
+    }
     /// Focus a base island (the Bases-panel tap): pop it, frame the camera on it, and select its files.
     /// `id` is a base id from list_bases. Only meaningful in the bases/archipelago layout.
     func focusBase(_ id: String) -> String {

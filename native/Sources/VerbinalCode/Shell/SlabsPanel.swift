@@ -38,7 +38,14 @@ struct SlabsPanel: View {
         return List {
             Section("Custom slabs") { customRows(counts) }
             Section("Default islands") { defaultRows(counts) }
-            if !hidden.isEmpty { Section("Hidden islands") { hiddenRows(hidden) } }
+            if !hidden.isEmpty {
+                Section("Hidden islands") {
+                    Text("Non-code dirs (every dot-dir, plus node_modules, dist, build, vendor, target…) are hidden by default so they don't clutter the archipelago. Restore any here.")
+                        .font(.panelCaption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
+                    hiddenRows(hidden)
+                }
+            }
         }
         .listStyle(.sidebar)
         .animation(.default, value: model.activePlateModule)

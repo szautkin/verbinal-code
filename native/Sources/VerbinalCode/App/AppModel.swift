@@ -249,18 +249,56 @@ final class AppModel: ObservableObject {
     /// Read-only structure graph (canonical NodeIDs) the MCP read tools query — the single source of
     /// truth aggregating files / functions / imported modules / call + external edges. Cached and
     /// rebuilt when `sceneVersion` changes (repo loaded / analysis finished).
-    /// True if `path` lives under a user-skipped directory (`overlay.excludedDirs`) → dropped from the board,
-    /// the code graph, and clustering, so non-code dirs don't become islands. The raw `repo` (Files tree) is
-    /// unaffected. A skipped dir excludes itself + everything beneath it.
+    /// Built-in non-source dirs hidden by DEFAULT (so a fresh archipelago isn't littered with vendored / build /
+    /// cache / tooling islands) — matched on a path's TOP-LEVEL component only, which is exactly where these
+    /// become islands, so a legitimately-named nested dir (`src/components/build/…`) is never touched. This list
+    /// holds the NON-dot names; every dot-directory (`.github`, `.husky`, `.venv`, …) is skipped by the rule in
+    /// `isDefaultSkipName` without being enumerated. A repo can SHOW any of these via `overlay.includedDirs`.
+    static let defaultSkipDirs: Set<String> = [
+        // vendored / dependencies
+        "node_modules", "bower_components", "jspm_packages", "vendor", "Pods", "Carthage",
+        // build / generated output
+        "build", "dist", "out", "target", "obj", "DerivedData",
+        // language caches / envs
+        "__pycache__", "venv",
+        // coverage / misc generated
+        "coverage",
+    ]
+    /// Whether a TOP-LEVEL directory NAME is hidden by the built-in default policy: any dot-directory, or a name
+    /// in `defaultSkipDirs`. (Pure policy — the per-repo `includedDirs` override is applied by the callers.)
+    static func isDefaultSkipName(_ dir: String) -> Bool {
+        guard !dir.isEmpty else { return false }
+        return dir.hasPrefix(".") || defaultSkipDirs.contains(dir)
+    }
+    /// True if `path`'s top-level dir is hidden by the default policy and the repo hasn't overridden it. Only
+    /// applies to paths INSIDE a directory (a root-level file like `.gitignore` is kept — it's not an island).
+    private func isDefaultSkipped(_ path: String) -> Bool {
+        guard let slash = path.firstIndex(of: "/") else { return false }
+        let top = String(path[..<slash])
+        return Self.isDefaultSkipName(top) && !overlay.includedDirs.contains(top)
+    }
+    /// True if `path` is dropped from the board / code graph / clustering — either it lives under a directory the
+    /// user explicitly skipped (`overlay.excludedDirs`, self + everything beneath), or its top-level dir is a
+    /// built-in default-skip (dot-dir / vendored / build, see `defaultSkipDirs`) the repo hasn't un-hidden. The
+    /// raw `repo` (Files tree) is unaffected.
     func isFileExcluded(_ path: String) -> Bool {
-        !overlay.excludedDirs.isEmpty && overlay.excludedDirs.contains { path == $0 || path.hasPrefix($0 + "/") }
+        if !overlay.excludedDirs.isEmpty,
+           overlay.excludedDirs.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return true }
+        return isDefaultSkipped(path)
+    }
+    /// True if the given TOP-LEVEL directory is currently hidden from the archipelago — by an explicit user skip
+    /// OR by the default policy (unless the repo un-hid it). Drives the panel's hidden/visible state.
+    func isEffectivelySkipped(_ dir: String) -> Bool {
+        if overlay.excludedDirs.contains(dir) { return true }
+        return Self.isDefaultSkipName(dir) && !overlay.includedDirs.contains(dir)
     }
     /// The repo with skipped directories removed (REAL loc — no noiseDisplay shrink). Feeds the code graph /
-    /// clustering so they honour the user's exclusions without coupling to the lock/generated display mode.
+    /// clustering so they honour the exclusions (user + default) without coupling to the lock/generated display
+    /// mode. Returns the repo unchanged when nothing is excluded (the common case once a repo has no junk dirs).
     var analysisRepo: RepoModel? {
         guard let repo else { return nil }
-        guard !overlay.excludedDirs.isEmpty else { return repo }
-        return RepoModel(root: repo.root, files: repo.files.filter { !isFileExcluded($0.path) })
+        let kept = repo.files.filter { !isFileExcluded($0.path) }
+        return kept.count == repo.files.count ? repo : RepoModel(root: repo.root, files: kept)
     }
 
     private var graphMemo = Memoized<CodeGraph>()
@@ -473,14 +511,27 @@ final class AppModel: ObservableObject {
 
     // Skip directories: drop a dir's files from the board / graph / clustering (e.g. non-code dirs that would
     // otherwise become islands). Persisted per-repo in the overlay; the raw Files tree still shows them.
+    // Hide/show is unified across BOTH layers — an explicit user skip and the built-in default skip-list — so
+    // the one verb works on either: showing a default-skipped dir records an `includedDirs` override; hiding a
+    // shown default re-skips it by dropping that override (no redundant explicit entry).
     func setDirExcluded(_ dir: String, _ excluded: Bool) {
-        let changed = excluded ? overlay.excludedDirs.insert(dir).inserted : (overlay.excludedDirs.remove(dir) != nil)
-        if changed { analysisVersion += 1; overlayChanged() }   // excludedDirs feeds analysisRepo → re-graph (the one overlay field that affects analysis)
+        var changed = false
+        if excluded {
+            changed = overlay.excludedDirs.insert(dir).inserted || changed
+            changed = (overlay.includedDirs.remove(dir) != nil) || changed       // drop any "show anyway" override
+        } else {
+            changed = (overlay.excludedDirs.remove(dir) != nil) || changed
+            if Self.isDefaultSkipName(dir) {                                      // un-hide a built-in default skip
+                changed = overlay.includedDirs.insert(dir).inserted || changed
+            }
+        }
+        if changed { analysisVersion += 1; overlayChanged() }   // excludedDirs/includedDirs feed analysisRepo → re-graph
     }
-    func isDirExcluded(_ dir: String) -> Bool { overlay.excludedDirs.contains(dir) }
+    func isDirExcluded(_ dir: String) -> Bool { isEffectivelySkipped(dir) }
     /// Directories the "Skip directories" UI offers: every top-level dir of the open repo PLUS any already-
     /// excluded dir (possibly deeper, skipped from a base row) so it can be toggled back on — each with its
-    /// file count from the RAW repo. Sorted by size desc, name asc.
+    /// file count from the RAW repo, and whether it's currently skipped (user OR default). Sorted by size desc,
+    /// name asc.
     func skippableDirs() -> [(dir: String, files: Int, excluded: Bool)] {
         guard let repo else { return overlay.excludedDirs.sorted().map { (dir: $0, files: 0, excluded: true) } }
         var counts: [String: Int] = [:]
@@ -491,7 +542,7 @@ final class AppModel: ObservableObject {
             counts[ex] = repo.files.filter { $0.path == ex || $0.path.hasPrefix(ex + "/") }.count
         }
         return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .map { (dir: $0.key, files: $0.value, excluded: overlay.excludedDirs.contains($0.key)) }
+            .map { (dir: $0.key, files: $0.value, excluded: isEffectivelySkipped($0.key)) }
     }
 
     // How low-signal files (lockfiles / generated / minified / sourcemaps) are sized in CodeWorld: shrunk by
