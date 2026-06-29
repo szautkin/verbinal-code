@@ -284,11 +284,13 @@ struct BoardViewport: NSViewRepresentable {
     /// Feed the ambient EdgePass only the links whose kind is visible (per-kind declutter), or none when
     /// links are globally off. Visibility-only — no scene rebuild. Signature-gated.
     private func rebuildVisibleLinks(_ coord: Coordinator) {
-        // ISLANDS view: per-file links (imports/calls/external) converge on a dense island and bloom into a
-        // white blob; the meaningful link there is the inter-island BUNDLE (`.base`). Default to bundles-only
-        // (toggle: declutterBaseLinks) — kills the blob, keeps the archipelago dependency story.
+        // ISLANDS view: the inter-island story is the bundled `.base` link, and the dense HORIZONTAL tangle that
+        // bloomed into a white blob is the per-function call-flow (`.calls`). But the VERTICAL strata — import
+        // risers down to each island's package basement (`.imports` → the underground / libraries) and channel
+        // beams up to its sky anchors (`.external` → the heavens) — ARE the three-strata grammar, local to each
+        // plate, not the blob; they stay. So declutter trims only the call-arc tangle (toggle: declutterBaseLinks).
         var hidden = hiddenLinkKinds
-        if AppModel.shared.basesMode, AppModel.shared.declutterBaseLinks { hidden.formUnion([.imports, .calls, .external]) }
+        if AppModel.shared.basesMode, AppModel.shared.declutterBaseLinks { hidden.insert(.calls) }
         let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
         if coord.appliedLinkSig == sig { return }
         coord.appliedLinkSig = sig
