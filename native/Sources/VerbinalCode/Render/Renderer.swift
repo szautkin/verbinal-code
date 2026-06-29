@@ -425,7 +425,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// the files mostly overlap it"). Drives the drop target + the live glow; nil while straddling/off-island.
     private(set) var captureTargetKey: String?
     private var captureGlow: Int?                  // pick index of the plate currently glowing as the capture target
+    private var dragSourceIslands: Set<String> = []   // islands the dragged glyphs STARTED on — never a capture target
     static let captureFraction: Float = 0.8        // ≥80% of the dragged glyphs inside a zone → it captures them
+    /// Every island footprint as a bounding disc (key, centre, radius) — the SSOT both the capture test and the
+    /// drag-source detection score against. Keyed by base + slab (the build fills `plateBounds` for both).
+    private func islandZones() -> [(key: String, center: SIMD2<Float>, radius: Float)] {
+        plateBoundsByModule.map { (key: $0.key, center: SIMD2<Float>($0.value.centerX, $0.value.centerZ),
+                                   radius: max($0.value.w, $0.value.d) * 0.5) }
+    }
     func beginGlyphDrag(ids: Set<String>) {
         glyphPreview = []
         for id in ids {
@@ -438,6 +445,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * k).load(as: simd_float4x4.self)
                 glyphPreview.append((e.shape, k, model))
             }
+        }
+        // Record the island(s) the selection currently sits on — proximity capture must NEVER target the source
+        // (else a short drag inside a large slab keeps ≥80% over it, the drop resolves to home, and it snaps back).
+        dragSourceIslands = []
+        let zones = islandZones()
+        for g in glyphPreview {
+            let p = SIMD2<Float>(g.base.columns.3.x, g.base.columns.3.z)
+            for z in zones where simd_distance_squared(p, z.center) <= z.radius * z.radius { dragSourceIslands.insert(z.key) }
         }
     }
     /// Translate the lifted glyphs by a total (dx,dz) ground move + a constant `lift` on Y, from drag-start,
@@ -452,7 +467,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func endGlyphDrag(restore: Bool) {
         if restore { for g in glyphPreview { writeGlyphModel(g, offset: .zero) } }
         setCaptureTarget(nil)
-        glyphPreview = []; auxDirty = true
+        glyphPreview = []; dragSourceIslands = []; auxDirty = true
     }
     /// The island whose zone holds ≥`captureFraction` of the dragged glyphs (highest fraction wins), else nil.
     /// Tests each glyph's CURRENT ground position (its captured origin + the live drag offset) against every
@@ -460,20 +475,19 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func captureTarget(dx: Float, dz: Float) -> String? {
         guard !glyphPreview.isEmpty else { return nil }
         let points = glyphPreview.map { SIMD2<Float>($0.base.columns.3.x + dx, $0.base.columns.3.z + dz) }
-        let zones = plateBoundsByModule.map { (key: $0.key,
-                                               center: SIMD2<Float>($0.value.centerX, $0.value.centerZ),
-                                               radius: max($0.value.w, $0.value.d) * 0.5) }
-        return Self.captureZone(points: points, zones: zones, threshold: Self.captureFraction)
+        return Self.captureZone(points: points, zones: islandZones(),
+                                threshold: Self.captureFraction, excluding: dragSourceIslands)
     }
-    /// Pure: the zone holding ≥`threshold` of `points` (highest fraction wins), as a bounding disc per zone.
-    /// The testable core of the RTS "host slab captures when the files mostly overlap it" rule.
+    /// Pure: the DESTINATION zone holding ≥`threshold` of `points` (highest fraction wins), as a bounding disc
+    /// per zone, skipping `excluding` (the islands the drag came from). The testable core of the RTS "host slab
+    /// captures when the files mostly overlap it" rule — and of why it can't capture the slab they're leaving.
     static func captureZone(points: [SIMD2<Float>],
                             zones: [(key: String, center: SIMD2<Float>, radius: Float)],
-                            threshold: Float) -> String? {
+                            threshold: Float, excluding: Set<String> = []) -> String? {
         guard !points.isEmpty else { return nil }
         let n = Float(points.count)
         var best: (key: String, frac: Float)?
-        for z in zones {
+        for z in zones where !excluding.contains(z.key) {
             let r2 = z.radius * z.radius
             let inside = points.reduce(0) { let d = $1 - z.center; return $0 + (d.x * d.x + d.y * d.y <= r2 ? 1 : 0) }
             let frac = Float(inside) / n

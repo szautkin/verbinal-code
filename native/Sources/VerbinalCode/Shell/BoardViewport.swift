@@ -122,9 +122,9 @@ struct BoardViewport: NSViewRepresentable {
             // File-drag (RTS "move to plate"): grab the SELECTED glyphs and drop them on an island. While
             // dragging they lift + glide in-buffer (no rebuild); the drop re-homes the files (slab member or
             // base pin) and the rebuild repacks. A drop on no island (or their own) snaps them back.
-            view.hitSelectedGlyph = { [weak renderer] o, d in
+            view.armsFileDrag = { [weak renderer] o, d in
                 guard let t = renderer?.pick(origin: o, dir: d) else { return false }
-                return AppModel.shared.isSelectedTarget(t)   // canonical NodeID.of — NOT hoverID (breaks on functions)
+                return AppModel.shared.pickArmsFileDrag(t)   // a selected glyph OR the surface of an island holding the selection
             }
             view.onFileDragBegin = { [weak renderer] in renderer?.beginGlyphDrag(ids: AppModel.shared.selection) }
             view.onFileDragMove = { [weak renderer] dx, dz in renderer?.updateGlyphDrag(dx: dx, dz: dz, lift: 2.5) }

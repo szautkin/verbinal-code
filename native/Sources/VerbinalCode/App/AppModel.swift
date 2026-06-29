@@ -1117,6 +1117,19 @@ final class AppModel: ObservableObject {
     /// `HoverTarget.hoverID` is a DIFFERENT, legacy form (it drops the `fn:` prefix for functions), so it must
     /// not be used for selection identity — doing so silently broke the drag-arm on function glyphs.
     func isSelectedTarget(_ target: HoverTarget) -> Bool { selection.contains(NodeID.of(target)) }
+    /// Whether a plain press should ARM a file-drag of the current selection. True when there's a selection and
+    /// the press lands on a selected glyph OR anywhere on an ISLAND that already holds part of the selection —
+    /// so you can grab the cluster from the island's surface, not only by hitting a tiny packed glyph dead-on
+    /// (the precision trap that made slab→slab drags feel broken). Bases-mode only (drags re-home onto islands).
+    func pickArmsFileDrag(_ target: HoverTarget) -> Bool {
+        guard basesMode, !selection.isEmpty else { return false }
+        if isSelectedTarget(target) { return true }                       // a selected glyph
+        if case .base(let island) = target {                              // …or the surface of an island holding the selection
+            let eff = effectivePartition.keyByFile
+            return selectionFileIDs().contains { eff[Self.plainPath($0)] == island }
+        }
+        return false
+    }
     /// The island key a pick lands on (a base id or a slab id), for the drag-drop drop target. nil for non-island
     /// picks (sky channel / underground package) or outside bases mode → the drop is cancelled.
     func islandKey(forPick target: HoverTarget?) -> String? {

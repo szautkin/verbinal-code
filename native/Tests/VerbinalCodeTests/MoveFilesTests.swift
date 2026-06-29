@@ -123,6 +123,34 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertNil(Renderer.captureZone(points: [], zones: [a, b], threshold: 0.8), "no glyphs → no capture")
     }
 
+    func testCaptureZoneExcludesSourceIsland() {
+        // The slab→slab snap-back bug: the SOURCE slab's zone is large, so after a short drag ≥80% of the
+        // glyphs are STILL inside it → it captures → the drop resolves to home → nothing moves. Excluding the
+        // source fixes it: the source is skipped, so capture targets only a DESTINATION.
+        let src = (key: "slab:A", center: SIMD2<Float>(0, 0), radius: Float(10))   // large source zone
+        let dst = (key: "slab:B", center: SIMD2<Float>(15, 0), radius: Float(5))
+        let creeping: [SIMD2<Float>] = [[2, 0], [3, 0], [4, 0], [5, 0], [14, 0]]   // 4/5 still in A, 1/5 in B
+        XCTAssertEqual(Renderer.captureZone(points: creeping, zones: [src, dst], threshold: 0.8), "slab:A",
+                       "without exclusion the large source slab wrongly captures (the bug)")
+        XCTAssertNil(Renderer.captureZone(points: creeping, zones: [src, dst], threshold: 0.8, excluding: ["slab:A"]),
+                     "excluding the source: B isn't 80% yet → nil (keep dragging / fall back to the cursor)")
+        let overDst: [SIMD2<Float>] = [[15, 0], [16, 0], [14, 0], [15, 1], [2, 0]]  // 4/5 in B now
+        XCTAssertEqual(Renderer.captureZone(points: overDst, zones: [src, dst], threshold: 0.8, excluding: ["slab:A"]),
+                       "slab:B", "once mostly over the destination, it captures")
+    }
+
+    func testPickArmsFileDragFromGlyphOrIslandSurface() { withTwoBases { m, aBase, bBase in
+        m.setBasesMode(true)
+        m.selection = [NodeID.of(.file("alpha/a1.ts"))]            // a file on island A is selected
+        XCTAssertTrue(m.pickArmsFileDrag(.file("alpha/a1.ts")), "pressing the selected glyph arms")
+        XCTAssertTrue(m.pickArmsFileDrag(.base(aBase)),
+                      "pressing the SURFACE of the island holding the selection arms — no pixel-precision needed")
+        XCTAssertFalse(m.pickArmsFileDrag(.base(bBase)), "an island NOT holding the selection does not arm")
+        XCTAssertFalse(m.pickArmsFileDrag(.file("alpha/a2.ts")), "an unselected glyph does not arm")
+        m.selection = []
+        XCTAssertFalse(m.pickArmsFileDrag(.base(aBase)), "no selection → never arms (a plain drag orbits)")
+    } }
+
     func testBasePinsRoundTrip() { withTwoBases { m, _, bBase in
         m.moveFilesToIsland(bBase, ["file:alpha/a1.ts"])
         do {

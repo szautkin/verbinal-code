@@ -23,7 +23,7 @@ final class BoardMTKView: MTKView {
     // File-drag (RTS "move selected files to a plate"): a plain drag that STARTS on an already-selected glyph
     // picks the selection up and drops it on the island under the cursor. Orbit only changes when you grab a
     // selection — drag empty space or an unselected glyph still orbits.
-    var hitSelectedGlyph: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?   // ray → is a currently-selected glyph under it?
+    var armsFileDrag: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?   // ray → should this press grab the selection? (selected glyph, or an island holding it)
     var onFileDragBegin: (() -> Void)?
     var onFileDragMove: ((Float, Float) -> Void)?                   // total dx, dz (world XZ) from drag-start
     var onFileDrop: ((SIMD3<Float>, SIMD3<Float>) -> Void)?         // release ray → resolve target island + commit/cancel
@@ -123,7 +123,7 @@ final class BoardMTKView: MTKView {
         let p = convert(event.locationInWindow, from: nil)
         // Resolve "is a selected glyph under the cursor?" up front so the decision is one pure call. (Picking on
         // every press is a one-shot CPU ray test — negligible, and ignored unless the intent is .fileDrag.)
-        let hitSel: Bool = { if let (o, d) = worldRay(at: p) { return hitSelectedGlyph?(o, d) == true }; return false }()
+        let hitSel: Bool = { if let (o, d) = worldRay(at: p) { return armsFileDrag?(o, d) == true }; return false }()
         switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode,
                                 hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
                                 shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),
