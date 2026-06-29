@@ -98,29 +98,42 @@ final class BoardMTKView: MTKView {
         return simd_normalize(yaw * pitch)
     }
 
+    /// What a mouse-down arms, decided PURELY from the input context (the active tool modes, the modifiers, and
+    /// what's under the cursor). Extracted from `mouseDown` so the precedence is exhaustively unit-testable —
+    /// the gesture dispatch is exactly where the drag-arm bug hid. Precedence (first match wins):
+    /// resize-slab ▸ plate transform ▸ marquee ▸ file-drag ▸ orbit. `.orbit` arms nothing, so a drag then
+    /// falls through to the camera in `mouseDragged`.
+    enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, marquee, fileDrag, orbit }
+    nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool,
+                                        hasActiveGroup: Bool, hasSlabCenter: Bool,
+                                        shift: Bool, option: Bool, hitSelected: Bool) -> PressIntent {
+        if resizeMode && hasActiveGroup && hasSlabCenter { return .resizeSlab }   // drag the active slab's edge → resize
+        if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
+            return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
+        }
+        if shift { return .marquee }                                             // ⇧/⌘-drag area-selects (wins over file-drag)
+        if hitSelected { return .fileDrag }                                      // grab an already-selected glyph → move files
+        return .orbit                                                            // default: a drag orbits the camera
+    }
+
     override func mouseDown(with event: NSEvent) {
         didDrag = false
+        resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
         fileDragArmed = false; fileDragging = false; fileDragStart = nil
         let p = convert(event.locationInWindow, from: nil)
-        let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
-        resizing = false
-        if resizeMode && hasActiveGroup && slabCenter != nil {
-            resizing = true; moveStartGround = nil; rotateStart = nil; marqueeStart = nil   // a drag now grows/shrinks the active slab's zone
-        }
-        else if (moveMode || rotateMode) && hasActiveGroup {
-            // Rotate mode (or ⌥ in move mode) TUMBLES the active plate (yaw+pitch, ⇧ rolls); a plain drag in
-            // move mode relocates it. Capture the whole start point — vertical drag drives pitch.
-            if rotateMode || event.modifierFlags.contains(.option) { rotateStart = p; moveStartGround = nil }
-            else { moveStartGround = groundPoint(at: p); rotateStart = nil }
-            marqueeStart = nil
-        }
-        else if shift { marqueeStart = p; moveStartGround = nil; rotateStart = nil }   // shift/⌘-drag → marquee area-select
-        else {
-            moveStartGround = nil; rotateStart = nil; marqueeStart = nil
-            // Plain press on an already-selected glyph → arm a file-drag (a drag moves it; orbit otherwise).
-            if let (o, d) = worldRay(at: p), hitSelectedGlyph?(o, d) == true, let g = groundPoint(at: p) {
-                fileDragArmed = true; fileDragStart = (g, p)
-            }
+        // Resolve "is a selected glyph under the cursor?" up front so the decision is one pure call. (Picking on
+        // every press is a one-shot CPU ray test — negligible, and ignored unless the intent is .fileDrag.)
+        let hitSel: Bool = { if let (o, d) = worldRay(at: p) { return hitSelectedGlyph?(o, d) == true }; return false }()
+        switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode,
+                                hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
+                                shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),
+                                option: event.modifierFlags.contains(.option), hitSelected: hitSel) {
+        case .resizeSlab:  resizing = true                                   // a drag grows/shrinks the active slab's zone
+        case .tumblePlate: rotateStart = p                                   // whole start point — vertical drag drives pitch
+        case .movePlate:   moveStartGround = groundPoint(at: p)              // relocate the active plate live
+        case .marquee:     marqueeStart = p                                  // area-select
+        case .fileDrag:    if let g = groundPoint(at: p) { fileDragArmed = true; fileDragStart = (g, p) }
+        case .orbit:       break                                             // nothing armed → mouseDragged orbits/pans
         }
     }
 
