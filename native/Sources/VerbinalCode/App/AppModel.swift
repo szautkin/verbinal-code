@@ -203,13 +203,30 @@ final class AppModel: ObservableObject {
     /// board rebuilds (selected plate pops, others mute) and the camera re-centres its orbit on it (once).
     @Published var activePlateModule: String? {
         didSet {
-            guard oldValue != activePlateModule, platesEnabled || galaxyMode || basesMode else { return }
+            guard oldValue != activePlateModule, platesEnabled || galaxyMode || basesMode,
+                  !suppressActivePlateRebuild else { return }
             // Rebuild for the focus VISUAL only (selected plate pops, the others mute). Do NOT move the
             // camera: a plain board selection must leave the viewport where the user is working — yanking it
             // to the plate centre on every click felt like a "jerk away" from the clicked element. Only an
             // EXPLICIT focusPlate() (context-menu "focus" / MCP focus_plate) re-centres.
             sceneVersion += 1
         }
+    }
+    /// Set while GRABBING a plate for a drag-move so the activePlateModule change does NOT bump sceneVersion:
+    /// a rebuild mid-drag would replace the geometry the live preview is transforming and the plate would
+    /// "snap back". The move's COMMIT (setSlabCenter / nudge) does the one intended rebuild.
+    private var suppressActivePlateRebuild = false
+    /// Make `id` the active plate for a live move WITHOUT the focus-rebuild (see above). No-op if already active.
+    func grabActivePlateForMove(_ id: String) {
+        guard activePlateModule != id else { return }
+        suppressActivePlateRebuild = true; activePlateModule = id; suppressActivePlateRebuild = false
+    }
+    /// Clear ALL interaction state — selection, the active plate, and the move/rotate/resize tool modes — the
+    /// Escape-key "reset everything" so a tangled drag/selection state is one keypress from clean.
+    func clearAllInteraction() {
+        selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil
+        activePlateModule = nil
+        moveMode = false; rotateMode = false; resizeMode = false
     }
     /// One-shot: an EXPLICIT focus asked the next rebuild to re-centre the camera. A plain selection never
     /// sets this; neither does a watcher rebuild while a plate stays selected — so the camera isn't yanked.

@@ -31,6 +31,7 @@ final class BoardMTKView: MTKView {
     // plate-move pipeline (onGrabSlab makes it the active plate; the drag drives onMoveDrag → setSlabCenter).
     var slabPlateUnder: ((SIMD3<Float>, SIMD3<Float>) -> String?)?   // ray → the slab id whose plate is under it, or nil
     var onGrabSlab: ((String) -> Void)?                             // make that slab the active plate before the move
+    var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
 
     private var didDrag = false
     private var resizing = false
@@ -274,6 +275,12 @@ final class BoardMTKView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {   // Escape → cancel any in-progress gesture + clear all selection/mode state
+            resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
+            fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
+            onMarquee?(.zero, true)   // clear a half-drawn marquee rect
+            onEscape?(); return
+        }
         switch event.charactersIgnoringModifiers {
         case "p": camera.isOrthographic.toggle(); onCameraMove?()
         case "f": camera.goHome(); onCameraMove?()   // reset to the home framing

@@ -251,6 +251,33 @@ final class AppModelCoverageTests: XCTestCase {
 
     /// `setBaseCollapsed` toggles a single base's membership in `collapsedBases` and bumps sceneVersion each
     /// time; `collapseAllBases(true)` collapses EXACTLY the current base id set, and `(false)` clears it.
+    /// Grabbing a plate for a drag-move must NOT bump sceneVersion — a rebuild mid-drag replaces the geometry
+    /// the live preview is transforming and the slab "snaps back" (the reported bug). A NORMAL activePlateModule
+    /// change still rebuilds (the focus visual). Locks the snap-back fix.
+    func testGrabForMoveDoesNotRebuildButNormalSetDoes() {
+        let m = makeModel()
+        let slab = m.createSlab(name: "S")
+        m.activePlateModule = nil
+        let sv = m.sceneVersion
+        m.grabActivePlateForMove(slab)
+        XCTAssertEqual(m.activePlateModule, slab, "the slab becomes the active plate")
+        XCTAssertEqual(m.sceneVersion, sv, "grab-for-move must NOT bump sceneVersion (no mid-drag rebuild → no snap-back)")
+        m.activePlateModule = nil                       // a normal change DOES rebuild the focus visual
+        XCTAssertGreaterThan(m.sceneVersion, sv, "a normal activePlateModule change still bumps sceneVersion")
+    }
+
+    /// Escape's `clearAllInteraction` resets selection + the active plate + every tool mode in one shot.
+    func testClearAllInteractionResetsEverything() {
+        let m = makeModel()
+        let slab = m.createSlab(name: "S")
+        m.selection = [NodeID.of(.file("src/a.ts"))]; m.activePlateModule = slab
+        m.moveMode = true; m.rotateMode = true; m.resizeMode = true
+        m.clearAllInteraction()
+        XCTAssertTrue(m.selection.isEmpty); XCTAssertNil(m.activePlateModule)
+        XCTAssertNil(m.selectedFunction); XCTAssertNil(m.selectedPath); XCTAssertNil(m.selectedFocusID)
+        XCTAssertFalse(m.moveMode); XCTAssertFalse(m.rotateMode); XCTAssertFalse(m.resizeMode)
+    }
+
     func testCollapsedBasesMembershipAndSceneBump() {
         let m = makeModel()
         let ids = m.basePartition.bases.map { $0.id }
