@@ -258,11 +258,13 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedSelection != selection {
             coord.appliedSelection = selection
             coord.renderer?.setSelection(selection)
-            // In plate mode the selected PLATE glows (focus), so the per-box cyan cages are redundant clutter
-            // — the "routes under the plates" the user saw. Skip them there; single board keeps the cages.
-            let platesActive = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+            // In ANY plate/island layout the selected glyph already GLOWS (and the glow rides a plate move
+            // in-buffer), so the per-box cyan cages are redundant clutter — AND, recomputed only on a selection
+            // CHANGE (not on a move), a cage is left FLOATING where the glyph used to be when its slab moves.
+            // So skip cages in plates / galaxy / BASES (archipelago); only the single board keeps them.
+            let islandLayout = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
             var segs: [LineSeg] = []
-            if !platesActive {
+            if !islandLayout {
                 for id in selection {
                     if let box = coord.renderer?.pickAABB(forID: id) {
                         segs += Self.boxOutline(box, inflate: 0.06, color: SIMD3<Float>(0.25, 1.0, 0.85))   // bright cyan cage
