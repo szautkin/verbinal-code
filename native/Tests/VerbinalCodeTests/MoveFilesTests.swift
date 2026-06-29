@@ -91,6 +91,25 @@ final class MoveFilesTests: XCTestCase {
                           "the trap: hoverID != canonical id for functions — never use hoverID for selection identity")
     }
 
+    func testRealPickArmsDragForSelectedFunction() {
+        // The actual arm path the VIEW uses end-to-end: ScenePicker.pick(ray) → AppModel.isSelectedTarget(target).
+        // A function glyph sits ABOVE its file box; a straight-down ray resolves to the FUNCTION. THIS is what
+        // broke — a hand-built target alone can't catch a pick→id drift, so drive it through a real pick.
+        let fn = FunctionSymbol(name: "handler", filePath: "a.ts", startLine: 1, endLine: 9, kind: .impure, isAsync: false, isExported: true)
+        let fileBox = PickEntry(shape: .prism, local: 0, count: 1, mn: SIMD3<Float>(-3, 0, -3), mx: SIMD3<Float>(3, 1, 3), target: .file("a.ts"))
+        let fnGlyph = PickEntry(shape: .prism, local: 1, count: 1, mn: SIMD3<Float>(-1, 1, -1), mx: SIMD3<Float>(1, 3, 1), target: .function(fn))
+        let picker = ScenePicker(picks: [fileBox, fnGlyph])
+        guard let picked = picker.pick(origin: SIMD3<Float>(0, 100, 0), dir: SIMD3<Float>(0, -1, 0)),
+              case .function = picked else { return XCTFail("ray should resolve to the function glyph") }
+
+        let m = AppModel.shared
+        let saved = m.selection; defer { m.selection = saved }
+        m.selection = []
+        XCTAssertFalse(m.isSelectedTarget(picked), "unselected pick → drag must NOT arm")
+        m.selection = [NodeID.of(picked)]                                   // select via the canonical id, as the UI does
+        XCTAssertTrue(m.isSelectedTarget(picked), "a SELECTED function pick arms the drag — regression guard for the hoverID bug")
+    }
+
     func testCaptureZoneOverlapRule() {
         let a = (key: "base:A", center: SIMD2<Float>(0, 0), radius: Float(5))
         let b = (key: "base:B", center: SIMD2<Float>(20, 0), radius: Float(5))

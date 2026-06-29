@@ -206,4 +206,19 @@ final class ScenePickerTests: XCTestCase {
         XCTAssertEqual(picker.focusPoint(forID: fn.id), SIMD3<Float>(-1, 1, -1))      // function matched by fn id
         XCTAssertNil(picker.focusPoint(forID: "nope"))
     }
+
+    /// `index(forID:)` drives setSelection's GLOW and beginGlyphDrag's LIFT — both feed it `NodeID.of` ids
+    /// (what `selection` stores). It must resolve a function by its canonical "fn:<id>", NOT the bare hoverID
+    /// (the form that silently broke the drag-arm). Lock both directions so the two id vocabularies can't drift.
+    func testIndexForIDResolvesCanonicalNotHoverID() {
+        let fn = FunctionSymbol(name: "go", filePath: "core/a.ts", startLine: 1, endLine: 8,
+                                kind: .pure, isAsync: false, isExported: true)
+        let picker = ScenePicker(picks: [
+            PickEntry(shape: .prism, local: 0, count: 1, mn: SIMD3<Float>(0, 0, 0), mx: SIMD3<Float>(2, 4, 2), target: .file("a.ts")),
+            PickEntry(shape: .prism, local: 1, count: 1, mn: SIMD3<Float>(-2, 0, -2), mx: SIMD3<Float>(0, 2, 0), target: .function(fn)),
+        ])
+        XCTAssertNotNil(picker.index(forID: NodeID.of(.function(fn))), "lift/glow finds the function by its canonical id")
+        XCTAssertNotNil(picker.index(forID: NodeID.of(.file("a.ts"))), "…and the file")
+        XCTAssertNil(picker.index(forID: HoverTarget.function(fn).hoverID), "NOT by the bare hoverID — that is the bug's id")
+    }
 }
