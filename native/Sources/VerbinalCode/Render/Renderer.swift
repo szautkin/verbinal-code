@@ -421,6 +421,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // a cancelled drag restores them, since without a commit no rebuild would.
     private var glyphPreview: [(shape: ShapeClass, index: Int, base: simd_float4x4)] = []
     var glyphDragActive: Bool { !glyphPreview.isEmpty }
+    /// The island the dragged selection currently sits ≥`captureFraction` over (RTS "host slab captures when
+    /// the files mostly overlap it"). Drives the drop target + the live glow; nil while straddling/off-island.
+    private(set) var captureTargetKey: String?
+    private var captureGlow: Int?                  // pick index of the plate currently glowing as the capture target
+    static let captureFraction: Float = 0.8        // ≥80% of the dragged glyphs inside a zone → it captures them
     func beginGlyphDrag(ids: Set<String>) {
         glyphPreview = []
         for id in ids {
@@ -435,16 +440,56 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
         }
     }
-    /// Translate the lifted glyphs by a total (dx,dz) ground move + a constant `lift` on Y, from drag-start.
+    /// Translate the lifted glyphs by a total (dx,dz) ground move + a constant `lift` on Y, from drag-start,
+    /// and re-evaluate which island they've drifted ≥`captureFraction` over (glowing that target).
     func updateGlyphDrag(dx: Float, dz: Float, lift: Float) {
         for g in glyphPreview { writeGlyphModel(g, offset: SIMD4<Float>(dx, lift, dz, 0)) }
+        setCaptureTarget(captureTarget(dx: dx, dz: dz))
         auxDirty = true
     }
     /// End the drag. `restore: true` puts the glyphs back (cancelled drop — no rebuild will); `false` leaves
-    /// them at the drop point until the commit's rebuild replaces the geometry.
+    /// them at the drop point until the commit's rebuild replaces the geometry. Always clears the capture glow.
     func endGlyphDrag(restore: Bool) {
         if restore { for g in glyphPreview { writeGlyphModel(g, offset: .zero) } }
+        setCaptureTarget(nil)
         glyphPreview = []; auxDirty = true
+    }
+    /// The island whose zone holds ≥`captureFraction` of the dragged glyphs (highest fraction wins), else nil.
+    /// Tests each glyph's CURRENT ground position (its captured origin + the live drag offset) against every
+    /// island footprint (`plateBoundsByModule`, the same zones the plate-drag uses) as a bounding disc.
+    private func captureTarget(dx: Float, dz: Float) -> String? {
+        guard !glyphPreview.isEmpty else { return nil }
+        let points = glyphPreview.map { SIMD2<Float>($0.base.columns.3.x + dx, $0.base.columns.3.z + dz) }
+        let zones = plateBoundsByModule.map { (key: $0.key,
+                                               center: SIMD2<Float>($0.value.centerX, $0.value.centerZ),
+                                               radius: max($0.value.w, $0.value.d) * 0.5) }
+        return Self.captureZone(points: points, zones: zones, threshold: Self.captureFraction)
+    }
+    /// Pure: the zone holding ≥`threshold` of `points` (highest fraction wins), as a bounding disc per zone.
+    /// The testable core of the RTS "host slab captures when the files mostly overlap it" rule.
+    static func captureZone(points: [SIMD2<Float>],
+                            zones: [(key: String, center: SIMD2<Float>, radius: Float)],
+                            threshold: Float) -> String? {
+        guard !points.isEmpty else { return nil }
+        let n = Float(points.count)
+        var best: (key: String, frac: Float)?
+        for z in zones {
+            let r2 = z.radius * z.radius
+            let inside = points.reduce(0) { let d = $1 - z.center; return $0 + (d.x * d.x + d.y * d.y <= r2 ? 1 : 0) }
+            let frac = Float(inside) / n
+            if frac >= threshold, best == nil || frac > best!.frac { best = (z.key, frac) }
+        }
+        return best?.key
+    }
+    /// Move the capture glow to `key`'s plate (clearing the previous), and record it as the drop target.
+    private func setCaptureTarget(_ key: String?) {
+        let idx = key.flatMap { picker.index(forID: $0) }
+        if idx != captureGlow {
+            if let old = captureGlow { writeFlag(0, at: old) }
+            if let new = idx { writeFlag(1, at: new) }
+            captureGlow = idx
+        }
+        captureTargetKey = key
     }
     private func writeGlyphModel(_ g: (shape: ShapeClass, index: Int, base: simd_float4x4), offset: SIMD4<Float>) {
         guard let buf = groups[g.shape]?.buffer else { return }

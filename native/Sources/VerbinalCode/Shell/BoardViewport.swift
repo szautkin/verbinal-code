@@ -130,7 +130,8 @@ struct BoardViewport: NSViewRepresentable {
             view.onFileDragMove = { [weak renderer] dx, dz in renderer?.updateGlyphDrag(dx: dx, dz: dz, lift: 2.5) }
             view.onFileDrop = { [weak renderer] o, d in
                 guard let renderer else { return }
-                let key = AppModel.shared.islandKey(forPick: renderer.pick(origin: o, dir: d))
+                // The island the selection mostly overlaps wins (RTS capture); else the precise drop under the cursor.
+                let key = renderer.captureTargetKey ?? AppModel.shared.islandKey(forPick: renderer.pick(origin: o, dir: d))
                 let moved = key.map { AppModel.shared.moveSelectionToIsland($0) } ?? 0
                 renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
             }

@@ -77,6 +77,19 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a3.ts"], aBase, "an unselected sibling stays put")
     } }
 
+    func testCaptureZoneOverlapRule() {
+        let a = (key: "base:A", center: SIMD2<Float>(0, 0), radius: Float(5))
+        let b = (key: "base:B", center: SIMD2<Float>(20, 0), radius: Float(5))
+        // 4 of 5 glyphs sit over B (one left behind on A) → 80% → B captures at the 0.8 threshold.
+        let mostlyB: [SIMD2<Float>] = [[20, 0], [21, 1], [19, -1], [20, 2], [0, 0]]
+        XCTAssertEqual(Renderer.captureZone(points: mostlyB, zones: [a, b], threshold: 0.8), "base:B")
+        // Straddling 60/40 → neither reaches 0.8 (you keep dragging); a looser 0.6 would capture B.
+        let straddle: [SIMD2<Float>] = [[20, 0], [21, 0], [19, 0], [0, 0], [1, 0]]
+        XCTAssertNil(Renderer.captureZone(points: straddle, zones: [a, b], threshold: 0.8))
+        XCTAssertEqual(Renderer.captureZone(points: straddle, zones: [a, b], threshold: 0.6), "base:B")
+        XCTAssertNil(Renderer.captureZone(points: [], zones: [a, b], threshold: 0.8), "no glyphs → no capture")
+    }
+
     func testBasePinsRoundTrip() { withTwoBases { m, _, bBase in
         m.moveFilesToIsland(bBase, ["file:alpha/a1.ts"])
         do {
