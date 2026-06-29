@@ -135,6 +135,9 @@ struct BoardViewport: NSViewRepresentable {
                 let moved = key.map { AppModel.shared.moveSelectionToIsland($0) } ?? 0
                 renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
             }
+            // Slab-move: a plain drag starting on a slab's plate relocates the whole island (no Move toggle).
+            view.slabPlateUnder = { [weak renderer] o, d in AppModel.shared.slabPlateUnder(renderer?.pick(origin: o, dir: d)) }
+            view.onGrabSlab = { id in AppModel.shared.activePlateModule = id }   // active plate = the slab → the live move targets it
 
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
             // rebuild); an authored GROUP previews with member cages. Commit relocates.

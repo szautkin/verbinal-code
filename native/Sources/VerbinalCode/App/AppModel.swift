@@ -1138,6 +1138,14 @@ final class AppModel: ObservableObject {
         }
         return false
     }
+    /// The SLAB id whose octagon plate a pick lands on (nil otherwise) — so a plain drag STARTING on a slab's
+    /// surface relocates the whole slab (RTS "grab the island and move it"), distinct from dragging a file
+    /// GLYPH (which moves files). Only slabs are draggable this way; auto-bases are content-positioned.
+    func slabPlateUnder(_ target: HoverTarget?) -> String? {
+        guard basesMode, let target, case .base(let id) = target,
+              id.isSlabKey, overlay.slabs.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
     /// The island key a pick lands on (a base id or a slab id), for the drag-drop drop target. nil for non-island
     /// picks (sky channel / underground package) or outside bases mode → the drop is cancelled.
     func islandKey(forPick target: HoverTarget?) -> String? {

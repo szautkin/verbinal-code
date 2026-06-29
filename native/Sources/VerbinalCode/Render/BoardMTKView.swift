@@ -27,6 +27,10 @@ final class BoardMTKView: MTKView {
     var onFileDragBegin: (() -> Void)?
     var onFileDragMove: ((Float, Float) -> Void)?                   // total dx, dz (world XZ) from drag-start
     var onFileDrop: ((SIMD3<Float>, SIMD3<Float>) -> Void)?         // release ray → resolve target island + commit/cancel
+    // Slab-move: a plain drag STARTING on a slab's plate relocates the whole island (no mode toggle). Reuses the
+    // plate-move pipeline (onGrabSlab makes it the active plate; the drag drives onMoveDrag → setSlabCenter).
+    var slabPlateUnder: ((SIMD3<Float>, SIMD3<Float>) -> String?)?   // ray → the slab id whose plate is under it, or nil
+    var onGrabSlab: ((String) -> Void)?                             // make that slab the active plate before the move
 
     private var didDrag = false
     private var resizing = false
@@ -36,6 +40,7 @@ final class BoardMTKView: MTKView {
     private var fileDragArmed = false                // press hit a selected glyph; a drag past the threshold moves it
     private var fileDragging = false                 // file-drag is live (past the threshold)
     private var fileDragStart: (ground: SIMD3<Float>, point: NSPoint)?
+    private var slabMoving = false                   // press hit a slab plate; a drag relocates the slab (click selects)
     private static let fileDragThreshold: CGFloat = 4         // points before a press-on-selection becomes a move (vs a click)
     private static let rotateRadiansPerPoint: Float = 0.012   // ~full-window horizontal drag ≈ a half-turn
 
@@ -101,36 +106,40 @@ final class BoardMTKView: MTKView {
     /// What a mouse-down arms, decided PURELY from the input context (the active tool modes, the modifiers, and
     /// what's under the cursor). Extracted from `mouseDown` so the precedence is exhaustively unit-testable —
     /// the gesture dispatch is exactly where the drag-arm bug hid. Precedence (first match wins):
-    /// resize-slab ▸ plate transform ▸ marquee ▸ file-drag ▸ orbit. `.orbit` arms nothing, so a drag then
-    /// falls through to the camera in `mouseDragged`.
-    enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, marquee, fileDrag, orbit }
+    /// resize-slab ▸ plate transform (move-mode) ▸ marquee ▸ MOVE-SLAB (drag a slab's plate) ▸ file-drag (drag a
+    /// selected glyph) ▸ orbit. `.orbit` arms nothing, so a drag then falls through to the camera.
+    enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, moveSlab, marquee, fileDrag, orbit }
     nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool,
-                                        hasActiveGroup: Bool, hasSlabCenter: Bool,
-                                        shift: Bool, option: Bool, hitSelected: Bool) -> PressIntent {
+                                        hasActiveGroup: Bool, hasSlabCenter: Bool, shift: Bool, option: Bool,
+                                        onSlabPlate: Bool, hitSelected: Bool) -> PressIntent {
         if resizeMode && hasActiveGroup && hasSlabCenter { return .resizeSlab }   // drag the active slab's edge → resize
         if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
             return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
         }
-        if shift { return .marquee }                                             // ⇧/⌘-drag area-selects (wins over file-drag)
-        if hitSelected { return .fileDrag }                                      // grab an already-selected glyph → move files
+        if shift { return .marquee }                                             // ⇧/⌘-drag area-selects
+        if onSlabPlate { return .moveSlab }                                      // grab a slab's PLATE → relocate the island
+        if hitSelected { return .fileDrag }                                      // grab a selected GLYPH → move files
         return .orbit                                                            // default: a drag orbits the camera
     }
 
     override func mouseDown(with event: NSEvent) {
         didDrag = false
         resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
-        fileDragArmed = false; fileDragging = false; fileDragStart = nil
+        fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
         let p = convert(event.locationInWindow, from: nil)
-        // Resolve "is a selected glyph under the cursor?" up front so the decision is one pure call. (Picking on
-        // every press is a one-shot CPU ray test — negligible, and ignored unless the intent is .fileDrag.)
-        let hitSel: Bool = { if let (o, d) = worldRay(at: p) { return armsFileDrag?(o, d) == true }; return false }()
+        // Resolve what's under the cursor up front (one CPU ray test — negligible on a press): a slab PLATE
+        // (→ relocate the island) and/or a selected GLYPH (→ move files). The intent picks which wins.
+        var hitSel = false; var slabID: String?
+        if let (o, d) = worldRay(at: p) { slabID = slabPlateUnder?(o, d) ?? nil; hitSel = armsFileDrag?(o, d) == true }
         switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode,
                                 hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
                                 shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),
-                                option: event.modifierFlags.contains(.option), hitSelected: hitSel) {
+                                option: event.modifierFlags.contains(.option),
+                                onSlabPlate: slabID != nil, hitSelected: hitSel) {
         case .resizeSlab:  resizing = true                                   // a drag grows/shrinks the active slab's zone
         case .tumblePlate: rotateStart = p                                   // whole start point — vertical drag drives pitch
         case .movePlate:   moveStartGround = groundPoint(at: p)              // relocate the active plate live
+        case .moveSlab:    if let id = slabID { onGrabSlab?(id); slabMoving = true; moveStartGround = groundPoint(at: p) }
         case .marquee:     marqueeStart = p                                  // area-select
         case .fileDrag:    if let g = groundPoint(at: p) { fileDragArmed = true; fileDragStart = (g, p) }
         case .orbit:       break                                             // nothing armed → mouseDragged orbits/pans
@@ -153,6 +162,10 @@ final class BoardMTKView: MTKView {
         }
         // Move mode + active group: relocate it (live preview) instead of orbiting.
         if moveMode, hasActiveGroup, let start = moveStartGround, let now = groundPoint(at: p) {
+            onMoveDrag?(now.x - start.x, now.z - start.z, false); return
+        }
+        // Slab-move: a plain drag on a slab's plate relocates the whole island — same live pipeline, no toggle.
+        if slabMoving, let start = moveStartGround, let now = groundPoint(at: p) {
             onMoveDrag?(now.x - start.x, now.z - start.z, false); return
         }
         if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false); return }   // live marquee
@@ -178,6 +191,15 @@ final class BoardMTKView: MTKView {
                 onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), true)   // commit the new radius
             }
             moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
+        }
+        if slabMoving {
+            slabMoving = false
+            if didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
+                onMoveDrag?(now.x - start.x, now.z - start.z, true)        // commit the slab relocation
+            } else if let (o, d) = worldRay(at: p) {                      // a click (no drag) just selects the slab
+                onPickRay?(o, d, event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command), event.clickCount)
+            }
+            moveStartGround = nil; return
         }
         if fileDragArmed {
             let wasDragging = fileDragging

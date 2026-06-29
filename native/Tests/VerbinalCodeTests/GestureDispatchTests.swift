@@ -8,10 +8,19 @@ final class GestureDispatchTests: XCTestCase {
     private typealias Intent = BoardMTKView.PressIntent
     private func intent(resize: Bool = false, move: Bool = false, rotate: Bool = false,
                         activeGroup: Bool = false, slabCenter: Bool = false,
-                        shift: Bool = false, option: Bool = false, hitSelected: Bool = false) -> Intent {
+                        shift: Bool = false, option: Bool = false,
+                        onSlabPlate: Bool = false, hitSelected: Bool = false) -> Intent {
         BoardMTKView.pressIntent(resizeMode: resize, moveMode: move, rotateMode: rotate,
                                  hasActiveGroup: activeGroup, hasSlabCenter: slabCenter,
-                                 shift: shift, option: option, hitSelected: hitSelected)
+                                 shift: shift, option: option, onSlabPlate: onSlabPlate, hitSelected: hitSelected)
+    }
+
+    func testMoveSlabFromSlabPlate() {
+        XCTAssertEqual(intent(onSlabPlate: true), .moveSlab, "a plain drag on a slab's plate relocates the island")
+        XCTAssertEqual(intent(onSlabPlate: true, hitSelected: true), .moveSlab, "the slab plate WINS over file-drag")
+        XCTAssertEqual(intent(shift: true, onSlabPlate: true), .marquee, "⇧ still area-selects")
+        XCTAssertEqual(intent(move: true, activeGroup: true, onSlabPlate: true), .movePlate, "explicit move-mode wins")
+        XCTAssertEqual(intent(onSlabPlate: false, hitSelected: true), .fileDrag, "a selected GLYPH (not a plate) → file-drag")
     }
 
     func testDefaultIsOrbit() {
