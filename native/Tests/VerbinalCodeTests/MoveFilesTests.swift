@@ -77,6 +77,20 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a3.ts"], aBase, "an unselected sibling stays put")
     } }
 
+    func testDragArmUsesCanonicalIDNotHoverID() {
+        // The drag-arm asks "is the pressed glyph selected?" — it must use the SAME id the selection stores
+        // (NodeID.of), not HoverTarget.hoverID, which drops the `fn:` prefix and silently broke FUNCTION drags.
+        let fn = FunctionSymbol(name: "f", filePath: "a.ts", startLine: 1, endLine: 9, kind: .impure, isAsync: false, isExported: true)
+        let m = AppModel.shared
+        let saved = m.selection; defer { m.selection = saved }
+        m.selection = [NodeID.of(.function(fn)), NodeID.of(.file("a.ts"))]   // what the marquee / setSelection store
+        XCTAssertTrue(m.isSelectedTarget(.function(fn)), "a selected FUNCTION glyph must arm the drag")
+        XCTAssertTrue(m.isSelectedTarget(.file("a.ts")), "a selected FILE glyph too")
+        XCTAssertFalse(m.isSelectedTarget(.file("other.ts")), "an unselected glyph must NOT arm")
+        XCTAssertNotEqual(HoverTarget.function(fn).hoverID, NodeID.of(.function(fn)),
+                          "the trap: hoverID != canonical id for functions — never use hoverID for selection identity")
+    }
+
     func testCaptureZoneOverlapRule() {
         let a = (key: "base:A", center: SIMD2<Float>(0, 0), radius: Float(5))
         let b = (key: "base:B", center: SIMD2<Float>(20, 0), radius: Float(5))

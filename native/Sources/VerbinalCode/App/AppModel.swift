@@ -1112,6 +1112,11 @@ final class AppModel: ObservableObject {
         moveFilesToIsland(key, files)
         return files.count
     }
+    /// Whether a board pick belongs to the current selection — compared via the CANONICAL id (`NodeID.of`),
+    /// the SAME vocabulary the marquee (`idsInScreenRect`), `setSelection`, and `selection` all use. NOTE:
+    /// `HoverTarget.hoverID` is a DIFFERENT, legacy form (it drops the `fn:` prefix for functions), so it must
+    /// not be used for selection identity — doing so silently broke the drag-arm on function glyphs.
+    func isSelectedTarget(_ target: HoverTarget) -> Bool { selection.contains(NodeID.of(target)) }
     /// The island key a pick lands on (a base id or a slab id), for the drag-drop drop target. nil for non-island
     /// picks (sky channel / underground package) or outside bases mode → the drop is cancelled.
     func islandKey(forPick target: HoverTarget?) -> String? {

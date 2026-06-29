@@ -124,7 +124,7 @@ struct BoardViewport: NSViewRepresentable {
             // base pin) and the rebuild repacks. A drop on no island (or their own) snaps them back.
             view.hitSelectedGlyph = { [weak renderer] o, d in
                 guard let t = renderer?.pick(origin: o, dir: d) else { return false }
-                return AppModel.shared.selection.contains(t.hoverID)
+                return AppModel.shared.isSelectedTarget(t)   // canonical NodeID.of — NOT hoverID (breaks on functions)
             }
             view.onFileDragBegin = { [weak renderer] in renderer?.beginGlyphDrag(ids: AppModel.shared.selection) }
             view.onFileDragMove = { [weak renderer] dx, dz in renderer?.updateGlyphDrag(dx: dx, dz: dz, lift: 2.5) }
