@@ -774,10 +774,20 @@ struct AppActions {
     /// Focus a base island (the Bases-panel tap): pop it, frame the camera on it, and select its files.
     /// `id` is a base id from list_bases. Only meaningful in the bases/archipelago layout.
     func focusBase(_ id: String) -> String {
-        guard let base = m.basePartition.bases.first(where: { $0.id == id }) else { return "unknown base \(id) — see list_bases" }
-        m.focusPlate(base.id)
-        m.selection = Set(base.files.map { NodeID.file($0) })
-        return "focused \(base.name) — island framed, \(base.files.count) file(s) selected"
+        // Accept ANY island key — an auto BASE or a user SLAB — mirroring the GUI's island click (selectPicked
+        // .base handles both). A base's files come from the clustering; a slab's from the EFFECTIVE partition.
+        let files: [String], name: String
+        if let base = m.basePartition.bases.first(where: { $0.id == id }) {
+            files = base.files; name = base.name
+        } else if id.isSlabKey, let slab = m.overlay.slabs.first(where: { $0.id == id }) {
+            files = m.effectivePartition.keyByFile.compactMap { $0.value == id ? $0.key : nil }
+            name = slab.name
+        } else {
+            return "unknown island \(id) — see list_bases / list_slabs"
+        }
+        m.focusPlate(id)
+        m.selection = Set(files.map { NodeID.file($0) })
+        return "focused \(name) — island framed, \(files.count) file(s) selected"
     }
 
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {

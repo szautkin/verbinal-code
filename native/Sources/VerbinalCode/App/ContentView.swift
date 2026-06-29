@@ -106,6 +106,9 @@ struct ContentView: View {
                 if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
                 buildProgressBar
+                MCPActivityBadge(pulse: model.mcpToolPulse, tool: model.mcpLastTool, total: model.mcpToolTotal)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 10).allowsHitTesting(false)
                 if let info = model.mcpInfo {
                     VStack {
                         HStack(spacing: 8) {
@@ -594,5 +597,40 @@ struct ContentView: View {
         .padding(28)
         .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A transient HUD chip that flashes when an MCP tool runs — so you can SEE when an agent is driving the 3D
+/// world. Re-shows on every `pulse` bump (one per tool dispatch) and fades a couple of seconds after activity
+/// stops. Non-interactive; lives top-centre over the board.
+private struct MCPActivityBadge: View {
+    let pulse: Int
+    let tool: String
+    let total: Int
+    @State private var visible = false
+    @State private var hide: Task<Void, Never>?
+
+    var body: some View {
+        Group {
+            if visible {
+                HStack(spacing: 7) {
+                    Image(systemName: "bolt.horizontal.circle.fill")
+                    Text("agent · \(tool)").font(.system(.caption, design: .monospaced).weight(.semibold))
+                    Text("#\(total)").font(.system(.caption2, design: .monospaced)).opacity(0.7)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .foregroundStyle(.black)
+                .background(Color.cyan.opacity(0.9), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+                .shadow(color: .cyan.opacity(0.7), radius: 10)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.25), value: visible)
+        .onChange(of: pulse) {
+            visible = true
+            hide?.cancel()
+            hide = Task { try? await Task.sleep(for: .seconds(2.2)); if !Task.isCancelled { visible = false } }
+        }
     }
 }

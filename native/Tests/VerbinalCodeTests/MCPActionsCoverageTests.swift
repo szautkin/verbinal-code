@@ -207,6 +207,25 @@ final class MCPActionsCoverageTests: XCTestCase {
                        ["file:src/alpha/a.ts", "file:src/alpha/b.ts"])
     }
 
+    // MARK: - focus_base accepts a SLAB island (the MCP parity gap that blocked slab→slab moves)
+
+    /// focus_base must accept a SLAB id (not only a base id) and SELECT that slab's files — mirroring the GUI's
+    /// island click. This is the seam an agent uses to "select a slab's files, then move_to_island them"; it
+    /// used to reject slab ids ("unknown base"), so an agent couldn't drive a slab→slab move.
+    func testFocusBaseAcceptsSlabAndSelectsItsFiles() {
+        let m = freshModel(); let a = AppActions(model: m)
+        seedRepo(m)   // src/alpha/{a,b}, src/beta/c
+        let id = a.createSlab("Z", nil, nil, "src/alpha", nil, nil, nil)
+            .replacingOccurrences(of: "created slab ", with: "").components(separatedBy: " ").first ?? ""
+        XCTAssertTrue(id.hasPrefix("slab:"))
+        let reply = a.focusBase(id)   // a SLAB id — previously rejected as "unknown base"
+        XCTAssertTrue(reply.contains("file(s) selected"), "focus_base accepts a slab id: \(reply)")
+        XCTAssertEqual(m.selection, ["file:src/alpha/a.ts", "file:src/alpha/b.ts"],
+                       "the slab's files are selected as canonical file: ids (so move_to_island can re-home them)")
+        XCTAssertEqual(a.focusBase("slab:nope"), "unknown island slab:nope — see list_bases / list_slabs",
+                       "an unknown island id degrades gracefully")
+    }
+
     // MARK: - setDirExcluded / listSkipped
 
     /// setDirExcluded(true) skips a dir: it's recorded in the user list, its files drop out of the graph, and

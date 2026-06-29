@@ -219,6 +219,8 @@ final class MCPServer {
         case "tools/call":
             let name = params["name"] as? String ?? ""
             guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
+            Task { @MainActor in AppModel.shared.noteMCPActivity(name) }   // flash the "an agent is driving" HUD
+
             let args = params["arguments"] as? [String: Any] ?? [:]
             if let missing = Self.missingRequired(args, schema: tool.inputSchema) {
                 return errorReply(id, -32602, "Invalid params for \(name): missing required `\(missing)`")
