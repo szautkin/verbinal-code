@@ -20,11 +20,23 @@ final class BoardMTKView: MTKView {
     var slabCenter: SIMD2<Float>?                     // active slab's zone centre (world XZ) — resize = cursor's distance from it
     var onResizeDrag: ((Float, Bool) -> Void)?        // new radius (world), committed-on-release
 
+    // File-drag (RTS "move selected files to a plate"): a plain drag that STARTS on an already-selected glyph
+    // picks the selection up and drops it on the island under the cursor. Orbit only changes when you grab a
+    // selection — drag empty space or an unselected glyph still orbits.
+    var hitSelectedGlyph: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?   // ray → is a currently-selected glyph under it?
+    var onFileDragBegin: (() -> Void)?
+    var onFileDragMove: ((Float, Float) -> Void)?                   // total dx, dz (world XZ) from drag-start
+    var onFileDrop: ((SIMD3<Float>, SIMD3<Float>) -> Void)?         // release ray → resolve target island + commit/cancel
+
     private var didDrag = false
     private var resizing = false
     private var moveStartGround: SIMD3<Float>?
     private var rotateStart: NSPoint?                // drag origin for a plate tumble (rotate mode, or ⌥ in move mode); vertical drag drives pitch
     private var marqueeStart: NSPoint?
+    private var fileDragArmed = false                // press hit a selected glyph; a drag past the threshold moves it
+    private var fileDragging = false                 // file-drag is live (past the threshold)
+    private var fileDragStart: (ground: SIMD3<Float>, point: NSPoint)?
+    private static let fileDragThreshold: CGFloat = 4         // points before a press-on-selection becomes a move (vs a click)
     private static let rotateRadiansPerPoint: Float = 0.012   // ~full-window horizontal drag ≈ a half-turn
 
     init(frame: CGRect, device: MTLDevice, camera: Camera) {
@@ -88,6 +100,7 @@ final class BoardMTKView: MTKView {
 
     override func mouseDown(with event: NSEvent) {
         didDrag = false
+        fileDragArmed = false; fileDragging = false; fileDragStart = nil
         let p = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         resizing = false
@@ -102,7 +115,13 @@ final class BoardMTKView: MTKView {
             marqueeStart = nil
         }
         else if shift { marqueeStart = p; moveStartGround = nil; rotateStart = nil }   // shift/⌘-drag → marquee area-select
-        else { moveStartGround = nil; rotateStart = nil; marqueeStart = nil }
+        else {
+            moveStartGround = nil; rotateStart = nil; marqueeStart = nil
+            // Plain press on an already-selected glyph → arm a file-drag (a drag moves it; orbit otherwise).
+            if let (o, d) = worldRay(at: p), hitSelectedGlyph?(o, d) == true, let g = groundPoint(at: p) {
+                fileDragArmed = true; fileDragStart = (g, p)
+            }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -124,6 +143,16 @@ final class BoardMTKView: MTKView {
             onMoveDrag?(now.x - start.x, now.z - start.z, false); return
         }
         if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false); return }   // live marquee
+        // File-drag: a press on a selected glyph that moves past the threshold lifts the selection and glides it
+        // under the cursor (the actual move + repack happens on drop).
+        if fileDragArmed, let start = fileDragStart {
+            if !fileDragging {
+                guard abs(p.x - start.point.x) + abs(p.y - start.point.y) >= Self.fileDragThreshold else { return }
+                fileDragging = true; onFileDragBegin?()
+            }
+            if let now = groundPoint(at: p) { onFileDragMove?(now.x - start.ground.x, now.z - start.ground.z) }
+            return
+        }
         let dx = Float(event.deltaX), dy = Float(event.deltaY)
         if event.modifierFlags.contains(.option) { camera.pan(dx: dx, dy: dy) } else { camera.orbit(dx: dx, dy: dy) }
     }
@@ -136,6 +165,16 @@ final class BoardMTKView: MTKView {
                 onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), true)   // commit the new radius
             }
             moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
+        }
+        if fileDragArmed {
+            let wasDragging = fileDragging
+            fileDragArmed = false; fileDragging = false; fileDragStart = nil
+            if let (o, d) = worldRay(at: p) {
+                if wasDragging { onFileDrop?(o, d) }                                  // drop → resolve target + commit/cancel
+                else { let add = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+                       onPickRay?(o, d, add, event.clickCount) }                     // armed but no drag = a click on the glyph
+            }
+            return
         }
         if (moveMode || rotateMode), hasActiveGroup, didDrag, let start = rotateStart {
             onRotateDrag?(rotationDelta(from: start, to: p, roll: event.modifierFlags.contains(.shift)), true)   // commit the tumble

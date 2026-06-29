@@ -34,6 +34,10 @@ struct SceneOverlay: Codable, Equatable {
     /// (`AppModel.isDefaultSkipName` — dot-dirs + vendored/build/cache dirs) would hide them. The override that
     /// keeps the defaults un-imposing: un-skip `.github` here and it becomes an island again. Authored & persisted.
     var includedDirs: Set<String> = []
+    /// RTS "move file to island" pins: a file PATH (no `file:` prefix) → the BASE key it was dragged onto,
+    /// overriding its auto-cluster. (Dragging a file onto a custom SLAB instead records it in that slab's
+    /// `members`; the two are kept mutually exclusive.) Applied in `AppModel.effectivePartition`. Authored & persisted.
+    var basePins: [String: String] = [:]
     var version: Int = 1
 
     static let `default` = SceneOverlay()
@@ -41,7 +45,7 @@ struct SceneOverlay: Codable, Equatable {
     init() {}
     // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
     // (which would silently reset the user's groups). The synthesized encoder is kept.
-    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, version }
+    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, basePins, version }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
@@ -59,6 +63,7 @@ struct SceneOverlay: Codable, Equatable {
         plateShapes = try c.decodeIfPresent([String: PlateShape].self, forKey: .plateShapes) ?? [:]
         excludedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .excludedDirs) ?? []
         includedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .includedDirs) ?? []
+        basePins = try c.decodeIfPresent([String: String].self, forKey: .basePins) ?? [:]
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
     func encode(to encoder: Encoder) throws {
@@ -70,6 +75,7 @@ struct SceneOverlay: Codable, Equatable {
         try c.encode(plateShapes, forKey: .plateShapes)
         try c.encode(excludedDirs, forKey: .excludedDirs)
         try c.encode(includedDirs, forKey: .includedDirs)
+        try c.encode(basePins, forKey: .basePins)
         try c.encode(version, forKey: .version)
     }
 

@@ -1,0 +1,87 @@
+import XCTest
+@testable import VerbinalCode
+
+/// RTS "move files to island": dropping a selection onto a plate re-homes those files — onto a custom SLAB
+/// (manual member) or a default BASE (a per-file pin in `overlay.basePins`). A file lands on exactly ONE
+/// island; moving clears the other override. Exercises moveFilesToIsland / pinFilesToBase / effectivePartition.
+@MainActor
+final class MoveFilesTests: XCTestCase {
+    /// Two decoupled top-level dirs → two distinct bases, so we can move a file from one to the other.
+    private func withTwoBases(_ body: (AppModel, _ aBase: String, _ bBase: String) -> Void) {
+        let m = AppModel.shared
+        let savedRepo = m.repo, savedOverlay = m.overlay, savedBases = m.basesMode
+        defer { m.repo = savedRepo; m.overlay = savedOverlay; m.setBasesMode(savedBases); m.sceneVersion += 1 }
+        m.overlay = .default
+        m.repo = RepoModel(root: "/r", files: (1...4).flatMap { i in
+            [FileEntry(path: "alpha/a\(i).ts", loc: 100, bytes: 1000),
+             FileEntry(path: "beta/b\(i).ts", loc: 100, bytes: 1000)]
+        })
+        m.functionsByFile = [:]; m.importsByFile = [:]; m.callEdges = []; m.externalRefs = []
+        m.sceneVersion += 1
+        let bases = m.basePartition.baseByFile
+        guard let aBase = bases["alpha/a1.ts"], let bBase = bases["beta/b1.ts"], aBase != bBase else {
+            XCTFail("precondition: alpha & beta should cluster into two distinct bases — got \(bases)"); return
+        }
+        body(m, aBase, bBase)
+    }
+
+    func testDragFileToAnotherBasePins() { withTwoBases { m, aBase, bBase in
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "starts on its auto-base")
+        m.moveFilesToIsland(bBase, ["file:alpha/a1.ts"])              // drop onto beta's island
+        XCTAssertEqual(m.overlay.basePins["alpha/a1.ts"], bBase)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], bBase, "now lives on beta")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a2.ts"], aBase, "siblings unaffected")
+        XCTAssertTrue(m.basesMode, "a move turns the archipelago layout on")
+    } }
+
+    func testSlabAndBaseTargetsAreMutuallyExclusive() { withTwoBases { m, _, bBase in
+        let slab = m.createSlab(name: "Z")
+        let f = "file:alpha/a1.ts"
+
+        m.moveFilesToIsland(slab, [f])                              // onto a slab
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], slab)
+        XCTAssertNil(m.overlay.basePins["alpha/a1.ts"], "a slab move leaves no base pin")
+        XCTAssertTrue(m.overlay.slabs.first(where: { $0.id == slab })!.members.contains(f))
+
+        m.moveFilesToIsland(bBase, [f])                            // then onto a base
+        XCTAssertEqual(m.overlay.basePins["alpha/a1.ts"], bBase)
+        XCTAssertFalse(m.overlay.slabs.first(where: { $0.id == slab })!.members.contains(f), "a base move drops it off the slab")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], bBase)
+
+        m.moveFilesToIsland(slab, [f])                            // back onto the slab
+        XCTAssertNil(m.overlay.basePins["alpha/a1.ts"], "a slab move clears the base pin")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], slab)
+    } }
+
+    func testSlabManualMemberWinsOverBasePin() { withTwoBases { m, _, bBase in
+        // Normally mutually exclusive via the move ops; this asserts the effectivePartition precedence directly:
+        // pass 1 (slab manual members) runs before pass 1.5 (base pins).
+        let slab = m.createSlab(name: "Z")
+        m.overlay.basePins["alpha/a1.ts"] = bBase
+        m.overlay.slabs[m.overlay.slabs.firstIndex(where: { $0.id == slab })!].members.insert("file:alpha/a1.ts")
+        m.sceneVersion += 1
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], slab, "manual slab member wins over a base pin")
+    } }
+
+    func testPinToDeadBaseIsInert() { withTwoBases { m, aBase, _ in
+        m.overlay.basePins["alpha/a1.ts"] = "base:does-not-exist"
+        m.sceneVersion += 1
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "a pin to a non-clustered base is ignored")
+    } }
+
+    func testMoveSelectionToIsland() { withTwoBases { m, aBase, bBase in
+        m.selection = ["file:alpha/a1.ts", "file:alpha/a2.ts"]
+        XCTAssertEqual(m.moveSelectionToIsland(bBase), 2)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], bBase)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a2.ts"], bBase)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a3.ts"], aBase, "an unselected sibling stays put")
+    } }
+
+    func testBasePinsRoundTrip() { withTwoBases { m, _, bBase in
+        m.moveFilesToIsland(bBase, ["file:alpha/a1.ts"])
+        do {
+            let back = try JSONDecoder().decode(SceneOverlay.self, from: JSONEncoder().encode(m.overlay))
+            XCTAssertEqual(back.basePins["alpha/a1.ts"], bBase, "basePins survive the overlay Codable round-trip")
+        } catch { XCTFail("round-trip: \(error)") }
+    } }
+}

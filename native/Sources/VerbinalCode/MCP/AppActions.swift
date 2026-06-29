@@ -690,6 +690,17 @@ struct AppActions {
         m.unassignFromSlab(id, Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 }))
         return "removed \(files.count) file(s) from \(id) (returned to the next slab / auto-base)"
     }
+    /// Move files onto ANY island — a base (base:…) or a slab (slab:…). The MCP form of dragging a selection
+    /// onto a plate: a base target records a per-file pin, a slab target a manual member. Omit `files` → the
+    /// current selection. A file lands on exactly one island.
+    func moveToIsland(_ island: String, _ files: [String]) -> String {
+        guard !island.isEmpty else { return "missing island" }
+        let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })
+        let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
+        guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
+        m.moveFilesToIsland(island, use)
+        return "moved \(use.count) file(s) onto \(island)"
+    }
     /// Arrange all groups as concentric onion rings (group order = inner→outer).
     func applyOnionLayout(_ spacing: Double?) -> String {
         m.applyOnionLayout(spacing: Float(spacing ?? 6))

@@ -341,24 +341,32 @@ final class AppModel: ObservableObject {
         effectiveMemo.value(at: sceneVersion) {
             let base = basePartition
             let slabs = overlay.slabs.filter { $0.enabled }.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
-            guard !slabs.isEmpty else {
+            let pins = overlay.basePins
+            guard !slabs.isEmpty || !pins.isEmpty else {
                 return EffectivePartition(keyByFile: base.baseByFile, links: base.links, slabColors: [:], slabFileCount: [:])
             }
             let g = codeGraph
             var keyByFile = base.baseByFile
             var counts: [String: Int] = [:]
             var claimed = Set<String>()
-            func claim(_ f: String, _ id: String) {
+            // `countsAsSlab`: only a SLAB target counts toward its zone's file-count (auto-fit radius); a base
+            // pin re-homes a file onto an existing island, so it must not inflate any slab's size.
+            func claim(_ f: String, _ id: String, countsAsSlab: Bool) {
                 guard keyByFile[f] != nil, !claimed.contains(f) else { return }   // only re-place files on the board
-                claimed.insert(f); keyByFile[f] = id; counts[id, default: 0] += 1
+                claimed.insert(f); keyByFile[f] = id
+                if countsAsSlab { counts[id, default: 0] += 1 }
             }
             for s in slabs {                                   // pass 1 — manual members win, by order
                 for m in s.members where m.hasPrefix("file:") && !s.excluded.contains(m) {
-                    claim(String(m.dropFirst("file:".count)), s.id)
+                    claim(String(m.dropFirst("file:".count)), s.id, countsAsSlab: true)
                 }
             }
+            if !pins.isEmpty {                                 // pass 1.5 — explicit drag-to-base pins (over slab RULES)
+                let liveBases = Set(base.baseByFile.values)    // a pin to a base that no longer clusters is inert
+                for (f, b) in pins where liveBases.contains(b) { claim(f, b, countsAsSlab: false) }
+            }
             for s in slabs where !(s.rule?.isEmpty ?? true) {  // pass 2 — rule matches for the rest, by order
-                for f in overlay.slabFiles(of: s, in: g) { claim(f, s.id) }
+                for f in overlay.slabFiles(of: s, in: g) { claim(f, s.id, countsAsSlab: true) }
             }
             let directed = directedFileEdges   // analysis-only, cached on analysisVersion (not recomputed per overlay edit)
             var colors: [String: SIMD3<Float>] = [:]
@@ -1072,8 +1080,48 @@ final class AppModel: ObservableObject {
             if overlay.slabs[i].id == id { overlay.slabs[i].members.formUnion(fileIDs); overlay.slabs[i].excluded.subtract(fileIDs) }
             else { overlay.slabs[i].members.subtract(fileIDs) }
         }
+        for f in fileIDs { overlay.basePins[Self.plainPath(f)] = nil }   // a slab move clears any base pin → one island per file
         if !basesMode { basesMode = true }
         overlayChanged()
+    }
+    /// Strip a `file:` NodeID prefix to the plain repo path (the key `keyByFile` / `basePins` use). Idempotent.
+    static func plainPath(_ id: String) -> String { id.hasPrefix("file:") ? String(id.dropFirst(5)) : id }
+    /// RTS "move to island": drop files (`file:`-prefixed ids) onto island `key`. A custom SLAB records them as
+    /// manual members; a default BASE records a per-file pin. Either way a file ends up on exactly ONE island
+    /// (the other override is cleared). The drag-and-drop drop commit. No-op for an empty set.
+    func moveFilesToIsland(_ key: String, _ fileIDs: Set<String>) {
+        guard !fileIDs.isEmpty else { return }
+        if key.isSlabKey { assignToSlab(key, fileIDs) } else { pinFilesToBase(key, fileIDs) }
+    }
+    /// Pin files (`file:`-prefixed ids) onto a default BASE, overriding their auto-cluster, and drop them from
+    /// every slab's manual members (one island per file). Overlay-only → bumps sceneVersion, not analysis.
+    func pinFilesToBase(_ baseKey: String, _ fileIDs: Set<String>) {
+        guard !fileIDs.isEmpty else { return }
+        for f in fileIDs { overlay.basePins[Self.plainPath(f)] = baseKey }
+        for i in overlay.slabs.indices { overlay.slabs[i].members.subtract(fileIDs) }
+        if !basesMode { basesMode = true }
+        overlayChanged()
+    }
+    /// Move the current SELECTION onto an island (slab or base) — the drag-drop / context-menu commit. Skips
+    /// files already on `key` (so a drop on their own island is a no-op, not a needless pin + rebuild). Count moved.
+    @discardableResult
+    func moveSelectionToIsland(_ key: String) -> Int {
+        let eff = effectivePartition.keyByFile
+        let files = selectionFileIDs().filter { eff[Self.plainPath($0)] != key }
+        guard !files.isEmpty else { return 0 }
+        moveFilesToIsland(key, files)
+        return files.count
+    }
+    /// The island key a pick lands on (a base id or a slab id), for the drag-drop drop target. nil for non-island
+    /// picks (sky channel / underground package) or outside bases mode → the drop is cancelled.
+    func islandKey(forPick target: HoverTarget?) -> String? {
+        guard basesMode, let target else { return nil }
+        switch target {
+        case .base(let id):     return id                                    // an island slab (base OR user slab)
+        case .file(let p):      return effectivePartition.keyByFile[p]        // the island that file sits on
+        case .function(let f):  return effectivePartition.keyByFile[f.filePath]
+        case .package, .channel: return nil
+        }
     }
     /// The files implied by the current selection — file ids kept as-is, and a function (or any node) mapped
     /// up its parent chain to the FILE it lives in (slabs are file-granular). Drives "move selection to slab".

@@ -119,6 +119,22 @@ struct BoardViewport: NSViewRepresentable {
             let cameraMove = onCameraMove
             view.onCameraMove = { cameraMove() }
 
+            // File-drag (RTS "move to plate"): grab the SELECTED glyphs and drop them on an island. While
+            // dragging they lift + glide in-buffer (no rebuild); the drop re-homes the files (slab member or
+            // base pin) and the rebuild repacks. A drop on no island (or their own) snaps them back.
+            view.hitSelectedGlyph = { [weak renderer] o, d in
+                guard let t = renderer?.pick(origin: o, dir: d) else { return false }
+                return AppModel.shared.selection.contains(t.hoverID)
+            }
+            view.onFileDragBegin = { [weak renderer] in renderer?.beginGlyphDrag(ids: AppModel.shared.selection) }
+            view.onFileDragMove = { [weak renderer] dx, dz in renderer?.updateGlyphDrag(dx: dx, dz: dz, lift: 2.5) }
+            view.onFileDrop = { [weak renderer] o, d in
+                guard let renderer else { return }
+                let key = AppModel.shared.islandKey(forPick: renderer.pick(origin: o, dir: d))
+                let moved = key.map { AppModel.shared.moveSelectionToIsland($0) } ?? 0
+                renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
+            }
+
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
             // rebuild); an authored GROUP previews with member cages. Commit relocates.
             view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in

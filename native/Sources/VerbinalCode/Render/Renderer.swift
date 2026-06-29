@@ -411,6 +411,47 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         auxDirty = true   // the in-buffer poke moved geometry → shadow/SSAO must follow
     }
     func endPlatePreview() { platePreview = []; previewFoot = nil; auxDirty = true }   // commit rebuild replaces geometry
+
+    // MARK: live glyph move (drag SELECTED file glyphs without a rebuild)
+
+    // The RTS "pick up and move" for files: lift the selected file glyphs and glide them under the cursor by
+    // mutating their model matrices in the shared buffer each frame (no rebuild) — mirroring the plate preview
+    // but selecting instances BY ID via the picker (the same map `setSelection` glows). The drop commits a
+    // re-home (AppModel.moveFilesToIsland → sceneVersion bump → rebuild) that snaps them onto the target island;
+    // a cancelled drag restores them, since without a commit no rebuild would.
+    private var glyphPreview: [(shape: ShapeClass, index: Int, base: simd_float4x4)] = []
+    var glyphDragActive: Bool { !glyphPreview.isEmpty }
+    func beginGlyphDrag(ids: Set<String>) {
+        glyphPreview = []
+        for id in ids {
+            guard let gi = picker.index(forID: id) else { continue }
+            let e = picks[gi]
+            guard let buf = groups[e.shape]?.buffer else { continue }
+            let bound = groups[e.shape]?.count ?? 0
+            let base = buf.contents()
+            for k in e.local..<(e.local + e.count) where k < bound {   // whole file (all its slices), like writeFlag
+                let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * k).load(as: simd_float4x4.self)
+                glyphPreview.append((e.shape, k, model))
+            }
+        }
+    }
+    /// Translate the lifted glyphs by a total (dx,dz) ground move + a constant `lift` on Y, from drag-start.
+    func updateGlyphDrag(dx: Float, dz: Float, lift: Float) {
+        for g in glyphPreview { writeGlyphModel(g, offset: SIMD4<Float>(dx, lift, dz, 0)) }
+        auxDirty = true
+    }
+    /// End the drag. `restore: true` puts the glyphs back (cancelled drop — no rebuild will); `false` leaves
+    /// them at the drop point until the commit's rebuild replaces the geometry.
+    func endGlyphDrag(restore: Bool) {
+        if restore { for g in glyphPreview { writeGlyphModel(g, offset: .zero) } }
+        glyphPreview = []; auxDirty = true
+    }
+    private func writeGlyphModel(_ g: (shape: ShapeClass, index: Int, base: simd_float4x4), offset: SIMD4<Float>) {
+        guard let buf = groups[g.shape]?.buffer else { return }
+        var model = g.base; model.columns.3 += offset
+        let off = MemoryLayout<GPUInstance>.stride * g.index
+        withUnsafeBytes(of: &model) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 64) }
+    }
     var focusRectForTest: SIMD4<Float> { focusRect }                    // test seam: the lit-zone AABB (minX,minZ,maxX,maxZ)
 
     // Plate focus dim — fragments outside the selected plate's footprint dim by `focusDim`, eased toward

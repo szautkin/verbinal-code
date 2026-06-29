@@ -224,6 +224,8 @@ enum VerbinalTools {
                 { a in actions.assignToSlab(a["id"] as? String ?? "", (a["files"] as? [String]) ?? []) },
             tool("unassign_from_slab", "Remove files from a slab (they return to the next claiming slab or their auto-base).", obj(["id": str("slab id"), "files": ["type": "array", "items": ["type": "string"], "description": "file paths or file: NodeIDs"]], required: ["id"]))
                 { a in actions.unassignFromSlab(a["id"] as? String ?? "", (a["files"] as? [String]) ?? []) },
+            tool("move_to_island", "Move files onto ANY island — a base (base:… from list_bases) or a slab (slab:…) — overriding their auto-cluster. The MCP form of dragging a selection onto a plate: a base target records a per-file pin, a slab target a manual member; a file ends up on exactly one island. Pass repo-relative paths / file: NodeIDs, or omit `files` to move the current selection.", obj(["island": str("target island: a base id (base:…) or slab id (slab:…)"), "files": ["type": "array", "items": ["type": "string"], "description": "file paths or file: NodeIDs; omit to use the current selection"]], required: ["island"]))
+                { a in actions.moveToIsland(a["island"] as? String ?? "", (a["files"] as? [String]) ?? []) },
             tool("delete_slab", "Delete a slab — its files return to their auto-bases.", obj(["id": str("slab id")], required: ["id"]))
                 { a in actions.deleteSlab(a["id"] as? String ?? "") },
         ]
