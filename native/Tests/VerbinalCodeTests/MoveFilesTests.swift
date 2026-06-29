@@ -151,6 +151,15 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertFalse(m.pickArmsFileDrag(.base(aBase)), "no selection → never arms (a plain drag orbits)")
     } }
 
+    func testIslandPlateUnderAcceptsBaseAndSlab() { withTwoBases { m, aBase, _ in
+        m.setBasesMode(true)
+        XCTAssertEqual(m.islandPlateUnder(.base(aBase)), aBase, "an auto-BASE island plate is draggable (e.g. \"public\")")
+        let slab = m.createSlab(name: "Z")
+        XCTAssertEqual(m.islandPlateUnder(.base(slab)), slab, "a user SLAB plate is draggable too")
+        XCTAssertNil(m.islandPlateUnder(.base("base:does-not-exist")), "a non-existent island → nil")
+        XCTAssertNil(m.islandPlateUnder(.file("alpha/a1.ts")), "a file GLYPH is not an island plate (that's a file-drag)")
+    } }
+
     func testBasePinsRoundTrip() { withTwoBases { m, _, bBase in
         m.moveFilesToIsland(bBase, ["file:alpha/a1.ts"])
         do {

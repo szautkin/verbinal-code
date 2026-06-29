@@ -29,8 +29,8 @@ final class BoardMTKView: MTKView {
     var onFileDrop: ((SIMD3<Float>, SIMD3<Float>) -> Void)?         // release ray → resolve target island + commit/cancel
     // Slab-move: a plain drag STARTING on a slab's plate relocates the whole island (no mode toggle). Reuses the
     // plate-move pipeline (onGrabSlab makes it the active plate; the drag drives onMoveDrag → setSlabCenter).
-    var slabPlateUnder: ((SIMD3<Float>, SIMD3<Float>) -> String?)?   // ray → the slab id whose plate is under it, or nil
-    var onGrabSlab: ((String) -> Void)?                             // make that slab the active plate before the move
+    var islandPlateUnder: ((SIMD3<Float>, SIMD3<Float>) -> String?)?   // ray → the island id (base or slab) whose plate is under it, or nil
+    var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
 
     private var didDrag = false
@@ -131,7 +131,7 @@ final class BoardMTKView: MTKView {
         // Resolve what's under the cursor up front (one CPU ray test — negligible on a press): a slab PLATE
         // (→ relocate the island) and/or a selected GLYPH (→ move files). The intent picks which wins.
         var hitSel = false; var slabID: String?
-        if let (o, d) = worldRay(at: p) { slabID = slabPlateUnder?(o, d) ?? nil; hitSel = armsFileDrag?(o, d) == true }
+        if let (o, d) = worldRay(at: p) { slabID = islandPlateUnder?(o, d) ?? nil; hitSel = armsFileDrag?(o, d) == true }
         switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode,
                                 hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
                                 shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),

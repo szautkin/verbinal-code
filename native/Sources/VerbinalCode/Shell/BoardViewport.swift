@@ -135,8 +135,8 @@ struct BoardViewport: NSViewRepresentable {
                 let moved = key.map { AppModel.shared.moveSelectionToIsland($0) } ?? 0
                 renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
             }
-            // Slab-move: a plain drag starting on a slab's plate relocates the whole island (no Move toggle).
-            view.slabPlateUnder = { [weak renderer] o, d in AppModel.shared.slabPlateUnder(renderer?.pick(origin: o, dir: d)) }
+            // Island-move: a plain drag starting on ANY island's plate (base OR slab) relocates it (no Move toggle).
+            view.islandPlateUnder = { [weak renderer] o, d in AppModel.shared.islandPlateUnder(renderer?.pick(origin: o, dir: d)) }
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
             view.onEscape = { AppModel.shared.clearAllInteraction() }                 // Esc → clear selection + active plate + tool modes
 
