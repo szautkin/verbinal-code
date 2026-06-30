@@ -400,6 +400,9 @@ struct BoardViewport: NSViewRepresentable {
             m.livePlateDragCenter = nil   // drag done → the card re-anchors to the rebuilt (committed) position
             if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
+            #if DEBUG
+            FileHandle.standardError.write(Data("[movedbg] commit mod=\(mod) dx=\(String(format: "%.1f", dx)) dz=\(String(format: "%.1f", dz)) stored=\(m.overlay.plateOffsets[mod].map { String(format: "%.1f,%.1f", $0.x, $0.z) } ?? (mod.isSlabKey ? "slab-centre" : "nil"))\n".utf8))
+            #endif
             return true
         }
         if !coord.platePreviewActive {
