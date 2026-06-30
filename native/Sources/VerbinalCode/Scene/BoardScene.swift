@@ -209,8 +209,7 @@ enum BoardScene {
             ]
             #if DEBUG
             let skyCount = layout.showSky ? Set(request.externalRefs.map { $0.channel }).count : 0
-            let nzOffsets = request.offsets.values.filter { $0.x != 0 || $0.y != 0 }.count
-            FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount) offs≠0=\(nzOffsets) focus=\(request.focusedModule ?? "-")\n".utf8))
+            FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount)\n".utf8))
             #endif
             return BuiltBoard(instancesByClass: byClass,
                               picks: picks,

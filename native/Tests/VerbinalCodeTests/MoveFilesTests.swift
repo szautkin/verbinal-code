@@ -172,6 +172,16 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertNil(m.islandPlateUnder(.file("alpha/a1.ts")), "a file GLYPH is not an island plate (that's a file-drag)")
     } }
 
+    func testBaseMovePersistsAsFileOffset() { withTwoBases { m, aBase, _ in
+        m.setBasesMode(true)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "precondition: the file is on aBase")
+        let before = m.memberFileOffsets()["alpha/a1.ts"] ?? .zero
+        m.movePlate(aBase, dx: 10, dy: 0, dz: 5)      // relocate the base island (the move-mode / drag commit)
+        let after = m.memberFileOffsets()["alpha/a1.ts"] ?? .zero
+        XCTAssertEqual(after.x - before.x, 10, accuracy: 0.01, "moving the base offsets its files in X — i.e. the move persists, no snap-back")
+        XCTAssertEqual(after.y - before.y, 5, accuracy: 0.01, "…and in Z (SIMD2.y is the world Z)")
+    } }
+
     func testResetPlateOffsetsClearsSlabRelocations() { withTwoBases { m, _, _ in
         m.setBasesMode(true)
         let slab = m.createSlab(name: "Movable")

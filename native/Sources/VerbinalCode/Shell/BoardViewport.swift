@@ -391,18 +391,21 @@ struct BoardViewport: NSViewRepresentable {
         let m = AppModel.shared
         guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
         if committed {
+            // Keep the card/tether pinned to the FINAL dragged centre through the rebuild window. focusPoint(id)
+            // stays at the OLD build position until the off-main rebuild lands (~1-2s), so clearing the live
+            // centre HERE is what made the popover "stay behind then jump after a second or two". applyBuiltBoard
+            // clears it once the rebuild's focusPoint is fresh, so the hand-off is seamless. (previewCenter is the
+            // drag-start centre; + the delta = where the island now sits. Captured before endPlatePreview.)
+            let finalCenter = renderer.previewCenter + SIMD3<Float>(dx, 0, dz)
             renderer.endPlatePreview(); coord.platePreviewActive = false
             coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil; coord.previewBaseSelLinks = nil
             // Discard any board built DURING the drag: it was held back by `!platePreviewActive`, carries the
             // OLD position, and would be applied on the next updateNSView (before the move's own debounced
             // renderTick supersedes it) — THE 1-2s "snap back". The commit's rebuild below is the only one wanted.
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1
-            m.livePlateDragCenter = nil   // drag done → the card re-anchors to the rebuilt (committed) position
+            m.livePlateDragCenter = finalCenter   // card stays ON the island; cleared by applyBuiltBoard when focusPoint catches up
             if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
-            #if DEBUG
-            FileHandle.standardError.write(Data("[movedbg] commit mod=\(mod) dx=\(String(format: "%.1f", dx)) dz=\(String(format: "%.1f", dz)) stored=\(m.overlay.plateOffsets[mod].map { String(format: "%.1f,%.1f", $0.x, $0.z) } ?? (mod.isSlabKey ? "slab-centre" : "nil"))\n".utf8))
-            #endif
             return true
         }
         if !coord.platePreviewActive {
@@ -695,6 +698,7 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedCycles = []         // re-apply the cycle highlight against the rebuilt picks
         coord.appliedGroupsSig = nil     // re-derive group outlines against the rebuilt pick AABBs
         coord.appliedLinkSig = nil       // re-feed the visible links against the rebuilt scene
+        AppModel.shared.livePlateDragCenter = nil   // rebuild landed → focusPoint(id) is now the moved position; the card hands off from the held drag-centre to it with no jump
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
