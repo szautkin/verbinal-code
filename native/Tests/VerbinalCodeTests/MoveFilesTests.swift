@@ -77,6 +77,47 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a3.ts"], aBase, "an unselected sibling stays put")
     } }
 
+    func testMoveFileSlabToSlabClearsSource() { withTwoBases { m, _, _ in
+        let a = m.createSlab(name: "A"), b = m.createSlab(name: "B")
+        let f = "file:alpha/a1.ts"
+        m.moveFilesToIsland(a, [f])
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], a, "on slab A")
+        m.moveFilesToIsland(b, [f])                                          // A → B
+        XCTAssertFalse(m.overlay.slabs.first(where: { $0.id == a })!.members.contains(f), "removed from A's members")
+        XCTAssertTrue(m.overlay.slabs.first(where: { $0.id == b })!.members.contains(f), "added to B's members")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], b, "now on slab B — one island per file")
+    } }
+
+    func testManualMemberAndBasePinBothBeatSlabRule() { withTwoBases { m, _, bBase in
+        let ruleSlab = m.createSlab(name: "Rule", rule: GroupRule(under: "alpha"))   // claims alpha/* by RULE (pass 2)
+        let handSlab = m.createSlab(name: "Hand")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], ruleSlab, "the rule claims a1")
+        m.moveFilesToIsland(handSlab, ["file:alpha/a1.ts"])                  // hand-assign a1 → MANUAL member (pass 1)
+        m.moveFilesToIsland(bBase, ["file:alpha/a2.ts"])                     // pin a2 to a base (pass 1.5)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], handSlab, "a manual member wins over the rule")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a2.ts"], bBase, "a base pin wins over the rule")
+    } }
+
+    func testAssignToSlabReincludesAnExcludedFile() { withTwoBases { m, aBase, _ in
+        let s = m.createSlab(name: "S", rule: GroupRule(under: "alpha"))
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], s, "the rule claims it")
+        m.unassignFromSlab(s, ["file:alpha/a1.ts"])                          // kick it off → `excluded`
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "excluded → falls back to its auto-base")
+        m.moveFilesToIsland(s, ["file:alpha/a1.ts"])                         // assign it back by hand
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], s, "a hand-assign clears `excluded` → back on the slab")
+    } }
+
+    func testIslandKeyForPickResolvesTheDropTarget() { withTwoBases { m, aBase, _ in
+        m.setBasesMode(true)
+        let slab = m.createSlab(name: "Z")
+        XCTAssertEqual(m.islandKey(forPick: .base(slab)), slab, "a slab plate → that slab")
+        XCTAssertEqual(m.islandKey(forPick: .base(aBase)), aBase, "a base plate → that base")
+        XCTAssertEqual(m.islandKey(forPick: .file("alpha/a1.ts")), aBase, "a file glyph → the island it sits on")
+        let fn = FunctionSymbol(name: "f", filePath: "alpha/a1.ts", startLine: 1, endLine: 9, kind: .impure, isAsync: false, isExported: true)
+        XCTAssertEqual(m.islandKey(forPick: .function(fn)), aBase, "a function glyph → its file's island")
+        XCTAssertNil(m.islandKey(forPick: nil), "a release over open water (no pick) → nil → the drop is cancelled")
+    } }
+
     func testDragArmUsesCanonicalIDNotHoverID() {
         // The drag-arm asks "is the pressed glyph selected?" — it must use the SAME id the selection stores
         // (NodeID.of), not HoverTarget.hoverID, which drops the `fn:` prefix and silently broke FUNCTION drags.
@@ -91,10 +132,11 @@ final class MoveFilesTests: XCTestCase {
                           "the trap: hoverID != canonical id for functions — never use hoverID for selection identity")
     }
 
-    func testRealPickArmsDragForSelectedFunction() {
-        // The actual arm path the VIEW uses end-to-end: ScenePicker.pick(ray) → AppModel.isSelectedTarget(target).
-        // A function glyph sits ABOVE its file box; a straight-down ray resolves to the FUNCTION. THIS is what
-        // broke — a hand-built target alone can't catch a pick→id drift, so drive it through a real pick.
+    func testRealPickSelectionIdentityAndNoFunctionDrag() {
+        // The pick→identity path the VIEW uses: ScenePicker.pick(ray) → canonical NodeID. A function glyph sits
+        // ABOVE its file box; a straight-down ray resolves to the FUNCTION. A function is SELECTABLE (the hoverID
+        // regression guard) but never DRAGGABLE — only files move (no function moves yet). Drive a REAL pick so a
+        // pick→id drift can't hide.
         let fn = FunctionSymbol(name: "handler", filePath: "a.ts", startLine: 1, endLine: 9, kind: .impure, isAsync: false, isExported: true)
         let fileBox = PickEntry(shape: .prism, local: 0, count: 1, mn: SIMD3<Float>(-3, 0, -3), mx: SIMD3<Float>(3, 1, 3), target: .file("a.ts"))
         let fnGlyph = PickEntry(shape: .prism, local: 1, count: 1, mn: SIMD3<Float>(-1, 1, -1), mx: SIMD3<Float>(1, 3, 1), target: .function(fn))
@@ -107,7 +149,9 @@ final class MoveFilesTests: XCTestCase {
         m.selection = []
         XCTAssertFalse(m.isSelectedTarget(picked), "unselected pick → drag must NOT arm")
         m.selection = [NodeID.of(picked)]                                   // select via the canonical id, as the UI does
-        XCTAssertTrue(m.isSelectedTarget(picked), "a SELECTED function pick arms the drag — regression guard for the hoverID bug")
+        XCTAssertTrue(m.isSelectedTarget(picked), "a SELECTED function pick IS in the selection — the hoverID regression guard")
+        m.setBasesMode(true)
+        XCTAssertFalse(m.pickArmsFileDrag(picked), "…but a selected FUNCTION still does NOT arm a file-drag — files only")
     }
 
     func testCaptureZoneOverlapRule() {
