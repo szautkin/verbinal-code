@@ -448,10 +448,14 @@ struct BoardViewport: NSViewRepresentable {
                 return foot.contains(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
             })
         }
-        // The plate's light-pool rides too (it's a separate additive overlay, not an instance), so the glow
-        // doesn't stay anchored to the empty original spot.
+        // The plate's light-pool AND its contact shadow ride too (both are separate per-plate overlays, not
+        // instances). The contact shadow is the subtractive disc that GROUNDS the plate — the "foundation"; if
+        // it doesn't ride, it's left as a dark mark at the old spot while the slab moves away. Same footprint
+        // + transform as the glow (both come from the build's plateGlows).
         if let base = coord.previewBaseGlows, let dev = coord.device {
-            coord.plateGlow?.setGlows(base.map { PlateRide.glow($0, in: foot, by: xf) }, device: dev)
+            let ridden = base.map { PlateRide.glow($0, in: foot, by: xf) }
+            coord.plateGlow?.setGlows(ridden, device: dev)
+            coord.contactShadow?.setShadows(ridden, device: dev)
         }
         return true
     }
