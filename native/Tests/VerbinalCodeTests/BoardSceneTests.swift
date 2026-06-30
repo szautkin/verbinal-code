@@ -91,7 +91,9 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(board.picks.count, 5)
         XCTAssertEqual(board.segments.count, 23)
         XCTAssertEqual(board.packageLabels.count, 1)
-        XCTAssertEqual(fingerprint, 44.066, accuracy: 0.01, "layout position fingerprint (instances + pick AABBs)")
+        // 44.066 → 43.746: the one octagon plate now seats its TOP face on the file plane (dropped by its
+        // thickness 0.32) so glyphs rest ON the slab instead of sunk into it — the only Y that moved.
+        XCTAssertEqual(fingerprint, 43.746, accuracy: 0.01, "layout position fingerprint (instances + pick AABBs)")
     }
 
     func testOneAbbreviatedPackageLabel() {

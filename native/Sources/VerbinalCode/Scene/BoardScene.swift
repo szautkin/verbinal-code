@@ -810,7 +810,12 @@ enum BoardScene {
             else if let R = plateRadius[mod] { scale = Self.roundPlateScale(radius: R) }
             else { let diag = sqrt(rect.w * rect.w + rect.d * rect.d); scale = SIMD3<Float>(diag, Self.plateThickness, diag) }
             let elev = moduleElevation[mod] ?? 0
-            let model = translationMatrix(SIMD3<Float>(rect.centerX, elev, rect.centerZ)) * scaleMatrix(scale)
+            // Seat the plate's TOP face on the file plane (elev). Meshes are unit y∈[0,1] (bottom-origin), so a
+            // plate translated to `elev` would occupy [elev, elev+thickness] — its top would rise ABOVE where
+            // glyphs seat (their bottoms are at elev) and BURY them (a 0.22-tall module slab vanishes under the
+            // 0.32 plate). Drop the plate by its full thickness so its top face lands exactly on elev and glyphs
+            // rest ON the surface. scale.y == plateThickness for every plate shape (prism / round / fallback).
+            let model = translationMatrix(SIMD3<Float>(rect.centerX, elev - scale.y, rect.centerZ)) * scaleMatrix(scale)
             var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
                                        roughness: 0.85, metalness: 0)
             if focused { slabInst.emissive = 0.15 }   // a SUBTLE glow marks the selected plate — focus already reads from the dimmed neighbours + brighter tint + recenter; a strong emissive over a wide plate blooms to a white blob in HDR (esp. a dense/vivid island)
@@ -823,9 +828,11 @@ enum BoardScene {
                 addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
                         SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), slabTarget, 1)
             }
-            // A faint light-pool hugging the plate base, tinted by its district — a subtle anchor in the void.
+            // A faint light-pool / contact shadow hugging the plate UNDERSIDE (now elev − thickness), tinted by
+            // its district — a subtle anchor in the void. Must track the plate down, or the shadow disc bands the
+            // octagon's sides at mid-height instead of grounding it (the plate-overlay rubber-band invariant).
             let gc = slabColor(mod) * (focused ? 0.30 : 0.18)
-            plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.15, rect.centerZ, scale.x * 0.42),
+            plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - scale.y - 0.15, rect.centerZ, scale.x * 0.42),
                                         color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
             // The slab's NAME, lying flat over its island so you can tell which island is which slab. Only user
             // slabs are captioned (auto-bases stay anonymous → a NAMED island reads as "mine"). It floats a bit
@@ -834,7 +841,7 @@ enum BoardScene {
                 // The slab's NAME sprayed FLAT on its island floor (a graffiti decal painted on the surface,
                 // not a 3-D billboard) — sized to fill most of the octagon, a hair above the top face.
                 let side = min(scale.x, scale.z) * 0.62
-                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.20, rect.centerZ),
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, rect.centerZ),
                                                   half: side, text: caption, faceUp: true))
             }
         }
