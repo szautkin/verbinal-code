@@ -29,14 +29,26 @@ final class CameraNavigationTests: XCTestCase {
         XCTAssertEqual(prog.elevation, lim, accuracy: 1e-5, "orbitRadians clamps elevation too")
     }
 
-    func testZoomIsMultiplicativeAndClamped() {
-        let c = Camera()                      // distance 9
+    func testZoomIsEasedMultiplicativeAndClamped() {
+        let c = Camera()                      // distance 9, targetDistance 9
         c.zoom(50)
-        XCTAssertEqual(c.distance, 4.5, accuracy: 1e-4, "zoom is multiplicative: 9 × (1 − 0.5)")
+        XCTAssertEqual(c.targetDistance, 4.5, accuracy: 1e-4, "zoom is multiplicative on the eased target: 9 × (1 − 0.5)")
+        XCTAssertEqual(c.distance, 9, accuracy: 1e-4, "…distance hasn't jumped — it EASES toward the target (smooth wheel zoom)")
+        for _ in 0..<200 { c.advanceAnimations(now: 0) }   // settle the ease
+        XCTAssertEqual(c.distance, 4.5, accuracy: 1e-3, "after settling, distance reaches the target")
         let near = Camera(); near.zoom(1_000)
-        XCTAssertEqual(near.distance, 1.5, accuracy: 1e-5, "zoom-in clamps at the 1.5 floor")
+        XCTAssertEqual(near.targetDistance, 1.5, accuracy: 1e-5, "zoom-in clamps at the 1.5 floor")
         let far = Camera(); far.zoom(-100_000)
-        XCTAssertEqual(far.distance, Camera.maxDistance, accuracy: 1e-3, "zoom-out clamps at maxDistance (400)")
+        XCTAssertEqual(far.targetDistance, Camera.maxDistance, accuracy: 1e-3, "zoom-out clamps at maxDistance (400)")
+    }
+
+    func testZoomTowardCursorShiftsTargetAndCancelsGlide() {
+        let c = Camera(); c.target = .zero; c.distance = 10; c.targetDistance = 10
+        c.glideTarget(to: SIMD3<Float>(0, 0, 9), now: 0)
+        c.zoom(20, towardCursor: SIMD3<Float>(10, 0, 0))   // zoom IN toward the cursor's world point (10,0,0)
+        XCTAssertGreaterThan(c.target.x, 0.001, "zoom-toward-cursor pulls the orbit target toward the cursor point (XZ)")
+        for _ in 0..<50 { c.advanceAnimations(now: 1.0) }
+        XCTAssertEqual(c.target.z, 0, accuracy: 1e-3, "the glide was cancelled (target shift would fight it) — target.z never eased toward the 9 goal")
     }
 
     func testGoHomeRestoresSavedFraming() {
@@ -44,6 +56,7 @@ final class CameraNavigationTests: XCTestCase {
         c.target = SIMD3<Float>(1, 2, 3); c.distance = 20; c.azimuth = 1.0; c.elevation = 0.3
         c.saveHome()
         c.orbit(dx: 5, dy: 5); c.zoom(30); c.pan(dx: 7, dy: -4)   // wander off
+        for _ in 0..<200 { c.advanceAnimations(now: 0) }          // let the eased zoom actually settle `distance`
         XCTAssertNotEqual(c.distance, 20, accuracy: 0.001, "precondition: we actually moved")
         c.goHome()
         XCTAssertEqual(c.target, SIMD3<Float>(1, 2, 3))
@@ -76,11 +89,12 @@ final class CameraNavigationTests: XCTestCase {
         panned.pan(dx: 0, dy: 0)                                   // cancels (and a 0-pan doesn't move the target)
         XCTAssertFalse(panned.advanceAnimations(now: 0.2), "pan cancels the glide")
         XCTAssertEqual(simd_distance(panned.target, .zero), 0, accuracy: 1e-5, "…and the target stayed put")
-        // zoom changes distance only → it leaves a glide running (you can zoom while it eases in).
+        // a plain zoom (no cursor) changes the eased distance only → it leaves a glide running (you can zoom
+        // while a focus-glide eases in). Only zoom-TOWARD-cursor cancels it (covered above).
         let zoomed = Camera(); zoomed.target = .zero
         zoomed.glideTarget(to: SIMD3<Float>(5, 0, 0), now: 0)
         zoomed.zoom(10)
-        XCTAssertTrue(zoomed.advanceAnimations(now: 0.2), "zoom does NOT cancel the glide")
+        XCTAssertTrue(zoomed.advanceAnimations(now: 0.2), "a plain zoom does NOT cancel the glide")
         XCTAssertGreaterThan(zoomed.target.x, 0.001, "…the glide kept easing toward the goal")
     }
 

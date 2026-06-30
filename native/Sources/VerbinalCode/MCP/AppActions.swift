@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import QuartzCore   // CACurrentMediaTime — the same clock Camera.advanceAnimations eases against
 
 /// Thin main-actor facade the MCP tools call — the single seam between the wire protocol and the app's
 /// state (AppModel / Camera / Renderer / EditorDocument). Also the unit-test surface for the tools.
@@ -217,7 +218,7 @@ struct AppActions {
     func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
     func cameraFrame(_ id: String) -> String {
         guard let p = m.boardRenderProxy?.focusPoint(forID: id) else { return "no board element with id \(id)" }
-        m.boardCamera?.target = p
+        m.boardCamera?.glideTarget(to: p, now: CACurrentMediaTime())   // eased glide, consistent with the GUI focus + F frame-selection
         return "framed \(id)"
     }
 

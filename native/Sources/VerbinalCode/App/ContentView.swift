@@ -342,7 +342,8 @@ struct ContentView: View {
                 helpRow("Clear selection", "click empty space  ·  Esc")
                 helpRow("Move files → island", "select, then RIGHT-CLICK the island")
                 helpRow("Relocate an island", "drag its plate")
-                helpRow("Orbit / pan / zoom", "⌥-drag  /  right-drag  /  scroll")
+                helpRow("Orbit / pan / zoom", "⌥-drag  ·  right-drag  ·  scroll")
+                helpRow("Keyboard camera", "WASD/arrows pan · Q/E rotate · F frame")
                 helpRow("Open code", "double-click")
             }
             Text("Selected shapes get a cyan box marker; the Selection tab lists them. Group → a tinted region; arrange groups (incl. onion layout) by hand or via the AI agent tools.")

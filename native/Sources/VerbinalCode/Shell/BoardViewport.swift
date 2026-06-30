@@ -156,6 +156,16 @@ struct BoardViewport: NSViewRepresentable {
                 }
                 return moved > 0
             }
+            // F key: glide the camera to frame the current selection (its bounding-box centre), or home if none.
+            view.onFrameView = { [weak renderer, weak coord = context.coordinator] in
+                let m = AppModel.shared
+                if !m.selection.isEmpty, let r = renderer, let bb = r.boundingBox(ofIDs: m.selection) {
+                    coord?.camera?.glideTarget(to: (bb.min + bb.max) * 0.5, now: CACurrentMediaTime())
+                } else {
+                    coord?.camera?.goHome()
+                }
+                cameraMove()
+            }
 
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
             // rebuild); an authored GROUP previews with member cages. Commit relocates.
@@ -683,6 +693,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.appliedRepoRoot = r.root
             cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
             cam.distance = Camera.frameDistance(forExtent: Self.sceneHalfExtent(board))   // fit the WHOLE repo
+            cam.targetDistance = cam.distance       // sync eased-zoom target, else advanceAnimations would chase back to the old distance on load
             cam.elevation = 0.5
             cam.azimuth = 0.7
             cam.saveHome()                          // F snaps back here

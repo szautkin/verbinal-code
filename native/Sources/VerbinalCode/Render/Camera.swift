@@ -5,6 +5,7 @@ import simd
 final class Camera {
     var target = SIMD3<Float>(0, 0.6, 0)
     var distance: Float = 9
+    var targetDistance: Float = 9   // eased zoom: `distance` chases this each frame. Sync after any DIRECT distance set (framing/goHome).
     var azimuth: Float = 0.7        // radians, around +Y
     var elevation: Float = 0.5      // radians, above the ground plane
     var fov: Float = 60 * .pi / 180
@@ -59,12 +60,19 @@ final class Camera {
     }
     /// Advance an in-progress target glide; call once per rendered frame. Returns true while animating.
     @discardableResult func advanceAnimations(now: Double) -> Bool {
-        guard let goal = glideTo else { return false }
-        let t = Float(min(1, max(0, (now - glideStart) / glideDuration)))
-        let e = t * t * (3 - 2 * t)            // smoothstep
-        target = glideFrom + (goal - glideFrom) * e
-        if t >= 1 { glideTo = nil }
-        return true
+        var busy = false
+        if let goal = glideTo {                                  // eased orbit-target glide (plate focus / frame)
+            let t = Float(min(1, max(0, (now - glideStart) / glideDuration)))
+            let e = t * t * (3 - 2 * t)            // smoothstep
+            target = glideFrom + (goal - glideFrom) * e
+            if t >= 1 { glideTo = nil }
+            busy = true
+        }
+        if abs(targetDistance - distance) > 1e-3 {               // eased zoom — smooths discrete wheel notches
+            distance += (targetDistance - distance) * 0.25
+            busy = true
+        }
+        return busy
     }
     private func cancelGlide() { glideTo = nil }
 
@@ -85,9 +93,20 @@ final class Camera {
         elevation = min(max(elevation + del, -lim), lim)
     }
 
-    func zoom(_ delta: Float) {
-        distance *= (1 - delta * 0.01)
-        distance = min(max(distance, 1.5), Camera.maxDistance)
+    /// Zoom by a wheel/pinch delta. Eased (sets `targetDistance`; `advanceAnimations` chases it → smooth wheel
+    /// notches). If a ground point under the cursor is supplied, the orbit target slides toward it as you zoom
+    /// in so that world point stays under the cursor — zoom-TOWARD-cursor (the RTS / Cities-Skylines feel),
+    /// XZ-only so the target height is kept.
+    func zoom(_ delta: Float, towardCursor c: SIMD3<Float>? = nil) {
+        let cur = targetDistance
+        let next = min(max(cur * (1 - delta * 0.01), 1.5), Camera.maxDistance)
+        if let c {
+            cancelGlide()        // only zoom-TOWARD-cursor shifts the target → cancel a glide so it doesn't fight; a plain zoom leaves it
+            let k = max(-1, min(1, 1 - next / max(cur, 0.001))) * 0.5
+            target.x += (c.x - target.x) * k
+            target.z += (c.z - target.z) * k
+        }
+        targetDistance = next
     }
 
     func pan(dx: Float, dy: Float) {
@@ -114,7 +133,7 @@ final class Camera {
 
     func goHome() {
         cancelGlide()
-        target = homeTarget; distance = homeDistance
+        target = homeTarget; distance = homeDistance; targetDistance = homeDistance
         azimuth = homeAzimuth; elevation = homeElevation
     }
 

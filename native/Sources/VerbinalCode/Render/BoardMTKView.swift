@@ -33,6 +33,7 @@ final class BoardMTKView: MTKView {
     var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
     var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
+    var onFrameView: (() -> Void)?                                  // F key → frame the current selection (or the home framing if nothing's selected)
 
     private var didDrag = false
     private var resizing = false
@@ -256,12 +257,20 @@ final class BoardMTKView: MTKView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        camera.zoom(Float(event.scrollingDeltaY))
+        let p = convert(event.locationInWindow, from: nil)
+        camera.zoom(Float(event.scrollingDeltaY), towardCursor: groundPoint(at: p))   // zoom toward the cursor's world point
         onCameraMove?()
     }
 
     override func magnify(with event: NSEvent) {
-        camera.zoom(Float(event.magnification) * 100)
+        let p = convert(event.locationInWindow, from: nil)
+        camera.zoom(Float(event.magnification) * 100, towardCursor: groundPoint(at: p))
+        onCameraMove?()
+    }
+
+    // Middle button: drag pans the map (RTS MMB-pan), alongside right-drag.
+    override func otherMouseDragged(with event: NSEvent) {
+        camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))
         onCameraMove?()
     }
 
@@ -291,9 +300,23 @@ final class BoardMTKView: MTKView {
             onMarquee?(.zero, true, false)   // clear a half-drawn marquee rect (rect == .zero → no selection change)
             onEscape?(); return
         }
+        let panStep: Float = 20, turnStep: Float = 40
+        switch event.keyCode {   // arrow keys pan the map (RTS edge/keyboard nav)
+        case 123: camera.pan(dx: +panStep, dy: 0); onCameraMove?(); return   // ←
+        case 124: camera.pan(dx: -panStep, dy: 0); onCameraMove?(); return   // →
+        case 125: camera.pan(dx: 0, dy: -panStep); onCameraMove?(); return   // ↓
+        case 126: camera.pan(dx: 0, dy: +panStep); onCameraMove?(); return   // ↑
+        default: break
+        }
         switch event.charactersIgnoringModifiers {
         case "p": camera.isOrthographic.toggle(); onCameraMove?()
-        case "f": camera.goHome(); onCameraMove?()   // reset to the home framing
+        case "f": onFrameView?()                                             // frame the selection (or home if none)
+        case "w": camera.pan(dx: 0, dy: +panStep); onCameraMove?()           // WASD pans the map
+        case "s": camera.pan(dx: 0, dy: -panStep); onCameraMove?()
+        case "a": camera.pan(dx: +panStep, dy: 0); onCameraMove?()
+        case "d": camera.pan(dx: -panStep, dy: 0); onCameraMove?()
+        case "q": camera.orbit(dx: -turnStep, dy: 0); onCameraMove?()        // Q/E rotate the camera (RTS)
+        case "e": camera.orbit(dx: +turnStep, dy: 0); onCameraMove?()
         default:  super.keyDown(with: event)
         }
     }
