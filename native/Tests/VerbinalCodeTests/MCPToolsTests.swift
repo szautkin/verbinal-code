@@ -134,6 +134,7 @@ final class MCPToolsTests: XCTestCase {
         func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] { [] }
         func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool { false }
         func setPlateRadius(_ module: String, _ radius: Float) -> Bool { false }
+        func flashIsland(_ key: String) {}
     }
 
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in

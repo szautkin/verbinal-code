@@ -15,6 +15,7 @@ import simd
     func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)]         // current islands' footprints (so a new slab avoids overlap)
     @discardableResult func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool   // INCREMENTAL: recolour a slab plate in-buffer (no rebuild); false if not found → caller falls back
     @discardableResult func setPlateRadius(_ module: String, _ radius: Float) -> Bool            // INCREMENTAL: rescale a round slab plate in-buffer (live edge-drag); false if not found → caller falls back
+    func flashIsland(_ key: String)   // a brief GREEN pulse on that island's plate — "order landed" on a move/group commit
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -78,6 +79,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
+    private var flashPicks: [Int] = []       // plate pick indices currently command-flashed (green); cleared after flashEnd
+    private var flashEnd: CFTimeInterval = 0  // when the command-flash self-clears (0 = no flash active)
     private var aabbs: [(SIMD3<Float>, SIMD3<Float>)] = []
     private var picker = ScenePicker.empty         // pure pick/marquee/hover/bbox queries (rebuilt in setScene)
     private var selectedGlobals: Set<Int> = []      // pick indices currently glowed (multi-selection)
@@ -186,6 +189,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     func setScene(_ board: BuiltBoard, animate: Bool = true) {
         selectedGlobals = []
+        flashPicks = []; flashEnd = 0   // a rebuild replaces `picks` → drop any in-flight command-flash (its indices are now stale)
         groups = [:]
         baseColorsByClass = [:]
         // (re)start the assemble-in reveal — unless this is a live watcher rebuild, where pushing the
@@ -341,6 +345,26 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 buf.contents().advanced(by: byteOffset).copyMemory(from: raw.baseAddress!, byteCount: 4)
             }
         }
+    }
+
+    /// A brief GREEN pulse on `key`'s plate — "order landed" after a move/group commit. Greens the island's
+    /// plate pick(s) (flag 2, the same green the drop-target uses) and self-clears after ~0.4s in the draw loop;
+    /// a rebuild that lands first drops it in setScene. The plate isn't selected, so clearing to 0 is safe.
+    func flashIsland(_ key: String) {
+        clearIslandFlash()
+        flashPicks = picks.indices.filter { i in
+            if case .base(let id) = picks[i].target { return id == key }   // the island's plate slab
+            return false
+        }
+        guard !flashPicks.isEmpty else { flashEnd = 0; return }
+        for i in flashPicks { writeFlag(2, at: i) }
+        flashEnd = CACurrentMediaTime() + 0.4
+        auxDirty = true
+    }
+    private func clearIslandFlash() {
+        for i in flashPicks where i < picks.count { writeFlag(0, at: i) }
+        if !flashPicks.isEmpty { auxDirty = true }
+        flashPicks = []; flashEnd = 0
     }
 
     // MARK: live plate move (drag without a rebuild)
@@ -597,6 +621,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
         camera.advanceAnimations(now: now)   // smooth orbit-target glide on plate select
+        if flashEnd > 0, now >= flashEnd { clearIslandFlash() }   // the command-flash self-clears after ~0.4s
         focusDim += (focusTarget - focusDim) * 0.18   // ease the dim of the unselected plates (~0.3s)
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)

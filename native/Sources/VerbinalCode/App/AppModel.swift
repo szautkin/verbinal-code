@@ -1155,6 +1155,7 @@ final class AppModel: ObservableObject {
         let files = selectionFileIDs().filter { eff[Self.plainPath($0)] != key }
         guard !files.isEmpty else { return 0 }
         moveFilesToIsland(key, files)
+        boardRenderProxy?.flashIsland(key)   // GREEN pulse on the destination island — "the files landed here"
         return files.count
     }
     /// Whether a board pick belongs to the current selection — compared via the CANONICAL id (`NodeID.of`),
