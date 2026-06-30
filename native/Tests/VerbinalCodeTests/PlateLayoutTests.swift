@@ -45,10 +45,11 @@ final class PlateLayoutTests: XCTestCase {
     func testToggleDrivesMemberOffsetsAndMCP() {
         let m = AppModel.shared
         let actions = AppActions(model: m)
-        let savedRepo = m.repo, savedPlates = m.platesEnabled, savedOverlay = m.overlay
-        defer { m.repo = savedRepo; m.setPlatesEnabled(savedPlates); m.overlay = savedOverlay }
+        let savedRepo = m.repo, savedPlates = m.platesEnabled, savedOverlay = m.overlay, savedBases = m.basesMode
+        defer { m.repo = savedRepo; m.setPlatesEnabled(savedPlates); m.overlay = savedOverlay; m.setBasesMode(savedBases) }
         m.overlay = SceneOverlay()
         m.repo = repo()
+        m.setBasesMode(false)   // this exercises the single-board ↔ plates toggle; bases (now the singleton DEFAULT) would otherwise keep offsets on
 
         m.setPlatesEnabled(false)
         XCTAssertTrue(m.memberFileOffsets().isEmpty, "off → no offsets (single board)")

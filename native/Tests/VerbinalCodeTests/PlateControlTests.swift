@@ -12,9 +12,10 @@ final class PlateControlTests: XCTestCase {
 
     func testMovePlateAccumulatesAndAppliesToLayout() {
         let m = AppModel.shared
-        let saved = (m.repo, m.overlay, m.platesEnabled, m.galaxyMode)
-        defer { m.repo = saved.0; m.overlay = saved.1; m.setPlatesEnabled(saved.2); m.setGalaxyMode(saved.3) }
+        let saved = (m.repo, m.overlay, m.platesEnabled, m.galaxyMode, m.basesMode)
+        defer { m.repo = saved.0; m.overlay = saved.1; m.setPlatesEnabled(saved.2); m.setGalaxyMode(saved.3); m.setBasesMode(saved.4) }
         m.repo = repo(); m.overlay = SceneOverlay(); m.setGalaxyMode(false); m.setPlatesEnabled(true)
+        m.setBasesMode(false)   // plate-offset keying is paradigm-module here; bases (the singleton DEFAULT) would key by base id and skip the nudge
 
         let offBefore = m.memberFileOffsets()["alpha/a.swift"] ?? .zero
         let elevBefore = m.memberFileElevations()["alpha/a.swift"] ?? 0
