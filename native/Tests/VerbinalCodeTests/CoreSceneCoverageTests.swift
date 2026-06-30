@@ -183,13 +183,14 @@ final class CoreSceneCoverageTests: XCTestCase {
         let b = foot.bounds
         XCTAssertEqual(b.minX, -3); XCTAssertEqual(b.maxX, 13)
         XCTAssertEqual(b.minZ, -3); XCTAssertEqual(b.maxZ, 13)
-        // Inside the padded band (including the margin ring) and exactly on the edge → contained.
-        XCTAssertTrue(foot.contains(5, 5))
-        XCTAssertTrue(foot.contains(-2.9, 12.9), "inside the margin ring still belongs")
-        XCTAssertTrue(foot.contains(-3, 13), "edge inclusive")
-        // Just outside the padded rect → not contained.
-        XCTAssertFalse(foot.contains(-3.1, 5))
-        XCTAssertFalse(foot.contains(5, 13.1))
+        // Membership is the inscribed DISC (centre (5,5), r = 8), not the full rect — so the slab's own
+        // footprint is carried on a drag but the rect CORNERS (which reach into neighbour islands) are not.
+        XCTAssertTrue(foot.contains(5, 5), "centre belongs")
+        XCTAssertTrue(foot.contains(5, 13), "on the disc edge along an axis is inclusive")   // dist 8 == r
+        XCTAssertTrue(foot.contains(-3, 5), "the other axis edge too")
+        XCTAssertFalse(foot.contains(-3, 13), "a bounding-rect CORNER is NOT on the plate — the disc excludes it (the vicinity-grab fix)")
+        XCTAssertFalse(foot.contains(13, 13), "…nor the opposite corner")
+        XCTAssertFalse(foot.contains(5, 13.1), "just beyond the disc edge")
     }
 
     /// `PlateRide` moves only the points whose ORIGINAL XZ lies inside the footprint (the build's
