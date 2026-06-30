@@ -182,6 +182,7 @@ final class AppModel: ObservableObject {
     @Published var rotateMode = false { didSet { if rotateMode { moveMode = false; resizeMode = false; moveFilesMode = false } } }  // drag SPINS the active plate
     @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false; moveFilesMode = false } } }  // drag a SLAB's edge → its zone radius
     @Published var moveFilesMode = false { didSet { if moveFilesMode { moveMode = false; rotateMode = false; resizeMode = false } } }  // "Move files": drag SELECTED FILES between islands (slab itself stays put)
+    @Published var fileDragActive = false   // a file-drag is live (lifted glyphs gliding under the cursor) → the HUD shows "Moving N files"
     /// The LIVE 3-D centre of the plate/island currently being dragged (in-buffer preview), or nil when not
     /// dragging. The island's info card + tether anchor to this so they TRACK the island in real time during a
     /// move (focusPoint alone is the static build position → the card would lag behind). Set by livePlateDrag.
@@ -232,6 +233,7 @@ final class AppModel: ObservableObject {
         selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil
         activePlateModule = nil
         moveMode = false; rotateMode = false; resizeMode = false
+        fileDragActive = false   // Esc mid-drag → drop the "Moving N files" pill too
     }
     /// One-shot: an EXPLICIT focus asked the next rebuild to re-centre the camera. A plain selection never
     /// sets this; neither does a watcher rebuild while a plate stays selected — so the camera isn't yanked.

@@ -166,6 +166,11 @@ struct ContentView: View {
     // not a frozen screen point), so it survives orbit/zoom unlike the hover card.
     @ViewBuilder private var rtsHUD: some View {
         VStack(spacing: 6) {
+            if model.fileDragActive {   // a live file-drag: how many are riding the cursor + where to drop them
+                let n = model.selectionFileIDs().count
+                hudPill("Moving \(n) file\(n == 1 ? "" : "s") — drop on an island", icon: "hand.draw.fill",
+                        tint: Color(red: 0.3, green: 1.0, blue: 0.5))   // green = the live drop action (matches the command-flash)
+            }
             if !model.selection.isEmpty {
                 hudPill("\(model.selection.count) selected", icon: "square.dashed",
                         tint: Color(red: 0.25, green: 1.0, blue: 0.85))
@@ -178,6 +183,7 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 40).allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.15), value: model.selection.count)
+        .animation(.easeInOut(duration: 0.15), value: model.fileDragActive)
     }
     private var activeModeLabel: (text: String, icon: String)? {
         if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "doc.on.doc.fill") }

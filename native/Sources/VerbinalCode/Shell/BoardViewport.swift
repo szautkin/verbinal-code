@@ -128,7 +128,10 @@ struct BoardViewport: NSViewRepresentable {
                 guard let t = renderer?.pick(origin: o, dir: d) else { return false }
                 return AppModel.shared.pickArmsFileDrag(t)   // a selected glyph OR the surface of an island holding the selection
             }
-            view.onFileDragBegin = { [weak renderer] in renderer?.beginGlyphDrag(ids: AppModel.shared.selection) }
+            view.onFileDragBegin = { [weak renderer] in
+                AppModel.shared.fileDragActive = true   // → the "Moving N files" HUD pill
+                renderer?.beginGlyphDrag(ids: AppModel.shared.selection)
+            }
             view.onFileDragMove = { [weak renderer] dx, dz in renderer?.updateGlyphDrag(dx: dx, dz: dz, lift: 2.5) }
             view.onFileDrop = { [weak renderer] o, d in
                 guard let renderer else { return }
@@ -138,6 +141,7 @@ struct BoardViewport: NSViewRepresentable {
                 let key = AppModel.shared.islandKey(forPick: renderer.pick(origin: o, dir: d)) ?? renderer.captureTargetKey
                 let moved = key.map { AppModel.shared.moveSelectionToIsland($0) } ?? 0
                 renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
+                AppModel.shared.fileDragActive = false   // drag over → drop the HUD pill
             }
             // Island-move: a plain drag starting on ANY island's plate (base OR slab) relocates it (no Move toggle).
             view.islandPlateUnder = { [weak renderer] o, d in AppModel.shared.islandPlateUnder(renderer?.pick(origin: o, dir: d)) }
