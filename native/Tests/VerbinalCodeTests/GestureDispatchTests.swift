@@ -2,71 +2,70 @@ import XCTest
 @testable import VerbinalCode
 
 /// The press-gesture DISPATCH — which gesture a mouse-down arms — extracted from `BoardMTKView.mouseDown` into
-/// a pure function so its precedence is testable (this is exactly where the file-drag bug hid: the arm silently
-/// never fired). Locks the full RTS ladder (first match wins):
-///   resize-slab ▸ plate transform (move-mode) ▸ ⌥ ORBIT ▸ ⇧/⌘ additive-marquee ▸ move-slab ▸ file-drag ▸ MARQUEE.
-/// The defining RTS change: a PLAIN left-drag box-selects (marquee); the camera orbit lives on ⌥-drag.
+/// a pure function so its precedence is testable (this is exactly where the file-drag bug hid). The model
+/// (first match wins):
+///   resize-slab ▸ plate transform (move/rotate) ▸ ⌥ ORBIT ▸ ⇧/⌘ additive-marquee
+///   ▸ MOVE-FILES mode: selected FILE → file-drag, else box-select (NEVER the slab)
+///   ▸ default: island PLATE → MOVE-SLAB ▸ plain drag = MARQUEE.
+/// Two separate worlds: by DEFAULT you drag a slab to move the island; in MOVE-FILES mode you drag selected
+/// files between islands and the slab can't be dragged. Files only — `hitSelectedFile` is never a function.
 final class GestureDispatchTests: XCTestCase {
     private typealias Intent = BoardMTKView.PressIntent
-    private func intent(resize: Bool = false, move: Bool = false, rotate: Bool = false,
+    private func intent(resize: Bool = false, move: Bool = false, rotate: Bool = false, moveFiles: Bool = false,
                         activeGroup: Bool = false, slabCenter: Bool = false,
                         shift: Bool = false, option: Bool = false,
-                        onSlabPlate: Bool = false, hitSelected: Bool = false) -> Intent {
-        BoardMTKView.pressIntent(resizeMode: resize, moveMode: move, rotateMode: rotate,
+                        onSlabPlate: Bool = false, hitSelectedFile: Bool = false) -> Intent {
+        BoardMTKView.pressIntent(resizeMode: resize, moveMode: move, rotateMode: rotate, moveFilesMode: moveFiles,
                                  hasActiveGroup: activeGroup, hasSlabCenter: slabCenter,
-                                 shift: shift, option: option, onSlabPlate: onSlabPlate, hitSelected: hitSelected)
+                                 shift: shift, option: option, onSlabPlate: onSlabPlate, hitSelectedFile: hitSelectedFile)
     }
 
     func testPlainDragIsMarquee() {
-        XCTAssertEqual(intent(), .marquee, "a plain left-drag on empty space box-selects (the RTS default)")
-        XCTAssertEqual(intent(hitSelected: false), .marquee, "a plain drag on an UNSELECTED glyph also box-selects")
+        XCTAssertEqual(intent(), .marquee, "a plain left-drag on empty space box-selects")
+        XCTAssertEqual(intent(hitSelectedFile: true), .marquee, "a selected FILE does NOT drag without move-files mode — plain drag still box-selects")
     }
 
-    func testOptionDragOrbitsTheCamera() {
-        XCTAssertEqual(intent(option: true), .orbit, "⌥-drag is the camera orbit (off the plain drag)")
-        XCTAssertEqual(intent(option: true, onSlabPlate: true), .orbit, "⌥ wins over move-slab — ⌥ is always the camera")
-        XCTAssertEqual(intent(option: true, hitSelected: true), .orbit, "⌥ wins over file-drag too")
-        XCTAssertEqual(intent(shift: true, option: true), .orbit, "⌥ even wins over ⇧-marquee")
+    func testDefaultDragOnSlabPlateMovesTheIsland() {
+        XCTAssertEqual(intent(onSlabPlate: true), .moveSlab, "default: drag an island's plate → relocate it")
+        XCTAssertEqual(intent(onSlabPlate: true, hitSelectedFile: true), .moveSlab, "a plate press relocates the island (file-drag needs move-files mode)")
     }
 
-    func testMoveSlabFromSlabPlate() {
-        XCTAssertEqual(intent(onSlabPlate: true), .moveSlab, "a plain drag on an island's plate relocates it")
-        XCTAssertEqual(intent(onSlabPlate: true, hitSelected: true), .moveSlab, "the plate WINS over file-drag")
-        XCTAssertEqual(intent(shift: true, onSlabPlate: true), .marquee, "⇧ adds to the box-select — wins over move-slab")
-        XCTAssertEqual(intent(move: true, activeGroup: true, onSlabPlate: true), .movePlate, "explicit move-mode wins")
-        XCTAssertEqual(intent(onSlabPlate: false, hitSelected: true), .fileDrag, "a selected GLYPH (not a plate) → file-drag")
+    func testMoveFilesMode() {
+        XCTAssertEqual(intent(moveFiles: true, hitSelectedFile: true), .fileDrag, "move-files + a selected FILE under the cursor → drag the files")
+        XCTAssertEqual(intent(moveFiles: true, hitSelectedFile: false), .marquee, "move-files on empty/unselected → box-select more files")
+        XCTAssertEqual(intent(moveFiles: true, onSlabPlate: true), .marquee, "move-files NEVER moves the slab — a plate press box-selects")
+        XCTAssertEqual(intent(moveFiles: true, onSlabPlate: true, hitSelectedFile: true), .fileDrag, "…but a selected file on that plate still drags the files")
     }
 
-    func testFileDragOnlyOnSelectedGlyphPlainPress() {
-        XCTAssertEqual(intent(hitSelected: true), .fileDrag, "grab an already-selected glyph → direct file-move")
-        XCTAssertEqual(intent(shift: true, hitSelected: true), .marquee, "⇧ extends the selection — wins over file-drag")
+    func testNoFunctionOrUngatedFileDrag() {
+        // hitSelectedFile is FILE-only (pickArmsFileDrag rejects functions), and file-drag is gated on move-files
+        // mode — so a function (hitSelectedFile=false) never drags, and a file never drags outside move-files mode.
+        XCTAssertEqual(intent(hitSelectedFile: false), .marquee, "no selected file (e.g. a function) → no drag")
+        XCTAssertEqual(intent(moveFiles: true, hitSelectedFile: false), .marquee, "a function in move-files mode still doesn't drag")
     }
 
-    func testAdditiveMarqueeOnShift() {
-        XCTAssertEqual(intent(shift: true), .marquee, "⇧-drag is an ADDITIVE box-select")
+    func testOptionOrbitsAndShiftAddsAboveEverything() {
+        XCTAssertEqual(intent(option: true), .orbit, "⌥-drag is the camera orbit")
+        XCTAssertEqual(intent(moveFiles: true, option: true, hitSelectedFile: true), .orbit, "⌥ wins over file-drag")
+        XCTAssertEqual(intent(option: true, onSlabPlate: true), .orbit, "⌥ wins over move-slab")
+        XCTAssertEqual(intent(shift: true), .marquee, "⇧-drag = additive box-select")
+        XCTAssertEqual(intent(moveFiles: true, shift: true, hitSelectedFile: true), .marquee, "⇧ wins over file-drag (extend the selection)")
+        XCTAssertEqual(intent(shift: true, onSlabPlate: true), .marquee, "⇧ wins over move-slab")
     }
 
     func testPlateTransformRequiresActiveGroup() {
         XCTAssertEqual(intent(move: true, activeGroup: false), .marquee, "move mode with no active plate → plain marquee")
-        XCTAssertEqual(intent(rotate: true, activeGroup: false), .marquee, "rotate mode with no active plate → plain marquee")
         XCTAssertEqual(intent(move: true, activeGroup: true), .movePlate)
         XCTAssertEqual(intent(rotate: true, activeGroup: true), .tumblePlate, "rotate mode always tumbles")
         XCTAssertEqual(intent(move: true, activeGroup: true, option: true), .tumblePlate, "⌥ in move mode tumbles the plate")
+        XCTAssertEqual(intent(move: true, moveFiles: true, activeGroup: true, hitSelectedFile: true), .movePlate, "an active plate-transform wins over move-files")
     }
 
     func testResizeSlabHasHighestPrecedence() {
         XCTAssertEqual(intent(resize: true, activeGroup: true, slabCenter: true), .resizeSlab)
-        // …but needs BOTH an active group AND a slab centre, else it's not a slab edge-drag (falls to plain marquee):
-        XCTAssertEqual(intent(resize: true, activeGroup: true, slabCenter: false), .marquee)
-        XCTAssertEqual(intent(resize: true, activeGroup: false, slabCenter: true), .marquee)
-        // …and when armed it beats every other mode + modifier:
-        XCTAssertEqual(intent(resize: true, move: true, rotate: true, activeGroup: true, slabCenter: true,
-                              shift: true, option: true, hitSelected: true), .resizeSlab)
-    }
-
-    func testPlateTransformBeatsMarqueeAndFileDrag() {
-        XCTAssertEqual(intent(move: true, activeGroup: true, shift: true), .movePlate, "plate move wins over ⇧-marquee")
-        XCTAssertEqual(intent(move: true, activeGroup: true, hitSelected: true), .movePlate, "…and over file-drag")
-        XCTAssertEqual(intent(rotate: true, activeGroup: true, shift: true, hitSelected: true), .tumblePlate)
+        XCTAssertEqual(intent(resize: true, activeGroup: true, slabCenter: false), .marquee, "resize needs an active slab centre, else plain marquee")
+        XCTAssertEqual(intent(resize: true, move: true, rotate: true, moveFiles: true, activeGroup: true, slabCenter: true,
+                              shift: true, option: true, onSlabPlate: true, hitSelectedFile: true), .resizeSlab,
+                       "resize beats every other mode + modifier")
     }
 }

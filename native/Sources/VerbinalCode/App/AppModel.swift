@@ -178,9 +178,10 @@ final class AppModel: ObservableObject {
 
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
     // the group a drag relocates — set when a group is created or selected.
-    @Published var moveMode = false { didSet { if moveMode { rotateMode = false; resizeMode = false } } }   // drag relocates the active plate
-    @Published var rotateMode = false { didSet { if rotateMode { moveMode = false; resizeMode = false } } }  // drag SPINS the active plate
-    @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false } } }  // drag a SLAB's edge → its zone radius
+    @Published var moveMode = false { didSet { if moveMode { rotateMode = false; resizeMode = false; moveFilesMode = false } } }   // drag relocates the active plate
+    @Published var rotateMode = false { didSet { if rotateMode { moveMode = false; resizeMode = false; moveFilesMode = false } } }  // drag SPINS the active plate
+    @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false; moveFilesMode = false } } }  // drag a SLAB's edge → its zone radius
+    @Published var moveFilesMode = false { didSet { if moveFilesMode { moveMode = false; rotateMode = false; resizeMode = false } } }  // "Move files": drag SELECTED FILES between islands (slab itself stays put)
     /// The LIVE 3-D centre of the plate/island currently being dragged (in-buffer preview), or nil when not
     /// dragging. The island's info card + tether anchor to this so they TRACK the island in real time during a
     /// move (focusPoint alone is the static build position → the card would lag behind). Set by livePlateDrag.
@@ -1161,14 +1162,14 @@ final class AppModel: ObservableObject {
     /// `HoverTarget.hoverID` is a DIFFERENT, legacy form (it drops the `fn:` prefix for functions), so it must
     /// not be used for selection identity — doing so silently broke the drag-arm on function glyphs.
     func isSelectedTarget(_ target: HoverTarget) -> Bool { selection.contains(NodeID.of(target)) }
-    /// Whether a plain LEFT-drag should ARM a direct file-drag of the current selection — true ONLY when the press
-    /// lands on an already-selected glyph. We deliberately do NOT arm from the bare island plate: a press on the
-    /// plate is unambiguously "relocate the island" (`.moveSlab`), and moving files between islands is the RTS
-    /// RIGHT-CLICK command (`onMoveCommand` → `moveSelectionToIsland`), which needs no pixel-precision. This split
-    /// by intent (not by precision) is what fixed "can't move a file slab→slab". Bases-mode only.
+    /// Whether a press lands on a SELECTED FILE glyph — the only thing a file-drag arms on. NEVER a function
+    /// (no function moves yet — that's a later feature) and never the bare plate (a plate press relocates the
+    /// island). `pressIntent` gates the actual drag behind MOVE-FILES mode; this just answers "is a selected
+    /// file under the cursor". Bases-mode only.
     func pickArmsFileDrag(_ target: HoverTarget) -> Bool {
         guard basesMode, !selection.isEmpty else { return false }
-        return isSelectedTarget(target)                                   // a selected glyph; the bare plate relocates the island
+        if case .file = target { return isSelectedTarget(target) }        // files only — functions/plates never drag
+        return false
     }
     /// The ISLAND id whose octagon plate a pick lands on — a user SLAB or an auto-BASE (e.g. "public"). Both are
     /// relocatable by dragging their plate (RTS "grab the island and move it"): a slab moves its free-zone

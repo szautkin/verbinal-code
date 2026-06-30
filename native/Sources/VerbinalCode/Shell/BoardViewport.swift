@@ -23,6 +23,7 @@ struct BoardViewport: NSViewRepresentable {
     let moveMode: Bool                     // drag relocates the active group/plate instead of orbiting
     let rotateMode: Bool                   // drag spins the active plate instead of orbiting
     let resizeMode: Bool                   // drag a slab's edge → its zone radius
+    let moveFilesMode: Bool                // "Move files": drag selected FILES between islands (slab can't be dragged)
     let activeGroupID: String?             // the authored group a Move-drag relocates
     let activePlateModule: String?         // the plate (module) a Move-drag relocates when no group is active
     let visibleTiers: Set<Tier>            // sky / surface / underground on-off
@@ -166,10 +167,13 @@ struct BoardViewport: NSViewRepresentable {
                 }
                 cameraMove()
             }
-            // Grab cursor: one pick → open-hand when the cursor is over a draggable island plate OR a selected glyph.
+            // Grab cursor: one pick → open-hand over what's draggable RIGHT NOW. In move-files mode that's a
+            // selected FILE; by default it's an island PLATE. (So the cursor always tells the truth about the
+            // current mode — no false "grabbable" over a file you can't drag, or a slab you can't drag in file mode.)
             view.cursorHint = { [weak renderer] o, d in
                 guard let t = renderer?.pick(origin: o, dir: d) else { return false }
-                return AppModel.shared.islandPlateUnder(t) != nil || AppModel.shared.pickArmsFileDrag(t)
+                let m = AppModel.shared
+                return m.moveFilesMode ? m.pickArmsFileDrag(t) : (m.islandPlateUnder(t) != nil)
             }
 
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
@@ -208,6 +212,7 @@ struct BoardViewport: NSViewRepresentable {
             view.moveMode = moveMode
             view.rotateMode = rotateMode
             view.resizeMode = resizeMode
+            view.moveFilesMode = moveFilesMode
             view.slabCenter = Self.activeSlabCenter(resizeMode: resizeMode, active: activePlateModule)
             view.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
 
@@ -277,6 +282,7 @@ struct BoardViewport: NSViewRepresentable {
         bv.moveMode = moveMode
         bv.rotateMode = rotateMode
         bv.resizeMode = resizeMode
+        bv.moveFilesMode = moveFilesMode
         bv.slabCenter = Self.activeSlabCenter(resizeMode: resizeMode, active: activePlateModule)
         bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
         applyScene(to: context.coordinator)

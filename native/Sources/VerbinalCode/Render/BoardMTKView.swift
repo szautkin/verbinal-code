@@ -17,6 +17,7 @@ final class BoardMTKView: MTKView {
     var onRotateDrag: ((simd_quatf, Bool) -> Void)?   // total tumble (world quaternion) for the active plate, committed-on-release
     var onMarquee: ((CGRect, Bool, Bool) -> Void)?    // rect (top-left origin), committed-on-release, additive (⇧/⌘ = add; else replace)
     var resizeMode = false                            // drag a slab's edge → its zone radius (the Resize button)
+    var moveFilesMode = false                         // the "Move files" toggle: drag SELECTED FILES between islands (the slab itself can't be dragged here)
     var slabCenter: SIMD2<Float>?                     // active slab's zone centre (world XZ) — resize = cursor's distance from it
     var onResizeDrag: ((Float, Bool) -> Void)?        // new radius (world), committed-on-release
 
@@ -112,25 +113,27 @@ final class BoardMTKView: MTKView {
 
     /// What a mouse-down arms, decided PURELY from the input context (the active tool modes, the modifiers, and
     /// what's under the cursor). Extracted from `mouseDown` so the precedence is exhaustively unit-testable —
-    /// the gesture dispatch is exactly where the drag-arm bug hid. This is the RTS gesture ladder
-    /// (first match wins):
-    ///   resize-slab ▸ plate transform (move-mode) ▸ ⌥ ORBIT ▸ ⇧/⌘ additive-marquee ▸ MOVE-SLAB (drag a plate)
-    ///   ▸ file-drag (drag a selected glyph) ▸ MARQUEE (plain drag = box-select).
-    /// Plain left-drag now BOX-SELECTS (the RTS default); the camera orbit moved onto ⌥-drag (+ Q/E keys).
-    /// `.orbit` arms nothing, so the drag falls through to the camera in `mouseDragged`.
+    /// the gesture dispatch is exactly where the drag-arm bug hid. The model (first match wins):
+    ///   resize-slab ▸ plate transform (move/rotate mode) ▸ ⌥ ORBIT ▸ ⇧/⌘ additive-marquee
+    ///   ▸ MOVE-FILES mode: drag a selected FILE → file-drag, else box-select (NEVER moves the slab)
+    ///   ▸ default: drag an island PLATE → MOVE-SLAB (relocate it) ▸ plain drag = MARQUEE (box-select).
+    /// Two clean, separate worlds: by default you DRAG A SLAB to move the island; flip MOVE-FILES on and you
+    /// DRAG SELECTED FILES between islands (and the slab can't be moved). Files only — functions never drag.
     enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, moveSlab, marquee, fileDrag, orbit }
-    nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool,
+    nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool, moveFilesMode: Bool,
                                         hasActiveGroup: Bool, hasSlabCenter: Bool, shift: Bool, option: Bool,
-                                        onSlabPlate: Bool, hitSelected: Bool) -> PressIntent {
+                                        onSlabPlate: Bool, hitSelectedFile: Bool) -> PressIntent {
         if resizeMode && hasActiveGroup && hasSlabCenter { return .resizeSlab }   // drag the active slab's edge → resize
         if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
             return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
         }
-        if option { return .orbit }                                              // ⌥-drag = free 3-D camera orbit (off the plain drag, RTS-style)
+        if option { return .orbit }                                              // ⌥-drag = free 3-D camera orbit
         if shift { return .marquee }                                             // ⇧/⌘-drag = ADD to the box-selection
-        if onSlabPlate { return .moveSlab }                                      // grab an island's PLATE → relocate it
-        if hitSelected { return .fileDrag }                                      // grab a selected GLYPH → direct file-move
-        return .marquee                                                          // plain drag on empty/unselected = box-select (replace)
+        if moveFilesMode {                                                        // MOVE-FILES: drag a selected FILE; the slab never moves here
+            return hitSelectedFile ? .fileDrag : .marquee
+        }
+        if onSlabPlate { return .moveSlab }                                      // default: grab an island's PLATE → relocate it
+        return .marquee                                                          // plain drag = box-select files
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -141,13 +144,13 @@ final class BoardMTKView: MTKView {
         pressOrigin = p
         // Resolve what's under the cursor up front (one CPU ray test — negligible on a press): a slab PLATE
         // (→ relocate the island) and/or a selected GLYPH (→ move files). The intent picks which wins.
-        var hitSel = false; var slabID: String?
-        if let (o, d) = worldRay(at: p) { slabID = islandPlateUnder?(o, d) ?? nil; hitSel = armsFileDrag?(o, d) == true }
-        switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode,
+        var hitSelFile = false; var slabID: String?
+        if let (o, d) = worldRay(at: p) { slabID = islandPlateUnder?(o, d) ?? nil; hitSelFile = armsFileDrag?(o, d) == true }
+        switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode, moveFilesMode: moveFilesMode,
                                 hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
                                 shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),
                                 option: event.modifierFlags.contains(.option),
-                                onSlabPlate: slabID != nil, hitSelected: hitSel) {
+                                onSlabPlate: slabID != nil, hitSelectedFile: hitSelFile) {
         case .resizeSlab:  resizing = true                                   // a drag grows/shrinks the active slab's zone
         case .tumblePlate: rotateStart = p                                   // whole start point — vertical drag drives pitch
         case .movePlate:   moveStartGround = groundPoint(at: p)              // relocate the active plate live

@@ -182,6 +182,14 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertEqual(after.y - before.y, 5, accuracy: 0.01, "…and in Z (SIMD2.y is the world Z)")
     } }
 
+    func testFunctionsNeverArmAFileDrag() { withTwoBases { m, _, _ in
+        m.setBasesMode(true)
+        let f = FunctionSymbol(name: "fn", filePath: "alpha/a1.ts", startLine: 1, endLine: 9, kind: .impure, isAsync: false, isExported: true)
+        m.selection = [NodeID.of(.function(f)), NodeID.of(.file("alpha/a1.ts"))]   // a function AND its file are selected
+        XCTAssertFalse(m.pickArmsFileDrag(.function(f)), "a selected FUNCTION never arms a drag — no function moves yet")
+        XCTAssertTrue(m.pickArmsFileDrag(.file("alpha/a1.ts")), "…but the selected FILE does (files are the draggable unit)")
+    } }
+
     func testResetPlateOffsetsClearsSlabRelocations() { withTwoBases { m, _, _ in
         m.setBasesMode(true)
         let slab = m.createSlab(name: "Movable")

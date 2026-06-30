@@ -52,6 +52,7 @@ struct ContentView: View {
                               moveMode: model.moveMode,
                               rotateMode: model.rotateMode,
                               resizeMode: model.resizeMode,
+                              moveFilesMode: model.moveFilesMode,
                               activeGroupID: model.activeGroupID,
                               activePlateModule: model.activePlateModule,
                               visibleTiers: model.visibleTiers,
@@ -169,6 +170,7 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.15), value: model.selection.count)
     }
     private var activeModeLabel: (text: String, icon: String)? {
+        if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "doc.on.doc.fill") }
         if model.moveMode   { return ("MOVE — drag the plate · ⌥ tumbles", "arrow.up.and.down.and.arrow.left.and.right") }
         if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "arrow.clockwise") }
         if model.resizeMode { return ("RESIZE — drag the slab edge", "arrow.up.left.and.arrow.down.right") }
@@ -379,8 +381,8 @@ struct ContentView: View {
                 helpRow("Select", "click  ·  box-select: drag empty space")
                 helpRow("Add / remove", "⇧-click  /  ⇧-drag")
                 helpRow("Clear selection", "click empty space  ·  Esc")
-                helpRow("Move files → island", "select, then RIGHT-CLICK the island")
                 helpRow("Relocate an island", "drag its plate")
+                helpRow("Move files → island", "select · “Move files” button · drag onto a slab (or right-click)")
                 helpRow("Orbit / pan / zoom", "⌥-drag  ·  right-drag  ·  scroll")
                 helpRow("Keyboard camera", "WASD/arrows pan · Q/E rotate · F frame")
                 helpRow("Open code", "double-click")
@@ -452,6 +454,15 @@ struct ContentView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help("Create a logical group from the current selection (doesn't move files)")
+                    Button {
+                        model.moveFilesMode.toggle()
+                    } label: {
+                        Label("Move files", systemImage: "doc.on.doc.fill")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .tint(model.moveFilesMode ? .accentColor : nil)
+                    .help("Move-files mode: drag the SELECTED files onto another island to re-home them (or right-click the island). The slab itself can't be dragged while this is on.")
                 }
                 if model.activeGroupID != nil || model.activePlateModule != nil {
                     Button {
