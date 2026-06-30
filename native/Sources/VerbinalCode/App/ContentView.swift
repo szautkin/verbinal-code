@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var showLights = false              // the Lighting controls popover
     @State private var pinnedPlate: String?            // a clicked base island: its info card pins + tracks the island
     @State private var hoveredBase: String?            // a hovered base island: transient tracked card (no cursor card)
+    @State private var islandShowWork: DispatchWorkItem?  // dwell timer for the island card (so sweeping islands doesn't spam cards)
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -77,7 +78,15 @@ struct ContentView: View {
                               onHover: { target, point in
                                   // A base island uses the 3-D-anchored, island-tracking card (not a cursor card):
                                   // hovering one shows it transiently above its island; moving off clears it.
-                                  if case .base(let id)? = target { hoveredBase = id; cancelShow(); return }
+                                  if case .base(let id)? = target {            // an island: DWELL before showing its card so sweeping the archipelago no longer spams cards
+                                      cancelShow()
+                                      if hoveredBase != id {
+                                          if hoveredBase != nil { hoveredBase = nil }   // moved to a DIFFERENT island → drop the old card now
+                                          scheduleIslandShow(id)
+                                      }
+                                      cancelClear(); return
+                                  }
+                                  cancelIslandShow()
                                   if hoveredBase != nil { hoveredBase = nil }
                                   if target?.hoverID != closedID { closedID = nil }   // moved off the closed shape
                                   if let target {
@@ -317,6 +326,21 @@ struct ContentView: View {
     }
     private func cancelShow() { showWork?.cancel(); showWork = nil }
 
+    /// Show the island card only after the cursor has DWELLED on the island a moment — so sweeping across the
+    /// archipelago doesn't pop a card for every island you pass over ("too many popovers"). Clicking still pins
+    /// it instantly (pinnedPlate). Cancelled if you move off / a gesture starts.
+    private func scheduleIslandShow(_ id: String) {
+        if CACurrentMediaTime() < suppressShowUntil { return }   // mid-gesture / settling → don't pop a card
+        islandShowWork?.cancel()
+        let work = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.18)) { hoveredBase = id }
+            islandShowWork = nil
+        }
+        islandShowWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+    private func cancelIslandShow() { islandShowWork?.cancel(); islandShowWork = nil }
+
     private func scheduleClear() {
         guard clearWork == nil else { return }   // idempotent: don't keep pushing the deadline
         let work = DispatchWorkItem {
@@ -337,10 +361,12 @@ struct ContentView: View {
     // Camera moved (orbit/pan/zoom): hide the card immediately — its box anchor is now stale and
     // a panel over a moving scene is noise.
     private func dismissCard() {
-        cancelShow(); cancelClear()
+        cancelShow(); cancelClear(); cancelIslandShow()   // don't let a pending card pop mid-gesture
         suppressShowUntil = CACurrentMediaTime() + 0.7   // hold off reshow well past the gesture so it never blocks a moving view
         closedID = nil   // the box moved; don't let close-suppression outlive the interaction
         if hoveredTarget != nil { hoveredTarget = nil }
+        // hoveredBase is left alone: the island card is anchored in WORLD space (re-projects as the camera
+        // moves, and rides a live drag via livePlateDragCenter), so it should track — not blink out — on a move.
     }
 
     @ViewBuilder private func cardView(for target: HoverTarget) -> some View {
