@@ -77,6 +77,38 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a3.ts"], aBase, "an unselected sibling stays put")
     } }
 
+    func testSendToAutoBaseRevertsSlabMember() { withTwoBases { m, aBase, _ in
+        let savedSel = m.selection; defer { m.selection = savedSel }
+        let s = m.createSlab(name: "S")
+        m.moveFilesToIsland(s, ["file:alpha/a1.ts"])
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], s, "on the slab")
+        m.selection = ["file:alpha/a1.ts"]
+        XCTAssertEqual(m.sendSelectionToAutoBase(), 1)
+        XCTAssertFalse(m.overlay.slabs.first(where: { $0.id == s })!.members.contains("file:alpha/a1.ts"), "off the slab's members")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "back on its auto-base")
+    } }
+
+    func testSendToAutoBaseRevertsBasePin() { withTwoBases { m, aBase, bBase in
+        let savedSel = m.selection; defer { m.selection = savedSel }
+        m.moveFilesToIsland(bBase, ["file:alpha/a1.ts"])               // pin to beta
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], bBase, "pinned to beta")
+        m.selection = ["file:alpha/a1.ts"]
+        XCTAssertEqual(m.sendSelectionToAutoBase(), 1)
+        XCTAssertNil(m.overlay.basePins["alpha/a1.ts"], "pin cleared")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "back on its auto-base")
+    } }
+
+    func testSendToAutoBaseRevertsRuleMatchAndExcludesIt() { withTwoBases { m, aBase, _ in
+        let savedSel = m.selection; defer { m.selection = savedSel }
+        let s = m.createSlab(name: "Rule", rule: GroupRule(under: "alpha"))
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], s, "rule claims it")
+        m.selection = ["file:alpha/a1.ts"]
+        XCTAssertEqual(m.sendSelectionToAutoBase(), 1)
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], aBase, "back on its auto-base")
+        XCTAssertTrue(m.overlay.slabs.first(where: { $0.id == s })!.excluded.contains("file:alpha/a1.ts"), "excluded so the rule can't re-claim it")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a2.ts"], s, "a sibling still matched by the rule stays on the slab")
+    } }
+
     func testMoveFileSlabToSlabClearsSource() { withTwoBases { m, _, _ in
         let a = m.createSlab(name: "A"), b = m.createSlab(name: "B")
         let f = "file:alpha/a1.ts"

@@ -524,6 +524,10 @@ struct BoardViewport: NSViewRepresentable {
             toSlab.addItem(ClosureMenuItem("New slab from selection…") { m.assignSelectionToSlab(m.createSlab(name: "Slab \(m.overlay.slabs.count + 1)")) })
             let moveSel = NSMenuItem(title: "Move selection (\(m.selection.count)) to slab", action: nil, keyEquivalent: ""); moveSel.submenu = toSlab
             menu.addItem(moveSel)
+            // Undo any slab/base override on the selection → back to the auto-cluster. Only when something IS overridden.
+            if m.selectionHasIslandOverride {
+                menu.addItem(ClosureMenuItem("Send to auto-base") { m.sendSelectionToAutoBase() })
+            }
             menu.addItem(ClosureMenuItem("Clear selection") { m.selectPicked(nil, additive: false) })
             menu.addItem(.separator())
         }

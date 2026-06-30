@@ -1213,6 +1213,38 @@ final class AppModel: ObservableObject {
         assignToSlab(id, files)
         return files.count
     }
+    /// Whether the current selection holds at least one file with an island OVERRIDE — on a user slab (manual
+    /// member OR rule match) or pinned to a base. Drives the "Send to auto-base" context item's visibility.
+    var selectionHasIslandOverride: Bool {
+        let eff = effectivePartition.keyByFile
+        return selectionFileIDs().contains { f in
+            let plain = Self.plainPath(f)
+            return (eff[plain]?.isSlabKey ?? false) || overlay.basePins[plain] != nil
+        }
+    }
+    /// Undo the island override on the selected files so each reverts to its AUTO-cluster: drop it off whatever
+    /// slab currently holds it (and EXCLUDE it so the slab's rule can't immediately re-claim it) and clear any
+    /// base pin. The inverse of move-to-island. Batched into one overlay change. Returns the count reverted.
+    @discardableResult
+    func sendSelectionToAutoBase() -> Int {
+        let eff = effectivePartition.keyByFile
+        var bySlab: [String: Set<String>] = [:]   // slab id → file: ids currently on it
+        var reverted = Set<String>()              // plain paths actually overridden
+        for f in selectionFileIDs() {
+            let plain = Self.plainPath(f)
+            if let cur = eff[plain], cur.isSlabKey { bySlab[cur, default: []].insert(f); reverted.insert(plain) }
+            if overlay.basePins[plain] != nil { reverted.insert(plain) }
+        }
+        guard !reverted.isEmpty else { return 0 }
+        for plain in reverted { overlay.basePins[plain] = nil }                     // clear base pins
+        for (slabID, fids) in bySlab {                                              // drop off the slab + exclude (rule can't re-claim)
+            guard let i = overlay.slabs.firstIndex(where: { $0.id == slabID }) else { continue }
+            overlay.slabs[i].members.subtract(fids); overlay.slabs[i].excluded.formUnion(fids)
+        }
+        overlayChanged()
+        flashInfo("Sent \(reverted.count) file\(reverted.count == 1 ? "" : "s") back to auto-base")
+        return reverted.count
+    }
     /// Kick files off a slab — they return to the next claiming slab or their auto-base.
     func unassignFromSlab(_ id: String, _ fileIDs: Set<String>) {
         mutateSlab(id) { $0.members.subtract(fileIDs); $0.excluded.formUnion(fileIDs) }
