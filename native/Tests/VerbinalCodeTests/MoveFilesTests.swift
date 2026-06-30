@@ -145,7 +145,8 @@ final class MoveFilesTests: XCTestCase {
               case .function = picked else { return XCTFail("ray should resolve to the function glyph") }
 
         let m = AppModel.shared
-        let saved = m.selection; defer { m.selection = saved }
+        let saved = m.selection, savedBases = m.basesMode    // restore BOTH — this test isn't withTwoBases, and a
+        defer { m.selection = saved; m.setBasesMode(savedBases) }   // leaked basesMode breaks the single-board PlateControl/PlateLayout tests
         m.selection = []
         XCTAssertFalse(m.isSelectedTarget(picked), "unselected pick → drag must NOT arm")
         m.selection = [NodeID.of(picked)]                                   // select via the canonical id, as the UI does
