@@ -265,7 +265,17 @@ final class AppModel: ObservableObject {
         }
     }
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
-    @Published var mcpInfo: String?        // transient info banner (MCP show_info tool)
+    @Published var mcpInfo: String?        // info banner — persistent (MCP show_info) until hideInfo / the X, or auto-cleared by flashInfo
+    private var mcpInfoClearWork: DispatchWorkItem?
+    /// Show a TRANSIENT info banner (a GUI-action toast) that auto-dismisses after a few seconds. Used for
+    /// "Moved N → island" / "Grouped N" confirmations. (show_info sets `mcpInfo` directly for a sticky banner.)
+    func flashInfo(_ text: String) {
+        mcpInfo = text
+        mcpInfoClearWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in if self?.mcpInfo == text { self?.mcpInfo = nil } }  // only clear if still ours
+        mcpInfoClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
+    }
 
     // Agent/MCP activity HUD: every MCP tool dispatch bumps `mcpToolPulse` (the GUI flashes a badge so you can
     // SEE when an agent is driving the 3D world) and records the tool name. Read-only to the UI; set only via

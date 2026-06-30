@@ -439,7 +439,7 @@ struct ContentView: View {
                 if !model.selection.isEmpty {
                     Button {
                         _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)")
-                        model.mcpInfo = "Grouped \(model.selection.count) element(s). Toggle “Move” to drag it."
+                        model.flashInfo("Grouped \(model.selection.count) element(s). Toggle “Move” to drag it.")
                     } label: {
                         Label("Group (\(model.selection.count))", systemImage: "square.on.square")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))

@@ -152,7 +152,7 @@ struct BoardViewport: NSViewRepresentable {
                 let moved = m.moveSelectionToIsland(key)
                 if moved > 0 {
                     let name = m.overlay.slabs.first(where: { $0.id == key })?.name ?? key
-                    m.mcpInfo = "Moved \(moved) file\(moved == 1 ? "" : "s") → \(name)"
+                    m.flashInfo("Moved \(moved) file\(moved == 1 ? "" : "s") → \(name)")
                 }
                 return moved > 0
             }
