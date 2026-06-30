@@ -361,6 +361,10 @@ struct BoardViewport: NSViewRepresentable {
         if committed {
             renderer.endPlatePreview(); coord.platePreviewActive = false
             coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil; coord.previewBaseSelLinks = nil
+            // Discard any board built DURING the drag: it was held back by `!platePreviewActive`, carries the
+            // OLD position, and would be applied on the next updateNSView (before the move's own debounced
+            // renderTick supersedes it) — THE 1-2s "snap back". The commit's rebuild below is the only one wanted.
+            coord.pendingBoard = nil; coord.pendingBoardVersion = -1
             if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
             return true
