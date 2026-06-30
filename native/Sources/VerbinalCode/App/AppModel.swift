@@ -181,6 +181,10 @@ final class AppModel: ObservableObject {
     @Published var moveMode = false { didSet { if moveMode { rotateMode = false; resizeMode = false } } }   // drag relocates the active plate
     @Published var rotateMode = false { didSet { if rotateMode { moveMode = false; resizeMode = false } } }  // drag SPINS the active plate
     @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false } } }  // drag a SLAB's edge → its zone radius
+    /// The LIVE 3-D centre of the plate/island currently being dragged (in-buffer preview), or nil when not
+    /// dragging. The island's info card + tether anchor to this so they TRACK the island in real time during a
+    /// move (focusPoint alone is the static build position → the card would lag behind). Set by livePlateDrag.
+    @Published var livePlateDragCenter: SIMD3<Float>?
     /// Transient zone radius while the user drags a slab's edge — drives a live rebuild (no persist) until release.
     private(set) var liveSlabRadius: (id: String, radius: Float)?
     func setLiveSlabRadius(_ id: String, _ radius: Float) {

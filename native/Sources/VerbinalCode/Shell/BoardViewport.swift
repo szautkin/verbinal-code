@@ -365,6 +365,7 @@ struct BoardViewport: NSViewRepresentable {
             // OLD position, and would be applied on the next updateNSView (before the move's own debounced
             // renderTick supersedes it) — THE 1-2s "snap back". The commit's rebuild below is the only one wanted.
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1
+            m.livePlateDragCenter = nil   // drag done → the card re-anchors to the rebuilt (committed) position
             if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
             if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
             return true
@@ -379,6 +380,7 @@ struct BoardViewport: NSViewRepresentable {
             if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
         }
         renderer.updatePlatePreview(dx: dx, dz: dz, rotation: rotation)
+        m.livePlateDragCenter = renderer.previewCenter + SIMD3<Float>(dx, 0, dz)   // card + tether track the island LIVE
         guard let b = renderer.previewBounds else { return true }
         let xf = plateTransform(dx: dx, dz: dz, rotation: rotation, center: renderer.previewCenter)
         // The SAME padded footprint the renderer gathered the plate's instances by (and the build rotates by)

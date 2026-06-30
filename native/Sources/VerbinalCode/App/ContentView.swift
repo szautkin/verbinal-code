@@ -223,9 +223,11 @@ struct ContentView: View {
     /// Screen point (board-view space) of a base island's centre, projected through the live camera — drives
     /// the card's anchor so it follows the island during orbit/zoom. nil if the board/camera isn't ready.
     private func plateScreenPoint(_ id: String, in size: CGSize) -> CGPoint? {
-        guard size.width > 0, size.height > 0,
-              let world = model.boardRenderProxy?.focusPoint(forID: id),
-              let cam = model.boardCamera else { return nil }
+        guard size.width > 0, size.height > 0, let cam = model.boardCamera else { return nil }
+        // While THIS island is being dragged, anchor to the LIVE dragged centre so the card + tether track it in
+        // real time; otherwise the static build position (focusPoint).
+        let live = (id == model.activePlateModule) ? model.livePlateDragCenter : nil
+        guard let world = live ?? model.boardRenderProxy?.focusPoint(forID: id) else { return nil }
         return projectWorldToScreen(world, viewProjection: cam.viewProjection(aspect: Float(size.width / size.height)),
                                     screenSize: size)
     }
