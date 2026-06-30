@@ -42,6 +42,8 @@ final class BoardMTKView: MTKView {
     private var rotateStart: NSPoint?                // drag origin for a plate tumble (rotate mode, or ⌥ in move mode); vertical drag drives pitch
     private var marqueeStart: NSPoint?
     private var marqueeAdditive = false              // ⇧/⌘ held at marquee-start → add to the selection; else replace
+    private var pressOrigin: NSPoint?                // mouse-down point; a drag only "counts" past dragThreshold (keeps clicks/double-clicks robust)
+    private static let dragThreshold: CGFloat = 4    // points of movement before a press becomes a drag vs a click
     private var fileDragArmed = false                // press hit a selected glyph; a drag past the threshold moves it
     private var fileDragging = false                 // file-drag is live (past the threshold)
     private var fileDragStart: (ground: SIMD3<Float>, point: NSPoint)?
@@ -136,6 +138,7 @@ final class BoardMTKView: MTKView {
         resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
         fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
         let p = convert(event.locationInWindow, from: nil)
+        pressOrigin = p
         // Resolve what's under the cursor up front (one CPU ray test — negligible on a press): a slab PLATE
         // (→ relocate the island) and/or a selected GLYPH (→ move files). The intent picks which wins.
         var hitSel = false; var slabID: String?
@@ -157,10 +160,13 @@ final class BoardMTKView: MTKView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        didDrag = true
+        let p = convert(event.locationInWindow, from: nil)
+        if !didDrag {   // ignore sub-threshold jitter so a click / double-click isn't stolen by a 1px "drag"
+            guard let o = pressOrigin, abs(p.x - o.x) + abs(p.y - o.y) >= Self.dragThreshold else { return }
+            didDrag = true
+        }
         onCameraMove?()   // ANY drag (orbit/pan/plate-move/spin/marquee) hides hover popovers — the early
                           // returns below otherwise leave a card pinned to a now-moving box.
-        let p = convert(event.locationInWindow, from: nil)
         // Resize mode: a slab's zone radius follows the cursor's distance from the zone centre (drag the edge).
         if resizing, let c = slabCenter, let now = groundPoint(at: p) {
             onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), false); return
