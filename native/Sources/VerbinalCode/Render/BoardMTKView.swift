@@ -34,6 +34,7 @@ final class BoardMTKView: MTKView {
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
     var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
     var onFrameView: (() -> Void)?                                  // F key → frame the current selection (or the home framing if nothing's selected)
+    var cursorHint: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?         // ray → is what's under the cursor GRABBABLE (draggable plate / selected glyph)? drives the open-hand cursor
 
     private var didDrag = false
     private var resizing = false
@@ -175,6 +176,7 @@ final class BoardMTKView: MTKView {
         }
         // Slab-move: a plain drag on a slab's plate relocates the whole island — same live pipeline, no toggle.
         if slabMoving, let start = moveStartGround, let now = groundPoint(at: p) {
+            NSCursor.closedHand.set()
             onMoveDrag?(now.x - start.x, now.z - start.z, false); return
         }
         if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false, marqueeAdditive); return }   // live marquee
@@ -185,6 +187,7 @@ final class BoardMTKView: MTKView {
                 guard abs(p.x - start.point.x) + abs(p.y - start.point.y) >= Self.fileDragThreshold else { return }
                 fileDragging = true; onFileDragBegin?()
             }
+            NSCursor.closedHand.set()
             if let now = groundPoint(at: p) { onFileDragMove?(now.x - start.ground.x, now.z - start.ground.z) }
             return
         }
@@ -249,7 +252,10 @@ final class BoardMTKView: MTKView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if let (o, d) = worldRay(at: p) { onHoverRay?(o, d, bounds.size) }
+        guard let (o, d) = worldRay(at: p) else { return }
+        onHoverRay?(o, d, bounds.size)
+        // Grab affordance: an open hand over a draggable island plate or a selected glyph; arrow otherwise.
+        (cursorHint?(o, d) == true ? NSCursor.openHand : NSCursor.arrow).set()
     }
 
     override func mouseExited(with event: NSEvent) {

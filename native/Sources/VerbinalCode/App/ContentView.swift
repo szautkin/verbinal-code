@@ -109,6 +109,7 @@ struct ContentView: View {
                 MCPActivityBadge(pulse: model.mcpToolPulse, tool: model.mcpLastTool, total: model.mcpToolTotal)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, 10).allowsHitTesting(false)
+                rtsHUD   // selection-count + active-tool-mode pills (always know what's selected / what mode)
                 if let info = model.mcpInfo {
                     VStack {
                         HStack(spacing: 8) {
@@ -147,6 +148,39 @@ struct ContentView: View {
             RightPanel(model: model)
         }
         .frame(minWidth: 960, minHeight: 600)
+    }
+
+    // MARK: RTS HUD — selection count + active tool mode, stacked top-centre below the MCP badge. Cyan = the
+    // SELECTION, amber = the active ISLAND/mode, so the two never read alike. Camera-independent (app state,
+    // not a frozen screen point), so it survives orbit/zoom unlike the hover card.
+    @ViewBuilder private var rtsHUD: some View {
+        VStack(spacing: 6) {
+            if !model.selection.isEmpty {
+                hudPill("\(model.selection.count) selected", icon: "square.dashed",
+                        tint: Color(red: 0.25, green: 1.0, blue: 0.85))
+            }
+            if let mode = activeModeLabel {
+                hudPill(mode.text, icon: mode.icon, tint: Color(red: 1.0, green: 0.72, blue: 0.2))
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 40).allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.15), value: model.selection.count)
+    }
+    private var activeModeLabel: (text: String, icon: String)? {
+        if model.moveMode   { return ("MOVE — drag the plate · ⌥ tumbles", "arrow.up.and.down.and.arrow.left.and.right") }
+        if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "arrow.clockwise") }
+        if model.resizeMode { return ("RESIZE — drag the slab edge", "arrow.up.left.and.arrow.down.right") }
+        return nil
+    }
+    private func hudPill(_ text: String, icon: String, tint: Color) -> some View {
+        HStack(spacing: 6) { Image(systemName: icon); Text(text) }
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 11).padding(.vertical, 5)
+            .background(.black.opacity(0.55), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
     }
 
     // The single card: appears (fading in) once the cursor is still on a box ~250ms, then sticks —

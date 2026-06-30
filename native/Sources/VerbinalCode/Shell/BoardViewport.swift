@@ -166,6 +166,11 @@ struct BoardViewport: NSViewRepresentable {
                 }
                 cameraMove()
             }
+            // Grab cursor: one pick → open-hand when the cursor is over a draggable island plate OR a selected glyph.
+            view.cursorHint = { [weak renderer] o, d in
+                guard let t = renderer?.pick(origin: o, dir: d) else { return false }
+                return AppModel.shared.islandPlateUnder(t) != nil || AppModel.shared.pickArmsFileDrag(t)
+            }
 
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
             // rebuild); an authored GROUP previews with member cages. Commit relocates.
