@@ -80,6 +80,10 @@ struct ScenePicker {
     func idsInScreenRect(_ rect: CGRect, viewProjection vp: simd_float4x4, viewSize: CGSize) -> Set<String> {
         var ids = Set<String>()
         for p in picks {
+            // Box-select UNITS only (file/function glyphs). Skip island PLATES (.base) — their canonical id has no
+            // graph node, so a marqueed island key would glow yet contribute 0 files to move/group (the "ghost
+            // selection" bug). The files ON the island are their own glyphs and get picked up directly if covered.
+            switch p.target { case .file, .function: break; default: continue }
             let c = trueCenter(p)   // OBB-exact for rotated plates; loose AABB centre otherwise
             let clip = vp * SIMD4<Float>(c, 1)
             guard clip.w > 0 else { continue }

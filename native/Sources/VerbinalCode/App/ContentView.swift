@@ -337,13 +337,13 @@ struct ContentView: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
-                helpRow("Select a shape", "click")
-                helpRow("Open its code", "double-click")
-                helpRow("Add / remove from selection", "⇧-click  /  ⌘-click")
-                helpRow("Area-select (marquee)", "⇧-drag  /  ⌘-drag")
-                helpRow("Clear selection", "click empty space")
-                helpRow("Group the selection", "“Group (N)” button, top-right")
-                helpRow("Move a group", "“Move” toggle, then drag it")
+                helpRow("Select", "click  ·  box-select: drag empty space")
+                helpRow("Add / remove", "⇧-click  /  ⇧-drag")
+                helpRow("Clear selection", "click empty space  ·  Esc")
+                helpRow("Move files → island", "select, then RIGHT-CLICK the island")
+                helpRow("Relocate an island", "drag its plate")
+                helpRow("Orbit / pan / zoom", "⌥-drag  /  right-drag  /  scroll")
+                helpRow("Open code", "double-click")
             }
             Text("Selected shapes get a cyan box marker; the Selection tab lists them. Group → a tinted region; arrange groups (incl. onion layout) by hand or via the AI agent tools.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

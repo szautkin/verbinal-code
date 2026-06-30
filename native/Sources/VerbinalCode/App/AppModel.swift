@@ -1403,22 +1403,40 @@ final class AppModel: ObservableObject {
 
     // MARK: selection (board click / marquee / MCP all funnel here)
 
+    /// Apply a marquee box-select. A plain drag REPLACES the selection (the RTS default — drag empties the old
+    /// and selects what the box covers); ⇧/⌘-drag ADDS. On replace, the primary focus is reset to a member (or
+    /// cleared) so the editor + Move controls don't keep pointing at a now-deselected element. `ids` are the
+    /// canonical NodeIDs the box covered (file/function glyphs — island plates are excluded upstream so the box
+    /// never picks up an inert island key that glows but holds no files).
+    func setMarqueeSelection(_ ids: Set<String>, additive: Bool) {
+        if additive { selection.formUnion(ids); return }
+        selection = ids
+        selectedFunction = nil; selectedPath = nil; selectedFocusID = ids.first; activePlateModule = nil
+    }
+
     /// Apply a board pick to the selection set + the primary focus (which drives the editor + link
     /// highlight). `additive` (shift/cmd-click) toggles membership; otherwise it replaces. Clicking empty
     /// space clears — unless additive.
     func selectPicked(_ target: HoverTarget?, additive: Bool) {
         guard let target else {
-            if !additive { selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil; activePlateModule = nil }
+            if !additive {
+                selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil; activePlateModule = nil
+                moveMode = false; rotateMode = false; resizeMode = false   // clicking empty water cancels tool modes too — no stuck/invisible mode
+            }
             return
         }
         // Clicking a whole base ISLAND (its bare octagon slab): focus it — pop the plate, glide the camera to
         // frame it, and select its member files (mirrors AppActions.focusBase). Distinct from per-element
         // selection below, so it returns early.
         if case .base(let id) = target {                        // a base OR a user slab island (same plate-key vocabulary)
-            focusPlate(id)                                       // sets activePlateModule = id + recenters
             let ids = Set(effectivePartition.keyByFile.compactMap { $0.value == id ? NodeID.file($0.key) : nil })
-            selection = additive ? selection.union(ids) : ids
-            selectedFunction = nil; selectedFocusID = id
+            if additive {
+                selection.formUnion(ids)                         // ⇧/⌘ quietly ADDS the island's files — no camera yank, keep the primary focus
+            } else {
+                focusPlate(id)                                   // plain click focuses: pop the plate + glide the camera to frame it
+                selection = ids
+                selectedFunction = nil; selectedFocusID = id
+            }
             return
         }
         // Arm the plate under this pick for a Move-drag (only while a plate/galaxy layout is showing).

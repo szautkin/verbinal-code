@@ -15,7 +15,7 @@ final class BoardMTKView: MTKView {
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
     var onRotateDrag: ((simd_quatf, Bool) -> Void)?   // total tumble (world quaternion) for the active plate, committed-on-release
-    var onMarquee: ((CGRect, Bool) -> Void)?          // rect (top-left origin), committed-on-release
+    var onMarquee: ((CGRect, Bool, Bool) -> Void)?    // rect (top-left origin), committed-on-release, additive (⇧/⌘ = add; else replace)
     var resizeMode = false                            // drag a slab's edge → its zone radius (the Resize button)
     var slabCenter: SIMD2<Float>?                     // active slab's zone centre (world XZ) — resize = cursor's distance from it
     var onResizeDrag: ((Float, Bool) -> Void)?        // new radius (world), committed-on-release
@@ -39,6 +39,7 @@ final class BoardMTKView: MTKView {
     private var moveStartGround: SIMD3<Float>?
     private var rotateStart: NSPoint?                // drag origin for a plate tumble (rotate mode, or ⌥ in move mode); vertical drag drives pitch
     private var marqueeStart: NSPoint?
+    private var marqueeAdditive = false              // ⇧/⌘ held at marquee-start → add to the selection; else replace
     private var fileDragArmed = false                // press hit a selected glyph; a drag past the threshold moves it
     private var fileDragging = false                 // file-drag is live (past the threshold)
     private var fileDragStart: (ground: SIMD3<Float>, point: NSPoint)?
@@ -107,9 +108,12 @@ final class BoardMTKView: MTKView {
 
     /// What a mouse-down arms, decided PURELY from the input context (the active tool modes, the modifiers, and
     /// what's under the cursor). Extracted from `mouseDown` so the precedence is exhaustively unit-testable —
-    /// the gesture dispatch is exactly where the drag-arm bug hid. Precedence (first match wins):
-    /// resize-slab ▸ plate transform (move-mode) ▸ marquee ▸ MOVE-SLAB (drag a slab's plate) ▸ file-drag (drag a
-    /// selected glyph) ▸ orbit. `.orbit` arms nothing, so a drag then falls through to the camera.
+    /// the gesture dispatch is exactly where the drag-arm bug hid. This is the RTS gesture ladder
+    /// (first match wins):
+    ///   resize-slab ▸ plate transform (move-mode) ▸ ⌥ ORBIT ▸ ⇧/⌘ additive-marquee ▸ MOVE-SLAB (drag a plate)
+    ///   ▸ file-drag (drag a selected glyph) ▸ MARQUEE (plain drag = box-select).
+    /// Plain left-drag now BOX-SELECTS (the RTS default); the camera orbit moved onto ⌥-drag (+ Q/E keys).
+    /// `.orbit` arms nothing, so the drag falls through to the camera in `mouseDragged`.
     enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, moveSlab, marquee, fileDrag, orbit }
     nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool,
                                         hasActiveGroup: Bool, hasSlabCenter: Bool, shift: Bool, option: Bool,
@@ -118,10 +122,11 @@ final class BoardMTKView: MTKView {
         if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
             return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
         }
-        if shift { return .marquee }                                             // ⇧/⌘-drag area-selects
-        if onSlabPlate { return .moveSlab }                                      // grab a slab's PLATE → relocate the island
-        if hitSelected { return .fileDrag }                                      // grab a selected GLYPH → move files
-        return .orbit                                                            // default: a drag orbits the camera
+        if option { return .orbit }                                              // ⌥-drag = free 3-D camera orbit (off the plain drag, RTS-style)
+        if shift { return .marquee }                                             // ⇧/⌘-drag = ADD to the box-selection
+        if onSlabPlate { return .moveSlab }                                      // grab an island's PLATE → relocate it
+        if hitSelected { return .fileDrag }                                      // grab a selected GLYPH → direct file-move
+        return .marquee                                                          // plain drag on empty/unselected = box-select (replace)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -142,7 +147,8 @@ final class BoardMTKView: MTKView {
         case .tumblePlate: rotateStart = p                                   // whole start point — vertical drag drives pitch
         case .movePlate:   moveStartGround = groundPoint(at: p)              // relocate the active plate live
         case .moveSlab:    if let id = slabID { onGrabSlab?(id); slabMoving = true; moveStartGround = groundPoint(at: p) }
-        case .marquee:     marqueeStart = p                                  // area-select
+        case .marquee:     marqueeStart = p                                  // box-select; ⇧/⌘ adds, plain replaces
+                           marqueeAdditive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         case .fileDrag:    if let g = groundPoint(at: p) { fileDragArmed = true; fileDragStart = (g, p) }
         case .orbit:       break                                             // nothing armed → mouseDragged orbits/pans
         }
@@ -170,7 +176,7 @@ final class BoardMTKView: MTKView {
         if slabMoving, let start = moveStartGround, let now = groundPoint(at: p) {
             onMoveDrag?(now.x - start.x, now.z - start.z, false); return
         }
-        if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false); return }   // live marquee
+        if let start = marqueeStart { onMarquee?(marqueeRect(start, p), false, marqueeAdditive); return }   // live marquee
         // File-drag: a press on a selected glyph that moves past the threshold lifts the selection and glides it
         // under the cursor (the actual move + repack happens on drop).
         if fileDragArmed, let start = fileDragStart {
@@ -181,8 +187,9 @@ final class BoardMTKView: MTKView {
             if let now = groundPoint(at: p) { onFileDragMove?(now.x - start.ground.x, now.z - start.ground.z) }
             return
         }
-        let dx = Float(event.deltaX), dy = Float(event.deltaY)
-        if event.modifierFlags.contains(.option) { camera.pan(dx: dx, dy: dy) } else { camera.orbit(dx: dx, dy: dy) }
+        // Fallback: the press armed nothing (the .orbit intent — i.e. ⌥-drag). Orbit the camera. Pan lives on
+        // the right button (and, in Phase 3, middle-drag + WASD); plain left-drag now box-selects above.
+        camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY))
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -223,8 +230,8 @@ final class BoardMTKView: MTKView {
         }
         if let start = marqueeStart {
             marqueeStart = nil
-            if didDrag { onMarquee?(marqueeRect(start, p), true); return }   // commit the area-select
-            // shift-click without drag → additive pick (fall through)
+            if didDrag { onMarquee?(marqueeRect(start, p), true, marqueeAdditive); return }   // commit the box-select
+            // no drag → it was a click; fall through to the pick (single-select / clear)
         }
         moveStartGround = nil
         guard !didDrag, let handler = onPickRay else { return }
@@ -281,7 +288,7 @@ final class BoardMTKView: MTKView {
         if event.keyCode == 53 {   // Escape → cancel any in-progress gesture + clear all selection/mode state
             resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
             fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
-            onMarquee?(.zero, true)   // clear a half-drawn marquee rect
+            onMarquee?(.zero, true, false)   // clear a half-drawn marquee rect (rect == .zero → no selection change)
             onEscape?(); return
         }
         switch event.charactersIgnoringModifiers {

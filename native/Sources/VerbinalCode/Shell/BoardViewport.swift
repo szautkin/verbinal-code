@@ -99,12 +99,13 @@ struct BoardViewport: NSViewRepresentable {
                 pick(renderer?.pick(origin: origin, dir: dir), additive, clicks)
             }
             let marqueeDraw = onMarquee
-            view.onMarquee = { [weak renderer, weak view] rect, committed in
+            view.onMarquee = { [weak renderer, weak view] rect, committed, additive in
                 marqueeDraw(committed ? nil : rect, committed)              // draw while dragging; clear on release
-                if committed, let renderer, let size = view?.bounds.size {
-                    // A marquee can only START with shift/⌘ held (see BoardMTKView.mouseDown), so it means
-                    // "add these" — union with the current selection, matching the additive shift-CLICK path.
-                    AppModel.shared.selection.formUnion(renderer.idsInScreenRect(rect, viewSize: size))
+                // A real box (non-zero) commits a box-select: plain drag REPLACES the selection (RTS default),
+                // ⇧/⌘ ADDS. A .zero commit is just the Escape/clear path tidying the drawn rect — it must NOT
+                // touch the selection (onEscape owns clearing).
+                if committed, rect != .zero, let renderer, let size = view?.bounds.size {
+                    AppModel.shared.setMarqueeSelection(renderer.idsInScreenRect(rect, viewSize: size), additive: additive)
                 }
             }
             let hover = onHover
