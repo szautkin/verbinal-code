@@ -135,6 +135,7 @@ struct PlateGlow { var posRadius: SIMD4<Float>; var color: SIMD4<Float> }
 struct BuiltBoard {
     var instancesByClass: [ShapeClass: [GPUInstance]]
     var picks: [PickEntry]
+    var pickIsland: [String?] = []   // parallel to `picks`: each pick's ISLAND key (slab/base) — the explicit slab→children membership the live drag traverses
     var fileRegions: [Rect]
     var dirRegions: [Rect]
     var segments: [LineSeg] = []

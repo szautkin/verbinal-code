@@ -207,12 +207,30 @@ enum BoardScene {
                 .calls:    Array(segments[afterExternal..<callsEnd]),
                 .base:     Array(segments[callsEnd...]),
             ]
+            // Per-pick ISLAND key — the explicit slab→children membership (the scene "node hierarchy"). Surface
+            // glyphs use the plate key (base id in bases mode, else paradigm module); a plate slab IS its island;
+            // underground libraries + sky beams are assigned to the island whose plate footprint (disc) holds
+            // them. The live drag gathers a slab's children via THIS, so a move carries exactly its own column —
+            // no neighbour bleed (replaces the spatial footprint guess). SSOT for membership.
+            let plateKeyOf: (String) -> String = { request.baseOf[$0] ?? ParadigmClassifier.module(of: $0) }
+            let sortedBounds = layout.plateBounds.sorted { $0.key < $1.key }   // deterministic (build is golden-locked)
+            let pickIsland: [String?] = picks.map { p in
+                switch p.target {
+                case .file(let path):  return plateKeyOf(path)
+                case .function(let f): return plateKeyOf(f.filePath)
+                case .base(let id):    return id
+                case .package, .channel:
+                    let c = (p.mn + p.mx) * 0.5
+                    return sortedBounds.first { PlateFootprint(rect: $0.value).contains(c.x, c.z) }?.key
+                }
+            }
             #if DEBUG
             let skyCount = layout.showSky ? Set(request.externalRefs.map { $0.channel }).count : 0
             FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount)\n".utf8))
             #endif
             return BuiltBoard(instancesByClass: byClass,
                               picks: picks,
+                              pickIsland: pickIsland,
                               fileRegions: fileRegions,
                               dirRegions: layout.dirRegions.filter { $0.2 <= 1 }.map { $0.1 },
                               segments: segments,

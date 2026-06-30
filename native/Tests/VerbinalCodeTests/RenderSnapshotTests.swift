@@ -324,6 +324,33 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(r.w, r.y, "…non-degenerate in Z too")
     }
 
+    /// The scene MEMBERSHIP INDEX (the slab→children hierarchy): every pick is tagged with its island, so a
+    /// plate move can gather exactly that slab's column. Build-only (no GPU). Locks: parallel to picks, each
+    /// file → its base, each plate slab → its own id.
+    func testPickIslandTagsEachGlyphWithItsIsland() {
+        let paths = ["alpha/a1", "alpha/a2", "beta/b1", "beta/b2"]
+        let files = paths.map { FileEntry(path: $0 + ".ts", loc: 100, bytes: 1000) }
+        let repo = RepoModel(root: "/tmp/pi", files: files)
+        func fn(_ p: String) -> FunctionSymbol { FunctionSymbol(name: "fn", filePath: p + ".ts", startLine: 1, endLine: 20, kind: .impure, isAsync: false, isExported: true) }
+        let byFile = Dictionary(grouping: paths.map { fn($0) }, by: { $0.filePath })
+        let graph = CodeGraph.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: [], externalRefs: [])
+        let partition = BaseClustering.cluster(graph)
+        let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: partition.baseByFile) ?? [:]
+        let board = BoardScene.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offsets, platesActive: true,
+                                     baseOf: partition.baseByFile, baseLinks: partition.links, mode: .file)
+        XCTAssertEqual(board.pickIsland.count, board.picks.count, "the island index is parallel to picks")
+        var checkedFile = false, checkedBase = false
+        for (i, p) in board.picks.enumerated() {
+            switch p.target {
+            case .file(let path): XCTAssertEqual(board.pickIsland[i], partition.baseByFile[path], "file \(path) tagged with its base island"); checkedFile = true
+            case .base(let id):   XCTAssertEqual(board.pickIsland[i], id, "a plate slab is its own island"); checkedBase = true
+            default: break
+            }
+        }
+        XCTAssertTrue(checkedFile, "saw at least one file pick"); XCTAssertTrue(checkedBase, "saw at least one plate pick")
+    }
+
     /// RTS-style selection marker: a bright cyan box around a selected shape (writes /tmp/verbinal-selection.png).
     @MainActor
     func testSelectionMarkerRendersOffscreen() throws {

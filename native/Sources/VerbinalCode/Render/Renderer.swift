@@ -77,6 +77,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
+    private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
     private var aabbs: [(SIMD3<Float>, SIMD3<Float>)] = []
     private var picker = ScenePicker.empty         // pure pick/marquee/hover/bbox queries (rebuilt in setScene)
     private var selectedGlobals: Set<Int> = []      // pick indices currently glowed (multi-selection)
@@ -206,6 +207,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
         }
         picks = board.picks
+        pickIsland = board.pickIsland
         plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
         plateBoundsByModule = board.plateBounds   // …and over the SAME footprint, so underground packages + sky beacons ride along
         aabbs = picks.map { ($0.mn, $0.mx) }
@@ -384,14 +386,29 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // Tumble about the build's true 3-D plate centre (incl. elevation), NOT y=0 — for a pitch/roll a
         // y=0 pivot would swing the plate through an arc and pop on commit; the build uses plateCenters too.
         previewCenter = plateCenters[module] ?? SIMD3<Float>((foot.minX + foot.maxX) * 0.5, 0, (foot.minZ + foot.maxZ) * 0.5)
-        previewFoot = foot
-        for (shape, g) in groups {
-            guard let buf = g.buffer, g.count > 0 else { continue }
-            let base = buf.contents()
-            for i in 0..<g.count {
-                let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * i).load(as: simd_float4x4.self)
-                let t = model.columns.3
-                if foot.contains(t.x, t.z) { platePreview.append((shape, i, model)) }
+        previewFoot = foot   // still the SSOT for the overlay rubber-band (links/decals/glows ride by it)
+        // Gather the slab's CHILDREN by the explicit membership index — every pick whose island is this module
+        // contributes its instance range (surface boxes, the plate, underground libraries, sky beams). This is
+        // the slab→children hierarchy: a move carries exactly its own column, never a neighbour caught in a
+        // bounding box. Falls back to the footprint disc only when the build supplied no index.
+        if pickIsland.count == picks.count, pickIsland.contains(module) {
+            for (i, p) in picks.enumerated() where pickIsland[i] == module {
+                guard let buf = groups[p.shape]?.buffer, let bound = groups[p.shape]?.count else { continue }
+                let base = buf.contents()
+                for k in p.local..<(p.local + p.count) where k < bound {
+                    let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * k).load(as: simd_float4x4.self)
+                    platePreview.append((p.shape, k, model))
+                }
+            }
+        } else {
+            for (shape, g) in groups {
+                guard let buf = g.buffer, g.count > 0 else { continue }
+                let base = buf.contents()
+                for i in 0..<g.count {
+                    let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * i).load(as: simd_float4x4.self)
+                    let t = model.columns.3
+                    if foot.contains(t.x, t.z) { platePreview.append((shape, i, model)) }
+                }
             }
         }
     }
