@@ -458,14 +458,19 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Translate the lifted glyphs by a total (dx,dz) ground move + a constant `lift` on Y, from drag-start,
     /// and re-evaluate which island they've drifted ≥`captureFraction` over (glowing that target).
     func updateGlyphDrag(dx: Float, dz: Float, lift: Float) {
-        for g in glyphPreview { writeGlyphModel(g, offset: SIMD4<Float>(dx, lift, dz, 0)) }
-        setCaptureTarget(captureTarget(dx: dx, dz: dz))
+        let target = captureTarget(dx: dx, dz: dz)
+        let dragFlag: UInt32 = target != nil ? 3 : 4   // 3 = valid drop here (green), 4 = will snap back (red)
+        for g in glyphPreview { writeGlyphModel(g, offset: SIMD4<Float>(dx, lift, dz, 0)); writeGlyphFlag(g, dragFlag) }
+        setCaptureTarget(target)
         auxDirty = true
     }
     /// End the drag. `restore: true` puts the glyphs back (cancelled drop — no rebuild will); `false` leaves
     /// them at the drop point until the commit's rebuild replaces the geometry. Always clears the capture glow.
     func endGlyphDrag(restore: Bool) {
-        if restore { for g in glyphPreview { writeGlyphModel(g, offset: .zero) } }
+        for g in glyphPreview {
+            if restore { writeGlyphModel(g, offset: .zero) }
+            writeGlyphFlag(g, 1)   // back to "selected" cyan — the green/red drag tint was transient; a commit's rebuild re-applies selection anyway
+        }
         setCaptureTarget(nil)
         glyphPreview = []; dragSourceIslands = []; auxDirty = true
     }
@@ -500,7 +505,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let idx = key.flatMap { picker.index(forID: $0) }
         if idx != captureGlow {
             if let old = captureGlow { writeFlag(0, at: old) }
-            if let new = idx { writeFlag(1, at: new) }
+            if let new = idx { writeFlag(2, at: new) }   // 2 = green drop-target (distinct from cyan selection)
             captureGlow = idx
         }
         captureTargetKey = key
@@ -510,6 +515,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         var model = g.base; model.columns.3 += offset
         let off = MemoryLayout<GPUInstance>.stride * g.index
         withUnsafeBytes(of: &model) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 64) }
+    }
+    /// Write the interaction flag of ONE lifted glyph instance (the drag valid/invalid tint). Same single-store
+    /// atomic write as writeFlag, but addressed by instance index (glyphPreview is per-instance, not per-pick).
+    private func writeGlyphFlag(_ g: (shape: ShapeClass, index: Int, base: simd_float4x4), _ value: UInt32) {
+        guard let buf = groups[g.shape]?.buffer else { return }
+        var v = value
+        let off = MemoryLayout<GPUInstance>.stride * g.index + Self.flagsOffset
+        withUnsafeBytes(of: &v) { buf.contents().advanced(by: off).copyMemory(from: $0.baseAddress!, byteCount: 4) }
     }
     var focusRectForTest: SIMD4<Float> { focusRect }                    // test seam: the lit-zone AABB (minX,minZ,maxX,maxZ)
 
@@ -523,6 +536,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     func setFocus(module: String?) {
         guard let module else { focusTarget = 0; return }
+        let margin: Float = 1.5
+        // The focused island's footprint is the build's plate bounds for that key — base / slab / paradigm
+        // module, whatever the active layout keys plates by. (The old paradigm-module file scan below never
+        // matched in BASES mode, where an island key isn't a ParadigmClassifier module, so the active-island
+        // "pop, dim the rest" was DEAD in the archipelago — the default view.)
+        if let b = plateBoundsByModule[module] {
+            focusRect = SIMD4<Float>(b.centerX - b.w * 0.5 - margin, b.centerZ - b.d * 0.5 - margin,
+                                     b.centerX + b.w * 0.5 + margin, b.centerZ + b.d * 0.5 + margin)
+            focusTarget = 1
+            return
+        }
+        // Fallback (no plate bounds for this key): the paradigm-module file footprint.
         var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
         var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
         var any = false
@@ -532,7 +557,6 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
         }
         guard any else { focusTarget = 0; return }
-        let margin: Float = 1.5
         focusRect = SIMD4<Float>(mnX - margin, mnZ - margin, mxX + margin, mxZ + margin)
         focusTarget = 1
     }

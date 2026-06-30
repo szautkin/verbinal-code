@@ -202,14 +202,28 @@ fragment float4 fmain(VOut in [[stage_in]],
     float e = in.emissive / (1.0 + in.emissive * 0.45) * u.appearance.z;   // soft knee × user glow level (0 = no glow)
     rgb += mix(albedo, float3(1.0), 0.28) * e;             // beacon: hot core + colored halo (bounded)
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
-    if ((in.flags & 1u) != 0u) {
-        // SELECTION highlight: a cyan Fresnel RIM (edge-light) so it reads on a bright/emissive box as well as
-        // a dark one — a plain albedo brighten washed out on hot glyphs (you couldn't tell what was selected).
-        // Distinct hue = unmistakably "selected"; a small constant lift keeps a face-on box readable.
+    // Interaction highlight — a VALUE, not a bitmask (states are mutually exclusive per instance):
+    //   1 = selected · 2 = drop-target island · 3 = dragged glyph, valid drop · 4 = dragged glyph, will snap back.
+    if (in.flags == 1u) {
+        // SELECTION: a cyan Fresnel RIM (edge-light) so it reads on a bright/emissive box as well as a dark one —
+        // a plain albedo brighten washed out on hot glyphs (you couldn't tell what was selected).
         float rim = pow(1.0 - ndv, 2.5);
-        float3 selCyan = float3(0.25, 1.0, 0.85);
-        rgb = mix(rgb, selCyan, rim * 0.6);
-        rgb += selCyan * 0.18;
+        float3 c = float3(0.25, 1.0, 0.85);
+        rgb = mix(rgb, c, rim * 0.6); rgb += c * 0.18;
+    } else if (in.flags == 2u) {
+        // DROP-TARGET island (right-click / drag destination): green so it never reads like the cyan selection.
+        float3 c = float3(0.2, 1.0, 0.45);
+        rgb = mix(rgb, c, 0.32); rgb += c * 0.22;
+    } else if (in.flags == 3u) {
+        // dragged glyph, VALID drop (over a capturable island): green — "this will land here".
+        float rim = pow(1.0 - ndv, 2.0);
+        float3 c = float3(0.2, 1.0, 0.45);
+        rgb = mix(rgb, c, 0.3 + rim * 0.4); rgb += c * 0.25;
+    } else if (in.flags == 4u) {
+        // dragged glyph, INVALID drop (no capturable island under it → would snap back): red.
+        float rim = pow(1.0 - ndv, 2.0);
+        float3 c = float3(1.0, 0.3, 0.3);
+        rgb = mix(rgb, c, 0.3 + rim * 0.4); rgb += c * 0.25;
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
     rgb = mix(pow(max(u.skyGround.rgb, 0.0), 2.2), rgb, in.reveal);   // fade in toward the sky bottom (linearized)

@@ -297,6 +297,33 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(partition.bases.count, 4, "the archipelago has several islands")
     }
 
+    /// Focus-dim footprint in BASES mode: setFocus(baseID) must resolve via the build's plate bounds. The old
+    /// code only matched ParadigmClassifier.module(of:), which an island/base key never equals, so the
+    /// "pop the active island, dim the rest" effect was dead in the archipelago (the default view).
+    @MainActor
+    func testFocusUsesPlateBoundsForBaseKeyInBasesMode() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let paths = ["alpha/a1", "alpha/a2", "beta/b1", "beta/b2"]
+        let files = paths.map { FileEntry(path: $0 + ".ts", loc: 100, bytes: 1000) }
+        let repo = RepoModel(root: "/tmp/bf", files: files)
+        func fn(_ p: String) -> FunctionSymbol { FunctionSymbol(name: "fn", filePath: p + ".ts", startLine: 1, endLine: 20, kind: .impure, isAsync: false, isExported: true) }
+        let byFile = Dictionary(grouping: paths.map { fn($0) }, by: { $0.filePath })
+        let graph = CodeGraph.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: [], externalRefs: [])
+        let partition = BaseClustering.cluster(graph)
+        let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: partition.baseByFile) ?? [:]
+        let board = BoardScene.build(repo: repo, functionsByFile: byFile, importsByFile: [:], callEdges: [],
+                                     externalRefs: [], offsets: offsets, platesActive: true,
+                                     baseOf: partition.baseByFile, baseLinks: partition.links, mode: .file)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        renderer.setScene(board)
+        let baseID = try XCTUnwrap(partition.baseByFile["alpha/a1.ts"], "alpha clusters into a base")
+        renderer.setFocus(module: baseID)            // a BASE id, NOT a paradigm module
+        let r = renderer.focusRectForTest            // (minX, minZ, maxX, maxZ)
+        XCTAssertGreaterThan(r.z, r.x, "the base-key focus footprint resolved (degenerate/zero when setFocus only matched paradigm modules)")
+        XCTAssertGreaterThan(r.w, r.y, "…non-degenerate in Z too")
+    }
+
     /// RTS-style selection marker: a bright cyan box around a selected shape (writes /tmp/verbinal-selection.png).
     @MainActor
     func testSelectionMarkerRendersOffscreen() throws {
