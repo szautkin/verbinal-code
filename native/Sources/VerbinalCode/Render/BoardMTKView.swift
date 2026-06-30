@@ -114,11 +114,10 @@ final class BoardMTKView: MTKView {
     /// What a mouse-down arms, decided PURELY from the input context (the active tool modes, the modifiers, and
     /// what's under the cursor). Extracted from `mouseDown` so the precedence is exhaustively unit-testable —
     /// the gesture dispatch is exactly where the drag-arm bug hid. The model (first match wins):
-    ///   resize-slab ▸ plate transform (move/rotate mode) ▸ ⌥ ORBIT ▸ ⇧/⌘ additive-marquee
-    ///   ▸ MOVE-FILES mode: drag a selected FILE → file-drag, else box-select (NEVER moves the slab)
-    ///   ▸ default: drag an island PLATE → MOVE-SLAB (relocate it) ▸ plain drag = MARQUEE (box-select).
-    /// Two clean, separate worlds: by default you DRAG A SLAB to move the island; flip MOVE-FILES on and you
-    /// DRAG SELECTED FILES between islands (and the slab can't be moved). Files only — functions never drag.
+    ///   resize-slab ▸ plate transform (move/rotate mode) ▸ ⌥ PAN ▸ ⇧/⌘ marquee ▸ MOVE-FILES (selected FILE → file-drag)
+    ///   ▸ drag an island PLATE → MOVE-SLAB (relocate it) ▸ PLAIN drag = ORBIT (3-D 360° scene rotation).
+    /// Plain left-drag rotates the scene (the natural 3-D nav); box-select is ⇧/⌘-drag; pan is ⌥-/right-/middle-drag.
+    /// Drag a slab's plate to move the island; flip MOVE-FILES on to drag selected FILES between islands. No function drag.
     enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, moveSlab, marquee, fileDrag, orbit }
     nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool, moveFilesMode: Bool,
                                         hasActiveGroup: Bool, hasSlabCenter: Bool, shift: Bool, option: Bool,
@@ -127,13 +126,13 @@ final class BoardMTKView: MTKView {
         if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
             return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
         }
-        if option { return .orbit }                                              // ⌥-drag = free 3-D camera orbit
-        if shift { return .marquee }                                             // ⇧/⌘-drag = ADD to the box-selection
-        if moveFilesMode {                                                        // MOVE-FILES: drag a selected FILE; the slab never moves here
-            return hitSelectedFile ? .fileDrag : .marquee
+        if option { return .orbit }                                              // ⌥-drag = camera PAN (resolved in the mouseDragged fallback)
+        if shift { return .marquee }                                             // ⇧/⌘-drag = box-select (additive)
+        if moveFilesMode {                                                        // MOVE-FILES: drag a selected FILE moves it; anything else just orbits
+            return hitSelectedFile ? .fileDrag : .orbit
         }
-        if onSlabPlate { return .moveSlab }                                      // default: grab an island's PLATE → relocate it
-        return .marquee                                                          // plain drag = box-select files
+        if onSlabPlate { return .moveSlab }                                      // drag an island's PLATE → relocate it
+        return .orbit                                                            // PLAIN left-drag = ORBIT the scene (3-D 360° rotation)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -200,9 +199,10 @@ final class BoardMTKView: MTKView {
             if let now = groundPoint(at: p) { onFileDragMove?(now.x - start.ground.x, now.z - start.ground.z) }
             return
         }
-        // Fallback: the press armed nothing (the .orbit intent — i.e. ⌥-drag). Orbit the camera. Pan lives on
-        // the right button (and, in Phase 3, middle-drag + WASD); plain left-drag now box-selects above.
-        camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY))
+        // Fallback: the press armed nothing (.orbit) — PLAIN left-drag ORBITS the scene (3-D rotation); ⌥-drag
+        // PANS (pan is also on right-drag + middle-drag + WASD).
+        let dx = Float(event.deltaX), dy = Float(event.deltaY)
+        if event.modifierFlags.contains(.option) { camera.pan(dx: dx, dy: dy) } else { camera.orbit(dx: dx, dy: dy) }
     }
 
     override func mouseUp(with event: NSEvent) {

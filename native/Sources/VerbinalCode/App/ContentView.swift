@@ -402,12 +402,13 @@ struct ContentView: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
-                helpRow("Select", "click  ·  box-select: drag empty space")
+                helpRow("Orbit the scene", "drag  (⌥- or right-drag = pan)")
+                helpRow("Select", "click  ·  box-select: ⇧-drag")
                 helpRow("Add / remove", "⇧-click  /  ⇧-drag")
                 helpRow("Clear selection", "click empty space  ·  Esc")
                 helpRow("Relocate an island", "drag its plate")
                 helpRow("Move files → island", "select · “Move files” button · drag onto a slab (or right-click)")
-                helpRow("Orbit / pan / zoom", "⌥-drag  ·  right-drag  ·  scroll")
+                helpRow("Pan / zoom", "⌥- or right-drag  ·  scroll")
                 helpRow("Keyboard camera", "WASD/arrows pan · Q/E rotate · F frame")
                 helpRow("Open code", "double-click")
             }
