@@ -192,7 +192,12 @@ struct ContentView: View {
     /// reads as a hologram standing in the scene, not a flat overlay. Shows on hover (transient) and pins on
     /// click (`pinnedPlate`, sticky + closable). Camera + render proxy are on the model → no viewport plumbing.
     @ViewBuilder private var baseCard: some View {
-        if let id = pinnedPlate ?? hoveredBase {
+        // While an island is being DRAGGED, show its card even if it was only hovered — `onCameraMove` dismisses
+        // the hover card the instant a drag starts, which made the popover "disappear on move". The dragged
+        // island's card now stays + tracks via livePlateDragCenter (cleared by applyBuiltBoard once the rebuild's
+        // focusPoint catches up), so the popover rides the island instead of vanishing or lagging.
+        let movingIsland = model.livePlateDragCenter != nil ? model.activePlateModule : nil
+        if let id = pinnedPlate ?? hoveredBase ?? movingIsland {
             let pinned = (pinnedPlate == id)
             if let base = model.basePartition.bases.first(where: { $0.id == id }) {
                 anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
