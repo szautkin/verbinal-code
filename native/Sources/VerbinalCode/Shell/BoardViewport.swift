@@ -130,8 +130,10 @@ struct BoardViewport: NSViewRepresentable {
             view.onFileDragMove = { [weak renderer] dx, dz in renderer?.updateGlyphDrag(dx: dx, dz: dz, lift: 2.5) }
             view.onFileDrop = { [weak renderer] o, d in
                 guard let renderer else { return }
-                // The island the selection mostly overlaps wins (RTS capture); else the precise drop under the cursor.
-                let key = renderer.captureTargetKey ?? AppModel.shared.islandKey(forPick: renderer.pick(origin: o, dir: d))
+                // The PRECISE island under the release ray wins (explicit intent — works even when two slabs
+                // overlap, where proximity-capture would mis-score or exclude the source). Capture is the
+                // fallback for a release over open water near a mostly-overlapped island.
+                let key = AppModel.shared.islandKey(forPick: renderer.pick(origin: o, dir: d)) ?? renderer.captureTargetKey
                 let moved = key.map { AppModel.shared.moveSelectionToIsland($0) } ?? 0
                 renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
             }
@@ -139,6 +141,20 @@ struct BoardViewport: NSViewRepresentable {
             view.islandPlateUnder = { [weak renderer] o, d in AppModel.shared.islandPlateUnder(renderer?.pick(origin: o, dir: d)) }
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
             view.onEscape = { AppModel.shared.clearAllInteraction() }                 // Esc → clear selection + active plate + tool modes
+            // RTS move-command: right-click a destination island while files are selected → re-home them there,
+            // no pixel-precise drag. Returns true (consumed → skip the menu) only when it actually moved files;
+            // right-clicking the island they're already on, open water, or with nothing selected → false → menu.
+            view.onMoveCommand = { [weak renderer] o, d in
+                let m = AppModel.shared
+                guard m.basesMode, !m.selection.isEmpty,
+                      let key = m.islandKey(forPick: renderer?.pick(origin: o, dir: d)) else { return false }
+                let moved = m.moveSelectionToIsland(key)
+                if moved > 0 {
+                    let name = m.overlay.slabs.first(where: { $0.id == key })?.name ?? key
+                    m.mcpInfo = "Moved \(moved) file\(moved == 1 ? "" : "s") → \(name)"
+                }
+                return moved > 0
+            }
 
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
             // rebuild); an authored GROUP previews with member cages. Commit relocates.

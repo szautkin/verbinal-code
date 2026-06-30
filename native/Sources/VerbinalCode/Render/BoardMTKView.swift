@@ -32,6 +32,7 @@ final class BoardMTKView: MTKView {
     var islandPlateUnder: ((SIMD3<Float>, SIMD3<Float>) -> String?)?   // ray → the island id (base or slab) whose plate is under it, or nil
     var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
+    var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
 
     private var didDrag = false
     private var resizing = false
@@ -269,9 +270,11 @@ final class BoardMTKView: MTKView {
     override func rightMouseUp(with event: NSEvent) {
         guard !didRightDrag else { return }                       // a drag was a pan, not a click
         let p = convert(event.locationInWindow, from: nil)
-        if let (o, d) = worldRay(at: p), let menu = buildContextMenu?(o, d) {
-            menu.popUp(positioning: nil, at: p, in: self)
-        }
+        guard let (o, d) = worldRay(at: p) else { return }
+        // RTS "right-click to command": with files selected, right-clicking a DIFFERENT island moves them there
+        // (no pixel-precise drag). Consumed → no menu. Returns false (own island / empty / nothing selected) → menu.
+        if onMoveCommand?(o, d) == true { return }
+        if let menu = buildContextMenu?(o, d) { menu.popUp(positioning: nil, at: p, in: self) }
     }
 
     override func keyDown(with event: NSEvent) {

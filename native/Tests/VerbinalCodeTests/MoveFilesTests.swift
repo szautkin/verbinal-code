@@ -139,16 +139,28 @@ final class MoveFilesTests: XCTestCase {
                        "slab:B", "once mostly over the destination, it captures")
     }
 
-    func testPickArmsFileDragFromGlyphOrIslandSurface() { withTwoBases { m, aBase, bBase in
+    func testPickArmsFileDragOnlyFromSelectedGlyph() { withTwoBases { m, aBase, bBase in
         m.setBasesMode(true)
         m.selection = [NodeID.of(.file("alpha/a1.ts"))]            // a file on island A is selected
-        XCTAssertTrue(m.pickArmsFileDrag(.file("alpha/a1.ts")), "pressing the selected glyph arms")
-        XCTAssertTrue(m.pickArmsFileDrag(.base(aBase)),
-                      "pressing the SURFACE of the island holding the selection arms — no pixel-precision needed")
-        XCTAssertFalse(m.pickArmsFileDrag(.base(bBase)), "an island NOT holding the selection does not arm")
+        XCTAssertTrue(m.pickArmsFileDrag(.file("alpha/a1.ts")), "pressing the selected glyph arms a direct file-drag")
+        // Intent-based split (the fix for "can't move a file slab→slab"): pressing the bare island PLATE does NOT
+        // arm a file-drag — it relocates the island (.moveSlab). Moving files between islands is the RIGHT-CLICK
+        // move-command, which needs no precision. So the plate press and the file-drag never collide on one pixel.
+        XCTAssertFalse(m.pickArmsFileDrag(.base(aBase)), "the bare plate of the holding island does NOT arm a file-drag — it relocates the island")
+        XCTAssertFalse(m.pickArmsFileDrag(.base(bBase)), "another island's plate does not arm")
         XCTAssertFalse(m.pickArmsFileDrag(.file("alpha/a2.ts")), "an unselected glyph does not arm")
         m.selection = []
-        XCTAssertFalse(m.pickArmsFileDrag(.base(aBase)), "no selection → never arms (a plain drag orbits)")
+        XCTAssertFalse(m.pickArmsFileDrag(.file("alpha/a1.ts")), "no selection → never arms")
+    } }
+
+    func testRightClickMoveCommandMovesSelectionToDifferentIsland() { withTwoBases { m, aBase, bBase in
+        m.setBasesMode(true)
+        m.selection = [NodeID.of(.file("alpha/a1.ts"))]                       // a file on island A is selected
+        // Right-clicking island A (its own island) moves nothing → menu would open (move-command returns 0).
+        XCTAssertEqual(m.moveSelectionToIsland(aBase), 0, "right-click the island the selection is already on → no move (menu opens)")
+        // Right-clicking island B re-homes the file there → consumed.
+        XCTAssertEqual(m.moveSelectionToIsland(bBase), 1, "right-click a DIFFERENT island → moves the selection there")
+        XCTAssertEqual(m.effectivePartition.keyByFile["alpha/a1.ts"], bBase, "the file now lives on island B")
     } }
 
     func testIslandPlateUnderAcceptsBaseAndSlab() { withTwoBases { m, aBase, _ in
@@ -158,6 +170,16 @@ final class MoveFilesTests: XCTestCase {
         XCTAssertEqual(m.islandPlateUnder(.base(slab)), slab, "a user SLAB plate is draggable too")
         XCTAssertNil(m.islandPlateUnder(.base("base:does-not-exist")), "a non-existent island → nil")
         XCTAssertNil(m.islandPlateUnder(.file("alpha/a1.ts")), "a file GLYPH is not an island plate (that's a file-drag)")
+    } }
+
+    func testResetPlateOffsetsClearsSlabRelocations() { withTwoBases { m, _, _ in
+        m.setBasesMode(true)
+        let slab = m.createSlab(name: "Movable")
+        m.movePlate(slab, dx: 5, dy: 0, dz: 7)               // relocate the slab island
+        XCTAssertNotNil(m.overlay.slabs.first(where: { $0.id == slab })?.centerX, "the slab was relocated")
+        m.resetPlateOffsets()
+        XCTAssertNil(m.overlay.slabs.first(where: { $0.id == slab })?.centerX, "reset clears the slab's authored centre too (not just base offsets)")
+        XCTAssertNil(m.overlay.slabs.first(where: { $0.id == slab })?.centerZ)
     } }
 
     func testBasePinsRoundTrip() { withTwoBases { m, _, bBase in

@@ -673,8 +673,13 @@ final class AppModel: ObservableObject {
         overlayChanged()
     }
     func resetPlateOffsets() {
-        guard !overlay.plateOffsets.isEmpty || !overlay.plateRotations.isEmpty else { return }
-        overlay.plateOffsets = [:]; overlay.plateRotations = [:]; overlayChanged()
+        // Bases nudge plateOffsets; slabs author their own centre — clear BOTH so "Reset plate moves" returns
+        // every island (auto-base AND user slab) to its computed home, not just the bases.
+        let hadSlabMoves = overlay.slabs.contains { $0.centerX != nil || $0.centerZ != nil }
+        guard !overlay.plateOffsets.isEmpty || !overlay.plateRotations.isEmpty || hadSlabMoves else { return }
+        overlay.plateOffsets = [:]; overlay.plateRotations = [:]
+        for i in overlay.slabs.indices { overlay.slabs[i].centerX = nil; overlay.slabs[i].centerZ = nil }
+        overlayChanged()
     }
     /// Tumble a plate by a world-space quaternion `delta`, composed onto its existing rotation (`delta·old`)
     /// — full 3-axis, layered on the auto layout. Persisted. Matches the live-drag preview exactly, so the
@@ -1146,18 +1151,14 @@ final class AppModel: ObservableObject {
     /// `HoverTarget.hoverID` is a DIFFERENT, legacy form (it drops the `fn:` prefix for functions), so it must
     /// not be used for selection identity — doing so silently broke the drag-arm on function glyphs.
     func isSelectedTarget(_ target: HoverTarget) -> Bool { selection.contains(NodeID.of(target)) }
-    /// Whether a plain press should ARM a file-drag of the current selection. True when there's a selection and
-    /// the press lands on a selected glyph OR anywhere on an ISLAND that already holds part of the selection —
-    /// so you can grab the cluster from the island's surface, not only by hitting a tiny packed glyph dead-on
-    /// (the precision trap that made slab→slab drags feel broken). Bases-mode only (drags re-home onto islands).
+    /// Whether a plain LEFT-drag should ARM a direct file-drag of the current selection — true ONLY when the press
+    /// lands on an already-selected glyph. We deliberately do NOT arm from the bare island plate: a press on the
+    /// plate is unambiguously "relocate the island" (`.moveSlab`), and moving files between islands is the RTS
+    /// RIGHT-CLICK command (`onMoveCommand` → `moveSelectionToIsland`), which needs no pixel-precision. This split
+    /// by intent (not by precision) is what fixed "can't move a file slab→slab". Bases-mode only.
     func pickArmsFileDrag(_ target: HoverTarget) -> Bool {
         guard basesMode, !selection.isEmpty else { return false }
-        if isSelectedTarget(target) { return true }                       // a selected glyph
-        if case .base(let island) = target {                              // …or the surface of an island holding the selection
-            let eff = effectivePartition.keyByFile
-            return selectionFileIDs().contains { eff[Self.plainPath($0)] == island }
-        }
-        return false
+        return isSelectedTarget(target)                                   // a selected glyph; the bare plate relocates the island
     }
     /// The ISLAND id whose octagon plate a pick lands on — a user SLAB or an auto-BASE (e.g. "public"). Both are
     /// relocatable by dragging their plate (RTS "grab the island and move it"): a slab moves its free-zone
