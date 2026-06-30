@@ -416,8 +416,16 @@ struct BoardViewport: NSViewRepresentable {
         }
         if !coord.platePreviewActive {
             renderer.beginPlatePreview(module: mod); coord.platePreviewActive = true
-            coord.previewBaseLinks = m.showLinks ? LinkKind.allCases.filter { !m.hiddenLinkKinds.contains($0) }
-                .flatMap { coord.segmentsByKind[$0] ?? [] } : []
+            // Capture EXACTLY the links the board is currently rendering — same `hidden` set as rebuildVisibleLinks
+            // (per-kind toggles PLUS the bases-mode declutter that hides .calls). Using only hiddenLinkKinds here
+            // re-showed the decluttered call-arcs mid-drag (a bright burst) that then "disappeared" on rebuild.
+            if m.showLinks {
+                var hidden = m.hiddenLinkKinds
+                if m.basesMode, m.declutterBaseLinks { hidden.insert(.calls) }
+                coord.previewBaseLinks = LinkKind.allCases.filter { !hidden.contains($0) }.flatMap { coord.segmentsByKind[$0] ?? [] }
+            } else {
+                coord.previewBaseLinks = []
+            }
             coord.previewBaseDecals = coord.currentDecals
             coord.previewBaseGlows = coord.plateGlow?.glows
             coord.previewBaseSelLinks = coord.appliedSelectionID.flatMap { coord.linksBySelectable[$0] } ?? []
