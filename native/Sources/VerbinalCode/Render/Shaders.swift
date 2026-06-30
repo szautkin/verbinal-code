@@ -203,7 +203,13 @@ fragment float4 fmain(VOut in [[stage_in]],
     rgb += mix(albedo, float3(1.0), 0.28) * e;             // beacon: hot core + colored halo (bounded)
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     if ((in.flags & 1u) != 0u) {
-        rgb += albedo * 0.6 + 0.12;   // double-click glow: brighten, keep the hue
+        // SELECTION highlight: a cyan Fresnel RIM (edge-light) so it reads on a bright/emissive box as well as
+        // a dark one — a plain albedo brighten washed out on hot glyphs (you couldn't tell what was selected).
+        // Distinct hue = unmistakably "selected"; a small constant lift keeps a face-on box readable.
+        float rim = pow(1.0 - ndv, 2.5);
+        float3 selCyan = float3(0.25, 1.0, 0.85);
+        rgb = mix(rgb, selCyan, rim * 0.6);
+        rgb += selCyan * 0.18;
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
     rgb = mix(pow(max(u.skyGround.rgb, 0.0), 2.2), rgb, in.reveal);   // fade in toward the sky bottom (linearized)
