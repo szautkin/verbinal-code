@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var pinnedPlate: String?            // a clicked base island: its info card pins + tracks the island
     @State private var hoveredBase: String?            // a hovered base island: transient tracked card (no cursor card)
     @State private var islandShowWork: DispatchWorkItem?  // dwell timer for the island card (so sweeping islands doesn't spam cards)
+    private static let cardShowDelay: Double = 0.9        // ONE dwell for EVERY popover (island + file) — deliberate, not on a hair-trigger
 
     struct EditTarget: Identifiable, Equatable {
         let id: String
@@ -203,12 +204,10 @@ struct ContentView: View {
     /// reads as a hologram standing in the scene, not a flat overlay. Shows on hover (transient) and pins on
     /// click (`pinnedPlate`, sticky + closable). Camera + render proxy are on the model → no viewport plumbing.
     @ViewBuilder private var baseCard: some View {
-        // While an island is being DRAGGED, show its card even if it was only hovered — `onCameraMove` dismisses
-        // the hover card the instant a drag starts, which made the popover "disappear on move". The dragged
-        // island's card now stays + tracks via livePlateDragCenter (cleared by applyBuiltBoard once the rebuild's
-        // focusPoint catches up), so the popover rides the island instead of vanishing or lagging.
-        let movingIsland = model.livePlateDragCenter != nil ? model.activePlateModule : nil
-        if let id = pinnedPlate ?? hoveredBase ?? movingIsland {
+        // NO popover while a plate is being DRAGGED (livePlateDragCenter is set during the move + rebuild window)
+        // — a clean view while moving. The card returns (pinned, or on hover after the shared dwell) once the
+        // move settles and applyBuiltBoard clears livePlateDragCenter.
+        if model.livePlateDragCenter == nil, let id = pinnedPlate ?? hoveredBase {
             let pinned = (pinnedPlate == id)
             if let base = model.basePartition.bases.first(where: { $0.id == id }) {
                 anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
@@ -290,7 +289,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var hoverCard: some View {
-        if let target = hoveredTarget {
+        if model.livePlateDragCenter == nil, let target = hoveredTarget {   // hide the cursor card too while a plate is being dragged
             cardView(for: target)
                 .overlay(alignment: .topTrailing) {
                     Button(action: closeCard) {
@@ -322,7 +321,7 @@ struct ContentView: View {
             showWork = nil
         }
         showWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)   // longer dwell-to-show (less intrusive)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.cardShowDelay, execute: work)   // shared dwell (DRY)
     }
     private func cancelShow() { showWork?.cancel(); showWork = nil }
 
@@ -337,7 +336,7 @@ struct ContentView: View {
             islandShowWork = nil
         }
         islandShowWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.cardShowDelay, execute: work)   // same shared dwell as the file card
     }
     private func cancelIslandShow() { islandShowWork?.cancel(); islandShowWork = nil }
 
@@ -365,8 +364,7 @@ struct ContentView: View {
         suppressShowUntil = CACurrentMediaTime() + 0.7   // hold off reshow well past the gesture so it never blocks a moving view
         closedID = nil   // the box moved; don't let close-suppression outlive the interaction
         if hoveredTarget != nil { hoveredTarget = nil }
-        // hoveredBase is left alone: the island card is anchored in WORLD space (re-projects as the camera
-        // moves, and rides a live drag via livePlateDragCenter), so it should track — not blink out — on a move.
+        if hoveredBase != nil { hoveredBase = nil }   // any drag (move OR camera) drops the hover island card too — it re-appears on dwell once you settle
     }
 
     @ViewBuilder private func cardView(for target: HoverTarget) -> some View {
