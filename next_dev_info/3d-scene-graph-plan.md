@@ -222,7 +222,7 @@ A coding agent turning a repo into an annotated 3D architecture diagram on deman
 - `SceneOverlay` per‑repo (`"VerbinalOverlay:"+root`, JSON in `UserDefaults`), mirroring the legend.
 - **Pruning on load:** explicit member sets pruned against current `NodeID`s (like sprays); rule‑based groups re‑evaluate; layout overrides pruned.
 - **Versioned** (`version` field) for migration.
-- **Decision (Part 13):** `UserDefaults` (private, simple) vs an in‑repo committable `.verbinal/overlay.json` (team‑shareable; needs the security‑scoped sandbox grant already built for MCP config). *Lean: `UserDefaults` now, in‑repo export/import later.*
+- **Decision (Part 13):** ~~`UserDefaults` vs in‑repo~~ **RESOLVED 2026‑07‑02: BOTH.** Project shard (app container) is the private cache; an in‑repo committable `.verbinal-code/overlay.json` (RepoOverlayStore) is opt‑in per repo (its existence = on), wins on load, dual‑written on save, byte‑deterministic, echo‑guarded against our own FSEvents. UI: Slabs‑panel footer toggle; MCP: `layout_storage`.
 
 ---
 
@@ -243,7 +243,7 @@ A coding agent turning a repo into an annotated 3D architecture diagram on deman
 ## 14. Risks & decisions to make
 
 - **Drag vs orbit disambiguation** — the central UX choice (a "Move" mode toggle like the existing "Edit" button? a modifier? click‑select‑then‑drag‑handle?).
-- **Overlay storage** — `UserDefaults` vs in‑repo `.verbinal/overlay.json`. *Lean: `UserDefaults` now.*
+- **Overlay storage** — RESOLVED: project shard + opt‑in committable `.verbinal-code/overlay.json` (see Part 13 decision).
 - **Group membership** — explicit *and* rule‑based proposed; confirm rule‑based is wanted (it's what makes agent‑authored views durable).
 - **Marquee semantics** — all‑in‑rect vs visible‑only.
 - **Onion layers** — manual/agent‑assigned only, or also **auto‑infer from imports + flag violations**? (Standout feature, more work.)
