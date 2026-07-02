@@ -183,8 +183,8 @@ final class BoardMTKView: MTKView {
         case .marquee:     marqueeStart = p                                  // box-select; ⇧/⌘ adds, plain replaces
                            marqueeAdditive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         case .fileDrag:    if let g = groundPoint(at: p) { fileDragArmed = true; fileDragStart = (g, p) }
-        case .orbit:       break                                             // nothing armed → mouseDragged orbits/pans
-        }
+        case .orbit:       camera.beginOrbit(pivot: groundPoint(at: p))      // orbit spins around the spot GRABBED
+        }                                                                    // (sky / far press → classic centre orbit)
     }
 
     override func mouseDragged(with event: NSEvent) {

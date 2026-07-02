@@ -190,4 +190,79 @@ final class CameraNavigationTests: XCTestCase {
         c.azimuth = .pi / 2
         XCTAssertEqual(simd_distance(c.eye, SIMD3<Float>(10, 0, 0)), 0, accuracy: 1e-4, "azimuth π/2 → eye on +X")
     }
+
+    // MARK: pivot orbit — rotate around the spot the user GRABBED (zoom-toward-cursor parks it off-centre)
+
+    /// Where a world point lands on screen (NDC) — the invariant the pivot orbit must preserve.
+    private func ndc(_ c: Camera, _ w: SIMD3<Float>, aspect: Float = 1.7) -> SIMD2<Float> {
+        let h = c.viewProjection(aspect: aspect) * SIMD4<Float>(w, 1)
+        return SIMD2<Float>(h.x / h.w, h.y / h.w)
+    }
+
+    /// The heart of the feature: through an arbitrary combined yaw+tilt drag, the grabbed ground point
+    /// keeps its EXACT screen position (so the slab you dove into never sweeps out of the viewport),
+    /// while zoom stays untouched — in both projections.
+    func testPivotOrbitKeepsTheGrabbedPointFixedOnScreen() {
+        for ortho in [true, false] {
+            let c = Camera(); c.isOrthographic = ortho
+            c.target = SIMD3<Float>(3, 0.6, -2); c.distance = 8; c.targetDistance = 8
+            c.azimuth = 0.7; c.elevation = 0.5
+            let pivot = SIMD3<Float>(9, 0, -6)               // a corner slab, off screen-centre
+            let before = ndc(c, pivot)
+            c.beginOrbit(pivot: pivot)
+            c.orbit(dx: 37, dy: -21)                          // one big diagonal drag…
+            c.orbit(dx: -12, dy: 8)                           // …then a correction, same grab
+            let after = ndc(c, pivot)
+            XCTAssertEqual(simd_distance(before, after), 0, accuracy: 2e-3,
+                           "the grabbed point must not move on screen (ortho=\(ortho))")
+            XCTAssertEqual(c.distance, 8, accuracy: 1e-4, "orbit never zooms")
+        }
+    }
+
+    /// A full 360° yaw drag about the pivot returns the whole pose (target and angles) to the start.
+    func testPivotOrbitFull360ReturnsThePose() {
+        let c = Camera(); c.target = SIMD3<Float>(3, 0.6, -2); c.distance = 8
+        c.azimuth = 0.7; c.elevation = 0.5
+        let pivot = SIMD3<Float>(6, 0, -4)
+        c.beginOrbit(pivot: pivot)
+        let t0 = c.target
+        let steps = 72                                        // 5°/step, dx = daz/-0.01
+        for _ in 0..<steps { c.orbit(dx: -(2 * .pi / Float(steps)) / 0.01, dy: 0) }
+        XCTAssertEqual(simd_distance(c.target, t0), 0, accuracy: 1e-2, "360° brings the target home")
+        XCTAssertEqual(Camera.wrappedAngleDelta(from: c.azimuth, to: 0.7), 0, accuracy: 1e-3)
+    }
+
+    /// No pivot (sky press) and a pivot at the target both reduce to the classic screen-centre orbit —
+    /// the target must not move. A pivot beyond the frameable neighbourhood is rejected the same way.
+    func testPivotFallbacksKeepClassicOrbit() {
+        let c = Camera(); c.target = SIMD3<Float>(1, 0.6, 1); c.distance = 8
+        let t0 = c.target
+        c.beginOrbit(pivot: nil)
+        c.orbit(dx: 30, dy: 10)
+        XCTAssertEqual(c.target, t0, "no pivot → classic orbit, target fixed")
+        c.beginOrbit(pivot: t0)                               // grabbed the screen centre itself
+        c.orbit(dx: 30, dy: 10)
+        XCTAssertEqual(c.target, t0, "pivot at target → classic orbit")
+        c.beginOrbit(pivot: SIMD3<Float>(500, 0, 500))        // a shallow ray hit half a map away
+        c.orbit(dx: 30, dy: 10)
+        XCTAssertEqual(c.target, t0, "an absurdly far pivot is rejected (would whip the camera)")
+    }
+
+    /// Elevation clamping still holds under a pivot, and the pivot survives into the flick coast so a
+    /// released spin keeps revolving around the same spot.
+    func testPivotOrbitClampsElevationAndCoastKeepsThePivot() {
+        let c = Camera(); c.target = SIMD3<Float>(3, 0.6, -2); c.distance = 8; c.targetDistance = 8
+        c.azimuth = 0.7; c.elevation = 0.5
+        let pivot = SIMD3<Float>(6, 0, -4)
+        c.beginOrbit(pivot: pivot)
+        c.orbit(dx: 0, dy: 4000)                              // slam the tilt into the top clamp
+        XCTAssertEqual(c.elevation, .pi / 2 - 0.05, accuracy: 1e-4)
+        let before = ndc(c, pivot)
+        c.flickOrbit(SIMD2<Float>(300, 0))                    // release with sideways momentum
+        var now = 10.0
+        _ = c.advanceAnimations(now: now)
+        for _ in 0..<60 { now += 1.0 / 60; _ = c.advanceAnimations(now: now) }
+        XCTAssertEqual(simd_distance(before, ndc(c, pivot)), 0, accuracy: 2e-3,
+                       "the coast revolves around the same grabbed spot")
+    }
 }

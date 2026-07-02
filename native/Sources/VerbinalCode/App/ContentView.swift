@@ -406,12 +406,12 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("CodeWorld — controls").font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                helpRow("Orbit", "drag");  helpRow("Pan", "right-drag");  helpRow("Zoom", "scroll")
+                helpRow("Orbit", "drag — spins around the spot you grab");  helpRow("Pan", "right-drag");  helpRow("Zoom", "scroll")
                 helpRow("Reset view / projection", "F  /  P")
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
-                helpRow("Orbit the scene", "drag  (⌥- or right-drag = pan)")
+                helpRow("Orbit the scene", "drag — 360°, around the spot you grab  (⌥/right-drag = pan)")
                 helpRow("Select", "click  ·  box-select: ⇧-drag")
                 helpRow("Add / remove", "⇧-click  /  ⇧-drag")
                 helpRow("Clear selection", "click empty space  ·  Esc")

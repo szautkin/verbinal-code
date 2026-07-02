@@ -153,15 +153,48 @@ final class Camera {
         return d
     }
 
+    // MARK: pivot orbit — rotate around what the user GRABBED, not the screen centre. Zoom-toward-cursor
+    // parks the thing you dove into under the CURSOR (often off-centre), so a classic target-orbit spins
+    // about empty sea and sweeps it off screen. An orbit drag therefore pivots on the ground point under
+    // the cursor at drag START (held through the flick coast): both rotations below are RIGID rotations of
+    // the whole camera rig about axes THROUGH the pivot, so the grabbed spot provably keeps its exact
+    // screen position (ortho and perspective alike — the projection params don't change).
+    private var orbitPivot: SIMD3<Float>?
+
+    /// Arm the next orbit drag with its pivot (nil / self-target ⇒ the classic screen-centre orbit).
+    /// A shallow ray can hit the ground absurdly far away — pivoting there whips the camera, so anything
+    /// beyond the frameable neighbourhood falls back to the classic orbit.
+    func beginOrbit(pivot: SIMD3<Float>?) {
+        guard let p = pivot else { orbitPivot = nil; return }
+        let dxz = simd_length(SIMD2<Float>(p.x - target.x, p.z - target.z))
+        orbitPivot = dxz <= max(distance * 1.5, 8) ? p : nil
+    }
+
     func orbit(dx: Float, dy: Float) {
         cancelGlide(); cancelCoast()
         applyOrbit(dx: dx, dy: dy)
     }
     private func applyOrbit(dx: Float, dy: Float) {
-        azimuth -= dx * 0.01
-        elevation += dy * 0.01
+        let daz = -dx * 0.01
         let lim: Float = .pi / 2 - 0.05
-        elevation = min(max(elevation, -lim), lim)
+        let newEl = min(max(elevation + dy * 0.01, -lim), lim)
+        if let p = orbitPivot, simd_distance(p, target) > 0.001 {
+            // Yaw: rotate the rig about the VERTICAL axis through the pivot (azimuth += daz exactly).
+            var v = target - p
+            let ca = cos(daz), sa = sin(daz)
+            v = SIMD3<Float>(v.x * ca + v.z * sa, v.y, -v.x * sa + v.z * ca)
+            azimuth += daz
+            // Pitch: rotate the rig about the horizontal RIGHT axis through the pivot (elevation += del).
+            // Axis for the post-yaw azimuth; Rodrigues since it's an arbitrary horizontal axis.
+            let del = newEl - elevation
+            let axis = SIMD3<Float>(-cos(azimuth), 0, sin(azimuth))
+            let c = cos(del), s = sin(del)
+            v = v * c + simd_cross(axis, v) * s + axis * simd_dot(axis, v) * (1 - c)
+            target = p + v
+        } else {
+            azimuth += daz
+        }
+        elevation = newEl
     }
 
     /// Orbit by explicit radians — the programmatic (MCP `camera_orbit`) path, decoupled from the
