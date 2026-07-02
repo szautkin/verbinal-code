@@ -69,4 +69,28 @@ final class SlabPartitionTests: XCTestCase {
         m.sceneVersion += 1
         XCTAssertEqual(a, m.effectivePartition)
     } }
+
+    /// The Selection rows' "island · pin" badge: `fileIsland` names the island a file lives on and flags
+    /// a user OVERRIDE (slab claim or base pin) vs its auto-cluster placement.
+    func testFileIslandNameAndOverrideFlag() { withModel { m in
+        m.setBasesMode(true)
+        let auto = m.fileIsland("src/util.ts")
+        XCTAssertEqual(auto?.key, m.basePartition.baseByFile["src/util.ts"])
+        XCTAssertEqual(auto?.overridden, false, "auto-cluster placement is not an override")
+
+        let tests = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        let onSlab = m.fileIsland("src/b.test.ts")
+        XCTAssertEqual(onSlab?.key, tests)
+        XCTAssertEqual(onSlab?.name, "Tests", "a slab key resolves to the slab's name")
+        XCTAssertEqual(onSlab?.overridden, true, "a slab claim IS an override")
+
+        // Pin a file onto another base by hand → named after that base, flagged overridden.
+        if let other = m.basePartition.bases.first(where: { $0.id != m.basePartition.baseByFile["src/util.ts"] }) {
+            m.pinFilesToBase(other.id, ["file:src/util.ts"])
+            let pinned = m.fileIsland("src/util.ts")
+            XCTAssertEqual(pinned?.key, other.id)
+            XCTAssertEqual(pinned?.name, other.name, "a base key resolves to the base's name")
+            XCTAssertEqual(pinned?.overridden, true, "a base pin IS an override")
+        }
+    } }
 }

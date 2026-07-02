@@ -14,17 +14,9 @@ struct SelectionPanel: View {
                 Text("\(ids.count) selected").font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if !ids.isEmpty {
-                    Menu("To slab") {
-                        ForEach(model.slabsOrdered) { s in
-                            Button(s.name.isEmpty ? "Slab" : s.name) { model.assignSelectionToSlab(s.id) }
-                        }
-                        if !model.slabsOrdered.isEmpty { Divider() }
-                        Button("New slab from selection…") {
-                            model.assignSelectionToSlab(model.createSlab(name: "Slab \(model.overlay.slabs.count + 1)"))
-                        }
-                    }
+                    moveMenu
                     .menuStyle(.borderlessButton).fixedSize()
-                    .help("Move the selected files/functions onto a slab (moves them off any other slab)")
+                    .help("Move the selected files onto any island — a slab or a default island — or undo their overrides")
                     Button("Group") { _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)") }
                     Button("Clear") { model.selection = [] }
                 }
@@ -50,6 +42,34 @@ struct SelectionPanel: View {
         }
     }
 
+    /// One "Move to" menu covering the whole move story: custom slabs, a new slab, any default island
+    /// (the panel form of dragging the selection onto a plate — same commit, same green landing flash),
+    /// and the undo (auto-base) when something in the selection is overridden.
+    private var moveMenu: some View {
+        Menu("Move to") {
+            Section("Slabs") {
+                ForEach(model.slabsOrdered) { s in
+                    Button(s.name.isEmpty ? "Slab" : s.name) { model.moveSelectionToIsland(s.id) }
+                }
+                Button("New slab from selection…") {
+                    model.assignSelectionToSlab(model.createSlab(name: "Slab \(model.overlay.slabs.count + 1)"))
+                }
+            }
+            let bases = model.basePartition.bases.sorted { $0.name < $1.name }
+            if !bases.isEmpty {
+                Section("Islands") {
+                    ForEach(bases, id: \.id) { b in
+                        Button(b.name) { model.moveSelectionToIsland(b.id) }
+                    }
+                }
+            }
+            if model.selectionHasIslandOverride {
+                Divider()
+                Button("Auto-base (undo overrides)") { model.sendSelectionToAutoBase() }
+            }
+        }
+    }
+
     @ViewBuilder private func row(_ id: String, _ node: GraphNode?) -> some View {
         HStack(spacing: 8) {
             // Glyph + tint come from the shared `NodeKind` presentation (Theme.swift); an unknown node
@@ -62,6 +82,17 @@ struct SelectionPanel: View {
                 if let p = node?.path { Text(p).font(.cadCaption).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer()
+            // Where the file lives NOW: its island's name, with a pin when that placement is a user
+            // override (moved by hand / claimed by a slab) rather than its auto-cluster.
+            if let node, node.kind == .file, let p = node.path, let isle = model.fileIsland(p) {
+                HStack(spacing: 3) {
+                    if isle.overridden { Image(systemName: "pin.fill").font(.system(size: 8)) }
+                    Text(isle.name).font(.cadCaption).lineLimit(1)
+                }
+                .foregroundStyle(.secondary)
+                .help(isle.overridden ? "On “\(isle.name)” by a manual move/slab — “Move to → Auto-base” reverts it"
+                                      : "On its auto-cluster island “\(isle.name)”")
+            }
             Button { model.selection.remove(id) } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }

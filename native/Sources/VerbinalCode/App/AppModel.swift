@@ -1189,6 +1189,18 @@ final class AppModel: ObservableObject {
         boardRenderProxy?.flashIsland(key)   // GREEN pulse on the destination island — "the files landed here"
         return files.count
     }
+    /// Display name for an island key — a user slab's name, a base's name, or the key as a last resort.
+    func islandDisplayName(_ key: String) -> String {
+        if key.isSlabKey { return overlay.slabs.first(where: { $0.id == key })?.name ?? key }
+        return basePartition.bases.first(where: { $0.id == key })?.name ?? key
+    }
+    /// Where a FILE (plain repo path) lives right now: its island key + display name, and whether that
+    /// placement is a user OVERRIDE (a base pin, or claimed by a user slab) vs its auto-cluster. nil off
+    /// bases mode / for an unknown path. Drives the Selection rows' "island · pin" badge.
+    func fileIsland(_ path: String) -> (key: String, name: String, overridden: Bool)? {
+        guard basesMode, let key = effectivePartition.keyByFile[path] else { return nil }
+        return (key, islandDisplayName(key), key.isSlabKey || overlay.basePins[path] != nil)
+    }
     /// Whether a board pick belongs to the current selection — compared via the CANONICAL id (`NodeID.of`),
     /// the SAME vocabulary the marquee (`idsInScreenRect`), `setSelection`, and `selection` all use. NOTE:
     /// `HoverTarget.hoverID` is a DIFFERENT, legacy form (it drops the `fn:` prefix for functions), so it must
