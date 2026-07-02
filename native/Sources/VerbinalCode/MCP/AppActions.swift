@@ -217,7 +217,12 @@ struct AppActions {
     func reanalyze() -> String { m.reanalyze(); return "re-analyzing the repo from source (ignoring the cached snapshot)" }
     func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
     func cameraFrame(_ id: String) -> String {
-        guard let p = m.boardRenderProxy?.focusPoint(forID: id) else { return "no board element with id \(id)" }
+        // Accept BOTH the legacy raw keys (file path / function id) the picker indexes AND the canonical
+        // NodeIDs (`file:…` / `fn:…`) every read tool returns — find_nodes → camera_frame must chain.
+        let raw = id.hasPrefix("file:") ? String(id.dropFirst(5))
+                : id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
+        guard let p = m.boardRenderProxy?.focusPoint(forID: id) ?? m.boardRenderProxy?.focusPoint(forID: raw)
+        else { return "no board element with id \(id)" }
         m.boardCamera?.glideTarget(to: p, now: CACurrentMediaTime())   // eased glide, consistent with the GUI focus + F frame-selection
         return "framed \(id)"
     }
@@ -694,6 +699,16 @@ struct AppActions {
     /// Move files onto ANY island — a base (base:…) or a slab (slab:…). The MCP form of dragging a selection
     /// onto a plate: a base target records a per-file pin, a slab target a manual member. Omit `files` → the
     /// current selection. A file lands on exactly one island.
+    /// Undo island overrides (the MCP form of the GUI "Send to auto-base"): clear base pins + drop the
+    /// files off their slabs (excluded, so a slab rule can't instantly re-claim them).
+    func sendToAutoBase(_ files: [String]) -> String {
+        let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })
+        let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
+        guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
+        let n = m.sendToAutoBase(use)
+        return n > 0 ? "sent \(n) file(s) back to auto-base" : "no island overrides on those files"
+    }
+
     func moveToIsland(_ island: String, _ files: [String]) -> String {
         guard !island.isEmpty else { return "missing island" }
         let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })

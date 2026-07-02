@@ -241,6 +241,12 @@ class QA:
         _, b2, _ = self.b.call("list_bases")
         self.rec("list_bases(2x)", "PASS" if b2 == bases else "FAIL", "deterministic")
         self.t("cluster_into_bases")
+        # island re-home + its undo (restores the pin, so no overlay state leaks past the run)
+        FILE = self.ctx.get("FILE")
+        tgt = blist[1]["id"] if len(blist) > 1 else None
+        can_move = bool(tgt and FILE)
+        self.t("move_to_island", {"island": tgt, "files": [FILE]}, skip_if=not can_move, skip_note="needs 2 bases + a file")
+        self.t("send_to_auto_base", {"files": [FILE]}, skip_if=not can_move, skip_note="needs 2 bases + a file")
         self.t("focus_base", {"base": self.ctx["BASE"]}, skip_if=not self.ctx.get("BASE"), skip_note="no base")
         self.t("set_base_collapsed", {"base": self.ctx.get("BASE"), "collapsed": True}, skip_if=not self.ctx.get("BASE"), skip_note="no base")
         self.b.call("set_base_collapsed", {"base": self.ctx.get("BASE"), "collapsed": False})

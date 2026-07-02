@@ -137,6 +137,34 @@ final class MCPToolsTests: XCTestCase {
         func flashIsland(_ key: String) {}
     }
 
+    /// A stub proxy whose picker only knows RAW keys (file paths / function ids) — the real picker's
+    /// indexing — so the canonical-id fallback in camera_frame is observable.
+    @MainActor private final class FocusProbeProxy: BoardRenderProxy {
+        func snapshotPNG(width: Int, height: Int) -> Data? { nil }
+        func focusPoint(forID id: String) -> SIMD3<Float>? { id == "a/b.swift" ? SIMD3<Float>(1, 0, 2) : nil }
+        func walkerVisit(forID id: String) {}
+        func viewportCenterOnBoard() -> SIMD2<Float> { .zero }
+        func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] { [] }
+        func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool { false }
+        func setPlateRadius(_ module: String, _ radius: Float) -> Bool { false }
+        func flashIsland(_ key: String) {}
+    }
+
+    /// camera_frame accepts the CANONICAL node ids every read tool returns (file:… / fn:…) as well as the
+    /// raw picker keys — find_nodes → camera_frame must chain. (Regression: it only tried the id verbatim,
+    /// so the canonical form came back "no board element" and the agent's frame silently did nothing.)
+    @MainActor
+    func testCameraFrameAcceptsCanonicalAndRawIDs() {
+        let m = AppModel.shared
+        let probe = FocusProbeProxy()   // strong local — the model's proxy reference is weak
+        let saved = m.boardRenderProxy; defer { m.boardRenderProxy = saved }
+        m.boardRenderProxy = probe
+        let actions = AppActions(model: m)
+        XCTAssertTrue(actions.cameraFrame("a/b.swift").hasPrefix("framed"), "raw file path still works")
+        XCTAssertTrue(actions.cameraFrame("file:a/b.swift").hasPrefix("framed"), "canonical file: id resolves via the raw-key fallback")
+        XCTAssertTrue(actions.cameraFrame("file:missing.swift").hasPrefix("no board element"), "unknown ids still report cleanly")
+    }
+
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in
     /// the note. (Regression: it used to pass the raw values to the renderer, so a negative dim reached Metal
     /// and a 9000×9000 request produced an over-frame-limit PNG that severed the MCP connection.)

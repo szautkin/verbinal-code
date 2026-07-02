@@ -1230,11 +1230,14 @@ final class AppModel: ObservableObject {
     /// slab currently holds it (and EXCLUDE it so the slab's rule can't immediately re-claim it) and clear any
     /// base pin. The inverse of move-to-island. Batched into one overlay change. Returns the count reverted.
     @discardableResult
-    func sendSelectionToAutoBase() -> Int {
+    func sendSelectionToAutoBase() -> Int { sendToAutoBase(selectionFileIDs()) }
+    /// The explicit-files form (the MCP `send_to_auto_base` tool passes ids directly; the GUI passes the
+    /// selection via the wrapper above).
+    @discardableResult func sendToAutoBase(_ fileIDs: Set<String>) -> Int {
         let eff = effectivePartition.keyByFile
         var bySlab: [String: Set<String>] = [:]   // slab id → file: ids currently on it
         var reverted = Set<String>()              // plain paths actually overridden
-        for f in selectionFileIDs() {
+        for f in fileIDs {
             let plain = Self.plainPath(f)
             if let cur = eff[plain], cur.isSlabKey { bySlab[cur, default: []].insert(f); reverted.insert(plain) }
             if overlay.basePins[plain] != nil { reverted.insert(plain) }

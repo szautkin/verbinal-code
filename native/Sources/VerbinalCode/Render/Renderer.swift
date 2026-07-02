@@ -958,6 +958,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         desc.usage = [.renderTarget, .shaderRead]
         desc.storageMode = .shared
         guard let tex = context.device.makeTexture(descriptor: desc) else { return nil }
+        // Advance the time-based animations (camera flight / eased zoom / rebuild morph) before rendering:
+        // when the window isn't drawing (hidden, occluded, App Nap — the headless MCP case), `draw` never
+        // runs, so without this a camera_frame would hang mid-flight and a rebuild morph would show STALE
+        // positions forever. Both are keyed to wall-clock time, so a capture a moment after the command
+        // sees the landed state — exactly what the live view would show.
+        let now = CACurrentMediaTime()
+        camera.advanceAnimations(now: now)
+        advanceMorph(now: now)
         renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
         // (The next on-screen draw re-ensures the view-sized targets, so capturing at a different size
         // costs one reallocation on the following frame — imperceptible for an explicit capture.)
