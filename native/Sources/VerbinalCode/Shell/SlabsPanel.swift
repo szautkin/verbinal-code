@@ -28,7 +28,13 @@ struct SlabsPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider()
-            if model.basesMode { islandList } else { empty }
+            if model.basesMode {
+                islandList
+                Divider()
+                storageRow
+            } else {
+                empty
+            }
         }
     }
 
@@ -46,7 +52,6 @@ struct SlabsPanel: View {
                     hiddenRows(hidden)
                 }
             }
-            Section("Layout storage") { storageRow }
         }
         .listStyle(.sidebar)
         .animation(.default, value: model.activePlateModule)
@@ -92,9 +97,10 @@ struct SlabsPanel: View {
         }
     }
 
-    /// The committable-layout toggle: keep the authored layout (slabs, moved files, groups, plate
-    /// positions, hidden islands) in `.verbinal-code/overlay.json` inside the repo, so committing it
-    /// shares the CodeWorld with the team. Off = private app storage only (the default).
+    /// The committable-layout toggle (a panel FOOTER, outside the List — a List row won't grow for the
+    /// wrapping caption): keep the authored layout (slabs, moved files, groups, plate positions, hidden
+    /// islands) in `.verbinal-code/overlay.json` inside the repo, so committing it shares the CodeWorld
+    /// with the team. Off = private app storage only (the default).
     private var storageRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: Binding(get: { model.repoStorageEnabled }, set: { model.setRepoStorage($0) })) {
@@ -105,9 +111,10 @@ struct SlabsPanel: View {
             Text(model.repoStorageEnabled
                  ? "Saving to .verbinal-code/overlay.json — commit it to share this layout. A pulled change applies live."
                  : "Layout is stored privately in the app. Turn on to keep it in the repo as .verbinal-code/overlay.json.")
-                .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.panelCaption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 3)
+        .padding(10)
     }
 
     private var header: some View {
