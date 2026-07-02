@@ -31,6 +31,7 @@ final class BoardMTKView: MTKView {
     // Slab-move: a plain drag STARTING on a slab's plate relocates the whole island (no mode toggle). Reuses the
     // plate-move pipeline (onGrabSlab makes it the active plate; the drag drives onMoveDrag → setSlabCenter).
     var islandPlateUnder: ((SIMD3<Float>, SIMD3<Float>) -> String?)?   // ray → the island id (base or slab) whose plate is under it, or nil
+    var islandCenterUnder: ((SIMD3<Float>, SIMD3<Float>) -> SIMD3<Float>?)?   // ray → the 3-D centre of the island under it (plate OR any glyph on it) — the ⌃-drag inspect-orbit pivot
     var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
     var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
@@ -127,11 +128,13 @@ final class BoardMTKView: MTKView {
     enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, moveSlab, marquee, fileDrag, orbit }
     nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool, moveFilesMode: Bool,
                                         hasActiveGroup: Bool, hasSlabCenter: Bool, shift: Bool, option: Bool,
+                                        control: Bool = false,
                                         onSlabPlate: Bool, hitSelectedFile: Bool) -> PressIntent {
         if resizeMode && hasActiveGroup && hasSlabCenter { return .resizeSlab }   // drag the active slab's edge → resize
         if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
             return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
         }
+        if control { return .orbit }                                             // ⌃-drag = INSPECT: orbit around the island under the cursor (wins over move-slab/file-drag — a plate press must not relocate it)
         if option { return .orbit }                                              // ⌥-drag = camera PAN (resolved in the mouseDragged fallback)
         if shift { return .marquee }                                             // ⇧/⌘-drag = box-select (additive)
         if moveFilesMode {                                                        // MOVE-FILES: drag a selected FILE moves it; anything else just orbits
@@ -171,10 +174,12 @@ final class BoardMTKView: MTKView {
         // (→ relocate the island) and/or a selected GLYPH (→ move files). The intent picks which wins.
         var hitSelFile = false; var slabID: String?
         if let (o, d) = worldRay(at: p) { slabID = islandPlateUnder?(o, d) ?? nil; hitSelFile = armsFileDrag?(o, d) == true }
+        let control = event.modifierFlags.contains(.control)
         switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode, moveFilesMode: moveFilesMode,
                                 hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
                                 shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),
                                 option: event.modifierFlags.contains(.option),
+                                control: control,
                                 onSlabPlate: slabID != nil, hitSelectedFile: hitSelFile) {
         case .resizeSlab:  resizing = true                                   // a drag grows/shrinks the active slab's zone
         case .tumblePlate: rotateStart = p                                   // whole start point — vertical drag drives pitch
@@ -183,8 +188,16 @@ final class BoardMTKView: MTKView {
         case .marquee:     marqueeStart = p                                  // box-select; ⇧/⌘ adds, plain replaces
                            marqueeAdditive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         case .fileDrag:    if let g = groundPoint(at: p) { fileDragArmed = true; fileDragStart = (g, p) }
-        case .orbit:       camera.beginOrbit(pivot: groundPoint(at: p))      // orbit spins around the spot GRABBED
-        }                                                                    // (sky / far press → classic centre orbit)
+        case .orbit:
+            // ⌃ = INSPECT the island under the cursor: pivot on its exact 3-D centre (forced — however far),
+            // so yaw circles it and tilt tips over it, showing its files/functions from every side. Plain
+            // orbit pivots on the spot grabbed; sky / far press → classic centre orbit.
+            if control, let (o, d) = worldRay(at: p), let c = islandCenterUnder?(o, d) {
+                camera.beginOrbit(pivot: c, force: true)
+            } else {
+                camera.beginOrbit(pivot: groundPoint(at: p))
+            }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {

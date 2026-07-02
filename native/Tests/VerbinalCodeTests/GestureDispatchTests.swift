@@ -12,11 +12,12 @@ final class GestureDispatchTests: XCTestCase {
     private typealias Intent = BoardMTKView.PressIntent
     private func intent(resize: Bool = false, move: Bool = false, rotate: Bool = false, moveFiles: Bool = false,
                         activeGroup: Bool = false, slabCenter: Bool = false,
-                        shift: Bool = false, option: Bool = false,
+                        shift: Bool = false, option: Bool = false, control: Bool = false,
                         onSlabPlate: Bool = false, hitSelectedFile: Bool = false) -> Intent {
         BoardMTKView.pressIntent(resizeMode: resize, moveMode: move, rotateMode: rotate, moveFilesMode: moveFiles,
                                  hasActiveGroup: activeGroup, hasSlabCenter: slabCenter,
-                                 shift: shift, option: option, onSlabPlate: onSlabPlate, hitSelectedFile: hitSelectedFile)
+                                 shift: shift, option: option, control: control,
+                                 onSlabPlate: onSlabPlate, hitSelectedFile: hitSelectedFile)
     }
 
     func testPlainDragOrbitsTheScene() {
@@ -30,6 +31,15 @@ final class GestureDispatchTests: XCTestCase {
         XCTAssertEqual(intent(moveFiles: true, option: true, hitSelectedFile: true), .orbit, "⌥ wins over file-drag")
         XCTAssertEqual(intent(shift: true), .marquee, "⇧/⌘-drag box-selects")
         XCTAssertEqual(intent(shift: true, onSlabPlate: true), .marquee, "⇧ wins over move-slab")
+    }
+
+    /// ⌃-drag = INSPECT: orbit around the island under the cursor. It must win over move-slab (a ⌃-press
+    /// on a plate spins the camera around the island — it never relocates it) and over file-drag.
+    func testControlDragInspectOrbitWinsOverPlateAndFileDrags() {
+        XCTAssertEqual(intent(control: true), .orbit, "⌃-drag orbits")
+        XCTAssertEqual(intent(control: true, onSlabPlate: true), .orbit, "⌃ on a plate INSPECTS the island, never moves it")
+        XCTAssertEqual(intent(moveFiles: true, control: true, hitSelectedFile: true), .orbit, "⌃ wins over file-drag")
+        XCTAssertEqual(intent(shift: true, control: true), .orbit, "⌃ outranks ⇧ (inspect over marquee)")
     }
 
     func testDragSlabPlateMovesTheIsland() {

@@ -717,6 +717,19 @@ struct AppActions {
         m.moveFilesToIsland(island, use)
         return "moved \(use.count) file(s) onto \(island)"
     }
+    /// Style ANY island (a default base OR a user slab): tint and/or floor caption. Empty string clears.
+    func setIslandStyle(_ id: String, color: String?, caption: String?) -> String {
+        let isBase = m.basePartition.bases.contains { $0.id == id }
+        let isSlab = m.overlay.slabs.contains { $0.id == id }
+        guard isBase || isSlab else { return "unknown island \(id) — see list_bases / list_slabs" }
+        var did: [String] = []
+        if let color { m.setIslandColor(id, color); did.append(color.isEmpty ? "color cleared" : "color \(color)") }
+        if let caption { m.setIslandCaption(id, caption); did.append(caption.isEmpty ? "caption cleared" : "caption “\(caption)”") }
+        guard !did.isEmpty else { return "nothing to change — pass color and/or caption" }
+        noteReading(id)
+        return "\(m.islandDisplayName(id)): " + did.joined(separator: ", ")
+    }
+
     /// Where the authored layout lives: toggle the committable in-repo copy (`.verbinal-code/overlay.json`)
     /// on/off, or report the current location when `on` is omitted.
     func layoutStorage(_ on: Bool?) -> String {

@@ -25,6 +25,8 @@ final class SceneOverlayTests: XCTestCase {
             BoardGroup(id: "group:1", name: "Domain", members: ["file:app/Main.swift"], rule: GroupRule(under: "app/"), colorHex: "#FF8800"),
             BoardGroup(id: "group:2", name: "Events", rule: GroupRule(kind: .function), collapsed: true),
         ]
+        o.baseColors = ["base:src": "#22AACC"]      // default-island style overrides survive the trip too
+        o.baseCaptions = ["base:src": "CORE"]
         let data = try JSONEncoder().encode(o)
         XCTAssertEqual(try JSONDecoder().decode(SceneOverlay.self, from: data), o)
     }

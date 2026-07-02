@@ -20,6 +20,7 @@ final class SlabsPanelSnapshotTests: XCTestCase {
         m.functionsByFile = [:]; m.importsByFile = [:]; m.callEdges = []; m.externalRefs = []
         m.setBasesMode(true)
         _ = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        m.focusPlate(m.basePartition.bases[0].id)   // board-selected island → its row highlights + expands
 
         let size = NSSize(width: 340, height: 640)
         let host = NSHostingView(rootView:

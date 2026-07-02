@@ -70,6 +70,29 @@ final class SlabPartitionTests: XCTestCase {
         XCTAssertEqual(a, m.effectivePartition)
     } }
 
+    /// Any island can be styled — a DEFAULT base takes a colour + floor caption via the overlay overrides
+    /// (a slab routes to its own colour/name), both feed the build, and empty clears back to automatic.
+    func testIslandStyleForDefaultBasesAndSlabs() { withModel { m in
+        m.setBasesMode(true)
+        let base = m.basePartition.bases[0].id
+        m.setIslandColor(base, "#FF0000")
+        m.setIslandCaption(base, "CORE")
+        XCTAssertEqual(m.slabColorsForBuild[base]?.x ?? 0, 1.0, accuracy: 0.02, "the base tint override feeds the build")
+        XCTAssertEqual(m.plateCaptionsForBuild[base], "CORE", "the base caption feeds the island floor")
+
+        let slab = m.createSlab(name: "Mine")
+        m.setIslandColor(slab, "#00FF00")           // slab key routes to the slab's own colour
+        m.setIslandCaption(slab, "Renamed")         // …and caption = its NAME
+        XCTAssertEqual(m.overlay.slabs.first { $0.id == slab }?.colorHex, "#00FF00")
+        XCTAssertEqual(m.overlay.slabs.first { $0.id == slab }?.name, "Renamed")
+        XCTAssertEqual(m.plateCaptionsForBuild[slab], "Renamed")
+
+        m.setIslandColor(base, nil)                 // clear → back to the hashed district colour
+        m.setIslandCaption(base, "")
+        XCTAssertNil(m.overlay.baseColors[base])
+        XCTAssertNil(m.plateCaptionsForBuild[base], "cleared caption leaves the island anonymous again")
+    } }
+
     /// The Selection rows' "island · pin" badge: `fileIsland` names the island a file lives on and flags
     /// a user OVERRIDE (slab claim or base pin) vs its auto-cluster placement.
     func testFileIslandNameAndOverrideFlag() { withModel { m in

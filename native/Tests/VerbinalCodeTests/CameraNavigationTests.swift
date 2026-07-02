@@ -246,6 +246,10 @@ final class CameraNavigationTests: XCTestCase {
         c.beginOrbit(pivot: SIMD3<Float>(500, 0, 500))        // a shallow ray hit half a map away
         c.orbit(dx: 30, dy: 10)
         XCTAssertEqual(c.target, t0, "an absurdly far pivot is rejected (would whip the camera)")
+        // …but an EXPLICIT pivot (⌃-drag "inspect this island") is honoured however far away it is.
+        c.beginOrbit(pivot: SIMD3<Float>(500, 0, 500), force: true)
+        c.orbit(dx: 30, dy: 10)
+        XCTAssertNotEqual(c.target, t0, "a forced pivot orbits the far island (the ⌃-drag inspect intent)")
     }
 
     /// Elevation clamping still holds under a pivot, and the pivot survives into the flick coast so a

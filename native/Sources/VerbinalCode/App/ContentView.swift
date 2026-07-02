@@ -220,11 +220,16 @@ struct ContentView: View {
             let pinned = (pinnedPlate == id)
             if let base = model.basePartition.bases.first(where: { $0.id == id }) {
                 anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
-                    PlateCard(base: base, partition: model.basePartition, onJump: pinBase, yawDegrees: cameraYaw())
+                    PlateCard(base: base, partition: model.basePartition, onJump: pinBase, yawDegrees: cameraYaw(),
+                              colorHex: model.overlay.baseColors[id], caption: model.overlay.baseCaptions[id],
+                              onSetColor: pinned ? { model.setIslandColor(id, $0) } : nil,
+                              onSetCaption: pinned ? { model.setIslandCaption(id, $0) } : nil)
                 }
             } else if let slab = model.overlay.slabs.first(where: { $0.id == id }) {   // a user slab island gets its own card
                 anchoredCard(id: id, tint: BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor, pinned: pinned) {
-                    SlabCard(slab: slab, fileCount: model.effectivePartition.slabFileCount[slab.id] ?? 0, yawDegrees: cameraYaw())
+                    SlabCard(slab: slab, fileCount: model.effectivePartition.slabFileCount[slab.id] ?? 0, yawDegrees: cameraYaw(),
+                             onSetColor: pinned ? { model.setSlabColor(id, $0) } : nil,
+                             onRename: pinned ? { model.renameSlab(id, $0) } : nil)
                 }
             }
         }
@@ -412,6 +417,7 @@ struct ContentView: View {
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 helpRow("Orbit the scene", "drag — 360°, around the spot you grab  (⌥/right-drag = pan)")
+                helpRow("Inspect an island", "⌃-drag — orbit around ITS centre, see its files from all sides")
                 helpRow("Select", "click  ·  box-select: ⇧-drag")
                 helpRow("Add / remove", "⇧-click  /  ⇧-drag")
                 helpRow("Clear selection", "click empty space  ·  Esc")

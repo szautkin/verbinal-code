@@ -38,6 +38,12 @@ struct SceneOverlay: Codable, Equatable {
     /// overriding its auto-cluster. (Dragging a file onto a custom SLAB instead records it in that slab's
     /// `members`; the two are kept mutually exclusive.) Applied in `AppModel.effectivePartition`. Authored & persisted.
     var basePins: [String: String] = [:]
+    /// Per-BASE island tint overrides (`base:` key → #RRGGBB) — a DEFAULT island can be coloured like a
+    /// user slab (whose tint lives on the `Slab` itself). Authored & persisted.
+    var baseColors: [String: String] = [:]
+    /// Per-BASE island floor captions (`base:` key → text) — names a DEFAULT island on the board the way a
+    /// slab's name is sprayed on its floor. Authored & persisted.
+    var baseCaptions: [String: String] = [:]
     var version: Int = 1
 
     static let `default` = SceneOverlay()
@@ -45,7 +51,7 @@ struct SceneOverlay: Codable, Equatable {
     init() {}
     // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
     // (which would silently reset the user's groups). The synthesized encoder is kept.
-    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, basePins, version }
+    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, basePins, baseColors, baseCaptions, version }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
@@ -64,6 +70,8 @@ struct SceneOverlay: Codable, Equatable {
         excludedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .excludedDirs) ?? []
         includedDirs = try c.decodeIfPresent(Set<String>.self, forKey: .includedDirs) ?? []
         basePins = try c.decodeIfPresent([String: String].self, forKey: .basePins) ?? [:]
+        baseColors = try c.decodeIfPresent([String: String].self, forKey: .baseColors) ?? [:]
+        baseCaptions = try c.decodeIfPresent([String: String].self, forKey: .baseCaptions) ?? [:]
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
     // Sets encode as SORTED arrays (and `.sortedKeys` orders the dictionaries) so the encoded overlay is
@@ -79,6 +87,8 @@ struct SceneOverlay: Codable, Equatable {
         try c.encode(excludedDirs.sorted(), forKey: .excludedDirs)
         try c.encode(includedDirs.sorted(), forKey: .includedDirs)
         try c.encode(basePins, forKey: .basePins)
+        try c.encode(baseColors, forKey: .baseColors)
+        try c.encode(baseCaptions, forKey: .baseCaptions)
         try c.encode(version, forKey: .version)
     }
 

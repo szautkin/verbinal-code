@@ -147,6 +147,13 @@ struct BoardViewport: NSViewRepresentable {
             }
             // Island-move: a plain drag starting on ANY island's plate (base OR slab) relocates it (no Move toggle).
             view.islandPlateUnder = { [weak renderer] o, d in AppModel.shared.islandPlateUnder(renderer?.pick(origin: o, dir: d)) }
+            // ⌃-drag inspect-orbit: the pivot is the 3-D centre of the island under the press — its plate or
+            // any glyph riding it — so the camera circles THAT island. nil (open water / no island) → the
+            // grabbed-point orbit fallback.
+            view.islandCenterUnder = { [weak renderer] o, d in
+                guard let key = AppModel.shared.islandKey(forPick: renderer?.pick(origin: o, dir: d)) else { return nil }
+                return renderer?.plateCenter(of: key)
+            }
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
             view.onEscape = { AppModel.shared.clearAllInteraction() }                 // Esc → clear selection + active plate + tool modes
             // RTS move-command: right-click a destination island while files are selected → re-home them there,

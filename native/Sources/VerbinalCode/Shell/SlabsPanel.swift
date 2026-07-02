@@ -41,20 +41,40 @@ struct SlabsPanel: View {
     private var islandList: some View {
         let counts = effectiveCounts
         let hidden = model.skippableDirs().filter { $0.excluded }
-        return List {
-            Section("Custom slabs") { customRows(counts) }
-            Section("Default islands") { defaultRows(counts) }
-            if !hidden.isEmpty {
-                Section("Hidden islands") {
-                    Text("Non-code dirs (every dot-dir, plus node_modules, dist, build, vendor, target…) are hidden by default so they don't clutter the archipelago. Restore any here.")
-                        .font(.panelCaption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
-                    hiddenRows(hidden)
+        // ScrollViewReader: a board click focuses an island (rightTab flips here) → bring ITS row into view.
+        return ScrollViewReader { proxy in
+            List {
+                Section("Custom slabs") { customRows(counts) }
+                Section("Default islands") { defaultRows(counts) }
+                if !hidden.isEmpty {
+                    Section("Hidden islands") {
+                        Text("Non-code dirs (every dot-dir, plus node_modules, dist, build, vendor, target…) are hidden by default so they don't clutter the archipelago. Restore any here.")
+                            .font(.panelCaption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
+                        hiddenRows(hidden)
+                    }
                 }
             }
+            .listStyle(.sidebar)
+            .animation(.default, value: model.activePlateModule)
+            .onChange(of: model.activePlateModule) { _, key in
+                if let key { withAnimation { proxy.scrollTo(key, anchor: .center) } }
+            }
         }
-        .listStyle(.sidebar)
-        .animation(.default, value: model.activePlateModule)
+    }
+
+    /// SwiftUI Color → "#RRGGBB" (the overlay's colour vocabulary), shared by both row kinds' pickers.
+    static func hexString(_ c: Color) -> String {
+        let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
+        return String(format: "#%02X%02X%02X", Int((n.redComponent * 255).rounded()),
+                      Int((n.greenComponent * 255).rounded()), Int((n.blueComponent * 255).rounded()))
+    }
+
+    /// The "this island is selected on the board" row treatment shared by both row kinds.
+    @ViewBuilder static func rowHighlight(_ active: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(Color.accentColor.opacity(active ? 0.14 : 0))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(active ? 0.45 : 0), lineWidth: 1))
     }
 
     @ViewBuilder private func customRows(_ counts: [String: Int]) -> some View {
@@ -180,7 +200,7 @@ private struct SlabRow: View {
             HStack(spacing: 8) {
                 ColorPicker("", selection: Binding(
                     get: { BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor },
-                    set: { c in let hex = Self.hex(c); DispatchQueue.main.async { model.setSlabColor(slab.id, hex) } }))
+                    set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { model.setSlabColor(slab.id, hex) } }))
                     .labelsHidden().frame(width: 28)
                 TextField("name", text: $name).textFieldStyle(.plain).font(.panelRowSubtitle)
                     .onSubmit { model.renameSlab(slab.id, name.isEmpty ? slab.name : name) }
@@ -220,7 +240,9 @@ private struct SlabRow: View {
             }
             if active { IslandFiles(model: model, key: slab.id) }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 3).padding(.horizontal, 4)
+        .background(SlabsPanel.rowHighlight(active))   // selected on the board → its row lights up here
+        .id(slab.id)                                   // scroll-to target for the board-click focus
         .onAppear { name = slab.name; contains = slab.rule?.query ?? ""; under = slab.rule?.under ?? "" }
     }
 
@@ -239,11 +261,6 @@ private struct SlabRow: View {
         model.setSlabRule(slab.id, r.isEmpty ? nil : r)
     }
 
-    private static func hex(_ c: Color) -> String {
-        let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
-        return String(format: "#%02X%02X%02X", Int((n.redComponent * 255).rounded()),
-                      Int((n.greenComponent * 255).rounded()), Int((n.blueComponent * 255).rounded()))
-    }
 }
 
 // MARK: - default (auto-base) island row — read, hide, promote
@@ -257,9 +274,17 @@ private struct DefaultIslandRow: View {
 
     private var active: Bool { model.activePlateModule == base.id }
 
+    @State private var caption = ""
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
+                // A default island can be tinted like a slab — the override lives in overlay.baseColors.
+                ColorPicker("", selection: Binding(
+                    get: { BoardLayout.groupColor(model.overlay.baseColors[base.id], base.id).swiftColor },
+                    set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { model.setIslandColor(base.id, hex) } }))
+                    .labelsHidden().frame(width: 28)
+                    .help("Island colour — overrides the automatic district tint")
                 Image(systemName: base.isHub ? "sun.max.fill" : "hexagon.fill")
                     .foregroundStyle(base.isHub ? Color.orange : Color.secondary).frame(width: 18)
                 Text(base.name).font(.panelRowSubtitle).lineLimit(1)
@@ -276,6 +301,13 @@ private struct DefaultIslandRow: View {
                         .help("Hide this island (skip “\(dir)”) — restore it under “Hidden islands” below")
                 }
             }
+            HStack(spacing: 6) {
+                Image(systemName: "paintbrush").font(.system(size: 9)).foregroundStyle(.secondary)
+                    .help("Spray a caption on the island's floor (like a slab's name)")
+                TextField("caption on the island floor…", text: $caption)
+                    .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
+                    .onSubmit { model.setIslandCaption(base.id, caption) }
+            }
             HStack(spacing: 8) {
                 Button {
                     _ = model.createSlab(name: base.name, members: Set(base.files.map { "file:" + $0 }))
@@ -287,7 +319,10 @@ private struct DefaultIslandRow: View {
             }
             if active { IslandFiles(model: model, key: base.id) }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 3).padding(.horizontal, 4)
+        .background(SlabsPanel.rowHighlight(active))   // selected on the board → its row lights up here
+        .id(base.id)                                   // scroll-to target for the board-click focus
+        .onAppear { caption = model.overlay.baseCaptions[base.id] ?? "" }
     }
 }
 

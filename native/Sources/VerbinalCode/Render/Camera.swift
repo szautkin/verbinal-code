@@ -163,9 +163,11 @@ final class Camera {
 
     /// Arm the next orbit drag with its pivot (nil / self-target ⇒ the classic screen-centre orbit).
     /// A shallow ray can hit the ground absurdly far away — pivoting there whips the camera, so anything
-    /// beyond the frameable neighbourhood falls back to the classic orbit.
-    func beginOrbit(pivot: SIMD3<Float>?) {
+    /// beyond the frameable neighbourhood falls back to the classic orbit. `force` skips that guard for
+    /// an EXPLICIT pivot (⌃-drag "inspect this island": the island's centre is the point, however far).
+    func beginOrbit(pivot: SIMD3<Float>?, force: Bool = false) {
         guard let p = pivot else { orbitPivot = nil; return }
+        if force { orbitPivot = p; return }
         let dxz = simd_length(SIMD2<Float>(p.x - target.x, p.z - target.z))
         orbitPivot = dxz <= max(distance * 1.5, 8) ? p : nil
     }

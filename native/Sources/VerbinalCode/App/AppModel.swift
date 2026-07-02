@@ -507,15 +507,40 @@ final class AppModel: ObservableObject {
     var baseKeyByFile: [String: String] { basesMode ? effectivePartition.keyByFile : [:] }
     /// Inter-island dependency ribbons for the bases build — the EFFECTIVE links (re-bundled when slabs move files).
     var baseLinksForBuild: [BaseLink] { basesMode ? effectivePartition.links : [] }
-    /// Per-key slab tint overrides for the bases build; auto-bases fall back to the hashed district colour.
-    var slabColorsForBuild: [String: SIMD3<Float>] { basesMode ? effectivePartition.slabColors : [:] }
-    /// On-board NAME captions, user slabs only (an island that actually holds files) → so you can tell which
-    /// island is which slab. Auto-bases stay uncaptioned, so a NAMED island reads as "this is one of mine".
+    /// Per-key island tint overrides for the bases build: user slabs (their own colour), PLUS any DEFAULT
+    /// island the user recoloured (`overlay.baseColors`). Everything else falls back to the hashed district colour.
+    var slabColorsForBuild: [String: SIMD3<Float>] {
+        guard basesMode else { return [:] }
+        var m = effectivePartition.slabColors
+        for (key, hex) in overlay.baseColors { m[key] = BoardLayout.groupColor(hex, key) }
+        return m
+    }
+    /// On-board NAME captions: every enabled user slab (its name), PLUS any DEFAULT island the user
+    /// captioned (`overlay.baseCaptions`) — so a repo-default island can be named/sprayed too.
     var plateCaptionsForBuild: [String: String] {
         guard basesMode else { return [:] }
         var m: [String: String] = [:]
+        for (key, text) in overlay.baseCaptions where !text.isEmpty { m[key] = text }
         for s in overlay.slabs where s.enabled { m[s.id] = s.name }   // every enabled slab renders a zone now → caption it even when empty
         return m
+    }
+    /// Style ANY island: a user slab routes to its own colour; a default island records a per-base
+    /// override in the overlay. Empty/nil clears back to the hashed district colour. Persisted.
+    func setIslandColor(_ key: String, _ hex: String?) {
+        if key.isSlabKey { setSlabColor(key, hex ?? "") ; return }
+        let v = (hex?.isEmpty == false) ? hex : nil
+        guard overlay.baseColors[key] != v else { return }
+        overlay.baseColors[key] = v
+        overlayChanged()
+    }
+    /// Caption ANY island's floor: a user slab's caption IS its name (rename routes there); a default
+    /// island records a per-base caption. Empty/nil clears it. Persisted.
+    func setIslandCaption(_ key: String, _ text: String?) {
+        if key.isSlabKey { renameSlab(key, text ?? "") ; return }
+        let v = (text?.isEmpty == false) ? text : nil
+        guard overlay.baseCaptions[key] != v else { return }
+        overlay.baseCaptions[key] = v
+        overlayChanged()
     }
     /// Default zone radius for a slab with no explicit size yet (RTS free-zone footprint).
     static let defaultSlabRadius: Float = 4.0
@@ -1526,6 +1551,7 @@ final class AppModel: ObservableObject {
                 focusPlate(id)                                   // plain click focuses: pop the plate + glide the camera to frame it
                 selection = ids
                 selectedFunction = nil; selectedFocusID = id
+                rightTab = .slabs                                // …and show it IN THE PANEL: its row highlights + expands there
             }
             return
         }

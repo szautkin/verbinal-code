@@ -482,6 +482,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var plateCenters: [String: SIMD3<Float>] = [:]   // module → build's 3-D plate centre (incl. elevation)
     private var plateBoundsByModule: [String: Rect] = [:]    // module → build's plate footprint (live-drag selection territory)
 
+    /// The build's 3-D centre of an island plate (base / slab / module key) — the ⌃-drag inspect-orbit pivot.
+    func plateCenter(of key: String) -> SIMD3<Float>? { plateCenters[key] }
+
     func beginPlatePreview(module: String) {
         finishMorph()   // the capture below reads live buffer models — never bake a mid-morph pose in
         platePreview = []; previewFoot = nil
