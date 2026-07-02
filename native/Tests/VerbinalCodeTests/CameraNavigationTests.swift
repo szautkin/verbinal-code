@@ -46,9 +46,62 @@ final class CameraNavigationTests: XCTestCase {
         let c = Camera(); c.target = .zero; c.distance = 10; c.targetDistance = 10
         c.glideTarget(to: SIMD3<Float>(0, 0, 9), now: 0)
         c.zoom(20, towardCursor: SIMD3<Float>(10, 0, 0))   // zoom IN toward the cursor's world point (10,0,0)
+        var t = 0.0
+        for _ in 0..<80 { t += 1.0 / 60; c.advanceAnimations(now: t) }   // the anchored shift rides the eased frames
         XCTAssertGreaterThan(c.target.x, 0.001, "zoom-toward-cursor pulls the orbit target toward the cursor point (XZ)")
-        for _ in 0..<50 { c.advanceAnimations(now: 1.0) }
         XCTAssertEqual(c.target.z, 0, accuracy: 1e-3, "the glide was cancelled (target shift would fight it) — target.z never eased toward the 9 goal")
+    }
+
+    /// The heart of the smarter zoom: the world point under the cursor stays EXACTLY under the cursor
+    /// through the whole eased dive — so aiming at a lone far island and scrolling always reaches it (the
+    /// old damped half-step let it drift away and the zoom bottomed out over empty sea).
+    func testZoomTowardCursorLocksThePointThroughTheEase() {
+        let c = Camera(); c.isOrthographic = true
+        c.target = SIMD3<Float>(0, 0, 0); c.distance = 60; c.targetDistance = 60
+        c.azimuth = 0.7; c.elevation = 0.5
+        let island = SIMD3<Float>(25, 0, -18)                 // a lone island far from the view centre
+        let before = ndc(c, island)
+        var t = 0.0
+        for _ in 0..<10 {                                     // ten wheel notches, eased frames in between
+            c.zoom(20, towardCursor: island)
+            for _ in 0..<12 { t += 1.0 / 60; c.advanceAnimations(now: t) }
+        }
+        for _ in 0..<120 { t += 1.0 / 60; c.advanceAnimations(now: t) }   // settle fully
+        XCTAssertEqual(ndc(c, island).x, before.x, accuracy: 2e-3, "the point under the cursor never drifts (X)")
+        XCTAssertLessThan(c.distance, 8, "…while the camera actually dives")
+        // The island stays under the CURSOR (off-centre), so the target lands beside it scaled by the
+        // dive ratio: |target−island| ≤ initialOffset · d_final/d_initial (~3.3 here) — i.e. the island
+        // fills the final view instead of sliding out of it.
+        XCTAssertEqual(simd_length(SIMD2<Float>(c.target.x - island.x, c.target.z - island.z)), 0, accuracy: 4,
+                       "the dive converges onto the island's neighbourhood, never drifts off it")
+    }
+
+    // MARK: navigation history — B returns from any programmatic jump
+
+    func testFlightPushesHistoryAndGoBackReturns() {
+        let c = Camera(); c.target = SIMD3<Float>(1, 0.6, 2); c.distance = 30; c.targetDistance = 30
+        c.azimuth = 0.7; c.elevation = 0.5
+        let home = (c.target, c.distance, c.azimuth, c.elevation)
+        c.flyTo(target: SIMD3<Float>(40, 0.6, -20), distance: 8, now: 0)      // an island click / F-frame
+        var t = 0.0
+        for _ in 0..<60 { t += 1.0 / 60; c.advanceAnimations(now: t) }
+        XCTAssertEqual(c.target.x, 40, accuracy: 0.1, "flew to the island")
+        XCTAssertTrue(c.goBack(now: t), "history recorded the pose the flight left")
+        for _ in 0..<60 { t += 1.0 / 60; c.advanceAnimations(now: t) }
+        XCTAssertEqual(simd_distance(c.target, home.0), 0, accuracy: 0.1, "B returns to where the user was")
+        XCTAssertEqual(c.distance, home.1, accuracy: 0.1)
+        XCTAssertFalse(c.goBack(now: t), "the back-flight itself pushed nothing — no ping-pong loop")
+    }
+
+    func testMinimapJumpRecordsHistoryButAScrubDoesNot() {
+        let c = Camera(); c.target = .zero; c.distance = 30
+        c.setTargetXZ(x: 50, z: -30)                          // a minimap TELEPORT — far → recorded
+        XCTAssertTrue(c.goBack(now: 0), "a minimap jump is a navigation event")
+        var t = 0.0
+        for _ in 0..<60 { t += 1.0 / 60; c.advanceAnimations(now: t) }
+        XCTAssertEqual(simd_length(c.target), 0, accuracy: 0.1, "back at the origin")
+        c.setTargetXZ(x: 1, z: 1)                             // a scrub's tiny step — not history spam
+        XCTAssertFalse(c.goBack(now: t))
     }
 
     func testGoHomeRestoresSavedFraming() {

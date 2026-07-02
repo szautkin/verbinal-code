@@ -60,6 +60,13 @@ struct SlabsPanel: View {
             .onChange(of: model.activePlateModule) { _, key in
                 if let key { withAnimation { proxy.scrollTo(key, anchor: .center) } }
             }
+            // Selecting a FILE on the board brings ITS island's row into view too — the panel always
+            // shows where the thing you just clicked lives.
+            .onChange(of: model.selectedFocusID) { _, id in
+                guard let id, id.hasPrefix("file:"),
+                      let key = model.effectivePartition.keyByFile[String(id.dropFirst("file:".count))] else { return }
+                withAnimation { proxy.scrollTo(key, anchor: .center) }
+            }
         }
     }
 

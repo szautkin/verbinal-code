@@ -61,12 +61,40 @@ final class Camera {
     }
     private var flight: Flight?
 
+    // MARK: navigation history — every programmatic FLIGHT (island focus, F-frame, minimap jump, home,
+    // MCP camera_frame, a double-click redirect) pushes the pose it left, so B always brings you back to
+    // where you were working. Manual orbit/pan/zoom never push (that's you navigating, not being taken).
+    struct Pose: Equatable {
+        var target: SIMD3<Float>; var distance: Float; var azimuth: Float; var elevation: Float
+    }
+    private(set) var backStack: [Pose] = []
+    private var flyingBack = false
+    private var currentPose: Pose { Pose(target: target, distance: distance, azimuth: azimuth, elevation: elevation) }
+    private func pushHistory() {
+        guard !flyingBack else { return }
+        if backStack.last != currentPose {
+            backStack.append(currentPose)
+            if backStack.count > 50 { backStack.removeFirst() }
+        }
+    }
+    /// Fly back to the pose before the last programmatic jump. false = no history yet.
+    @discardableResult
+    func goBack(now: Double) -> Bool {
+        guard let pose = backStack.popLast() else { return false }
+        flyingBack = true
+        flyTo(target: pose.target, distance: pose.distance, azimuth: pose.azimuth, elevation: pose.elevation,
+              duration: 0.45, now: now)
+        flyingBack = false
+        return true
+    }
+
     /// Begin an eased flight to any subset of a camera pose (each nil component is left alone; each
     /// already-there component is skipped). Azimuth flies the SHORT way around.
     func flyTo(target goalTarget: SIMD3<Float>? = nil, distance goalDistance: Float? = nil,
                azimuth goalAzimuth: Float? = nil, elevation goalElevation: Float? = nil,
                duration: Double = 0.40, now: Double) {
         cancelCoast()
+        pushHistory()   // record where this flight is taking the user FROM (no-op for the back-flight itself)
         var f = Flight(start: now, duration: duration)
         if let g = goalTarget, simd_distance(target, g) > 0.01 { f.fromTarget = target; f.toTarget = g }
         if let g = goalDistance, abs(distance - g) > 0.01 {
@@ -99,7 +127,7 @@ final class Camera {
     func flickPan(_ pointsPerSec: SIMD2<Float>) {
         panCoastVel = simd_length(pointsPerSec) >= Self.coastMinSpeed ? pointsPerSec : .zero
     }
-    func cancelCoast() { orbitCoastVel = .zero; panCoastVel = .zero }
+    func cancelCoast() { orbitCoastVel = .zero; panCoastVel = .zero; zoomAnchor = nil }
     var isCoasting: Bool { orbitCoastVel != .zero || panCoastVel != .zero }
 
     // MARK: per-frame animation clock
@@ -125,8 +153,19 @@ final class Camera {
             busy = true
         }
         if abs(targetDistance - distance) > 1e-3, flight?.toDistance == nil {   // eased zoom — smooths wheel notches
+            let old = distance
             distance += (targetDistance - distance) * (1 - exp(-17 * dt))       // ≈0.25/frame at 60 fps
+            // Cursor-lock: keeping a world point c under a fixed screen point requires the target-to-c
+            // offset to SCALE with the view size (∝ distance): target' = c + (target − c)·(d'/d). XZ-only
+            // (the target keeps its height). Exact in ortho; ground-plane-exact in perspective.
+            if let c = zoomAnchor, old > 0.001 {
+                let f = distance / old
+                target.x = c.x + (target.x - c.x) * f
+                target.z = c.z + (target.z - c.z) * f
+            }
             busy = true
+        } else if zoomAnchor != nil {
+            zoomAnchor = nil   // settled (or a flight owns the distance) → the anchor's job is done
         }
         let decay = exp(-Self.coastDamping * dt)
         if orbitCoastVel != .zero {                              // flick coast (velocities are pts/s → dx = v·dt)
@@ -209,24 +248,26 @@ final class Camera {
     }
 
     /// Zoom by a wheel/pinch delta. Eased (sets `targetDistance`; `advanceAnimations` chases it → smooth wheel
-    /// notches). If a ground point under the cursor is supplied, the orbit target slides toward it as you zoom
-    /// in so that world point stays under the cursor — zoom-TOWARD-cursor (the RTS / Cities-Skylines feel),
-    /// XZ-only so the target height is kept.
+    /// notches). If a ground point under the cursor is supplied it becomes the ZOOM ANCHOR: the target is
+    /// re-aimed each eased frame so that world point stays EXACTLY under the cursor — true zoom-TO-cursor.
+    /// (The old version nudged the target a damped half-step per notch, so a distant island drifted away
+    /// from the cursor as you dove and the zoom could bottom out before ever reaching it.)
     func zoom(_ delta: Float, towardCursor c: SIMD3<Float>? = nil) {
         let cur = targetDistance
         let next = min(max(cur * (1 - delta * 0.01), 1.5), Camera.maxDistance)
         if let c {
-            cancelGlide()        // only zoom-TOWARD-cursor shifts the target → cancel a glide so it doesn't fight; a plain zoom leaves it
+            cancelGlide()        // only zoom-TOWARD-cursor shifts the target → cancel a glide so it doesn't fight
             panCoastVel = .zero  // …and a pan coast (both write `target`)
-            let k = max(-1, min(1, 1 - next / max(cur, 0.001))) * 0.5
-            target.x += (c.x - target.x) * k
-            target.z += (c.z - target.z) * k
+            zoomAnchor = c       // the eased chase in advanceAnimations keeps c pinned under the cursor
         } else if flight?.toDistance != nil {
             flight?.toDistance = nil         // the wheel takes the distance over; a target glide keeps easing
             if flight?.isEmpty == true { flight = nil }
         }
         targetDistance = next
     }
+    /// The world point the current eased zoom keeps under the cursor (nil = plain centre zoom). Cleared by
+    /// any other manual camera input (cancelCoast) and when the eased distance settles.
+    private var zoomAnchor: SIMD3<Float>?
 
     func pan(dx: Float, dy: Float) {
         cancelGlide(); cancelCoast()
@@ -234,9 +275,11 @@ final class Camera {
     }
 
     /// Snap the orbit target to a world XZ point (the minimap click/scrub — RTS-instant). Height, zoom
-    /// and angles are kept; a flight or coast is cancelled like any other manual re-aim.
+    /// and angles are kept; a flight or coast is cancelled like any other manual re-aim. A JUMP (≥ a few
+    /// units) records history — B returns from a minimap teleport; a scrub's tiny steps don't spam it.
     func setTargetXZ(x: Float, z: Float) {
         cancelGlide(); cancelCoast()
+        if simd_length(SIMD2<Float>(x - target.x, z - target.z)) > 4 { pushHistory() }
         target.x = x; target.z = z
     }
     private func applyPan(dx: Float, dy: Float) {

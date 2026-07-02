@@ -255,38 +255,23 @@ struct ContentView: View {
         }
     }
 
-    /// The 3-D-anchored card chrome (tether + island-tracking position + pin/close), shared by the base and
-    /// slab cards. `card` is the panel that floats over the island `id`.
+    /// The 3-D-anchored card chrome (tether + island-tracking position + pin/close), shared by the base,
+    /// slab and file cards. `card` floats near the anchor `id`, placed by `CardPlacement` — fully on
+    /// screen and OFF the shape it annotates (above ▸ below ▸ beside), instead of always straight up.
     @ViewBuilder private func anchoredCard<Card: View>(id: String, tint: Color, pinned: Bool,
                                                        @ViewBuilder card: @escaping () -> Card) -> some View {
         GeometryReader { geo in
             TimelineView(.animation) { _ in
                 if let anchor = plateScreenPoint(id, in: geo.size) {
-                    ZStack(alignment: .topLeading) {
-                        tether(from: anchor, tint: tint)                 // hologram projection beam from the island
+                    PlacedCard(anchor: anchor, viewport: geo.size, tether: tint) {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
-                            .position(x: anchor.x, y: max(118, anchor.y - 134))
                     }
                 }
             }
         }
         .allowsHitTesting(pinned)        // a transient hover card mustn't eat board clicks; a pinned one is interactive
         .transition(.opacity)
-    }
-
-    /// A glowing projection beam from the island up toward the card — what makes the card read as anchored in
-    /// 3-D rather than floating free. A bright node sits ON the island; the line fades as it rises.
-    private func tether(from island: CGPoint, tint: Color) -> some View {
-        ZStack {
-            Path { p in p.move(to: island); p.addLine(to: CGPoint(x: island.x, y: island.y - 96)) }
-                .stroke(LinearGradient(colors: [tint.opacity(0.9), tint.opacity(0)], startPoint: .bottom, endPoint: .top),
-                        lineWidth: 1.5)
-                .shadow(color: tint.opacity(0.6), radius: 2)
-            Circle().fill(tint.opacity(0.22)).frame(width: 17, height: 17).position(island)
-            Circle().fill(tint).frame(width: 6, height: 6).position(island).shadow(color: tint, radius: 5)
-        }
-        .allowsHitTesting(false)
     }
 
     private var closeButton: some View {
@@ -326,23 +311,26 @@ struct ContentView: View {
         // (also skip the hover card for the file whose PINNED card is already up — no doubles)
         if model.livePlateDragCenter == nil, let target = hoveredTarget,
            !(pinnedFile != nil && NodeID.of(target) == "file:" + pinnedFile!) {
-            cardView(for: target)
-                .overlay(alignment: .topTrailing) {
-                    Button(action: closeCard) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                            .padding(5)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close")
+            GeometryReader { geo in
+                PlacedCard(anchor: hoverPoint, viewport: geo.size) {   // placed clear of the cursor + the shape
+                    cardView(for: target)
+                        .overlay(alignment: .topTrailing) {
+                            Button(action: closeCard) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                                    .padding(5)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Close")
+                        }
+                        .onHover { inside in
+                            if inside { cancelClear() } else { scheduleClear() }   // keep open while hovered
+                        }
                 }
-                .onHover { inside in
-                    if inside { cancelClear() } else { scheduleClear() }   // keep open while hovered
-                }
-                .position(x: hoverPoint.x, y: max(110, hoverPoint.y - 95))
-                .id(target.hoverID)        // switch = remove old / insert new → cross-fade
-                .transition(.opacity)
+            }
+            .id(target.hoverID)        // switch = remove old / insert new → cross-fade
+            .transition(.opacity)
         }
     }
 
@@ -448,6 +436,7 @@ struct ContentView: View {
                 helpRow("Pan / zoom", "⌥- or right-drag  ·  scroll")
                 helpRow("Keyboard camera", "WASD/arrows pan · Q/E rotate · +/− zoom · F frame")
                 helpRow("Frame selection", "F flies to fit it  ·  F again (empty) = home")
+                helpRow("Back", "B — return to where you were before the last jump (island click, double-click, minimap, F)")
                 helpRow("Flick the view", "release a moving drag — it coasts")
                 helpRow("Open code", "double-click")
             }

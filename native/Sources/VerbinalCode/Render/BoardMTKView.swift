@@ -386,6 +386,7 @@ final class BoardMTKView: MTKView {
         switch event.charactersIgnoringModifiers {
         case "p": camera.isOrthographic.toggle(); onCameraMove?()
         case "f": onFrameView?()                                             // frame the selection (or home if none)
+        case "b": if camera.goBack(now: CACurrentMediaTime()) { onCameraMove?() }   // BACK — the camera spot before the last jump
         case "w": camera.pan(dx: 0, dy: +panStep); onCameraMove?()           // WASD pans the map
         case "s": camera.pan(dx: 0, dy: -panStep); onCameraMove?()
         case "a": camera.pan(dx: +panStep, dy: 0); onCameraMove?()
