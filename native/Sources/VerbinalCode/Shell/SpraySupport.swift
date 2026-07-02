@@ -9,7 +9,8 @@ struct SprayTag: Codable, Equatable {
 }
 
 // Graffiti palette — the single RGB source of truth (shared by the SwiftUI swatches and the
-// Metal texture generator). Linear-ish sRGB components.
+// Metal texture generator). Linear-ish sRGB components. APPEND-ONLY: persisted `colorIndex` values
+// (sprays shard + marks.json) index into this array, so existing entries must never move.
 let sprayRGB: [SIMD3<Float>] = [
     SIMD3<Float>(0.95, 0.25, 0.25),   // red
     SIMD3<Float>(0.98, 0.60, 0.15),   // orange
@@ -18,7 +19,16 @@ let sprayRGB: [SIMD3<Float>] = [
     SIMD3<Float>(0.30, 0.80, 0.95),   // cyan
     SIMD3<Float>(0.95, 0.45, 0.85),   // pink
     SIMD3<Float>(0.96, 0.96, 0.96),   // white
+    SIMD3<Float>(0.30, 0.45, 0.95),   // blue
+    SIMD3<Float>(0.62, 0.40, 0.95),   // purple
+    SIMD3<Float>(0.25, 0.85, 0.72),   // teal
+    SIMD3<Float>(0.72, 0.52, 0.30),   // brown
+    SIMD3<Float>(0.62, 0.66, 0.72),   // slate
 ]
+
+/// The shared swatch grid for the card sections (MARK / SPRAY): fixed cells, seven per row, so twelve
+/// colours read as a tidy two-row block instead of one cramped strip.
+let swatchGridColumns = Array(repeating: GridItem(.fixed(20), spacing: 7, alignment: .center), count: 7)
 
 func sprayRGBclamped(_ index: Int) -> SIMD3<Float> { sprayRGB[max(0, min(index, sprayRGB.count - 1))] }
 func sprayColor(_ index: Int) -> Color {
@@ -52,8 +62,8 @@ struct MarkSection: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear colour + shape marks")
                 }
             }
-            // Colour: the spray palette as one-tap swatches, plus a free picker for anything else.
-            HStack(spacing: 10) {
+            // Colour: the palette as a tidy grid of one-tap swatches, the free picker as the last cell.
+            LazyVGrid(columns: swatchGridColumns, alignment: .leading, spacing: 7) {
                 ForEach(sprayRGB.indices, id: \.self) { i in
                     Circle()
                         .fill(sprayColor(i))
@@ -66,7 +76,7 @@ struct MarkSection: View {
                 ColorPicker("", selection: Binding(
                     get: { (ov.color ?? SIMD3<Float>(0.7, 0.7, 0.7)).swiftColor },
                     set: { c in DispatchQueue.main.async { update { $0.color = c.simd3 } } }))
-                    .labelsHidden().frame(width: 22)
+                    .labelsHidden().frame(width: 20, height: 18).clipped()
                     .help("Any colour")
             }
             // Shape: the box is the default; any other glyph makes the file a landmark (both view modes).
@@ -79,6 +89,7 @@ struct MarkSection: View {
                     }
                 }
                 .labelsHidden().pickerStyle(.menu).controlSize(.small)
+                Spacer(minLength: 0)
             }
         }
     }
@@ -110,8 +121,8 @@ struct SpraySection: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear spray")
                 }
             }
-            // Round colors on top.
-            HStack(spacing: 10) {
+            // The palette grid on top (same layout as MARK's, so the card reads as one system).
+            LazyVGrid(columns: swatchGridColumns, alignment: .leading, spacing: 7) {
                 ForEach(sprayRGB.indices, id: \.self) { i in
                     Circle()
                         .fill(sprayColor(i))

@@ -37,9 +37,12 @@ final class SprayDecalTests: XCTestCase {
         XCTAssertNoThrow(try DecalPass(device: device, colorFormat: .bgra8Unorm, depthFormat: .depth32Float))
     }
 
-    // The shared palette must clamp out-of-range indices (the texture generator indexes it raw).
+    // The shared palette must clamp out-of-range indices (the texture generator indexes it raw), and
+    // it is APPEND-ONLY: persisted colorIndex values point into it, so the original seven never move.
     func testPaletteClamps() {
-        XCTAssertEqual(sprayRGB.count, 7)
+        XCTAssertGreaterThanOrEqual(sprayRGB.count, 12)
+        XCTAssertEqual(sprayRGB[0], SIMD3<Float>(0.95, 0.25, 0.25), "index 0 is forever red — persisted sprays depend on it")
+        XCTAssertEqual(sprayRGB[6], SIMD3<Float>(0.96, 0.96, 0.96), "index 6 is forever white (package labels use it)")
         XCTAssertEqual(sprayRGBclamped(-5), sprayRGB.first)
         XCTAssertEqual(sprayRGBclamped(999), sprayRGB.last)
     }

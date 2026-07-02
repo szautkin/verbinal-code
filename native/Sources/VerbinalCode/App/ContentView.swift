@@ -221,7 +221,8 @@ struct ContentView: View {
         // NO popover while a plate is being DRAGGED (livePlateDragCenter is set during the move + rebuild window)
         // — a clean view while moving. The card returns (pinned, or on hover after the shared dwell) once the
         // move settles and applyBuiltBoard clears livePlateDragCenter.
-        if model.livePlateDragCenter == nil, let id = pinnedPlate ?? hoveredBase {
+        // ONE popover at a time: a pinned FILE card suppresses the transient island hover card too.
+        if model.livePlateDragCenter == nil, let id = pinnedPlate ?? (pinnedFile == nil ? hoveredBase : nil) {
             let pinned = (pinnedPlate == id)
             if let base = model.basePartition.bases.first(where: { $0.id == id }) {
                 anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
@@ -256,14 +257,15 @@ struct ContentView: View {
     }
 
     /// The 3-D-anchored card chrome (tether + island-tracking position + pin/close), shared by the base,
-    /// slab and file cards. `card` floats near the anchor `id`, placed by `CardPlacement` — fully on
-    /// screen and OFF the shape it annotates (above ▸ below ▸ beside), instead of always straight up.
+    /// slab and file cards. `card` floats near the anchor `id`, placed by `CardPlacement` scored against
+    /// the projected ISLAND footprints + the chrome (toolbar strip, minimap) — so it lands over open sea
+    /// beside the shape, never on the island you're working on or under the toolbar.
     @ViewBuilder private func anchoredCard<Card: View>(id: String, tint: Color, pinned: Bool,
                                                        @ViewBuilder card: @escaping () -> Card) -> some View {
         GeometryReader { geo in
             TimelineView(.animation) { _ in
                 if let anchor = plateScreenPoint(id, in: geo.size) {
-                    PlacedCard(anchor: anchor, viewport: geo.size, tether: tint) {
+                    PlacedCard(anchor: anchor, viewport: geo.size, avoid: avoidRects(in: geo.size), tether: tint) {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
                     }
@@ -272,6 +274,35 @@ struct ContentView: View {
         }
         .allowsHitTesting(pinned)        // a transient hover card mustn't eat board clicks; a pinned one is interactive
         .transition(.opacity)
+    }
+
+    /// The screen regions a floating card should stay OFF: the toolbar/HUD strip, the minimap, and every
+    /// island's projected footprint (ground rect swept up to typical glyph height, so tall towers count).
+    private func avoidRects(in size: CGSize) -> [CGRect] {
+        var rects: [CGRect] = [
+            CGRect(x: 0, y: 0, width: size.width, height: 130),                     // toolbar + HUD pills
+            CGRect(x: 0, y: max(0, size.height - 350), width: 370, height: 350),    // RTS minimap
+        ]
+        guard let cam = model.boardCamera, size.width > 0, size.height > 0 else { return rects }
+        let vp = cam.viewProjection(aspect: Float(size.width / size.height))
+        for isle in model.minimapIslands {
+            let r = isle.rect
+            var mnX = CGFloat.greatestFiniteMagnitude, mnY = CGFloat.greatestFiniteMagnitude
+            var mxX = -CGFloat.greatestFiniteMagnitude, mxY = -CGFloat.greatestFiniteMagnitude
+            var corners = 0
+            for y in [Float(0), 6] {                       // ground plane + a typical glyph height
+                for c in [SIMD3<Float>(r.x, y, r.z), SIMD3<Float>(r.x + r.w, y, r.z),
+                          SIMD3<Float>(r.x, y, r.z + r.d), SIMD3<Float>(r.x + r.w, y, r.z + r.d)] {
+                    guard let p = projectWorldToScreen(c, viewProjection: vp, screenSize: size) else { continue }
+                    mnX = min(mnX, p.x); mxX = max(mxX, p.x); mnY = min(mnY, p.y); mxY = max(mxY, p.y)
+                    corners += 1
+                }
+            }
+            if corners >= 4, mxX > mnX, mxY > mnY {
+                rects.append(CGRect(x: mnX, y: mnY, width: mxX - mnX, height: mxY - mnY))
+            }
+        }
+        return rects
     }
 
     private var closeButton: some View {
@@ -308,11 +339,13 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var hoverCard: some View {
-        // (also skip the hover card for the file whose PINNED card is already up — no doubles)
-        if model.livePlateDragCenter == nil, let target = hoveredTarget,
-           !(pinnedFile != nil && NodeID.of(target) == "file:" + pinnedFile!) {
+        // ONE popover at a time: while ANY card is pinned (file or island), transient hover cards stay
+        // away entirely — hovering must never stack a second card over the one you're working in.
+        // Click another shape to move the pin instead.
+        if model.livePlateDragCenter == nil, pinnedFile == nil, pinnedPlate == nil,
+           let target = hoveredTarget {
             GeometryReader { geo in
-                PlacedCard(anchor: hoverPoint, viewport: geo.size) {   // placed clear of the cursor + the shape
+                PlacedCard(anchor: hoverPoint, viewport: geo.size, avoid: avoidRects(in: geo.size)) {   // placed clear of the shape, islands + chrome
                     cardView(for: target)
                         .overlay(alignment: .topTrailing) {
                             Button(action: closeCard) {

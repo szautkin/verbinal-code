@@ -74,7 +74,9 @@ struct SelectionPanel: View {
         }
     }
     private func sprayName(_ i: Int) -> String {
-        ["Red", "Orange", "Yellow", "Green", "Cyan", "Pink", "White"][min(i, 6)]
+        let names = ["Red", "Orange", "Yellow", "Green", "Cyan", "Pink", "White",
+                     "Blue", "Purple", "Teal", "Brown", "Slate"]
+        return names[min(i, names.count - 1)]
     }
 
     /// One "Move to" menu covering the whole move story: custom slabs, a new slab, any default island
