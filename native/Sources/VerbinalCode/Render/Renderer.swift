@@ -359,6 +359,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         picker.pick(origin: origin, dir: dir)
     }
 
+    /// Forgiving grab: does the ray pass within `inflate` world units of any pick in `ids`? (The file-drag
+    /// arm test for tiny selected glyphs — see ScenePicker.rayHitsAny.)
+    func rayHitsAny(ids: Set<String>, origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> Bool {
+        picker.rayHitsAny(ids: ids, origin: origin, dir: dir, inflate: inflate)
+    }
+
     /// Glow exactly the instances named by `ids` (canonical NodeIDs), clearing any others — the single
     /// source of selection highlight. Each flag write is one atomic 4-byte store (see `writeFlag`);
     /// diffing against the current set keeps it to only what changed.

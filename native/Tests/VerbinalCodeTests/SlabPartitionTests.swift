@@ -70,27 +70,36 @@ final class SlabPartitionTests: XCTestCase {
         XCTAssertEqual(a, m.effectivePartition)
     } }
 
-    /// Any island can be styled — a DEFAULT base takes a colour + floor caption via the overlay overrides
-    /// (a slab routes to its own colour/name), both feed the build, and empty clears back to automatic.
+    /// Any island can be styled — a DEFAULT base takes a colour, a rename (its display NAME, sprayed big
+    /// on the floor), and a CAPTION (the smaller line UNDER the name); a slab routes name/colour to its own
+    /// fields but takes the same caption. All feed the build; empty clears back to automatic.
     func testIslandStyleForDefaultBasesAndSlabs() { withModel { m in
         m.setBasesMode(true)
         let base = m.basePartition.bases[0].id
         m.setIslandColor(base, "#FF0000")
-        m.setIslandCaption(base, "CORE")
+        m.setIslandName(base, "CORE")
+        m.setIslandCaption(base, "the beating heart")
         XCTAssertEqual(m.slabColorsForBuild[base]?.x ?? 0, 1.0, accuracy: 0.02, "the base tint override feeds the build")
-        XCTAssertEqual(m.plateCaptionsForBuild[base], "CORE", "the base caption feeds the island floor")
+        XCTAssertEqual(m.plateCaptionsForBuild[base], "CORE", "the RENAME is the big floor spray")
+        XCTAssertEqual(m.plateSubcaptionsForBuild[base], "the beating heart", "the caption is the line under it")
+        XCTAssertEqual(m.islandDisplayName(base), "CORE", "…and the display name everywhere")
 
         let slab = m.createSlab(name: "Mine")
         m.setIslandColor(slab, "#00FF00")           // slab key routes to the slab's own colour
-        m.setIslandCaption(slab, "Renamed")         // …and caption = its NAME
+        m.setIslandName(slab, "Renamed")            // …and name = its own name field
+        m.setIslandCaption(slab, "hand-picked")     // caption works for slabs too
         XCTAssertEqual(m.overlay.slabs.first { $0.id == slab }?.colorHex, "#00FF00")
         XCTAssertEqual(m.overlay.slabs.first { $0.id == slab }?.name, "Renamed")
         XCTAssertEqual(m.plateCaptionsForBuild[slab], "Renamed")
+        XCTAssertEqual(m.plateSubcaptionsForBuild[slab], "hand-picked")
 
         m.setIslandColor(base, nil)                 // clear → back to the hashed district colour
+        m.setIslandName(base, "")
         m.setIslandCaption(base, "")
         XCTAssertNil(m.overlay.baseColors[base])
-        XCTAssertNil(m.plateCaptionsForBuild[base], "cleared caption leaves the island anonymous again")
+        XCTAssertNil(m.plateCaptionsForBuild[base], "cleared rename leaves the island anonymous again")
+        XCTAssertNil(m.plateSubcaptionsForBuild[base])
+        XCTAssertEqual(m.islandDisplayName(base), m.basePartition.bases[0].name, "display name falls back to the directory")
     } }
 
     /// The Selection rows' "island · pin" badge: `fileIsland` names the island a file lives on and flags

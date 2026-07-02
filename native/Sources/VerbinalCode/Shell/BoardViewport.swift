@@ -127,8 +127,12 @@ struct BoardViewport: NSViewRepresentable {
             // dragging they lift + glide in-buffer (no rebuild); the drop re-homes the files (slab member or
             // base pin) and the rebuild repacks. A drop on no island (or their own) snaps them back.
             view.armsFileDrag = { [weak renderer] o, d in
-                guard let t = renderer?.pick(origin: o, dir: d) else { return false }
-                return AppModel.shared.pickArmsFileDrag(t)   // a selected glyph OR the surface of an island holding the selection
+                guard let renderer else { return false }
+                if let t = renderer.pick(origin: o, dir: d), AppModel.shared.pickArmsFileDrag(t) { return true }
+                // Forgiving near-miss: the exact pick resolved to something else (usually the PLATE — the
+                // selected glyph is tiny), but the ray passes close to a selected FILE glyph → grab the file.
+                let ids = AppModel.shared.fileDragGrabIDs()
+                return !ids.isEmpty && renderer.rayHitsAny(ids: ids, origin: o, dir: d, inflate: 0.6)
             }
             view.onFileDragBegin = { [weak renderer] in
                 AppModel.shared.fileDragActive = true   // → the "Moving N files" HUD pill
@@ -653,6 +657,7 @@ struct BoardViewport: NSViewRepresentable {
             elevations: AppModel.shared.memberFileElevations(),
             plateShape: AppModel.shared.plateShape, plateShapes: AppModel.shared.plateShapes,
             plateColors: AppModel.shared.slabColorsForBuild, plateCaptions: AppModel.shared.plateCaptionsForBuild,
+            plateSubcaptions: AppModel.shared.plateSubcaptionsForBuild,
             slabZones: AppModel.shared.slabZonesForBuild, baseOf: AppModel.shared.baseKeyByFile,
             baseLinks: AppModel.shared.baseLinksForBuild, collapsedBases: AppModel.shared.collapsedBasesForBuild,
             focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,

@@ -335,6 +335,7 @@ enum BoardScene {
                            moduleElevation: layout.moduleElevation, focusedModule: r.focusedModule, shapeOf: layout.shapeOf,
                            plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                            plateColors: r.plateColors, plateCaptions: r.plateCaptions,
+                           plateSubcaptions: r.plateSubcaptions,
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
@@ -849,6 +850,7 @@ enum BoardScene {
                                        moduleElevation: [String: Float], focusedModule: String?,
                                        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
                                        plateColors: [String: SIMD3<Float>], plateCaptions: [String: String],
+                                       plateSubcaptions: [String: String],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow], packageLabels: inout [PackageLabel]) {
@@ -900,12 +902,18 @@ enum BoardScene {
             // The slab's NAME, lying flat over its island so you can tell which island is which slab. Only user
             // slabs are captioned (auto-bases stay anonymous → a NAMED island reads as "mine"). It floats a bit
             // above the glyph carpet and is sized to the island, world-flat (rendered with faceUp in BoardViewport).
+            let side = min(scale.x, scale.z) * 0.62
             if let caption = plateCaptions[mod] {
-                // The slab's NAME sprayed FLAT on its island floor (a graffiti decal painted on the surface,
+                // The island's NAME sprayed FLAT on its floor (a graffiti decal painted on the surface,
                 // not a 3-D billboard) — sized to fill most of the octagon, a hair above the top face.
-                let side = min(scale.x, scale.z) * 0.62
                 packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, rect.centerZ),
                                                   half: side, text: caption, faceUp: true))
+            }
+            if let sub = plateSubcaptions[mod] {
+                // The CAPTION — a smaller second line sprayed UNDER the name (offset toward the island's
+                // front edge; when there is no name it still sits low, like a signature on the floor).
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, rect.centerZ + side * 0.55),
+                                                  half: side * 0.45, text: sub, faceUp: true))
             }
         }
     }

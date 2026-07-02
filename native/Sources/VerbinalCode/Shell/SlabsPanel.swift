@@ -274,6 +274,7 @@ private struct DefaultIslandRow: View {
 
     private var active: Bool { model.activePlateModule == base.id }
 
+    @State private var name = ""
     @State private var caption = ""
 
     var body: some View {
@@ -287,7 +288,11 @@ private struct DefaultIslandRow: View {
                     .help("Island colour — overrides the automatic district tint")
                 Image(systemName: base.isHub ? "sun.max.fill" : "hexagon.fill")
                     .foregroundStyle(base.isHub ? Color.orange : Color.secondary).frame(width: 18)
-                Text(base.name).font(.panelRowSubtitle).lineLimit(1)
+                // Editable NAME — a rename override (↵); clearing restores the directory name.
+                TextField(base.name, text: $name)
+                    .textFieldStyle(.plain).font(.panelRowSubtitle)
+                    .onSubmit { model.setIslandName(base.id, name) }
+                    .help("Rename this island (shown everywhere + sprayed big on its floor); empty restores “\(base.name)”")
                 if base.isHub {
                     Text("HUB").font(.system(size: 8, weight: .bold))
                         .padding(.horizontal, 4).padding(.vertical, 1)
@@ -303,8 +308,8 @@ private struct DefaultIslandRow: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "paintbrush").font(.system(size: 9)).foregroundStyle(.secondary)
-                    .help("Spray a caption on the island's floor (like a slab's name)")
-                TextField("caption on the island floor…", text: $caption)
+                    .help("Spray a caption UNDER the island's name on its floor")
+                TextField("caption under the name…", text: $caption)
                     .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
                     .onSubmit { model.setIslandCaption(base.id, caption) }
             }
@@ -322,7 +327,10 @@ private struct DefaultIslandRow: View {
         .padding(.vertical, 3).padding(.horizontal, 4)
         .background(SlabsPanel.rowHighlight(active))   // selected on the board → its row lights up here
         .id(base.id)                                   // scroll-to target for the board-click focus
-        .onAppear { caption = model.overlay.baseCaptions[base.id] ?? "" }
+        .onAppear {
+            name = model.overlay.baseNames[base.id] ?? ""
+            caption = model.overlay.baseCaptions[base.id] ?? ""
+        }
     }
 }
 

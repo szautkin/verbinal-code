@@ -22,7 +22,8 @@ final class GestureDispatchTests: XCTestCase {
 
     func testPlainDragOrbitsTheScene() {
         XCTAssertEqual(intent(), .orbit, "a plain left-drag rotates the 3-D scene (the natural nav)")
-        XCTAssertEqual(intent(hitSelectedFile: true), .orbit, "a selected file does NOT drag without move-files mode — plain drag still orbits")
+        XCTAssertEqual(intent(hitSelectedFile: true), .fileDrag,
+                       "grabbing a SELECTED file moves it in ANY mode — no toggle needed (the 'moving a file dragged the slab' report)")
     }
 
     func testCameraModifiersWinAboveDrags() {
@@ -43,8 +44,9 @@ final class GestureDispatchTests: XCTestCase {
     }
 
     func testDragSlabPlateMovesTheIsland() {
-        XCTAssertEqual(intent(onSlabPlate: true), .moveSlab, "drag an island's plate → relocate it")
-        XCTAssertEqual(intent(onSlabPlate: true, hitSelectedFile: true), .moveSlab, "a plate press relocates the island (file-drag needs move-files mode)")
+        XCTAssertEqual(intent(onSlabPlate: true), .moveSlab, "drag an island's BARE plate → relocate it")
+        XCTAssertEqual(intent(onSlabPlate: true, hitSelectedFile: true), .fileDrag,
+                       "a press ON/NEAR a selected file wins over the plate under it — moving a file must never drag the island along")
     }
 
     func testMoveFilesMode() {

@@ -112,7 +112,8 @@ struct BoardBuildRequest {
     var plateShape: PlateShape = .octagon                // DEFAULT foundational base shape: octagon (was rect); rect / circle still selectable
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
     var plateColors: [String: SIMD3<Float>] = [:]        // per-key slab tint override (user slabs); else the hashed district colour
-    var plateCaptions: [String: String] = [:]            // per-key on-board name caption (user slabs only) → the island shows its name
+    var plateCaptions: [String: String] = [:]            // per-key on-board NAME (user slabs + renamed bases) → sprayed big on the island floor
+    var plateSubcaptions: [String: String] = [:]         // per-key floor CAPTION — a smaller second line sprayed UNDER the name
     var slabZones: [String: SlabZone] = [:]              // free-zone GEOMETRY per slab key: the footprint is THIS (centre+radius), not the file bbox — so an empty slab still renders + files pack inside
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
                                                          // groups files into ISOLATED BASES instead of top-level modules.

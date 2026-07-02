@@ -717,15 +717,17 @@ struct AppActions {
         m.moveFilesToIsland(island, use)
         return "moved \(use.count) file(s) onto \(island)"
     }
-    /// Style ANY island (a default base OR a user slab): tint and/or floor caption. Empty string clears.
-    func setIslandStyle(_ id: String, color: String?, caption: String?) -> String {
+    /// Style ANY island (a default base OR a user slab): tint, display NAME (sprayed big on the floor),
+    /// and/or a CAPTION (the smaller line under the name). Empty string clears each back to automatic.
+    func setIslandStyle(_ id: String, color: String?, name: String?, caption: String?) -> String {
         let isBase = m.basePartition.bases.contains { $0.id == id }
         let isSlab = m.overlay.slabs.contains { $0.id == id }
         guard isBase || isSlab else { return "unknown island \(id) — see list_bases / list_slabs" }
         var did: [String] = []
         if let color { m.setIslandColor(id, color); did.append(color.isEmpty ? "color cleared" : "color \(color)") }
+        if let name { m.setIslandName(id, name); did.append(name.isEmpty ? "name restored" : "renamed “\(name)”") }
         if let caption { m.setIslandCaption(id, caption); did.append(caption.isEmpty ? "caption cleared" : "caption “\(caption)”") }
-        guard !did.isEmpty else { return "nothing to change — pass color and/or caption" }
+        guard !did.isEmpty else { return "nothing to change — pass color, name and/or caption" }
         noteReading(id)
         return "\(m.islandDisplayName(id)): " + did.joined(separator: ", ")
     }

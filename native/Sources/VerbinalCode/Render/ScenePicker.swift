@@ -94,6 +94,19 @@ struct ScenePicker {
         return ids
     }
 
+    /// Forgiving grab test for the file-drag: does the ray pass within `inflate` world units of any pick
+    /// named by `ids`? A selected file glyph can be TINY on a huge slab, so an exact-pixel grab is nearly
+    /// impossible — and the near-miss resolved to the PLATE, so "moving a file" dragged the whole island
+    /// away. Inflating only the SELECTED glyphs' boxes keeps the tolerance intentional.
+    func rayHitsAny(ids: Set<String>, origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> Bool {
+        let grow = SIMD3<Float>(repeating: inflate)
+        for id in ids {
+            guard let i = pickIndexByID[id] else { continue }
+            if rayAABB(origin: origin, dir: dir, mn: picks[i].mn - grow, mx: picks[i].mx + grow) != nil { return true }
+        }
+        return false
+    }
+
     /// World AABB of a single pick (canonical NodeID) — for an RTS-style per-shape selection marker.
     func pickAABB(forID id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
         guard let i = pickIndexByID[id] else { return nil }

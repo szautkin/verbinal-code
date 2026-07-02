@@ -221,15 +221,19 @@ struct ContentView: View {
             if let base = model.basePartition.bases.first(where: { $0.id == id }) {
                 anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
                     PlateCard(base: base, partition: model.basePartition, onJump: pinBase, yawDegrees: cameraYaw(),
-                              colorHex: model.overlay.baseColors[id], caption: model.overlay.baseCaptions[id],
+                              colorHex: model.overlay.baseColors[id], displayName: model.overlay.baseNames[id],
+                              caption: model.overlay.baseCaptions[id],
                               onSetColor: pinned ? { model.setIslandColor(id, $0) } : nil,
+                              onSetName: pinned ? { model.setIslandName(id, $0) } : nil,
                               onSetCaption: pinned ? { model.setIslandCaption(id, $0) } : nil)
                 }
             } else if let slab = model.overlay.slabs.first(where: { $0.id == id }) {   // a user slab island gets its own card
                 anchoredCard(id: id, tint: BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor, pinned: pinned) {
                     SlabCard(slab: slab, fileCount: model.effectivePartition.slabFileCount[slab.id] ?? 0, yawDegrees: cameraYaw(),
                              onSetColor: pinned ? { model.setSlabColor(id, $0) } : nil,
-                             onRename: pinned ? { model.renameSlab(id, $0) } : nil)
+                             onRename: pinned ? { model.renameSlab(id, $0) } : nil,
+                             caption: model.overlay.baseCaptions[id],
+                             onSetCaption: pinned ? { model.setIslandCaption(id, $0) } : nil)
                 }
             }
         }
@@ -422,7 +426,7 @@ struct ContentView: View {
                 helpRow("Add / remove", "⇧-click  /  ⇧-drag")
                 helpRow("Clear selection", "click empty space  ·  Esc")
                 helpRow("Relocate an island", "drag its plate")
-                helpRow("Move files → island", "select · “Move files” button · drag onto a slab (or right-click)")
+                helpRow("Move files → island", "select · drag the file onto an island (or right-click it)")
                 helpRow("Pan / zoom", "⌥- or right-drag  ·  scroll")
                 helpRow("Keyboard camera", "WASD/arrows pan · Q/E rotate · +/− zoom · F frame")
                 helpRow("Frame selection", "F flies to fit it  ·  F again (empty) = home")

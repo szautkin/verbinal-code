@@ -515,14 +515,20 @@ final class AppModel: ObservableObject {
         for (key, hex) in overlay.baseColors { m[key] = BoardLayout.groupColor(hex, key) }
         return m
     }
-    /// On-board NAME captions: every enabled user slab (its name), PLUS any DEFAULT island the user
-    /// captioned (`overlay.baseCaptions`) — so a repo-default island can be named/sprayed too.
+    /// On-board island NAMES, sprayed BIG on each floor: every enabled user slab (its name), plus any
+    /// DEFAULT island the user renamed (`overlay.baseNames`) — un-renamed auto-bases stay anonymous, so a
+    /// named island reads as "one of mine".
     var plateCaptionsForBuild: [String: String] {
         guard basesMode else { return [:] }
         var m: [String: String] = [:]
-        for (key, text) in overlay.baseCaptions where !text.isEmpty { m[key] = text }
+        for (key, text) in overlay.baseNames where !text.isEmpty { m[key] = text }
         for s in overlay.slabs where s.enabled { m[s.id] = s.name }   // every enabled slab renders a zone now → caption it even when empty
         return m
+    }
+    /// Island floor CAPTIONS — the smaller second line sprayed UNDER the name (any island, slabs included).
+    var plateSubcaptionsForBuild: [String: String] {
+        guard basesMode else { return [:] }
+        return overlay.baseCaptions.filter { !$0.value.isEmpty }
     }
     /// Style ANY island: a user slab routes to its own colour; a default island records a per-base
     /// override in the overlay. Empty/nil clears back to the hashed district colour. Persisted.
@@ -533,10 +539,17 @@ final class AppModel: ObservableObject {
         overlay.baseColors[key] = v
         overlayChanged()
     }
-    /// Caption ANY island's floor: a user slab's caption IS its name (rename routes there); a default
-    /// island records a per-base caption. Empty/nil clears it. Persisted.
+    /// Rename ANY island: a user slab's name is its own field; a DEFAULT island records a display-name
+    /// override (panel, cards, badges + sprayed big on its floor). Empty/nil restores the directory name.
+    func setIslandName(_ key: String, _ name: String?) {
+        if key.isSlabKey { renameSlab(key, name ?? "") ; return }
+        let v = (name?.isEmpty == false) ? name : nil
+        guard overlay.baseNames[key] != v else { return }
+        overlay.baseNames[key] = v
+        overlayChanged()
+    }
+    /// Caption ANY island's floor (slabs included): the smaller line under its name. Empty/nil clears.
     func setIslandCaption(_ key: String, _ text: String?) {
-        if key.isSlabKey { renameSlab(key, text ?? "") ; return }
         let v = (text?.isEmpty == false) ? text : nil
         guard overlay.baseCaptions[key] != v else { return }
         overlay.baseCaptions[key] = v
@@ -1214,9 +1227,11 @@ final class AppModel: ObservableObject {
         boardRenderProxy?.flashIsland(key)   // GREEN pulse on the destination island — "the files landed here"
         return files.count
     }
-    /// Display name for an island key — a user slab's name, a base's name, or the key as a last resort.
+    /// Display name for an island key — a user slab's name, a base's (user-renamed, else directory) name,
+    /// or the key as a last resort.
     func islandDisplayName(_ key: String) -> String {
         if key.isSlabKey { return overlay.slabs.first(where: { $0.id == key })?.name ?? key }
+        if let renamed = overlay.baseNames[key], !renamed.isEmpty { return renamed }
         return basePartition.bases.first(where: { $0.id == key })?.name ?? key
     }
     /// Where a FILE (plain repo path) lives right now: its island key + display name, and whether that
@@ -1239,6 +1254,12 @@ final class AppModel: ObservableObject {
         guard basesMode, !selection.isEmpty else { return false }
         if case .file = target { return isSelectedTarget(target) }        // files only — functions/plates never drag
         return false
+    }
+    /// The selected FILE ids a press may grab with the forgiving near-miss test (a tiny selected glyph on
+    /// a huge plate is nearly impossible to hit exactly). Empty off bases mode — the drag never arms there.
+    func fileDragGrabIDs() -> Set<String> {
+        guard basesMode else { return [] }
+        return selection.filter { $0.hasPrefix("file:") }
     }
     /// The ISLAND id whose octagon plate a pick lands on — a user SLAB or an auto-BASE (e.g. "public"). Both are
     /// relocatable by dragging their plate (RTS "grab the island and move it"): a slab moves its free-zone

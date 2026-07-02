@@ -9,13 +9,16 @@ struct PlateCard: View {
     let partition: BasePartition
     var onJump: (String) -> Void = { _ in }
     var yawDegrees: Double = 0   // camera-driven turn, so the card lives in 3-D space
-    // Style editing (a DEFAULT island can be tinted + floor-captioned like a slab). nil handlers → the
-    // read-only card (hover); the PINNED card wires them so the popover is where you restyle the island.
+    // Style editing (a DEFAULT island can be renamed, tinted + floor-captioned like a slab). nil handlers →
+    // the read-only card (hover); the PINNED card wires them so the popover is where you restyle the island.
     var colorHex: String? = nil                 // current tint override (nil → the hashed district colour)
-    var caption: String? = nil                  // current floor caption
+    var displayName: String? = nil              // current rename override (nil → the directory name)
+    var caption: String? = nil                  // current floor caption (the line UNDER the name)
     var onSetColor: ((String) -> Void)? = nil   // "#RRGGBB"
+    var onSetName: ((String) -> Void)? = nil    // "" restores the directory name
     var onSetCaption: ((String) -> Void)? = nil // "" clears
 
+    @State private var nameDraft = ""
     @State private var captionDraft = ""
 
     private var tint: Color { base.isHub ? .holoAmber : .holoCyan }
@@ -38,22 +41,30 @@ struct PlateCard: View {
             }
         }
         .holoPanel(width: 256, tint: tint, yawDegrees: yawDegrees)
-        .onAppear { captionDraft = caption ?? "" }
+        .onAppear { nameDraft = displayName ?? ""; captionDraft = caption ?? "" }
     }
 
-    /// Restyle the island from its card: tint (overrides the auto district colour) + a caption sprayed on
-    /// its floor — available for repo-default islands, not just user slabs.
+    /// Restyle the island from its card: tint, RENAME (the big floor spray + panel/card title), and a
+    /// caption sprayed UNDER the name — available for repo-default islands, not just user slabs.
     private var styleRow: some View {
-        HStack(spacing: 6) {
-            if let onSetColor {
-                ColorPicker("", selection: Binding(
-                    get: { BoardLayout.groupColor(colorHex, base.id).swiftColor },
-                    set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { onSetColor(hex) } }))
-                    .labelsHidden().frame(width: 26)
-                    .help("Island colour")
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                if let onSetColor {
+                    ColorPicker("", selection: Binding(
+                        get: { BoardLayout.groupColor(colorHex, base.id).swiftColor },
+                        set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { onSetColor(hex) } }))
+                        .labelsHidden().frame(width: 26)
+                        .help("Island colour")
+                }
+                if let onSetName {
+                    TextField(base.name, text: $nameDraft)
+                        .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
+                        .onSubmit { onSetName(nameDraft) }
+                        .help("Rename this island — empty restores “\(base.name)”")
+                }
             }
             if let onSetCaption {
-                TextField("caption on the floor…", text: $captionDraft)
+                TextField("caption under the name…", text: $captionDraft)
                     .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
                     .onSubmit { onSetCaption(captionDraft) }
             }
@@ -66,7 +77,8 @@ struct PlateCard: View {
         HStack(spacing: 6) {
             Image(systemName: base.isHub ? "sun.max.fill" : "hexagon.fill")
                 .font(.system(size: 12)).foregroundStyle(tint)
-            Text(base.name).font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
+            Text(displayName?.isEmpty == false ? displayName! : base.name)
+                .font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
             if base.isHub {
                 Text("HUB").font(.cadLabel).foregroundStyle(tint)
                     .padding(.horizontal, 5).padding(.vertical, 1)
@@ -161,11 +173,15 @@ struct SlabCard: View {
     let slab: Slab
     let fileCount: Int
     var yawDegrees: Double = 0
-    // Pinned-card editing: recolour + rename the slab right from its popover (nil on the hover card).
+    // Pinned-card editing: recolour + rename the slab + caption its floor, right from its popover
+    // (all nil on the hover card).
     var onSetColor: ((String) -> Void)? = nil   // "#RRGGBB"
     var onRename: ((String) -> Void)? = nil
+    var caption: String? = nil                  // current floor caption (the line UNDER the name)
+    var onSetCaption: ((String) -> Void)? = nil
 
     @State private var nameDraft = ""
+    @State private var captionDraft = ""
 
     private var tint: Color { BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor }
     private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
@@ -199,6 +215,12 @@ struct SlabCard: View {
             divider
             Text("\(fileCount) file\(fileCount == 1 ? "" : "s") on this slab")
                 .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
+            if let onSetCaption {
+                TextField("caption under the name…", text: $captionDraft)
+                    .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
+                    .onSubmit { onSetCaption(captionDraft) }
+                    .onAppear { captionDraft = caption ?? "" }
+            }
             if let rule = ruleText {
                 divider
                 VStack(alignment: .leading, spacing: 2) {

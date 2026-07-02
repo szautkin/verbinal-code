@@ -140,6 +140,11 @@ final class BoardMTKView: MTKView {
         if moveFilesMode {                                                        // MOVE-FILES: drag a selected FILE moves it; anything else just orbits
             return hitSelectedFile ? .fileDrag : .orbit
         }
+        // Grabbing a SELECTED file moves it in ANY mode — and it wins over the plate under it. The old
+        // ladder sent this press to .moveSlab, so "moving a file" dragged the whole island away (the tiny
+        // glyph is nearly impossible to hit exactly; `hitSelectedFile` is deliberately forgiving — see
+        // ScenePicker.rayHitsAny). A press on a BARE plate (no selected glyph near) still relocates it.
+        if hitSelectedFile { return .fileDrag }
         if onSlabPlate { return .moveSlab }                                      // drag an island's PLATE → relocate it
         return .orbit                                                            // PLAIN left-drag = ORBIT the scene (3-D 360° rotation)
     }

@@ -221,4 +221,25 @@ final class ScenePickerTests: XCTestCase {
         XCTAssertNotNil(picker.index(forID: NodeID.of(.file("a.ts"))), "…and the file")
         XCTAssertNil(picker.index(forID: HoverTarget.function(fn).hoverID), "NOT by the bare hoverID — that is the bug's id")
     }
+
+    /// The forgiving file-grab: a ray that MISSES a tiny selected glyph by less than the tolerance still
+    /// counts as grabbing it (the exact pick resolved to the huge plate → "moving a file dragged the slab").
+    /// Only the named ids get the tolerance, and a genuinely-far ray still misses.
+    func testRayHitsAnyInflatesOnlyTheNamedPicks() {
+        let file = PickEntry(shape: .prism, local: 0, count: 1,
+                             mn: SIMD3<Float>(-0.1, 0, -0.1), mx: SIMD3<Float>(0.1, 0.3, 0.1),
+                             target: .file("tiny.ts"))
+        let other = PickEntry(shape: .prism, local: 1, count: 1,
+                              mn: SIMD3<Float>(5, 0, 5), mx: SIMD3<Float>(5.2, 0.3, 5.2),
+                              target: .file("other.ts"))
+        let picker = ScenePicker(picks: [file, other])
+        let down = SIMD3<Float>(0, -1, 0)
+        let nearMiss = SIMD3<Float>(0.4, 100, 0)     // 0.3 outside the box — inside the 0.6 tolerance
+        XCTAssertTrue(picker.rayHitsAny(ids: ["file:tiny.ts"], origin: nearMiss, dir: down, inflate: 0.6),
+                      "a near-miss within the tolerance grabs the selected file")
+        XCTAssertFalse(picker.rayHitsAny(ids: ["file:other.ts"], origin: nearMiss, dir: down, inflate: 0.6),
+                       "the tolerance applies per named pick — a far glyph doesn't match")
+        XCTAssertFalse(picker.rayHitsAny(ids: ["file:tiny.ts"], origin: SIMD3<Float>(2, 100, 0), dir: down, inflate: 0.6),
+                       "a genuinely far ray still misses")
+    }
 }
