@@ -324,6 +324,34 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(r.w, r.y, "…non-degenerate in Z too")
     }
 
+    /// Focus-dim footprint for a USER SLAB key: the SlabsPanel "Files" button (IslandFocus) and focus_base
+    /// both focus `slab:` keys — setFocus must resolve those through the slab's free-zone plate bounds,
+    /// including an EMPTY slab (its zone renders regardless of content).
+    @MainActor
+    func testFocusResolvesSlabZoneKeys() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let paths = ["alpha/a1", "alpha/a2"]
+        let files = paths.map { FileEntry(path: $0 + ".ts", loc: 100, bytes: 1000) }
+        let repo = RepoModel(root: "/tmp/sf", files: files)
+        var req = BoardBuildRequest(repo: repo, functionsByFile: [:], importsByFile: [:],
+                                    callEdges: [], externalRefs: [], mode: .file)
+        req.platesActive = true
+        req.baseOf = ["alpha/a1.ts": "slab:claims", "alpha/a2.ts": "base:alpha"]
+        req.slabZones = ["slab:claims": SlabZone(center: SIMD2<Float>(30, -10), radius: 5),
+                         "slab:empty":  SlabZone(center: SIMD2<Float>(-40, 25), radius: 4)]
+        let board = BoardScene.build(req)
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        renderer.setScene(board)
+        for (key, zone) in [("slab:claims", SIMD2<Float>(30, -10)), ("slab:empty", SIMD2<Float>(-40, 25))] {
+            renderer.setFocus(module: key)
+            let r = renderer.focusRectForTest   // (minX, minZ, maxX, maxZ)
+            XCTAssertGreaterThan(r.z, r.x, "\(key): slab-key focus footprint resolved")
+            XCTAssertEqual((r.x + r.z) * 0.5, zone.x, accuracy: 1.0, "\(key): lit zone centred on the slab's own centre")
+            XCTAssertEqual((r.y + r.w) * 0.5, zone.y, accuracy: 1.0, "\(key): …in Z too")
+        }
+    }
+
     /// The scene MEMBERSHIP INDEX (the slab→children hierarchy): every pick is tagged with its island, so a
     /// plate move can gather exactly that slab's column. Build-only (no GPU). Locks: parallel to picks, each
     /// file → its base, each plate slab → its own id.

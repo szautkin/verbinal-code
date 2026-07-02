@@ -646,16 +646,17 @@ struct ContentView: View {
                 .controlSize(.small)
                 .tint(model.shapeEditMode ? .accentColor : nil)
                 .help("Edit shapes: click a shape to change its appearance")
-                Button {
-                    model.toggleViewMode()
-                } label: {
-                    Label(model.viewMode == .function ? "Functions" : "Files",
-                          systemImage: model.viewMode == .function ? "square.stack.3d.up.fill" : "doc.on.doc.fill")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                // An explicit two-segment choice, not a toggle: the old button was labeled with the
+                // CURRENT mode, so clicking "Files" switched AWAY from files — read as broken ("the
+                // Files button does not work"). A segmented control shows which mode is active and a
+                // click means the segment you clicked.
+                Picker("", selection: Binding(get: { model.viewMode },
+                                              set: { if $0 != model.viewMode { model.toggleViewMode() } })) {
+                    Text("Files").tag(ViewMode.file)
+                    Text("Functions").tag(ViewMode.function)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Toggle function-level / file-level view")
+                .pickerStyle(.segmented).controlSize(.small).fixedSize().labelsHidden()
+                .help("Board granularity: one box per file, or a glyph per function")
             }
             Spacer()
         }
