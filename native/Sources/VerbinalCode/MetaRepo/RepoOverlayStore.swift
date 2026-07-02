@@ -77,8 +77,14 @@ final class RepoOverlayStore: @unchecked Sendable {
         lock.lock(); lastSeen[root + "|" + file] = data; lock.unlock()
         return v
     }
+    /// SYNCHRONOUS writes hop onto the same serial queue the async saves use, so a queued debounced
+    /// save can never land AFTER a newer sync write (the quit-flush would otherwise lose the very edit
+    /// it exists to protect) and never resurrect a file `remove` just deleted.
     @discardableResult
     private func saveShard<T: Encodable>(_ value: T, root: String, file: String) -> Bool {
+        q.sync { saveShardOnQueue(value, root: root, file: file) }
+    }
+    private func saveShardOnQueue<T: Encodable>(_ value: T, root: String, file: String) -> Bool {
         guard let data = Self.encode(value) else { return false }
         let url = Self.url(root: root, file: file)
         lock.lock(); let same = (lastSeen[root + "|" + file] == data); lock.unlock()
@@ -111,7 +117,7 @@ final class RepoOverlayStore: @unchecked Sendable {
     /// The debounced-editor-save path: encode + write off the main actor, serialised so writes never
     /// interleave (same pattern as `ProjectStore.saveOverlayAsync`).
     func saveAsync(_ o: SceneOverlay, root: String) {
-        q.async { [weak self] in _ = self?.save(o, root: root) }
+        q.async { [weak self] in _ = self?.saveShardOnQueue(o, root: root, file: Self.fileName) }
     }
 
     // MARK: marks shard (sprays + per-file colour/shape) — same lifecycle, second file
@@ -123,18 +129,21 @@ final class RepoOverlayStore: @unchecked Sendable {
     @discardableResult
     func saveMarks(_ m: RepoMarks, root: String) -> Bool { saveShard(m, root: root, file: Self.marksFileName) }
     func saveMarksAsync(_ m: RepoMarks, root: String) {
-        q.async { [weak self] in _ = self?.saveMarks(m, root: root) }
+        q.async { [weak self] in _ = self?.saveShardOnQueue(m, root: root, file: Self.marksFileName) }
     }
 
     /// Turn repo storage OFF: delete our files (and the `.verbinal-code` folder if that left it empty).
+    /// On the serial queue, so a still-queued debounced save can't recreate a file behind the toggle.
     func remove(root: String) {
-        for file in [Self.fileName, Self.marksFileName] {
-            try? FileManager.default.removeItem(at: Self.url(root: root, file: file))
-            lock.lock(); lastSeen[root + "|" + file] = nil; lock.unlock()
-        }
-        let dir = Self.url(root: root).deletingLastPathComponent()
-        if let left = try? FileManager.default.contentsOfDirectory(atPath: dir.path), left.isEmpty {
-            try? FileManager.default.removeItem(at: dir)
+        q.sync {
+            for file in [Self.fileName, Self.marksFileName] {
+                try? FileManager.default.removeItem(at: Self.url(root: root, file: file))
+                lock.lock(); lastSeen[root + "|" + file] = nil; lock.unlock()
+            }
+            let dir = Self.url(root: root).deletingLastPathComponent()
+            if let left = try? FileManager.default.contentsOfDirectory(atPath: dir.path), left.isEmpty {
+                try? FileManager.default.removeItem(at: dir)
+            }
         }
     }
 }

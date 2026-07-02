@@ -381,7 +381,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         var indices = Set<Int>()
         for id in ids { if let i = picker.index(forID: id) { indices.insert(i) } }
         for i in selectedGlobals.subtracting(indices) { writeFlag(i == hoverGlobal ? 5 : 0, at: i) }   // a deselect under the cursor falls back to the hover rim
-        for i in indices.subtracting(selectedGlobals) { writeFlag(1, at: i) }
+        // A glyph mid command-flash keeps its green pulse — clearIslandFlash restores its selection flag
+        // when the pulse ends (writing 1 here would stomp a reveal's flash the same frame it started).
+        for i in indices.subtracting(selectedGlobals) where !flashPicks.contains(i) { writeFlag(1, at: i) }
         selectedGlobals = indices
     }
 
@@ -487,8 +489,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     private func clearIslandFlash() {
-        for i in flashPicks where i < picks.count { writeFlag(0, at: i) }
-        if let h = hoverGlobal, flashPicks.contains(h) { writeFlag(5, at: h) }   // the flash covered a live hover rim → give it back
+        // Restore what the flash covered: the SELECTION rim first (a revealed node is always selected —
+        // clearing to 0 left it rimless forever, since setSelection's diff never re-visits it), then the
+        // hover rim, then plain.
+        for i in flashPicks where i < picks.count {
+            writeFlag(selectedGlobals.contains(i) ? 1 : (i == hoverGlobal ? 5 : 0), at: i)
+        }
         if !flashPicks.isEmpty { auxDirty = true }
         flashPicks = []; flashEnd = 0
     }

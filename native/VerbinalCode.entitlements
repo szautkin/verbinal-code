@@ -21,9 +21,9 @@
     <key>com.apple.security.app-sandbox</key>
     <true/>
 
-    <!-- Plain AF_UNIX sockets need no network.server entitlement; keep network.client for parity. -->
-    <key>com.apple.security.network.client</key>
-    <true/>
+    <!-- NO network entitlements: the app has no network code (no URLSession/NWConnection anywhere);
+         the MCP transport is a plain AF_UNIX socket in the App Group container, which needs neither
+         network.client nor network.server. Unused entitlements invite App Review questions. -->
 
     <!-- NSOpenPanel grants: the "Open Folder…" repo picker and the Claude-config-folder grant. -->
     <key>com.apple.security.files.user-selected.read-write</key>

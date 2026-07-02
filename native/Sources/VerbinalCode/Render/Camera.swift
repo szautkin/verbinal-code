@@ -94,7 +94,6 @@ final class Camera {
                azimuth goalAzimuth: Float? = nil, elevation goalElevation: Float? = nil,
                duration: Double = 0.40, now: Double) {
         cancelCoast()
-        pushHistory()   // record where this flight is taking the user FROM (no-op for the back-flight itself)
         var f = Flight(start: now, duration: duration)
         if let g = goalTarget, simd_distance(target, g) > 0.01 { f.fromTarget = target; f.toTarget = g }
         if let g = goalDistance, abs(distance - g) > 0.01 {
@@ -106,7 +105,8 @@ final class Camera {
             if abs(d) > 0.001 { f.fromAzimuth = azimuth; f.toAzimuth = azimuth + d }
         }
         if let g = goalElevation, abs(elevation - g) > 0.001 { f.fromElevation = elevation; f.toElevation = g }
-        flight = f.isEmpty ? nil : f
+        if !f.isEmpty { pushHistory() }   // only a REAL flight records where it took the user from —
+        flight = f.isEmpty ? nil : f      // a no-op (already there) would make Back need two presses
     }
 
     /// Begin an eased glide of the orbit target to `goal` (a no-op if already there).

@@ -222,7 +222,7 @@ struct ContentView: View {
         // — a clean view while moving. The card returns (pinned, or on hover after the shared dwell) once the
         // move settles and applyBuiltBoard clears livePlateDragCenter.
         // ONE popover at a time: a pinned FILE card suppresses the transient island hover card too.
-        if model.livePlateDragCenter == nil, let id = pinnedPlate ?? (pinnedFile == nil ? hoveredBase : nil) {
+        if model.livePlateDragCenter == nil, let id = pinnedPlate ?? (livePinnedFile == nil ? hoveredBase : nil) {
             let pinned = (pinnedPlate == id)
             if let base = model.basePartition.bases.first(where: { $0.id == id }) {
                 anchoredCard(id: id, tint: base.isHub ? .holoAmber : .holoCyan, pinned: pinned) {
@@ -245,11 +245,19 @@ struct ContentView: View {
         }
     }
 
+    /// `pinnedFile` only while the file still exists in the repo — a watcher delete/rename must not leave
+    /// a ghost pin invisibly suppressing every hover card (the anchored card itself already vanishes,
+    /// because its focusPoint stops resolving).
+    private var livePinnedFile: String? {
+        guard let p = pinnedFile else { return nil }
+        return model.repo?.files.contains(where: { $0.path == p }) == true ? p : nil
+    }
+
     /// The pinned FILE card: selecting a file (plain click) anchors its full card — commit info + MARK
     /// (colour/shape) + SPRAY — over the box, so marking is one click away (no hover dwell, no Edit mode).
     @ViewBuilder private var fileCard: some View {
         if model.livePlateDragCenter == nil, !model.fileDragActive,
-           let p = pinnedFile, let repo = model.repo {
+           let p = livePinnedFile, let repo = model.repo {
             anchoredCard(id: p, tint: .holoCyan, pinned: true) {
                 ScreenCard(path: p, repo: repo, model: model)
             }
@@ -269,7 +277,8 @@ struct ContentView: View {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
                     }
-                }
+                    .id(id)   // switching islands/files REPLACES the card — @State drafts (rename/caption)
+                }             // must never leak from island A into island B's fields
             }
         }
         .allowsHitTesting(pinned)        // a transient hover card mustn't eat board clicks; a pinned one is interactive
@@ -341,8 +350,9 @@ struct ContentView: View {
     @ViewBuilder private var hoverCard: some View {
         // ONE popover at a time: while ANY card is pinned (file or island), transient hover cards stay
         // away entirely — hovering must never stack a second card over the one you're working in.
-        // Click another shape to move the pin instead.
-        if model.livePlateDragCenter == nil, pinnedFile == nil, pinnedPlate == nil,
+        // Click another shape to move the pin instead. (livePinnedFile: a file DELETED under the pin
+        // stops counting, or the ghost pin would suppress hovers forever.)
+        if model.livePlateDragCenter == nil, livePinnedFile == nil, pinnedPlate == nil,
            let target = hoveredTarget {
             GeometryReader { geo in
                 PlacedCard(anchor: hoverPoint, viewport: geo.size, avoid: avoidRects(in: geo.size)) {   // placed clear of the shape, islands + chrome

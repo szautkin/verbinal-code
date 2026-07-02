@@ -537,7 +537,13 @@ final class AppModel: ObservableObject {
         let v = (hex?.isEmpty == false) ? hex : nil
         guard overlay.baseColors[key] != v else { return }
         overlay.baseColors[key] = v
-        overlayChanged()
+        scheduleOverlaySave()   // persist (debounced); any later rebuild reflects the override
+        // INCREMENTAL (mirrors setSlabColor): recolour the plate in-buffer so a ColorPicker DRAG is smooth —
+        // the old overlayChanged() here scheduled a FULL ~1s rebuild per picker tick. Clearing back to the
+        // hashed default (v == nil) and the focused island (different tint + emissive) still rebuild.
+        if let v, activePlateModule != key,
+           boardRenderProxy?.setPlateColor(key, BoardLayout.groupColor(v, key)) == true { return }
+        sceneVersion += 1
     }
     /// Rename ANY island: a user slab's name is its own field; a DEFAULT island records a display-name
     /// override (panel, cards, badges + sprayed big on its floor). Empty/nil restores the directory name.
@@ -958,7 +964,9 @@ final class AppModel: ObservableObject {
         guard repoStorageEnabled, repo != nil else { return }
         marksSaveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let root = self.repo?.root else { return }
+            // Re-check the toggle at FIRE time: a mark scheduled this save, then the user turned repo
+            // storage OFF inside the debounce window — writing now would recreate the file they removed.
+            guard let self, self.repoStorageEnabled, let root = self.repo?.root else { return }
             self.marksSaveWork = nil
             self.projectStore.repoStore.saveMarksAsync(self.currentRepoMarks, root: root)
         }
@@ -1357,6 +1365,14 @@ final class AppModel: ObservableObject {
     func fileDragGrabIDs() -> Set<String> {
         guard basesMode else { return [] }
         return selection.filter { $0.hasPrefix("file:") }
+    }
+    /// Whether the current selection is exactly island `key`'s whole (non-empty) file set — the state an
+    /// island CLICK leaves behind. A plate press then means "move the ISLAND", not "drag all its files".
+    func selectionCoversIsland(_ key: String) -> Bool {
+        let sel = selectionFileIDs()
+        guard !sel.isEmpty else { return false }
+        let island = Set(effectivePartition.keyByFile.compactMap { $0.value == key ? "file:" + $0.key : nil })
+        return !island.isEmpty && sel == island
     }
     /// The ISLAND id whose octagon plate a pick lands on — a user SLAB or an auto-BASE (e.g. "public"). Both are
     /// relocatable by dragging their plate (RTS "grab the island and move it"): a slab moves its free-zone
@@ -1786,6 +1802,11 @@ final class AppModel: ObservableObject {
 
     private func lastSavedRoot() -> String? {
         guard let p = self.defaults.string(forKey: lastRepoKey) else { return nil }
+        // SANDBOX ORDER MATTERS: hold the persisted security-scoped bookmark BEFORE the git
+        // re-verification below — `gitToplevel` shells to git against the raw path, which the sandbox
+        // denies until the scope is active, so the last repo silently never reopened on relaunch.
+        // (`load(root:)` re-holds the same scope afterwards; holding here first is idempotent.)
+        holdRepoScope(p)
         return RepoLoader.gitToplevel(of: p)
     }
 
@@ -1887,7 +1908,10 @@ final class AppModel: ObservableObject {
         if changed.contains(RepoOverlayStore.marksRelPath) || changed.contains(RepoOverlayStore.dirName) {
             repoMarksFileChanged()
         }
-        changed.subtract([RepoOverlayStore.relPath, RepoOverlayStore.marksRelPath, RepoOverlayStore.dirName])
+        // Drop EVERYTHING under .verbinal-code/ — not just our two shard paths: an external writer's
+        // merge artifact (overlay.json.orig) or editor temp would otherwise ride the code-file pipeline
+        // (git ls-files + a gratuitous rebuild) for metadata that can never appear on the board.
+        changed = changed.filter { $0 != RepoOverlayStore.dirName && !$0.hasPrefix(RepoOverlayStore.dirName + "/") }
         if changed.isEmpty && !structural { return }
         let root = r.root
         let oldFiles = r.files

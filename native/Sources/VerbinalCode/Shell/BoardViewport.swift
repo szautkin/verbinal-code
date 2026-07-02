@@ -150,9 +150,15 @@ struct BoardViewport: NSViewRepresentable {
             // base pin) and the rebuild repacks. A drop on no island (or their own) snaps them back.
             view.armsFileDrag = { [weak renderer] o, d in
                 guard let renderer else { return false }
-                if let t = renderer.pick(origin: o, dir: d), AppModel.shared.pickArmsFileDrag(t) { return true }
+                let exact = renderer.pick(origin: o, dir: d)
+                if let t = exact, AppModel.shared.pickArmsFileDrag(t) { return true }
                 // Forgiving near-miss: the exact pick resolved to something else (usually the PLATE — the
                 // selected glyph is tiny), but the ray passes close to a selected FILE glyph → grab the file.
+                // EXCEPT when the press is on an island's plate and the selection IS that whole island
+                // (the just-clicked-the-island state): there, dragging the plate must relocate the ISLAND —
+                // with every file selected, some glyph is always within tolerance and the island would
+                // become undraggable except by its empty rim.
+                if case .base(let key)? = exact, AppModel.shared.selectionCoversIsland(key) { return false }
                 let ids = AppModel.shared.fileDragGrabIDs()
                 return !ids.isEmpty && renderer.rayHitsAny(ids: ids, origin: o, dir: d, inflate: 0.6)
             }
