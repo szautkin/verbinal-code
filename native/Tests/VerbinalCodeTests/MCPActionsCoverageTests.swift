@@ -341,4 +341,38 @@ final class MCPActionsCoverageTests: XCTestCase {
 
         XCTAssertEqual(m.selection, ["file:src/alpha/a.ts"], "none of the misses mutated the selection")
     }
+
+    /// mark_files — the bulk Mark menu over MCP: spray by colour NAME, solid body colour by hex, shape by
+    /// label; empty string clears each; explicit files or the current selection; bad input rejected whole.
+    func testMarkFilesBulkVerbsAndValidation() {
+        let m = freshModel(); let a = AppActions(model: m)
+        seedRepo(m)
+        let r = a.markFiles(["src/alpha/a.ts", "file:src/alpha/b.ts"], spray: "teal", color: "#FF0000", shape: "Cone")
+        XCTAssertTrue(r.hasPrefix("2 file(s):"), r)
+        XCTAssertEqual(m.sprays["src/alpha/a.ts"]?.colorIndex, 9, "teal = palette index 9")
+        XCTAssertEqual(m.legend.instanceOverrides["src/alpha/b.ts"]?.color, SIMD3<Float>(1, 0, 0))
+        XCTAssertEqual(m.legend.instanceOverrides["src/alpha/a.ts"]?.shape, .cone)
+
+        m.selection = ["file:src/alpha/a.ts"]
+        XCTAssertTrue(a.markFiles([], spray: "", color: "", shape: "").contains("cleared"), "selection form + clears")
+        XCTAssertNil(m.sprays["src/alpha/a.ts"])
+        XCTAssertNil(m.legend.instanceOverrides["src/alpha/a.ts"])
+        XCTAssertNotNil(m.legend.instanceOverrides["src/alpha/b.ts"], "unselected file keeps its marks")
+
+        XCTAssertTrue(a.markFiles(["src/alpha/a.ts"], spray: "chartreuse", color: nil, shape: nil).contains("unknown spray"))
+        XCTAssertTrue(a.markFiles(["src/alpha/a.ts"], spray: nil, color: "red", shape: nil).contains("bad color"))
+        XCTAssertTrue(a.markFiles(["src/alpha/a.ts"], spray: nil, color: nil, shape: "Blob").contains("unknown shape"))
+        m.selection = []
+        XCTAssertTrue(a.markFiles([], spray: nil, color: nil, shape: nil).contains("no files"), "empty selection is a clear error")
+    }
+
+    /// camera_back — the B key's MCP form: a camera flight records the departed pose; back returns to it.
+    func testCameraBackFliesToThePreviousPose() {
+        let m = freshModel(); let a = AppActions(model: m)
+        let cam = Camera()
+        m.boardCamera = cam
+        XCTAssertTrue(a.cameraBack().contains("no earlier"), "empty history is reported, not a crash")
+        cam.flyTo(target: SIMD3<Float>(30, 0, -10), distance: 8, now: 0)
+        XCTAssertTrue(a.cameraBack().contains("flying back"))
+    }
 }

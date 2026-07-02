@@ -214,6 +214,41 @@ struct AppActions {
     func pan(_ dx: Double, _ dy: Double) -> String { m.boardCamera?.pan(dx: Float(dx), dy: Float(dy)); return "ok" }
     func zoom(_ d: Double) -> String { m.boardCamera?.zoom(Float(d)); return "ok" }
     func resetCamera() -> String { m.boardCamera?.goHome(now: CACurrentMediaTime()); return "ok" }   // eased, like the GUI F-home
+    /// Fly back to the pose before the last camera jump (focus/frame/minimap/home) — the B key's MCP form.
+    func cameraBack() -> String {
+        guard let cam = m.boardCamera else { return "no board camera" }
+        return cam.goBack(now: CACurrentMediaTime()) ? "flying back to the previous camera spot" : "no earlier camera spot recorded"
+    }
+    /// Bulk file MARKS — the Selection tab's Mark menu as one call: spray and/or colour and/or shape over
+    /// many files (or the current selection), one rebuild. Empty-string fields CLEAR that mark.
+    func markFiles(_ files: [String], spray: String?, color: String?, shape: String?) -> String {
+        let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })
+        let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
+        guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
+        var did: [String] = []
+        if let spray {
+            if spray.isEmpty { m.sprayFiles(use, colorIndex: nil); did.append("sprays cleared") }
+            else if let idx = sprayIndex(named: spray) { m.sprayFiles(use, colorIndex: idx); did.append("sprayed \(spray)") }
+            else { return "unknown spray colour “\(spray)” — use red|orange|yellow|green|cyan|pink|white|blue|purple|teal|brown|slate (or empty to clear)" }
+        }
+        if let color {
+            if color.isEmpty { m.setFilesColor(use, nil); did.append("colours cleared") }
+            else if let rgb = BoardLayout.parseHexColor(color) { m.setFilesColor(use, rgb); did.append("coloured \(color)") }
+            else { return "bad color “\(color)” — pass #RRGGBB or empty to clear" }
+        }
+        if let shape {
+            if shape.isEmpty { m.setFilesShape(use, nil); did.append("shapes reset to box") }
+            else if let s = ShapeClass.allCases.first(where: { $0.label.lowercased() == shape.lowercased() }) {
+                m.setFilesShape(use, s); did.append("shaped \(s.label)")
+            } else { return "unknown shape “\(shape)” — one of: \(ShapeClass.allCases.map { $0.label }.joined(separator: "|")) (or empty to reset)" }
+        }
+        guard !did.isEmpty else { return "nothing to change — pass spray, color and/or shape" }
+        return "\(use.count) file(s): " + did.joined(separator: ", ")
+    }
+    private func sprayIndex(named: String) -> Int? {
+        ["red", "orange", "yellow", "green", "cyan", "pink", "white",
+         "blue", "purple", "teal", "brown", "slate"].firstIndex(of: named.lowercased())
+    }
     func reanalyze() -> String { m.reanalyze(); return "re-analyzing the repo from source (ignoring the cached snapshot)" }
     func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
     func cameraFrame(_ id: String) -> String {

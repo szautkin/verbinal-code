@@ -201,13 +201,16 @@ enum BoardLayout {
         return nil
     }
 
+    /// "#RRGGBB" → sRGB triple, or nil when malformed — the strict half of `groupColor`, for callers
+    /// that must REJECT bad input (MCP mark_files) instead of falling back to a hashed colour.
+    nonisolated static func parseHexColor(_ hex: String) -> SIMD3<Float>? {
+        var s = hex.trimmingCharacters(in: .whitespaces); if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        return SIMD3(Float((v >> 16) & 0xFF) / 255, Float((v >> 8) & 0xFF) / 255, Float(v & 0xFF) / 255)
+    }
+
     nonisolated static func groupColor(_ hex: String?, _ id: String) -> SIMD3<Float> {
-        if let hex {
-            var s = hex.trimmingCharacters(in: .whitespaces); if s.hasPrefix("#") { s.removeFirst() }
-            if s.count == 6, let v = UInt32(s, radix: 16) {
-                return SIMD3(Float((v >> 16) & 0xFF) / 255, Float((v >> 8) & 0xFF) / 255, Float(v & 0xFF) / 255)
-            }
-        }
+        if let hex, let c = parseHexColor(hex) { return c }
         let h = id.utf8.reduce(5381) { ($0 &* 33 &+ Int($1)) & 0x7fffffff }   // stable (no per-process hash seed)
         return sprayRGBclamped(h % sprayRGB.count)
     }
