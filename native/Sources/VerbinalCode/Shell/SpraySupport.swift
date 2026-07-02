@@ -30,6 +30,23 @@ let sprayRGB: [SIMD3<Float>] = [
 /// colours read as a tidy two-row block instead of one cramped strip.
 let swatchGridColumns = Array(repeating: GridItem(.fixed(20), spacing: 7, alignment: .center), count: 7)
 
+/// A COMPACT colour well for the cards — the raw `ColorPicker` renders as an oversized pill that jams
+/// against its neighbours; this clips it to a small fixed swatch shape everywhere.
+struct CompactColorWell: View {
+    let color: Color
+    let onPick: (Color) -> Void
+    var help: String = "Colour"
+
+    var body: some View {
+        ColorPicker("", selection: Binding(get: { color },
+                                           set: { c in DispatchQueue.main.async { onPick(c) } }))
+            .labelsHidden()
+            .frame(width: 22, height: 18)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .help(help)
+    }
+}
+
 func sprayRGBclamped(_ index: Int) -> SIMD3<Float> { sprayRGB[max(0, min(index, sprayRGB.count - 1))] }
 func sprayColor(_ index: Int) -> Color {
     let c = sprayRGBclamped(index)
@@ -73,11 +90,9 @@ struct MarkSection: View {
                         .contentShape(Circle())
                         .onTapGesture { update { $0.color = sprayRGBclamped(i) } }
                 }
-                ColorPicker("", selection: Binding(
-                    get: { (ov.color ?? SIMD3<Float>(0.7, 0.7, 0.7)).swiftColor },
-                    set: { c in DispatchQueue.main.async { update { $0.color = c.simd3 } } }))
-                    .labelsHidden().frame(width: 20, height: 18).clipped()
-                    .help("Any colour")
+                CompactColorWell(color: (ov.color ?? SIMD3<Float>(0.7, 0.7, 0.7)).swiftColor,
+                                 onPick: { c in update { $0.color = c.simd3 } },
+                                 help: "Any colour")
             }
             // Shape: the box is the default; any other glyph makes the file a landmark (both view modes).
             HStack(spacing: 6) {

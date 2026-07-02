@@ -143,6 +143,32 @@ final class FileMarkingTests: XCTestCase {
         }
     }
 
+    /// Offscreen render of the pinned SLAB card in its editable form (colour well + rename + caption) —
+    /// written to /tmp/verbinal-slab-card.png for eyeballing the spacing.
+    func testSlabCardRendersEditableChrome() throws {
+        let slab = Slab(id: "slab:test", name: "Slab 3", members: ["file:a", "file:b", "file:c", "file:d"])
+        let size = NSSize(width: 320, height: 420)
+        let host = NSHostingView(rootView:
+            SlabCard(slab: slab, fileCount: 4, onSetColor: { _ in }, onRename: { _ in },
+                     caption: nil, onSetCaption: { _ in })
+                .frame(width: size.width, height: size.height)
+                .background(Color(red: 0.11, green: 0.12, blue: 0.14))
+                .preferredColorScheme(.dark))
+        host.frame = NSRect(origin: .zero, size: size)
+        host.wantsLayer = true
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+        host.displayIfNeeded()
+        guard let rep = EditorRender.offscreenRep(for: host) else { throw XCTSkip("host cannot rasterize a bitmap") }
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try data.write(to: URL(fileURLWithPath: "/tmp/verbinal-slab-card.png"))
+            print("[slab-card] wrote /tmp/verbinal-slab-card.png px=\(rep.pixelsWide)x\(rep.pixelsHigh)")
+        }
+    }
+
     func testModelDualWritesMarksAndAdoptsExternalOnes() throws {
         let m = makeModel()
         m.projectStore.activate(repoRoot: repoRoot.path, name: "t")

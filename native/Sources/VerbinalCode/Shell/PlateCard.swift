@@ -47,14 +47,12 @@ struct PlateCard: View {
     /// Restyle the island from its card: tint, RENAME (the big floor spray + panel/card title), and a
     /// caption sprayed UNDER the name — available for repo-default islands, not just user slabs.
     private var styleRow: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 if let onSetColor {
-                    ColorPicker("", selection: Binding(
-                        get: { BoardLayout.groupColor(colorHex, base.id).swiftColor },
-                        set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { onSetColor(hex) } }))
-                        .labelsHidden().frame(width: 26)
-                        .help("Island colour")
+                    CompactColorWell(color: BoardLayout.groupColor(colorHex, base.id).swiftColor,
+                                     onPick: { onSetColor(SlabsPanel.hexString($0)) },
+                                     help: "Island colour")
                 }
                 if let onSetName {
                     TextField(base.name, text: $nameDraft)
@@ -187,14 +185,12 @@ struct SlabCard: View {
     private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 9) {
                 if let onSetColor {
-                    ColorPicker("", selection: Binding(
-                        get: { tint },
-                        set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { onSetColor(hex) } }))
-                        .labelsHidden().frame(width: 26)
-                        .help("Slab colour")
+                    CompactColorWell(color: tint,
+                                     onPick: { onSetColor(SlabsPanel.hexString($0)) },
+                                     help: "Slab colour")
                 } else {
                     Image(systemName: "square.stack.3d.up.fill").font(.system(size: 12)).foregroundStyle(tint)
                 }
@@ -206,33 +202,36 @@ struct SlabCard: View {
                 } else {
                     Text(slab.name.isEmpty ? "Slab" : slab.name).font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
                 }
+                Spacer(minLength: 6)
                 Text("SLAB").font(.cadLabel).foregroundStyle(tint)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(tint.opacity(0.20), in: Capsule())
                     .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
-                Spacer(minLength: 0)
             }
             divider
-            Text("\(fileCount) file\(fileCount == 1 ? "" : "s") on this slab")
-                .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
-            if let onSetCaption {
-                TextField("caption under the name…", text: $captionDraft)
-                    .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
-                    .onSubmit { onSetCaption(captionDraft) }
-                    .onAppear { captionDraft = caption ?? "" }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(fileCount) file\(fileCount == 1 ? "" : "s") on this slab")
+                    .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
+                if let onSetCaption {
+                    TextField("caption under the name…", text: $captionDraft)
+                        .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
+                        .onSubmit { onSetCaption(captionDraft) }
+                        .onAppear { captionDraft = caption ?? "" }
+                }
             }
             if let rule = ruleText {
                 divider
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("CLAIMS").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
                     Text(rule).font(.cadCaption).foregroundStyle(.primary.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
                 }
             }
             divider
-            Text("Drag to move · “Resize” then drag the edge to size · edit the filter in the Slabs tab")
-                .font(.cadCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Drag to move · “Resize” then drag the edge · filter in the Slabs tab")
+                .font(.cadCaption).foregroundStyle(.secondary.opacity(0.85))
+                .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
         }
-        .holoPanel(width: 240, tint: tint, yawDegrees: yawDegrees)
+        .holoPanel(width: 248, tint: tint, yawDegrees: yawDegrees)
     }
 
     private var ruleText: String? {
