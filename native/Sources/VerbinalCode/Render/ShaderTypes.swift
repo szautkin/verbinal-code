@@ -71,5 +71,5 @@ struct GPUUniforms {
     var focusRect: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0)        // minX, minZ, maxX, maxZ (world XZ)
     // User appearance (appended): material finish + ambient trim the scene shader reads. Background style is
     // baked into the sky/fog/light values above, so it needs no field here.
-    var appearance: SIMD4<Float> = SIMD4<Float>(0.10, 1.0, 0, 0) // x = clearcoat sheen, y = ambient scale, z/w spare
+    var appearance: SIMD4<Float> = SIMD4<Float>(0.10, 1.0, 0, -1e6) // x = clearcoat sheen, y = ambient scale, z = glow level, w = command-flash start (scene time; far negative = none)
 }

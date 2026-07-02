@@ -82,6 +82,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
     private var flashPicks: [Int] = []       // plate pick indices currently command-flashed (green); cleared after flashEnd
     private var flashEnd: CFTimeInterval = 0  // when the command-flash self-clears (0 = no flash active)
+    private var flashStart: CFTimeInterval = 0   // when it began — the shader pulse's phase origin
     private var aabbs: [(SIMD3<Float>, SIMD3<Float>)] = []
     private var picker = ScenePicker.empty         // pure pick/marquee/hover/bbox queries (rebuilt in setScene)
     private var selectedGlobals: Set<Int> = []      // pick indices currently glowed (multi-selection)
@@ -371,13 +372,15 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// What an instance's flag should be with no hover on it — the restore value for `setHover`.
     private func baseFlag(at i: Int) -> UInt32 {
         if selectedGlobals.contains(i) { return 1 }
-        if flashPicks.contains(i) { return 2 }
+        if flashPicks.contains(i) { return 6 }
         return 0
     }
 
-    /// A brief GREEN pulse on `key`'s plate — "order landed" after a move/group commit. Greens the island's
-    /// plate pick(s) (flag 2, the same green the drop-target uses) and self-clears after ~0.4s in the draw loop;
+    /// A brief GREEN pulse on `key`'s plate — "order landed" after a move/group commit. Flags the island's
+    /// plate pick(s) 6 — a real shader-side PULSE (bright pop, two throbs, ease-out; phase = scene time −
+    /// `appearance.w`), distinct from the drop-target's steady green — and self-clears in the draw loop;
     /// a rebuild that lands first drops it in setScene. The plate isn't selected, so clearing to 0 is safe.
+    static let flashDuration: CFTimeInterval = 0.6
     func flashIsland(_ key: String) {
         clearIslandFlash()
         flashPicks = picks.indices.filter { i in
@@ -385,8 +388,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             return false
         }
         guard !flashPicks.isEmpty else { flashEnd = 0; return }
-        for i in flashPicks { writeFlag(2, at: i) }
-        flashEnd = CACurrentMediaTime() + 0.4
+        for i in flashPicks { writeFlag(6, at: i) }
+        flashStart = CACurrentMediaTime()
+        flashEnd = flashStart + Self.flashDuration
         auxDirty = true
     }
     private func clearIslandFlash() {
@@ -654,7 +658,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // Framerate-independent per-frame dt (clamped: a hitch or a backgrounded window must not teleport eases).
         let dt = Float(min(max(now - (lastDrawTime ?? now - 1.0 / 60.0), 0), 0.1))
         lastDrawTime = now
-        if flashEnd > 0, now >= flashEnd { clearIslandFlash() }   // the command-flash self-clears after ~0.4s
+        if flashEnd > 0, now >= flashEnd { clearIslandFlash() }   // the command-flash self-clears after its pulse
         focusDim += (focusTarget - focusDim) * (1 - exp(-12 * dt))   // ease the dim of the unselected plates (~0.3s at any fps)
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
@@ -1050,8 +1054,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.fillLightDir   = SIMD4<Float>(fillDir.x, fillDir.y, fillDir.z, 0)   // camera-relative in headlight
         u.fillLightColor = SIMD4<Float>(RenderTuning.fillColor, (lightMode == .flat) ? 0.0 : RenderTuning.fillIntensity)   // off in flat
         u.rimParams      = RenderTuning.rimParams                     // barely-there rim — it lit up cylinder edges into a "glow"
-        // x = sheen; y = USER ambient level; z = USER glow level (emissive multiplier — 0 kills all bloom).
-        u.appearance     = SIMD4<Float>(materialFinish.sheen, ambientLevel, glowLevel, 0)
+        // x = sheen; y = USER ambient level; z = USER glow level (emissive multiplier — 0 kills all bloom);
+        // w = command-flash start in SCENE time (params0.x's clock) — far negative when no flash is live.
+        let flashAt: Float = flashEnd > 0 ? Float(flashStart - sceneSetTime) : -1e6
+        u.appearance     = SIMD4<Float>(materialFinish.sheen, ambientLevel, glowLevel, flashAt)
         return u
     }
 }

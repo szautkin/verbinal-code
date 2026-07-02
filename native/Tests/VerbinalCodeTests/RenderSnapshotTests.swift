@@ -414,6 +414,43 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertEqual(grab(), base, "hover-off restores the exact pre-hover frame (flag restore is lossless)")
     }
 
+    /// The command-flash is a real PULSE: at phase ~0 it visibly pops; near the end of its 0.6s it has
+    /// (almost) fully decayed. Compared per-time-slice against unflashed baselines, since other time-driven
+    /// elements (dust) also move between slices.
+    @MainActor
+    func testCommandFlashPulsesAndDecays() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        // A hand-built island: one broad slab whose pick is a .base plate (what flashIsland targets).
+        let model = translationMatrix(SIMD3<Float>(0, 0, 0)) * scaleMatrix(SIMD3<Float>(8, 0.4, 8))
+        let inst = GPUInstance(model: model, color: SIMD4<Float>(0.7, 0.7, 0.72, 1), roughness: 0.6)
+        let pick = PickEntry(shape: .prism, local: 0, count: 1,
+                             mn: SIMD3<Float>(-4, 0, -4), mx: SIMD3<Float>(4, 0.4, 4), target: .base("base:x"))
+        let board = BuiltBoard(instancesByClass: [.prism: [inst]], picks: [pick], fileRegions: [], dirRegions: [])
+        renderer.setScene(board, animate: false)   // scene clock ≈ 1000 by renderFrameForTest's `time`
+        camera.target = SIMD3<Float>(0, 0.5, 0); camera.distance = 30; camera.elevation = 0.6; camera.azimuth = 0.7
+
+        let w = 480, h = 360
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        func grab(_ time: Float) -> [UInt8] {
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h), time: time)
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return bytes
+        }
+        func diff(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) } }
+        let base0 = grab(1000), base59 = grab(1000.59)
+        renderer.flashIsland("base:x")                     // flash phase origin ≈ scene-time 1000
+        let pop = grab(1000), late = grab(1000.59)
+        let dPop = diff(pop, base0), dLate = diff(late, base59)
+        XCTAssertGreaterThan(dPop, 1000, "at phase 0 the pulse visibly pops (many changed bytes)")
+        XCTAssertLessThan(dLate, dPop / 2, "near the end of the 0.6s the pulse has (mostly) decayed")
+    }
+
     // testMarqueeProjection moved device-free → RenderValueTests (ScenePicker.idsInScreenRect + Camera's
     // view-projection; both GPU-free — the Renderer only forwarded the matrix in).
 

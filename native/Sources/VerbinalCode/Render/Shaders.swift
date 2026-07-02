@@ -230,6 +230,13 @@ fragment float4 fmain(VOut in [[stage_in]],
         // cyan selection (additive rim only, no fill tint) so sweeping the board reads as a whisper, not a glow.
         float rim = pow(1.0 - ndv, 3.0);
         rgb += float3(0.9, 0.98, 1.0) * rim * 0.5;
+    } else if (in.flags == 6u) {
+        // COMMAND-FLASH ("order landed"): a real PULSE — a bright pop decaying over ~0.6s with two quick
+        // throbs riding the ease-out — not the drop-target's steady green. Phase = scene time − flash start.
+        float t = saturate((u.params0.x - u.appearance.w) / 0.6);
+        float k = (1.0 - t) * (1.0 - t) * (0.72 + 0.28 * cos(t * 12.566));
+        float3 c = float3(0.2, 1.0, 0.45);
+        rgb = mix(rgb, c, 0.4 * k); rgb += c * 0.35 * k;
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
     rgb = mix(pow(max(u.skyGround.rgb, 0.0), 2.2), rgb, in.reveal);   // fade in toward the sky bottom (linearized)
