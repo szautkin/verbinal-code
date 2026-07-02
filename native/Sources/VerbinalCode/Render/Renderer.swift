@@ -71,6 +71,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
     private var keepWalkersUntil: CFTimeInterval = 0    // an MCP read keeps walkers around briefly
     private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement
+    private var lastDrawTime: Double?   // per-frame dt for framerate-independent eases (clamped in draw)
     private var auxDirty = true                  // shadow/SSAO/reflection need a re-render (scene/drag/resize changed geometry)
     private var lastDrawSize = CGSize.zero       // detect drawable resize (→ aux targets reallocated)
 
@@ -620,9 +621,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         targets.ensure(size: size)
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
-        camera.advanceAnimations(now: now)   // smooth orbit-target glide on plate select
+        camera.advanceAnimations(now: now)   // camera flight / eased zoom / flick coast
+        // Framerate-independent per-frame dt (clamped: a hitch or a backgrounded window must not teleport eases).
+        let dt = Float(min(max(now - (lastDrawTime ?? now - 1.0 / 60.0), 0), 0.1))
+        lastDrawTime = now
         if flashEnd > 0, now >= flashEnd { clearIslandFlash() }   // the command-flash self-clears after ~0.4s
-        focusDim += (focusTarget - focusDim) * 0.18   // ease the dim of the unselected plates (~0.3s)
+        focusDim += (focusTarget - focusDim) * (1 - exp(-12 * dt))   // ease the dim of the unselected plates (~0.3s at any fps)
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])

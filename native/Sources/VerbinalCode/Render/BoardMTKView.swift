@@ -49,6 +49,12 @@ final class BoardMTKView: MTKView {
     private var fileDragging = false                 // file-drag is live (past the threshold)
     private var fileDragStart: (ground: SIMD3<Float>, point: NSPoint)?
     private var slabMoving = false                   // press hit a slab plate; a drag relocates the slab (click selects)
+    // Flick inertia: orbit/pan drags keep a low-passed velocity; a release while STILL MOVING coasts the
+    // camera (Camera.flickOrbit/flickPan). A drag-stop-hold-release must NOT coast (the recency gate).
+    private enum CoastKind { case orbit, pan }
+    private var dragVel = SIMD2<Float>.zero          // points/second, low-passed over the last few events
+    private var dragVelKind: CoastKind?
+    private var lastDragStamp: TimeInterval = 0
     private static let fileDragThreshold: CGFloat = 4         // points before a press-on-selection becomes a move (vs a click)
     private static let rotateRadiansPerPoint: Float = 0.012   // ~full-window horizontal drag ≈ a half-turn
 
@@ -135,10 +141,30 @@ final class BoardMTKView: MTKView {
         return .orbit                                                            // PLAIN left-drag = ORBIT the scene (3-D 360° rotation)
     }
 
+    // MARK: flick velocity — fed by the orbit/pan drag paths, consumed on release
+    private func trackFlick(_ event: NSEvent, dx: Float, dy: Float, kind: CoastKind) {
+        let gap = event.timestamp - lastDragStamp
+        if dragVelKind != kind || gap > 0.1 { dragVel = .zero }              // a stall or a kind switch restarts the estimate
+        let inst = SIMD2<Float>(dx, dy) / Float(max(gap, 1.0 / 240.0))
+        dragVel = dragVel * 0.65 + inst * 0.35                               // low-pass: read the last few events, not one jittery delta
+        dragVelKind = kind
+        lastDragStamp = event.timestamp
+    }
+    private func releaseFlick(_ event: NSEvent) {
+        defer { dragVelKind = nil; dragVel = .zero }
+        guard let kind = dragVelKind, event.timestamp - lastDragStamp < 0.06 else { return }   // hand had stopped → no coast
+        switch kind {
+        case .orbit: camera.flickOrbit(dragVel)
+        case .pan:   camera.flickPan(dragVel)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         didDrag = false
         resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
         fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
+        dragVelKind = nil; dragVel = .zero
+        camera.cancelCoast()   // grabbing the world stops a live coast dead (never fight the hand)
         let p = convert(event.locationInWindow, from: nil)
         pressOrigin = p
         // Resolve what's under the cursor up front (one CPU ray test — negligible on a press): a slab PLATE
@@ -202,7 +228,11 @@ final class BoardMTKView: MTKView {
         // Fallback: the press armed nothing (.orbit) — PLAIN left-drag ORBITS the scene (3-D rotation); ⌥-drag
         // PANS (pan is also on right-drag + middle-drag + WASD).
         let dx = Float(event.deltaX), dy = Float(event.deltaY)
-        if event.modifierFlags.contains(.option) { camera.pan(dx: dx, dy: dy) } else { camera.orbit(dx: dx, dy: dy) }
+        if event.modifierFlags.contains(.option) {
+            camera.pan(dx: dx, dy: dy); trackFlick(event, dx: dx, dy: dy, kind: .pan)
+        } else {
+            camera.orbit(dx: dx, dy: dy); trackFlick(event, dx: dx, dy: dy, kind: .orbit)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -247,7 +277,8 @@ final class BoardMTKView: MTKView {
             // no drag → it was a click; fall through to the pick (single-select / clear)
         }
         moveStartGround = nil
-        guard !didDrag, let handler = onPickRay else { return }
+        if didDrag { releaseFlick(event); return }   // a plain orbit/pan drag ended → coast if the hand was still moving
+        guard let handler = onPickRay else { return }
         let additive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         if let (o, d) = worldRay(at: p) { handler(o, d, additive, event.clickCount) }   // 1 = select, 2 = open code
     }
@@ -284,22 +315,33 @@ final class BoardMTKView: MTKView {
     }
 
     // Middle button: drag pans the map (RTS MMB-pan), alongside right-drag.
+    override func otherMouseDown(with event: NSEvent) {
+        dragVelKind = nil; dragVel = .zero
+        camera.cancelCoast()
+    }
     override func otherMouseDragged(with event: NSEvent) {
-        camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))
+        let dx = Float(event.deltaX), dy = Float(event.deltaY)
+        camera.pan(dx: dx, dy: dy); trackFlick(event, dx: dx, dy: dy, kind: .pan)
         onCameraMove?()
     }
+    override func otherMouseUp(with event: NSEvent) { releaseFlick(event) }
 
     // Right button: a click pops the contextual menu; a drag pans (so both gestures coexist).
     var buildContextMenu: ((SIMD3<Float>, SIMD3<Float>) -> NSMenu?)?   // world ray → menu (built by the viewport)
     private var didRightDrag = false
-    override func rightMouseDown(with event: NSEvent) { didRightDrag = false }
+    override func rightMouseDown(with event: NSEvent) {
+        didRightDrag = false
+        dragVelKind = nil; dragVel = .zero
+        camera.cancelCoast()
+    }
     override func rightMouseDragged(with event: NSEvent) {
         didRightDrag = true
-        camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY))
+        let dx = Float(event.deltaX), dy = Float(event.deltaY)
+        camera.pan(dx: dx, dy: dy); trackFlick(event, dx: dx, dy: dy, kind: .pan)
         onCameraMove?()
     }
     override func rightMouseUp(with event: NSEvent) {
-        guard !didRightDrag else { return }                       // a drag was a pan, not a click
+        if didRightDrag { releaseFlick(event); return }           // a drag was a pan, not a click → maybe coast
         let p = convert(event.locationInWindow, from: nil)
         guard let (o, d) = worldRay(at: p) else { return }
         // RTS "right-click to command": with files selected, right-clicking a DIFFERENT island moves them there

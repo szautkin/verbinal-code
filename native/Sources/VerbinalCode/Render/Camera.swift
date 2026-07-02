@@ -46,38 +46,118 @@ final class Camera {
 
     // MARK: input
 
-    // MARK: target glide — a short eased re-centre of the orbit on plate select (the AAA "snap to unit"
-    // feel). Cancelled by any manual camera input so the user is never fought.
-    private var glideTo: SIMD3<Float>?
-    private var glideFrom = SIMD3<Float>(repeating: 0)
-    private var glideStart: Double = 0
-    private let glideDuration: Double = 0.40
+    // MARK: fly-to — ONE eased camera flight that can animate any subset of {target, distance, azimuth,
+    // elevation}. Plate focus glides just the target (the user's zoom is theirs); the F key adds a fitted
+    // distance; goHome(now:) flies the whole pose. Cancelled by manual orbit/pan (never fight the user);
+    // a plain wheel-zoom only takes over the DISTANCE component, so you can zoom while a focus-glide lands.
+    private struct Flight {
+        var fromTarget = SIMD3<Float>(repeating: 0); var toTarget: SIMD3<Float>?
+        var fromDistance: Float = 0;                 var toDistance: Float?
+        var fromAzimuth: Float = 0;                  var toAzimuth: Float?
+        var fromElevation: Float = 0;                var toElevation: Float?
+        var start: Double = 0
+        var duration: Double = 0.40
+        var isEmpty: Bool { toTarget == nil && toDistance == nil && toAzimuth == nil && toElevation == nil }
+    }
+    private var flight: Flight?
+
+    /// Begin an eased flight to any subset of a camera pose (each nil component is left alone; each
+    /// already-there component is skipped). Azimuth flies the SHORT way around.
+    func flyTo(target goalTarget: SIMD3<Float>? = nil, distance goalDistance: Float? = nil,
+               azimuth goalAzimuth: Float? = nil, elevation goalElevation: Float? = nil,
+               duration: Double = 0.40, now: Double) {
+        cancelCoast()
+        var f = Flight(start: now, duration: duration)
+        if let g = goalTarget, simd_distance(target, g) > 0.01 { f.fromTarget = target; f.toTarget = g }
+        if let g = goalDistance, abs(distance - g) > 0.01 {
+            f.fromDistance = distance; f.toDistance = g
+            targetDistance = g   // park the eased-zoom goal on the flight's, so the wheel chase never fights it
+        }
+        if let g = goalAzimuth {
+            let d = Self.wrappedAngleDelta(from: azimuth, to: g)
+            if abs(d) > 0.001 { f.fromAzimuth = azimuth; f.toAzimuth = azimuth + d }
+        }
+        if let g = goalElevation, abs(elevation - g) > 0.001 { f.fromElevation = elevation; f.toElevation = g }
+        flight = f.isEmpty ? nil : f
+    }
 
     /// Begin an eased glide of the orbit target to `goal` (a no-op if already there).
-    func glideTarget(to goal: SIMD3<Float>, now: Double) {
-        guard simd_distance(target, goal) > 0.01 else { return }
-        glideFrom = target; glideTo = goal; glideStart = now
+    func glideTarget(to goal: SIMD3<Float>, now: Double) { flyTo(target: goal, now: now) }
+
+    // MARK: flick inertia — release a moving orbit/pan drag and the camera coasts, exponentially damped
+    // (the "world has mass" feel). A slow deliberate drag doesn't coast (min-speed gate); any manual camera
+    // input or a new flight kills the coast instantly so the user is never fought.
+    private var orbitCoastVel = SIMD2<Float>.zero   // drag-points/second (same units the drag handlers see)
+    private var panCoastVel = SIMD2<Float>.zero
+    private static let coastDamping: Float = 5.0    // 1/s exponential decay — half-life ≈ 0.14 s
+    private static let coastMinSpeed: Float = 60    // pts/s: below this a release doesn't coast…
+    private static let coastStopSpeed: Float = 20   // …and a running coast stops (no endless sub-pixel crawl)
+
+    func flickOrbit(_ pointsPerSec: SIMD2<Float>) {
+        orbitCoastVel = simd_length(pointsPerSec) >= Self.coastMinSpeed ? pointsPerSec : .zero
     }
-    /// Advance an in-progress target glide; call once per rendered frame. Returns true while animating.
+    func flickPan(_ pointsPerSec: SIMD2<Float>) {
+        panCoastVel = simd_length(pointsPerSec) >= Self.coastMinSpeed ? pointsPerSec : .zero
+    }
+    func cancelCoast() { orbitCoastVel = .zero; panCoastVel = .zero }
+    var isCoasting: Bool { orbitCoastVel != .zero || panCoastVel != .zero }
+
+    // MARK: per-frame animation clock
+    private var lastAnimTime: Double?
+
+    /// Advance all camera animations (flight, eased zoom, coast); call once per rendered frame. Returns
+    /// true while animating. Framerate-INDEPENDENT: eases use a per-frame dt (clamped so a hitch or a
+    /// backgrounded window can't teleport them); a same-timestamp re-advance (offscreen/test harnesses)
+    /// steps a nominal 60 fps frame.
     @discardableResult func advanceAnimations(now: Double) -> Bool {
+        let dtRaw = lastAnimTime.map { now - $0 } ?? 0
+        lastAnimTime = now
+        let dt = Float(dtRaw > 0 ? min(dtRaw, 0.1) : 1.0 / 60.0)
         var busy = false
-        if let goal = glideTo {                                  // eased orbit-target glide (plate focus / frame)
-            let t = Float(min(1, max(0, (now - glideStart) / glideDuration)))
+        if let f = flight {                                      // eased camera flight (plate focus / frame / home)
+            let t = Float(min(1, max(0, (now - f.start) / f.duration)))
             let e = t * t * (3 - 2 * t)            // smoothstep
-            target = glideFrom + (goal - glideFrom) * e
-            if t >= 1 { glideTo = nil }
+            if let g = f.toTarget { target = f.fromTarget + (g - f.fromTarget) * e }
+            if let g = f.toDistance { distance = f.fromDistance + (g - f.fromDistance) * e }
+            if let g = f.toAzimuth { azimuth = f.fromAzimuth + (g - f.fromAzimuth) * e }
+            if let g = f.toElevation { elevation = f.fromElevation + (g - f.fromElevation) * e }
+            if t >= 1 { flight = nil }
             busy = true
         }
-        if abs(targetDistance - distance) > 1e-3 {               // eased zoom — smooths discrete wheel notches
-            distance += (targetDistance - distance) * 0.25
+        if abs(targetDistance - distance) > 1e-3, flight?.toDistance == nil {   // eased zoom — smooths wheel notches
+            distance += (targetDistance - distance) * (1 - exp(-17 * dt))       // ≈0.25/frame at 60 fps
+            busy = true
+        }
+        let decay = exp(-Self.coastDamping * dt)
+        if orbitCoastVel != .zero {                              // flick coast (velocities are pts/s → dx = v·dt)
+            applyOrbit(dx: orbitCoastVel.x * dt, dy: orbitCoastVel.y * dt)
+            orbitCoastVel *= decay
+            if simd_length(orbitCoastVel) < Self.coastStopSpeed { orbitCoastVel = .zero }
+            busy = true
+        }
+        if panCoastVel != .zero {
+            applyPan(dx: panCoastVel.x * dt, dy: panCoastVel.y * dt)
+            panCoastVel *= decay
+            if simd_length(panCoastVel) < Self.coastStopSpeed { panCoastVel = .zero }
             busy = true
         }
         return busy
     }
-    private func cancelGlide() { glideTo = nil }
+    private func cancelGlide() { flight = nil }
+
+    /// Shortest signed way around the circle from `a` to `b`, in (−π, π].
+    static func wrappedAngleDelta(from a: Float, to b: Float) -> Float {
+        var d = (b - a).truncatingRemainder(dividingBy: 2 * .pi)
+        if d > .pi { d -= 2 * .pi }
+        if d < -.pi { d += 2 * .pi }
+        return d
+    }
 
     func orbit(dx: Float, dy: Float) {
-        cancelGlide()
+        cancelGlide(); cancelCoast()
+        applyOrbit(dx: dx, dy: dy)
+    }
+    private func applyOrbit(dx: Float, dy: Float) {
         azimuth -= dx * 0.01
         elevation += dy * 0.01
         let lim: Float = .pi / 2 - 0.05
@@ -87,7 +167,7 @@ final class Camera {
     /// Orbit by explicit radians — the programmatic (MCP `camera_orbit`) path, decoupled from the
     /// pixel-drag scaling in `orbit(dx:dy:)`. Positive `daz` turns the view one way; `del` tilts up.
     func orbitRadians(daz: Float, del: Float) {
-        cancelGlide()
+        cancelGlide(); cancelCoast()
         azimuth += daz
         let lim: Float = .pi / 2 - 0.05
         elevation = min(max(elevation + del, -lim), lim)
@@ -102,15 +182,22 @@ final class Camera {
         let next = min(max(cur * (1 - delta * 0.01), 1.5), Camera.maxDistance)
         if let c {
             cancelGlide()        // only zoom-TOWARD-cursor shifts the target → cancel a glide so it doesn't fight; a plain zoom leaves it
+            panCoastVel = .zero  // …and a pan coast (both write `target`)
             let k = max(-1, min(1, 1 - next / max(cur, 0.001))) * 0.5
             target.x += (c.x - target.x) * k
             target.z += (c.z - target.z) * k
+        } else if flight?.toDistance != nil {
+            flight?.toDistance = nil         // the wheel takes the distance over; a target glide keeps easing
+            if flight?.isEmpty == true { flight = nil }
         }
         targetDistance = next
     }
 
     func pan(dx: Float, dy: Float) {
-        cancelGlide()
+        cancelGlide(); cancelCoast()
+        applyPan(dx: dx, dy: dy)
+    }
+    private func applyPan(dx: Float, dy: Float) {
         let v = view()
         let right = SIMD3<Float>(v.columns.0.x, v.columns.1.x, v.columns.2.x)
         let up = SIMD3<Float>(v.columns.0.y, v.columns.1.y, v.columns.2.y)
@@ -131,10 +218,17 @@ final class Camera {
         homeAzimuth = azimuth; homeElevation = elevation
     }
 
-    func goHome() {
-        cancelGlide()
-        target = homeTarget; distance = homeDistance; targetDistance = homeDistance
-        azimuth = homeAzimuth; elevation = homeElevation
+    /// Return to the saved home framing: an instant snap when `now` is nil (tests, hard resets), an eased
+    /// flight of the WHOLE pose (target + distance + angles, short way around) when a frame clock is given.
+    func goHome(now: Double? = nil) {
+        cancelGlide(); cancelCoast()
+        if let now {
+            flyTo(target: homeTarget, distance: homeDistance,
+                  azimuth: homeAzimuth, elevation: homeElevation, duration: 0.5, now: now)
+        } else {
+            target = homeTarget; distance = homeDistance; targetDistance = homeDistance
+            azimuth = homeAzimuth; elevation = homeElevation
+        }
     }
 
     /// Orbit distance that frames a board whose content reaches `extent` units from the origin in X/Z, so the
@@ -143,6 +237,13 @@ final class Camera {
     /// (Tuned for the default orbit angle + roughly-landscape aspect; the user can zoom from here.)
     static func frameDistance(forExtent extent: Float) -> Float {
         min(maxDistance, max(18, extent * 2.6))
+    }
+
+    /// Orbit distance that FRAMES a selection whose bounding box has `halfExtent` (largest half-dimension) —
+    /// the F-key fly-to fit. Same slope family as `frameDistance`, but floored LOW (6) so framing a single
+    /// file actually flies in close instead of stopping at the whole-repo floor.
+    static func fitDistance(forHalfExtent e: Float) -> Float {
+        min(maxDistance, max(6, e * 3.0))
     }
 
     static let maxDistance: Float = 400   // also the zoom-out clamp — a big galaxy layout must be reachable

@@ -98,6 +98,91 @@ final class CameraNavigationTests: XCTestCase {
         XCTAssertGreaterThan(zoomed.target.x, 0.001, "…the glide kept easing toward the goal")
     }
 
+    // MARK: framerate independence — the same wall-clock span must land the ease in the same place
+    // whether it renders at 30 or 120 fps (the eases are exp-decay over dt, not a fixed per-frame fraction).
+    func testEasedZoomIsFramerateIndependent() {
+        func settle(fps: Int, seconds: Double) -> Float {
+            let c = Camera(); c.zoom(50)   // targetDistance 4.5, distance 9
+            let dt = 1.0 / Double(fps)
+            var t = 0.0
+            while t < seconds { t += dt; c.advanceAnimations(now: t) }
+            return c.distance
+        }
+        let slow = settle(fps: 30, seconds: 0.5)
+        let fast = settle(fps: 120, seconds: 0.5)
+        XCTAssertEqual(slow, fast, accuracy: 0.05, "30 fps and 120 fps reach the same distance after the same 0.5 s")
+        XCTAssertLessThan(abs(slow - 4.5), 0.05, "…and both have essentially arrived")
+    }
+
+    // MARK: flick inertia
+    func testFlickOrbitCoastsAndDecaysToAStop() {
+        let c = Camera()
+        let az0 = c.azimuth
+        c.flickOrbit(SIMD2<Float>(300, 0))                    // a real flick (over the 60 pts/s gate)
+        var t = 0.0
+        c.advanceAnimations(now: t)
+        for _ in 0..<30 { t += 1.0 / 60.0; c.advanceAnimations(now: t) }
+        let azMid = c.azimuth
+        XCTAssertNotEqual(azMid, az0, accuracy: 1e-4, "the flick carried the orbit after release")
+        for _ in 0..<600 { t += 1.0 / 60.0; c.advanceAnimations(now: t) }
+        XCTAssertFalse(c.isCoasting, "the coast damps out and STOPS (no endless crawl)")
+        let azEnd = c.azimuth
+        t += 1.0 / 60.0; c.advanceAnimations(now: t)
+        XCTAssertEqual(c.azimuth, azEnd, accuracy: 1e-6, "…and stays stopped")
+    }
+
+    func testSlowReleaseDoesNotCoastAndInputCancelsACoast() {
+        let slow = Camera()
+        slow.flickOrbit(SIMD2<Float>(10, 0))                  // under the min-speed gate → deliberate drag, no coast
+        XCTAssertFalse(slow.isCoasting, "a slow release doesn't coast")
+        let c = Camera()
+        c.flickPan(SIMD2<Float>(500, 0))
+        XCTAssertTrue(c.isCoasting)
+        c.orbit(dx: 1, dy: 0)                                 // any manual camera input kills the coast
+        XCTAssertFalse(c.isCoasting, "manual input cancels a live coast — the user is never fought")
+    }
+
+    // MARK: fly-to (frame selection / eased home)
+    func testFlyToFramesTargetAndDistanceTogether() {
+        let c = Camera(); c.target = .zero; c.distance = 40; c.targetDistance = 40
+        c.flyTo(target: SIMD3<Float>(10, 0, 0), distance: 8, duration: 0.4, now: 0)
+        c.advanceAnimations(now: 0.2)
+        XCTAssertGreaterThan(c.target.x, 0.1, "mid-flight: the target is on its way")
+        XCTAssertLessThan(c.distance, 39, "…and the distance is descending WITH it (a true framing fly, not a re-pivot)")
+        c.advanceAnimations(now: 0.5)
+        XCTAssertEqual(c.target.x, 10, accuracy: 1e-3)
+        XCTAssertEqual(c.distance, 8, accuracy: 1e-3)
+        XCTAssertEqual(c.targetDistance, 8, accuracy: 1e-3, "the eased-zoom goal landed with it (no post-flight chase-back)")
+    }
+
+    func testGoHomeWithClockFliesShortWayAroundAndSnapsWithout() {
+        let c = Camera()
+        c.azimuth = 0.1; c.saveHome()
+        c.azimuth = 2 * .pi - 0.1                              // 0.2 rad away the SHORT way, 6.08 the long way
+        c.goHome(now: 0)
+        c.advanceAnimations(now: 0.25)                         // mid-flight
+        XCTAssertGreaterThan(c.azimuth, 2 * .pi - 0.2, "flies the short way (azimuth keeps INCREASING past 2π−0.1)")
+        c.advanceAnimations(now: 0.6)
+        XCTAssertEqual(Camera.wrappedAngleDelta(from: c.azimuth, to: 0.1), 0, accuracy: 1e-3, "arrives at home azimuth (mod 2π)")
+    }
+
+    func testPlainZoomTakesOverOnlyTheDistanceComponentOfAFlight() {
+        let c = Camera(); c.target = .zero; c.distance = 40; c.targetDistance = 40
+        c.flyTo(target: SIMD3<Float>(10, 0, 0), distance: 8, duration: 0.4, now: 0)
+        c.zoom(10)                                             // wheel mid-flight
+        c.advanceAnimations(now: 0.2)
+        XCTAssertGreaterThan(c.target.x, 0.1, "the target glide keeps easing")
+        c.advanceAnimations(now: 0.5)
+        XCTAssertEqual(c.target.x, 10, accuracy: 1e-3)
+        XCTAssertNotEqual(c.distance, 8, accuracy: 0.5, "the wheel owns the distance now — the flight's 8 was dropped")
+    }
+
+    func testFitDistanceCurve() {
+        XCTAssertEqual(Camera.fitDistance(forHalfExtent: 0.5), 6, accuracy: 1e-5, "a single glyph flies in to the close floor")
+        XCTAssertEqual(Camera.fitDistance(forHalfExtent: 10), 30, accuracy: 1e-5, "mid-range tracks extent × 3")
+        XCTAssertEqual(Camera.fitDistance(forHalfExtent: 100_000), Camera.maxDistance, accuracy: 1e-3, "huge selection capped")
+    }
+
     func testEyeFollowsSphericalConvention() {
         let c = Camera(); c.target = .zero; c.distance = 10; c.elevation = 0
         c.azimuth = 0

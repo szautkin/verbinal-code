@@ -213,7 +213,7 @@ struct AppActions {
     }
     func pan(_ dx: Double, _ dy: Double) -> String { m.boardCamera?.pan(dx: Float(dx), dy: Float(dy)); return "ok" }
     func zoom(_ d: Double) -> String { m.boardCamera?.zoom(Float(d)); return "ok" }
-    func resetCamera() -> String { m.boardCamera?.goHome(); return "ok" }
+    func resetCamera() -> String { m.boardCamera?.goHome(now: CACurrentMediaTime()); return "ok" }   // eased, like the GUI F-home
     func reanalyze() -> String { m.reanalyze(); return "re-analyzing the repo from source (ignoring the cached snapshot)" }
     func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
     func cameraFrame(_ id: String) -> String {

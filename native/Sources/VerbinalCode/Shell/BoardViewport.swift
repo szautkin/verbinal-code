@@ -161,13 +161,18 @@ struct BoardViewport: NSViewRepresentable {
                 }
                 return moved > 0
             }
-            // F key: glide the camera to frame the current selection (its bounding-box centre), or home if none.
+            // F key: FLY the camera to frame the current selection — glide the target to its bounding-box
+            // centre AND fit the distance to its extent (a true frame, not just a re-pivot) — or ease home if none.
             view.onFrameView = { [weak renderer, weak coord = context.coordinator] in
                 let m = AppModel.shared
+                let nowT = CACurrentMediaTime()
                 if !m.selection.isEmpty, let r = renderer, let bb = r.boundingBox(ofIDs: m.selection) {
-                    coord?.camera?.glideTarget(to: (bb.min + bb.max) * 0.5, now: CACurrentMediaTime())
+                    let s = bb.max - bb.min
+                    coord?.camera?.flyTo(target: (bb.min + bb.max) * 0.5,
+                                         distance: Camera.fitDistance(forHalfExtent: max(s.x, max(s.y, s.z)) * 0.5),
+                                         now: nowT)
                 } else {
-                    coord?.camera?.goHome()
+                    coord?.camera?.goHome(now: nowT)
                 }
                 cameraMove()
             }
