@@ -358,6 +358,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func pick(origin: SIMD3<Float>, dir: SIMD3<Float>) -> HoverTarget? {
         picker.pick(origin: origin, dir: dir)
     }
+    /// Front-to-back target stack under a ray (backdrop plate last) — the click-through cycle source.
+    func pickAll(origin: SIMD3<Float>, dir: SIMD3<Float>) -> [HoverTarget] {
+        picker.pickAll(origin: origin, dir: dir)
+    }
+    /// Near-miss pick assist — the closest small glyph within `inflate` world units of the ray.
+    func pickNear(origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> HoverTarget? {
+        picker.pickNear(origin: origin, dir: dir, inflate: inflate)
+    }
 
     /// Forgiving grab: does the ray pass within `inflate` world units of any pick in `ids`? (The file-drag
     /// arm test for tiny selected glyphs — see ScenePicker.rayHitsAny.)

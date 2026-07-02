@@ -222,6 +222,50 @@ final class ScenePickerTests: XCTestCase {
         XCTAssertNil(picker.index(forID: HoverTarget.function(fn).hoverID), "NOT by the bare hoverID — that is the bug's id")
     }
 
+    /// Dense-cluster click-through: `pickAll` returns the ray's FULL target stack front-to-back with the
+    /// island plate LAST — the source the depth cycler walks (tower ▸ box behind ▸ island).
+    func testPickAllReturnsFrontToBackStackWithPlateLast() {
+        let plate = PickEntry(shape: .octagon, local: 0, count: 1,
+                              mn: SIMD3<Float>(-10, -0.3, -10), mx: SIMD3<Float>(10, 0, 10),
+                              target: .base("base:isle"), backdrop: true)
+        let tower = PickEntry(shape: .prism, local: 1, count: 1,
+                              mn: SIMD3<Float>(-1, 0, -1), mx: SIMD3<Float>(1, 8, 1), target: .file("tower.ts"))
+        let hidden = PickEntry(shape: .prism, local: 2, count: 1,
+                               mn: SIMD3<Float>(-0.6, 0, 3), mx: SIMD3<Float>(0.6, 1.2, 4), target: .file("hidden.ts"))
+        let picker = ScenePicker(picks: [plate, tower, hidden])
+        // A shallow ray skimming through the tower THEN the small box behind it, then the plate.
+        let o = SIMD3<Float>(0, 2.5, -12), d = simd_normalize(SIMD3<Float>(0, -0.12, 1))
+        let stack = picker.pickAll(origin: o, dir: d)
+        XCTAssertEqual(stack.map { NodeID.of($0) }, ["file:tower.ts", "file:hidden.ts", "base:isle"],
+                       "front-most first, occluded next, the island plate last")
+    }
+
+    /// The depth cycler: repeat clicks on the same spot walk the stack and wrap; a double-click KEEPS the
+    /// current target (its second event must not open the code of the shape behind); moving resets.
+    func testPickCyclerWalksWrapsAndHoldsForDoubleClick() {
+        var c = PickCycler()
+        let o = SIMD3<Float>(0, 10, 0), d = SIMD3<Float>(0, -1, 0)
+        XCTAssertEqual(c.index(origin: o, dir: d, clicks: 1, count: 3), 0, "first click → front-most")
+        XCTAssertEqual(c.index(origin: o, dir: d, clicks: 1, count: 3), 1, "repeat click → the one behind")
+        XCTAssertEqual(c.index(origin: o, dir: d, clicks: 2, count: 3), 1, "double-click's 2nd event HOLDS (opens what you see)")
+        XCTAssertEqual(c.index(origin: o, dir: d, clicks: 1, count: 3), 2, "…walking on")
+        XCTAssertEqual(c.index(origin: o, dir: d, clicks: 1, count: 3), 0, "…and wrapping")
+        XCTAssertEqual(c.index(origin: SIMD3<Float>(5, 10, 0), dir: d, clicks: 1, count: 3), 0, "a new spot resets to front")
+    }
+
+    /// The pick assist: a click that would fall through to the plate still grabs the closest small glyph
+    /// the ray passes near — selecting tiny glyphs in a packed cluster shouldn't need pixel aim.
+    func testPickNearGrabsTheClosestSmallGlyph() {
+        let tiny = PickEntry(shape: .prism, local: 0, count: 1,
+                             mn: SIMD3<Float>(-0.1, 0, -0.1), mx: SIMD3<Float>(0.1, 0.4, 0.1), target: .file("tiny.ts"))
+        let picker = ScenePicker(picks: [tiny])
+        let down = SIMD3<Float>(0, -1, 0)
+        XCTAssertEqual(picker.pickNear(origin: SIMD3<Float>(0.3, 10, 0), dir: down, inflate: 0.3).map { NodeID.of($0) },
+                       "file:tiny.ts", "a near-miss within the tolerance still picks the glyph")
+        XCTAssertNil(picker.pickNear(origin: SIMD3<Float>(2, 10, 0), dir: down, inflate: 0.3),
+                     "a genuinely far ray picks nothing")
+    }
+
     /// The forgiving file-grab: a ray that MISSES a tiny selected glyph by less than the tolerance still
     /// counts as grabbing it (the exact pick resolved to the huge plate → "moving a file dragged the slab").
     /// Only the named ids get the tolerance, and a genuinely-far ray still misses.

@@ -462,6 +462,7 @@ struct ContentView: View {
                 helpRow("Orbit the scene", "drag — 360°, around the spot you grab  (⌥/right-drag = pan)")
                 helpRow("Inspect an island", "⌃-drag — orbit around ITS centre, see its files from all sides")
                 helpRow("Select", "click  ·  box-select: ⇧-drag")
+                helpRow("Select behind", "click the same spot again — walks the stack (…down to the island)")
                 helpRow("Add / remove", "⇧-click  /  ⇧-drag")
                 helpRow("Clear selection", "click empty space  ·  Esc")
                 helpRow("Relocate an island", "drag its plate")

@@ -60,6 +60,51 @@ struct ScenePicker {
         return picks[gi].target
     }
 
+    /// EVERY target under a ray, front-to-back — the click-through stack for dense clusters where a tall
+    /// tower occludes the small glyphs behind it. Surface elements first (sorted by hit distance, deduped
+    /// by target), then the backdrop plate LAST — so cycling a spot walks tower ▸ box behind ▸ … ▸ island.
+    func pickAll(origin: SIMD3<Float>, dir: SIMD3<Float>) -> [HoverTarget] {
+        var surface: [(t: Float, target: HoverTarget)] = []
+        var back: (t: Float, target: HoverTarget)?
+        for i in 0..<picks.count {
+            let t: Float?
+            if let obb = picks[i].obb {
+                let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
+                t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn, mx: obb.mx)
+            } else {
+                t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
+            }
+            guard let t else { continue }
+            if picks[i].backdrop {
+                if back == nil || t < back!.t { back = (t, picks[i].target) }
+            } else {
+                surface.append((t, picks[i].target))
+            }
+        }
+        var seen = Set<String>()
+        var out: [HoverTarget] = []
+        for hit in surface.sorted(by: { $0.t < $1.t }) where seen.insert(NodeID.of(hit.target)).inserted {
+            out.append(hit.target)
+        }
+        if let back { out.append(back.target) }
+        return out
+    }
+
+    /// Near-miss pick assist: nothing (but maybe the plate) sat exactly under the ray — the click still
+    /// grabs the CLOSEST small glyph the ray passes within `inflate` world units of. The same forgiveness
+    /// the file-drag grab has, for plain selection of tiny glyphs in a packed cluster.
+    func pickNear(origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> HoverTarget? {
+        let grow = SIMD3<Float>(repeating: inflate)
+        var best: (t: Float, target: HoverTarget)?
+        for i in 0..<picks.count where !picks[i].backdrop && picks[i].obb == nil {
+            if let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0 - grow, mx: aabbs[i].1 + grow),
+               best == nil || t < best!.t {
+                best = (t, picks[i].target)
+            }
+        }
+        return best?.target
+    }
+
     /// The pick's TRUE world centre. For a rotated plate's element the loose axis-aligned AABB centre
     /// `(mn+mx)*0.5` is DISPLACED off the shape (the rotated box's corners blow the bound out asymmetrically),
     /// so a marquee membership test or a hover card anchored there floats off-shape. Recover the real centre
@@ -160,5 +205,32 @@ struct ScenePicker {
             if match { return SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, (e.mn.y + e.mx.y) * 0.5, (e.mn.z + e.mx.z) * 0.5) }
         }
         return nil
+    }
+}
+
+/// The click-through DEPTH CYCLER: a repeat click on the SAME spot selects the next target down the
+/// ray's stack (tower ▸ box behind it ▸ … ▸ the island plate), wrapping. Pure value logic so the
+/// dense-cluster disambiguation is unit-testable: "same spot" is the ray barely moving (the camera or
+/// cursor moving resets the walk), and a DOUBLE-click must KEEP the current target — its first click
+/// already advanced; advancing again on the second would open the code of the shape BEHIND the one
+/// the user sees selected.
+struct PickCycler {
+    private var lastOrigin = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+    private var lastDir = SIMD3<Float>(repeating: 0)
+    private var cycle = 0
+
+    /// The stack index this click should use. `count` = the ray's target-stack size.
+    mutating func index(origin: SIMD3<Float>, dir: SIMD3<Float>, clicks: Int, count: Int) -> Int {
+        guard count > 0 else { cycle = 0; return 0 }
+        let same = simd_distance(origin, lastOrigin) < 0.01 && simd_dot(dir, lastDir) > 0.99999
+        if clicks >= 2 {
+            // The double-click's second event: same target as the first click (no advance).
+        } else if same {
+            cycle = (cycle + 1) % count            // repeat click → the one behind
+        } else {
+            cycle = 0                              // new spot → front-most
+        }
+        lastOrigin = origin; lastDir = dir
+        return min(cycle, count - 1)
     }
 }

@@ -95,9 +95,31 @@ struct BoardViewport: NSViewRepresentable {
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
             let pick = onPick
-            view.onPickRay = { [weak renderer] origin, dir, additive, clicks in
+            view.onPickRay = { [weak renderer, weak coordHolder = context.coordinator] origin, dir, additive, clicks in
+                guard let renderer, let coord = coordHolder else { pick(nil, additive, clicks); return }
+                // Dense-cluster selection: the full front-to-back stack under the ray. A repeat click on
+                // the SAME spot cycles to the shape BEHIND (…down to the island plate); a near-miss that
+                // would fall through to the plate still grabs the closest small glyph (pick assist).
+                var stack = renderer.pickAll(origin: origin, dir: dir)
+                if stack.allSatisfy({ if case .base = $0 { return true } else { return false } }),
+                   let near = renderer.pickNear(origin: origin, dir: dir, inflate: 0.3) {
+                    stack.insert(near, at: 0)
+                }
+                let idx = coord.pickCycler.index(origin: origin, dir: dir, clicks: clicks, count: stack.count)
+                let target = stack.isEmpty ? nil : stack[idx]
+                if idx > 0, clicks < 2, let target {
+                    let name: String
+                    switch target {
+                    case .file(let p):      name = (p as NSString).lastPathComponent
+                    case .function(let f):  name = f.name
+                    case .base(let id):     name = AppModel.shared.islandDisplayName(id)
+                    case .package(let m, _, _): name = m
+                    case .channel(let c):   name = c.rawValue
+                    }
+                    AppModel.shared.flashInfo("Selected \(name) (\(idx + 1)/\(stack.count) in this stack) — click again for the one behind")
+                }
                 // Pick only; the glow is driven by the selection set (updateNSView → setSelection).
-                pick(renderer?.pick(origin: origin, dir: dir), additive, clicks)
+                pick(target, additive, clicks)
             }
             let marqueeDraw = onMarquee
             view.onMarquee = { [weak renderer, weak view] rect, committed, additive in
@@ -785,6 +807,7 @@ struct BoardViewport: NSViewRepresentable {
         var device: MTLDevice?
         var renderer: Renderer?
         var camera: Camera?
+        var pickCycler = PickCycler()   // click-through depth cycling for dense clusters (same-spot repeat clicks)
         var baseplate: BaseplatePass?
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
         var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
