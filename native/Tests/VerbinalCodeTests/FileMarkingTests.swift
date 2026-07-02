@@ -50,6 +50,28 @@ final class FileMarkingTests: XCTestCase {
         }
     }
 
+    /// A colour mark paints the WHOLE body solid — a marked multi-function file emits ONE box in the
+    /// mark colour instead of its zebra-tinted function stripes ("could we also color the full body?").
+    func testColorMarkPaintsTheFullBodySolid() {
+        let repo = RepoModel(root: "/r", files: [FileEntry(path: "a.ts", loc: 200, bytes: 2000)])
+        func fn(_ i: Int) -> FunctionSymbol {
+            FunctionSymbol(name: "f\(i)", filePath: "a.ts", startLine: i * 10, endLine: i * 10 + 8, kind: .impure, isAsync: false, isExported: true)
+        }
+        let fns = ["a.ts": (0..<6).map(fn)]
+        var legend = BoardLegend.default
+        legend.instanceOverrides["a.ts"] = PrimitiveStyle(color: SIMD3<Float>(1, 0, 0))
+        let marked = BoardScene.build(repo: repo, functionsByFile: fns, importsByFile: [:],
+                                      callEdges: [], externalRefs: [], legend: legend, mode: .file)
+        let plain = BoardScene.build(repo: repo, functionsByFile: fns, importsByFile: [:],
+                                     callEdges: [], externalRefs: [], legend: .default, mode: .file)
+        let markedPick = marked.picks.first { NodeID.of($0.target) == "file:a.ts" }!
+        let plainPick = plain.picks.first { NodeID.of($0.target) == "file:a.ts" }!
+        XCTAssertEqual(markedPick.count, 1, "the marked file is ONE solid box…")
+        XCTAssertEqual(plainPick.count, 6, "…where the unmarked file keeps its six function stripes")
+        let inst = marked.instancesByClass[.prism]![markedPick.local]
+        XCTAssertEqual(inst.color, SIMD4<Float>(1, 0, 0, 1), "…painted the mark colour over the FULL body")
+    }
+
     // MARK: P1 — the bulk Mark verbs (one batch over the selection)
 
     func testBulkSprayColorShapeAndClear() {

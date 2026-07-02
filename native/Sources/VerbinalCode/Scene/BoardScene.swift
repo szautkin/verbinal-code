@@ -278,6 +278,13 @@ enum BoardScene {
                     let (inst, mn, mx) = shapeInstance(in: fileRect, height: h, shape: fr.shape, color: c,
                                                        rough: fr.roughness, metal: fr.metalness, originY: elevation)
                     s.emit(fr.shape, inst, mn, mx, .file(file.path))
+                } else if let solid = r.legend.instanceOverrides[file.path]?.color {
+                    // A per-file COLOUR mark paints the WHOLE body solid — the mark's job is to stand out
+                    // at a glance, not to stay anatomical (zebra-tinted stripes read as "sort of coloured").
+                    // The spray decal still sits on the top face; category-level colour keeps the stripes.
+                    let (inst, mn, mx) = fileBox(in: fileRect, height: h, color: solid,
+                                                 rough: fr.roughness, metal: fr.metalness, originY: elevation)
+                    s.emit(.prism, inst, mn, mx, .file(file.path))
                 } else {
                     emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
                                     functions: r.functionsByFile[file.path] ?? [],
