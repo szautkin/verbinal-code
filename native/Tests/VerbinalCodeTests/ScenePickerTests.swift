@@ -266,6 +266,25 @@ final class ScenePickerTests: XCTestCase {
                      "a genuinely far ray picks nothing")
     }
 
+    /// reveal_node / camera_frame on a FILE in FUNCTION view: the file has no pick of its own there — it
+    /// resolves to the union of its function glyphs (focusPoint), and the reveal flash covers all of them.
+    func testFileResolvesToItsFunctionGlyphsInFunctionView() {
+        func fn(_ i: Int) -> FunctionSymbol {
+            FunctionSymbol(name: "f\(i)", filePath: "a.ts", startLine: i, endLine: i + 5, kind: .impure, isAsync: false, isExported: true)
+        }
+        let picks = [
+            PickEntry(shape: .prism, local: 0, count: 1, mn: SIMD3<Float>(0, 0, 0), mx: SIMD3<Float>(2, 2, 2), target: .function(fn(1))),
+            PickEntry(shape: .prism, local: 1, count: 1, mn: SIMD3<Float>(4, 0, 0), mx: SIMD3<Float>(6, 2, 2), target: .function(fn(2))),
+            PickEntry(shape: .prism, local: 2, count: 1, mn: SIMD3<Float>(20, 0, 20), mx: SIMD3<Float>(22, 2, 22), target: .file("other.ts")),
+        ]
+        let picker = ScenePicker(picks: picks)
+        let p = picker.focusPoint(forID: "file:a.ts")
+        XCTAssertEqual(p.map { SIMD2<Float>($0.x, $0.z) }, SIMD2<Float>(3, 1), "the file frames at its functions' union centre")
+        XCTAssertEqual(picker.flashIndices(forID: "file:a.ts").sorted(), [0, 1], "…and the reveal pulses ALL its function glyphs")
+        XCTAssertEqual(picker.flashIndices(forID: "file:other.ts"), [2], "a file with its own pick flashes just that")
+        XCTAssertNil(picker.focusPoint(forID: "file:gone.ts"), "an absent file still resolves to nothing")
+    }
+
     /// The forgiving file-grab: a ray that MISSES a tiny selected glyph by less than the tolerance still
     /// counts as grabbing it (the exact pick resolved to the huge plate → "moving a file dragged the slab").
     /// Only the named ids get the tolerance, and a genuinely-far ray still misses.

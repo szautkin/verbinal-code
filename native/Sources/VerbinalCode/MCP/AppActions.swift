@@ -214,6 +214,24 @@ struct AppActions {
     func pan(_ dx: Double, _ dy: Double) -> String { m.boardCamera?.pan(dx: Float(dx), dy: Float(dy)); return "ok" }
     func zoom(_ d: Double) -> String { m.boardCamera?.zoom(Float(d)); return "ok" }
     func resetCamera() -> String { m.boardCamera?.goHome(now: CACurrentMediaTime()); return "ok" }   // eased, like the GUI F-home
+    /// "Show me X in the CodeWorld" as ONE gesture: select it (cyan rim + the Selection tab lists it +
+    /// the Slabs panel scrolls to its island), fly the camera to frame it, and PULSE its glyph green.
+    /// Accepts a repo-relative file path, a `file:`/`fn:` canonical id, or a raw function id.
+    func revealNode(_ id: String) -> String {
+        let canonical = (id.hasPrefix("file:") || id.hasPrefix("fn:")) ? id
+                      : (id.contains("#") ? "fn:" + id : "file:" + id)
+        // Frame FIRST — it validates the node actually has a glyph on the board right now (selectFile
+        // doesn't), so a bad path returns a real error instead of a rim on nothing.
+        let framed = cameraFrame(canonical)
+        guard !framed.hasPrefix("no board element") else {
+            return framed + " — is it hidden (skipped dir, or a function while in Files view)?"
+        }
+        _ = selectNode(canonical)
+        m.boardRenderProxy?.flashNode(canonical)
+        noteReading(canonical)
+        return "revealing \(m.codeGraph.node(canonical)?.name ?? canonical) — camera flying to it, selected, glyph pulsing green"
+    }
+
     /// Fly back to the pose before the last camera jump (focus/frame/minimap/home) — the B key's MCP form.
     func cameraBack() -> String {
         guard let cam = m.boardCamera else { return "no board camera" }

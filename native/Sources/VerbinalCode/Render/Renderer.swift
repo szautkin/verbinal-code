@@ -16,6 +16,7 @@ import simd
     @discardableResult func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool   // INCREMENTAL: recolour a slab plate in-buffer (no rebuild); false if not found → caller falls back
     @discardableResult func setPlateRadius(_ module: String, _ radius: Float) -> Bool            // INCREMENTAL: rescale a round slab plate in-buffer (live edge-drag); false if not found → caller falls back
     func flashIsland(_ key: String)   // a brief GREEN pulse on that island's plate — "order landed" on a move/group commit
+    func flashNode(_ id: String)      // a brief GREEN pulse on ONE glyph (file box / function) — the "show me THIS" reveal
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -471,6 +472,20 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         flashEnd = flashStart + Self.flashDuration
         auxDirty = true
     }
+    /// A brief green pulse on ONE node's glyphs (canonical NodeID) — the agent's "show me THIS" reveal.
+    /// A file in FUNCTION view pulses all of its function glyphs (it has no pick of its own there). Runs
+    /// a beat longer than the island flash (small glyphs need the extra dwell to catch the eye).
+    func flashNode(_ id: String) {
+        clearIslandFlash()
+        let idxs = picker.flashIndices(forID: id)
+        guard !idxs.isEmpty else { return }
+        flashPicks = idxs
+        for i in idxs { writeFlag(6, at: i) }
+        flashStart = CACurrentMediaTime()
+        flashEnd = flashStart + Self.flashDuration * 2
+        auxDirty = true
+    }
+
     private func clearIslandFlash() {
         for i in flashPicks where i < picks.count { writeFlag(0, at: i) }
         if let h = hoverGlobal, flashPicks.contains(h) { writeFlag(5, at: h) }   // the flash covered a live hover rim → give it back

@@ -135,6 +135,7 @@ final class MCPToolsTests: XCTestCase {
         func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool { false }
         func setPlateRadius(_ module: String, _ radius: Float) -> Bool { false }
         func flashIsland(_ key: String) {}
+        func flashNode(_ id: String) {}
     }
 
     /// A stub proxy whose picker only knows RAW keys (file paths / function ids) — the real picker's
@@ -148,6 +149,7 @@ final class MCPToolsTests: XCTestCase {
         func setPlateColor(_ module: String, _ baseColor: SIMD3<Float>) -> Bool { false }
         func setPlateRadius(_ module: String, _ radius: Float) -> Bool { false }
         func flashIsland(_ key: String) {}
+        func flashNode(_ id: String) {}
     }
 
     /// camera_frame accepts the CANONICAL node ids every read tool returns (file:… / fn:…) as well as the

@@ -204,7 +204,29 @@ struct ScenePicker {
             }
             if match { return SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, (e.mn.y + e.mx.y) * 0.5, (e.mn.z + e.mx.z) * 0.5) }
         }
-        return nil
+        // A FILE in FUNCTION view has no pick of its own — its functions do. Resolve the file to the
+        // union bbox of its function glyphs so camera_frame / reveal_node work on files in BOTH views.
+        let path = id.hasPrefix("file:") ? String(id.dropFirst(5)) : id
+        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        var any = false
+        for e in picks {
+            if case .function(let f) = e.target, f.filePath == path {
+                mn = simd_min(mn, e.mn); mx = simd_max(mx, e.mx); any = true
+            }
+        }
+        return any ? (mn + mx) * 0.5 : nil
+    }
+
+    /// The pick indices a node id shines through: its own pick, or — a FILE in function view — every
+    /// function glyph belonging to it. Drives the reveal flash.
+    func flashIndices(forID id: String) -> [Int] {
+        if let i = pickIndexByID[id] { return [i] }
+        let path = id.hasPrefix("file:") ? String(id.dropFirst(5)) : id
+        return (0..<picks.count).filter {
+            if case .function(let f) = picks[$0].target { return f.filePath == path }
+            return false
+        }
     }
 }
 
