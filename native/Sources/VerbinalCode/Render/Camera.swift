@@ -197,6 +197,13 @@ final class Camera {
         cancelGlide(); cancelCoast()
         applyPan(dx: dx, dy: dy)
     }
+
+    /// Snap the orbit target to a world XZ point (the minimap click/scrub — RTS-instant). Height, zoom
+    /// and angles are kept; a flight or coast is cancelled like any other manual re-aim.
+    func setTargetXZ(x: Float, z: Float) {
+        cancelGlide(); cancelCoast()
+        target.x = x; target.z = z
+    }
     private func applyPan(dx: Float, dy: Float) {
         let v = view()
         let right = SIMD3<Float>(v.columns.0.x, v.columns.1.x, v.columns.2.x)

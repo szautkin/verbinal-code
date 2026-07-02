@@ -121,6 +121,9 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, 10).allowsHitTesting(false)
                 rtsHUD   // selection-count + active-tool-mode pills (always know what's selected / what mode)
+                MinimapView(model: model)   // RTS minimap — archipelago geography + the camera frustum; click/drag to move
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(12)
                 if let info = model.mcpInfo {
                     VStack {
                         HStack(spacing: 8) {

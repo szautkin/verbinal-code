@@ -268,6 +268,7 @@ final class AppModel: ObservableObject {
         }
     }
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
+    @Published var minimapIslands: [MinimapIsland] = []   // current island footprints (set per applied build) — feeds the RTS minimap
     @Published var mcpInfo: String?        // info banner — persistent (MCP show_info) until hideInfo / the X, or auto-cleared by flashInfo
     private var mcpInfoClearWork: DispatchWorkItem?
     /// Show a TRANSIENT info banner (a GUI-action toast) that auto-dismisses after a few seconds. Used for

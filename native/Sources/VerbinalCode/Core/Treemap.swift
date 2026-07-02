@@ -1,7 +1,7 @@
 import Foundation
 
 // A footprint on the ground plane (XZ). Pure value type.
-struct Rect {
+struct Rect: Equatable {
     var x: Float
     var z: Float
     var w: Float
