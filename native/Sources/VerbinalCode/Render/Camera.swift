@@ -240,10 +240,12 @@ final class Camera {
 
     /// Orbit distance that frames a board whose content reaches `extent` units from the origin in X/Z, so the
     /// WHOLE repo sits in the viewport on first load — a small repo isn't lost in empty space and a big one
-    /// isn't cut off. Floored so the sky/underground strata still show; capped so a huge repo stays sane.
+    /// isn't cut off. AFFINE, not proportional: the +12 covers the sky/underground strata, whose height does
+    /// NOT grow with extent — a pure ×2.6 slope (the old curve) over-framed a wide archipelago into a speck.
+    /// Floored so the strata still show on tiny repos; capped so a huge repo stays sane.
     /// (Tuned for the default orbit angle + roughly-landscape aspect; the user can zoom from here.)
     static func frameDistance(forExtent extent: Float) -> Float {
-        min(maxDistance, max(18, extent * 2.6))
+        min(maxDistance, max(18, extent * 1.7 + 12))
     }
 
     /// Orbit distance that FRAMES a selection whose bounding box has `halfExtent` (largest half-dimension) —

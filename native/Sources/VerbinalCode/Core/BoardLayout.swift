@@ -75,37 +75,55 @@ enum BoardLayout {
         let global = Self.treemapCenters(repo: repo)
         var offs: [String: SIMD2<Float>] = [:]
 
-        // Slab keys with an explicit free-zone: their files pack into a DISC at the zone centre/radius —
+        // Slab keys with an explicit free-zone: their files pack into a DISC at the zone centre — the
+        // user's radius as a MINIMUM (content can grow the island; it never scales to fill the zone) —
         // independent of content/folder, so the slab sits exactly where the user placed it (RTS-style).
+        // Radius + sizes MUST match BoardScene.computeLayout's slab pass (same unitArea/contentRadius),
+        // or the offsets and the rendered discRects would disagree.
+        let unit = BoardScene.unitArea(totalLoc: repo.files.reduce(0) { $0 + $1.loc })
         for (key, zone) in slabZones {
             guard let files = byBase[key] else { continue }
-            for (path, r) in BoardScene.discPack(files.map { ($0.path, $0.loc) }, center: zone.center, radius: zone.radius) {
+            let fl = files.map { ($0.path, $0.loc) }
+            for (path, r) in BoardScene.discPack(fl, center: zone.center,
+                                                 radius: BoardScene.slabPackRadius(fl, zone: zone.radius, unitArea: unit),
+                                                 unitArea: unit) {
                 offs[path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[path] ?? .zero)
             }
         }
 
-        // Auto-base keys (everything NOT a placed slab): the treemap-island layout as before.
+        // Auto-base keys (everything NOT a placed slab): the treemap-island layout.
         let autoKeys = byBase.keys.filter { slabZones[$0] == nil }.sorted()
         guard autoKeys.count > 1 else { return offs.isEmpty ? nil : offs }   // ≤1 auto-base → leave them at their global spot
-        let b = Glossary.boardSize * 1.9   // islands want more total room than module plates (1.6) for clear gaps
-        // 1) lay out the BASES as weighted pseudo-cells (area ∝ total LOC), sorted for determinism.
+        // Island spread derived from the islands' RENDERED plate radii (BoardScene.discPlateRadius — the
+        // same SSOT the scene sizes the slabs with): the treemap square holds ~4.4× the summed plate area,
+        // and each cell's weight is its island's plate area, so cells always fit their islands with clear
+        // water between them — the archipelago compacts or grows with the repo instead of scattering small
+        // islands across a fixed sea.
+        let plateR: [String: Float] = Dictionary(uniqueKeysWithValues: autoKeys.map { key in
+            (key, BoardScene.discPlateRadius(byBase[key]!.map { ($0.path, $0.loc) }, unitArea: unit))
+        })
+        let totalPlateArea = plateR.values.reduce(Float(0)) { $0 + .pi * $1 * $1 }
+        let b = max(Glossary.boardSize, 2.1 * sqrt(totalPlateArea))
+        // 1) lay out the BASES as weighted pseudo-cells (area ∝ each island's PLATE area — the exact
+        //    non-overlap metric), sorted for determinism.
         let basePseudo = autoKeys.map { key in
-            FileEntry(path: key, loc: max(1, byBase[key]!.reduce(0) { $0 + $1.loc }), bytes: 0)
+            FileEntry(path: key, loc: max(1, Int((plateR[key] ?? 1) * (plateR[key] ?? 1) * 100)), bytes: 0)
         }
         let (baseCells, _) = TreemapLayout.compute(files: basePseudo,
                                                    rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
         for (pseudo, rect) in baseCells {
             guard let files = byBase[pseudo.path] else { continue }
-            // 2) Center a SQUARE island in the cell, shrunk to 0.7 of its narrow axis. Octagon/round plates
-            //    re-pack their files into an area-preserving DISC (~1.26× the file-region side, BoardScene
-            //    `computePlateDatum`), which would overflow an elongated treemap cell and collide with the
-            //    neighbour; a 0.7-square keeps that disc inside the cell's narrow axis, so islands never
-            //    overlap (and the empty long-axis slack reads as the gap between islands).
-            let side = max(min(rect.w, rect.d) * 0.7, 0.5)
-            let island = Rect(x: rect.centerX - side / 2, z: rect.centerZ - side / 2, w: side, d: side)
-            let (cells, _) = TreemapLayout.compute(files: files, rect: island)
-            for (file, r) in cells {
-                offs[file.path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[file.path] ?? .zero)
+            // 2) Pack the island's files as a CONTENT-SIZED disc at the cell centre, at the same repo-global
+            //    density every island uses (see BoardScene.unitArea) — so the plate hugs its city instead of
+            //    circumscribing a sparse spread, and a file is the same size on every island. Cell area ∝ LOC
+            //    and the content disc's area ∝ LOC too, so discs stay inside their cells (the slack between
+            //    cell and disc IS the water gap between islands).
+            let fl = files.map { ($0.path, $0.loc) }
+            let center = SIMD2<Float>(rect.centerX, rect.centerZ)
+            for (path, r) in BoardScene.discPack(fl, center: center,
+                                                 radius: BoardScene.discContentRadius(fl, unitArea: unit),
+                                                 unitArea: unit) {
+                offs[path] = SIMD2<Float>(r.centerX, r.centerZ) - (global[path] ?? .zero)
             }
         }
         return offs

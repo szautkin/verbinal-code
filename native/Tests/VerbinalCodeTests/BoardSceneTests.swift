@@ -91,9 +91,10 @@ final class BoardSceneTests: XCTestCase {
         XCTAssertEqual(board.picks.count, 5)
         XCTAssertEqual(board.segments.count, 23)
         XCTAssertEqual(board.packageLabels.count, 1)
-        // 44.066 → 43.746: the one octagon plate now seats its TOP face on the file plane (dropped by its
-        // thickness 0.32) so glyphs rest ON the slab instead of sunk into it — the only Y that moved.
-        XCTAssertEqual(fingerprint, 43.746, accuracy: 0.01, "layout position fingerprint (instances + pick AABBs)")
+        // 43.746 → 12.589: file boxes are now sized √LOC at the repo-global density (not scaled to fill
+        // their plate) and the octagon plate HUGS its packed content (discPlateRadius) instead of
+        // circumscribing the sparse treemap spread — both footprints and the slab shrank together.
+        XCTAssertEqual(fingerprint, 12.589, accuracy: 0.01, "layout position fingerprint (instances + pick AABBs)")
     }
 
     func testOneAbbreviatedPackageLabel() {

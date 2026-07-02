@@ -247,8 +247,9 @@ final class CoreSceneCoverageTests: XCTestCase {
     }
 
     /// A slab key with an explicit free-zone packs its files into a DISC at the zone's centre (independent of
-    /// folder), while a co-existing auto-base's files group elsewhere. Asserts the slab cluster's centroid
-    /// sits at the zone centre and every slab file lands inside the zone radius.
+    /// folder), while a co-existing auto-base's files group elsewhere. The zone radius is a MINIMUM — the
+    /// island grows to its content radius when the global-density boxes need more room (files never scale
+    /// to fill the zone). Asserts the centroid sits at the zone centre and files land inside the EFFECTIVE disc.
     func testBaseFileOffsetsPackSlabFilesWithinZone() throws {
         let repo = RepoModel(root: "/r", files: [
             FileEntry(path: "feat/a.swift", loc: 30, bytes: 300),
@@ -267,18 +268,45 @@ final class CoreSceneCoverageTests: XCTestCase {
         let global = BoardLayout.treemapCenters(repo: repo)
         func finalPos(_ p: String) -> SIMD2<Float> { (global[p] ?? .zero) + (offs[p] ?? .zero) }
         let slabFiles = ["feat/a.swift", "feat/b.swift", "feat/c.swift"]
-        // Every slab file packs inside the zone disc (discPack keeps points within radius*0.9 + halfSide).
+        // The EFFECTIVE island radius: the user zone as a floor, grown to hold the content at global density.
+        let unit = BoardScene.unitArea(totalLoc: repo.files.reduce(0) { $0 + $1.loc })
+        let effR = max(zoneRadius, BoardScene.discContentRadius(slabFiles.map { ($0, 30) }, unitArea: unit))
+        // Every slab file packs inside the effective disc (discPack keeps centres within radius·0.9).
         for p in slabFiles {
-            XCTAssertLessThanOrEqual(simd_distance(finalPos(p), zoneCenter), zoneRadius + 1,
-                                     "\(p) packs inside its slab zone")
+            XCTAssertLessThanOrEqual(simd_distance(finalPos(p), zoneCenter), effR,
+                                     "\(p) packs inside its slab island")
         }
         // Their centroid sits essentially at the zone centre (the disc is centred there).
         let centroid = slabFiles.map(finalPos).reduce(SIMD2<Float>(0, 0), +) / Float(slabFiles.count)
-        XCTAssertEqual(centroid.x, zoneCenter.x, accuracy: zoneRadius)
-        XCTAssertEqual(centroid.y, zoneCenter.y, accuracy: zoneRadius)
+        XCTAssertEqual(centroid.x, zoneCenter.x, accuracy: effR)
+        XCTAssertEqual(centroid.y, zoneCenter.y, accuracy: effR)
         // The auto-base files are NOT pulled into the slab zone (grouped separately by key).
         XCTAssertGreaterThan(simd_distance(finalPos("core/x.swift"), zoneCenter), zoneRadius,
                              "auto-base files stay out of the slab zone")
+    }
+
+    /// The grammar invariant behind "moving a file must not resize it": a box's side is √LOC at the
+    /// repo-global density — the SAME side whether it packs on a tiny slab or a huge one. The disc radius
+    /// only SPREADS the boxes; it never sizes them.
+    func testDiscPackSizesAreZoneIndependent() {
+        let unit = BoardScene.unitArea(totalLoc: 10_000)   // dense enough that neither side hits the clamps
+        let files = [(path: "a", loc: 100), (path: "b", loc: 25)]
+        let small = BoardScene.discPack(files, center: .zero, radius: 3, unitArea: unit)
+        let big = BoardScene.discPack(files, center: SIMD2<Float>(50, 0), radius: 30, unitArea: unit)
+        XCTAssertEqual(small["a"]!.w, big["a"]!.w, accuracy: 1e-5, "same file, same size — the zone only spreads")
+        XCTAssertEqual(small["b"]!.w, big["b"]!.w, accuracy: 1e-5)
+        XCTAssertEqual(big["a"]!.w / big["b"]!.w, 2, accuracy: 1e-4, "side ∝ √LOC (100 vs 25 LOC → 2×)")
+    }
+
+    /// The slab's content floor: little content needs little room; lots of content grows the island.
+    func testDiscContentRadiusScalesWithContent() {
+        let unit = BoardScene.unitArea(totalLoc: 10_000)   // a dense repo → small per-file boxes
+        let one = [(path: "f", loc: 100)]
+        XCTAssertLessThan(BoardScene.discContentRadius(one, unitArea: unit), 3, "one small file needs little room")
+        let many = (0..<200).map { (path: "f\($0)", loc: 100) }
+        XCTAssertGreaterThan(BoardScene.discContentRadius(many, unitArea: unit),
+                             BoardScene.discContentRadius(one, unitArea: unit) * 5,
+                             "the island's floor scales with what it holds")
     }
 
     // MARK: - Treemap: cells stay within the input rect and don't overlap

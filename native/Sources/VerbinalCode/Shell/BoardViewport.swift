@@ -482,7 +482,7 @@ struct BoardViewport: NSViewRepresentable {
     /// The right-click contextual menu for the element under the cursor — RTS "right-click to command".
     @MainActor static func contextMenu(target: HoverTarget?) -> NSMenu? {
         let m = AppModel.shared
-        let platesActive = m.platesEnabled || m.galaxyMode
+        let platesActive = m.platesEnabled || m.galaxyMode || m.basesMode   // islands are plates too (shape/move/reset)
         let menu = NSMenu()
 
         // The plate (module) under the cursor → plate actions.
@@ -578,6 +578,22 @@ struct BoardViewport: NSViewRepresentable {
         var e: Float = 13
         for p in board.picks { e = max(e, abs(p.mn.x), abs(p.mx.x), abs(p.mn.z), abs(p.mx.z)) }
         return e + 2.5
+    }
+
+    /// The content's XZ bounding box as (centre, half-extent) — the load-time framing target. Unlike
+    /// `sceneHalfExtent` (max |coord| from the ORIGIN, which sizes the ground table), this centres on the
+    /// content itself: an off-centre archipelago (e.g. a slab parked far out) frames tight instead of
+    /// orbiting empty water at a distance that covers its lopsided reach from origin.
+    static func sceneBounds(_ board: BuiltBoard) -> (center: SIMD2<Float>, halfExtent: Float) {
+        guard !board.picks.isEmpty else { return (.zero, 13) }
+        var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
+        var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
+        for p in board.picks {
+            mnX = min(mnX, p.mn.x); mxX = max(mxX, p.mx.x)
+            mnZ = min(mnZ, p.mn.z); mxZ = max(mxZ, p.mx.z)
+        }
+        return (SIMD2<Float>((mnX + mxX) / 2, (mnZ + mxZ) / 2),
+                max(max(mxX - mnX, mxZ - mnZ) / 2 + 2.5, 13))
     }
 
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
@@ -711,17 +727,17 @@ struct BoardViewport: NSViewRepresentable {
         coord.segmentsByKind = board.segmentsByKind   // edgePass is fed by rebuildVisibleLinks (declutter)
         if let dev = coord.device {
             // Directory district outlines live at the ORIGINAL treemap center (no plate offsets), so in
-            // plates/galaxy mode they strand as orphaned wireframes under/between the moved plates — and the
-            // plate IS the district there. Suppress them; single board keeps its ground districts.
-            let platesActive = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
-            coord.regionPass?.setRegions(platesActive ? [] : board.dirRegions + board.fileRegions, device: dev)
+            // plates/galaxy/BASES mode they strand as orphaned wireframes under/between the moved plates —
+            // in the archipelago that read as a giant empty square in the water where the single board used
+            // to be. Suppress them in every island layout; single board keeps its ground districts.
+            coord.regionPass?.setRegions(platesOn ? [] : board.dirRegions + board.fileRegions, device: dev)
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
             coord.commitHighlight?.setSegments([], device: dev)  // re-applied below against the rebuilt picks
             coord.cycleHighlight?.setSegments([], device: dev)   // re-applied below against the rebuilt picks
             coord.baseplate?.setExtent(Self.sceneHalfExtent(board), device: dev)   // grow the table to fit the layout
-            // Plates/galaxy: each module plate is its own foundation, so suppress the global ground under
-            // them (it reads as a redundant "strange base"). Single board keeps its gridded baseplate.
-            coord.baseplate?.hidden = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode
+            // Plates/galaxy/bases: each module plate / island is its own foundation, so suppress the global
+            // ground under them (it reads as a redundant "strange base"). Single board keeps its gridded baseplate.
+            coord.baseplate?.hidden = platesOn
             coord.plateGlow?.setGlows(board.plateGlows, device: dev)   // (built but not rendered; kept for drag rubber-band)
             coord.contactShadow?.setShadows(board.plateGlows, device: dev)   // ground the floating plates
         }
@@ -741,8 +757,9 @@ struct BoardViewport: NSViewRepresentable {
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
             coord.appliedRepoRoot = r.root
-            cam.target = SIMD3<Float>(0, 1.5, 0)   // between underground and sky
-            cam.distance = Camera.frameDistance(forExtent: Self.sceneHalfExtent(board))   // fit the WHOLE repo
+            let bounds = Self.sceneBounds(board)
+            cam.target = SIMD3<Float>(bounds.center.x, 1.5, bounds.center.y)   // the CONTENT's centre, between underground and sky
+            cam.distance = Camera.frameDistance(forExtent: bounds.halfExtent)   // fit the WHOLE repo
             cam.targetDistance = cam.distance       // sync eased-zoom target, else advanceAnimations would chase back to the old distance on load
             cam.elevation = 0.5
             cam.azimuth = 0.7

@@ -132,28 +132,31 @@ enum BoardScene {
         // Round plates (circle / octagon) re-pack their files into a DISC so the boxes fill the shape
         // instead of sitting in a rectangle the round slab merely circumscribes (the empty-corner problem).
         if r.platesActive {
+            let unit = Self.unitArea(totalLoc: r.repo.files.reduce(0) { $0 + $1.loc })
             // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
             // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
             computePlateDatum(fileCells: fileCells, offsets: r.offsets, elevations: r.elevations, shapeOf: shapeOf,
-                              plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
+                              plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) }, unitArea: unit,
                               plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
                               plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
             // Slab FREE-ZONES override the content-derived footprint: the island sits at the slab's OWN
-            // centre/radius (so an empty slab is still visible and a populated one is exactly the user's size),
-            // and its files re-pack inside that disc. computePlateDatum above sized round plates from the file
-            // bbox — for a slab we replace that with its zone geometry.
+            // centre, at the user's radius AS A MINIMUM — the island grows when its content needs the room
+            // (files keep their global √LOC size; they never scale to fill the zone). computePlateDatum
+            // above sized round plates from the file bbox — for a slab we replace that with its zone geometry.
             for (key, zone) in r.slabZones {
-                let R = zone.radius
                 let round = shapeOf(key) != .rect
+                let files = fileCells.compactMap { (fc, _) -> (path: String, loc: Int)? in
+                    (r.baseOf[fc.path] ?? ParadigmClassifier.module(of: fc.path)) == key ? (fc.path, fc.loc) : nil
+                }
+                let R = Self.slabPlateRadius(files, zone: zone.radius, unitArea: unit)
                 plan.plateBounds[key] = Rect(x: zone.center.x - R, z: zone.center.y - R, w: 2 * R, d: 2 * R)
                 plan.plateRadius[key] = round ? R : nil
                 let elev = plan.moduleElevation[key] ?? 0
                 plan.plateCenters[key] = SIMD3<Float>(zone.center.x, elev + 1.5, zone.center.y)
                 if round {
-                    let files = fileCells.compactMap { (fc, _) -> (path: String, loc: Int)? in
-                        (r.baseOf[fc.path] ?? ParadigmClassifier.module(of: fc.path)) == key ? (fc.path, fc.loc) : nil
-                    }
-                    for (p, rr) in Self.discPack(files, center: zone.center, radius: R) { plan.discRects[p] = rr }
+                    for (p, rr) in Self.discPack(files, center: zone.center,
+                                                 radius: Self.slabPackRadius(files, zone: zone.radius, unitArea: unit),
+                                                 unitArea: unit) { plan.discRects[p] = rr }
                 }
             }
         }
@@ -479,24 +482,79 @@ enum BoardScene {
         return (lo, hi)
     }
 
+    // MARK: the repo-global LOC→size scale (the grammar invariant: a box's footprint means √LOC — the SAME
+    // √LOC — on every island, so moving a file between islands NEVER changes its size; only its place)
+
+    /// World-area per line of code. Exact, not tuned: the squarified treemap tiles the whole board rect,
+    /// so a file's global cell area is `loc · boardArea/Σloc`. Every island packer sizes boxes from this
+    /// one density.
+    static func unitArea(totalLoc: Int) -> Float {
+        Glossary.boardSize * Glossary.boardSize / Float(max(1, totalLoc))
+    }
+
+    /// A file box's side at the global density (its treemap cell squared up, with the packed-cell gap).
+    /// Clamped both ways: a dust-mote file stays visible, and a behemoth file saturates at 15% of the
+    /// board rather than dwarfing every island it lands on (side ∝ √LOC holds between the clamps).
+    static func locSide(loc: Int, unitArea: Float) -> Float {
+        min(max(sqrt(Float(max(1, loc)) * unitArea) * 0.80, 0.12), Glossary.boardSize * 0.15)
+    }
+
+    /// The disc radius that HOLDS `files` at the global density (area-based, with a largest-box guard) —
+    /// the content floor for a round island. A slab's user-drawn zone is a MINIMUM: the island grows past
+    /// it when its content needs the room; it never scales its files to fill it.
+    static func discContentRadius(_ files: [(path: String, loc: Int)], unitArea: Float) -> Float {
+        guard !files.isEmpty else { return 1 }
+        var area: Float = 0, maxSide: Float = 0
+        for f in files {
+            let s = locSide(loc: f.loc, unitArea: unitArea)
+            area += s * s; maxSide = max(maxSide, s)
+        }
+        return max(sqrt(area / (.pi * 0.42)), maxSide * 1.15, 1.0)   // 0.42 = sunflower fill (loose square packing)
+    }
+
+    /// The largest box side an island's files produce at the global density (containment bounds need it).
+    static func maxLocSide(_ files: [(path: String, loc: Int)], unitArea: Float) -> Float {
+        files.reduce(Float(0)) { max($0, locSide(loc: $1.loc, unitArea: unitArea)) }
+    }
+
+    /// The rendered PLATE radius for a content-packed island: the packed spread (0.9·content radius) + the
+    /// largest box's half-side + the slab pad — so the slab always contains its boxes by construction.
+    /// The SSOT for BOTH the island spread (BoardLayout.baseFileOffsets) and the plate slab
+    /// (computePlateDatum / the slab pass): if the two disagreed, islands could render wider than the
+    /// layout spaced them and overlap.
+    static func discPlateRadius(_ files: [(path: String, loc: Int)], unitArea: Float) -> Float {
+        guard !files.isEmpty else { return 1.5 }
+        return discContentRadius(files, unitArea: unitArea) * 0.9
+             + maxLocSide(files, unitArea: unitArea) * 0.5 + platePad
+    }
+
+    /// A slab island's effective radii: the user's zone is a MINIMUM for the plate; files SPREAD over the
+    /// zone's room (positions only — sizes stay global) and never overhang the plate.
+    static func slabPlateRadius(_ files: [(path: String, loc: Int)], zone: Float, unitArea: Float) -> Float {
+        max(zone, discPlateRadius(files, unitArea: unitArea))
+    }
+    static func slabPackRadius(_ files: [(path: String, loc: Int)], zone: Float, unitArea: Float) -> Float {
+        max(discContentRadius(files, unitArea: unitArea),
+            (zone - platePad - maxLocSide(files, unitArea: unitArea) * 0.5) / 0.9)
+    }
+
     /// Sunflower (phyllotaxis) packing of a module's files into a disc of `radius` at `center` — fills a
     /// round (circle/octagon) plate so the boxes conform to its shape instead of sitting in a rectangle the
-    /// slab merely circumscribes. Box side ∝ √LOC (largest near the centre); deterministic (sorted).
-    static func discPack(_ files: [(path: String, loc: Int)], center: SIMD2<Float>, radius: Float) -> [String: Rect] {
+    /// slab merely circumscribes. Box side = `locSide` at the repo-global `unitArea` (largest near the
+    /// centre) — the disc spreads the boxes, it does NOT size them. Deterministic (sorted).
+    static func discPack(_ files: [(path: String, loc: Int)], center: SIMD2<Float>, radius: Float,
+                         unitArea: Float) -> [String: Rect] {
         let n = files.count
         guard n > 0, radius > 0 else { return [:] }
         let sorted = files.sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.path < $1.path }
         let golden: Float = 2.39996323
-        let baseSide = radius / sqrt(Float(n))     // ~spacing between adjacent sunflower points
-        let maxLoc = Float(max(1, sorted.first!.loc))
         var out: [String: Rect] = [:]
         for (i, f) in sorted.enumerated() {
             let t = (Float(i) + 0.5) / Float(n)
             let r = radius * sqrt(t) * 0.90        // keep the outermost just inside the disc edge
             let ang = Float(i) * golden
             let cx = center.x + r * cos(ang), cz = center.y + r * sin(ang)
-            let norm = Float(max(1, f.loc)) / maxLoc
-            let side = max(baseSide * (0.85 + 0.55 * norm), 0.12)
+            let side = locSide(loc: f.loc, unitArea: unitArea)
             out[f.path] = Rect(x: cx - side / 2, z: cz - side / 2, w: side, d: side)
         }
         return out
@@ -733,7 +791,7 @@ enum BoardScene {
     /// anchors to the same per-plate origin. Extracted from `build()` (golden-test-locked).
     private static func computePlateDatum(
         fileCells: [(FileEntry, Rect)], offsets: [String: SIMD2<Float>], elevations: [String: Float],
-        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
+        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String, unitArea: Float,
         plateBounds: inout [String: Rect], moduleElevation: inout [String: Float],
         plateCenters: inout [String: SIMD3<Float>],
         discRects: inout [String: Rect], plateRadius: inout [String: Float]
@@ -750,10 +808,13 @@ enum BoardScene {
         }
         // Re-lay each ROUND module's files as a sunflower disc at its plate centre; square plates keep
         // their treemap. Only round modules get a plateRadius (→ the slab is sized to the disc below).
+        // Content-sized: the plate HUGS its packed files (discPlateRadius — the same SSOT the island
+        // spread uses, so a rendered plate can never outgrow the room the layout gave it).
         for (mod, b) in plateBounds where shapeOf(mod) != .rect {
-            let R = sqrt(max(b.w * b.d, 0.01) / .pi) * 1.12   // disc with ~the plate's area (a little breathing room)
-            plateRadius[mod] = R
-            for (p, rr) in Self.discPack(moduleFiles[mod] ?? [], center: SIMD2<Float>(b.centerX, b.centerZ), radius: R) {
+            let files = moduleFiles[mod] ?? []
+            plateRadius[mod] = Self.discPlateRadius(files, unitArea: unitArea)
+            for (p, rr) in Self.discPack(files, center: SIMD2<Float>(b.centerX, b.centerZ),
+                                         radius: Self.discContentRadius(files, unitArea: unitArea), unitArea: unitArea) {
                 discRects[p] = rr
             }
         }

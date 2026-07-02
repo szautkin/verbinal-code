@@ -165,8 +165,10 @@ final class PlateControlTests: XCTestCase {
         XCTAssertTrue(titles.contains { $0.contains("Move / rotate") })
         XCTAssertTrue(titles.contains { $0.contains("Foundation shape") })
 
-        // With no plate layout, the plate actions are absent (just selection/layout).
+        // With no plate layout AT ALL (plates + bases both off — bases now defaults on and is a plate
+        // layout too), the plate actions are absent (just selection/layout).
         m.setPlatesEnabled(false)
+        m.setBasesMode(false)
         let plain = (BoardViewport.contextMenu(target: .file("alpha/a.swift"))?.items ?? []).map(\.title)
         XCTAssertFalse(plain.contains("Select / focus"))
         XCTAssertTrue(plain.contains("Plates"), "layout toggle always present")

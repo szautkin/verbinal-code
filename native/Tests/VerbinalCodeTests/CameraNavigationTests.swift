@@ -67,7 +67,7 @@ final class CameraNavigationTests: XCTestCase {
 
     func testFrameDistanceCurve() {
         XCTAssertEqual(Camera.frameDistance(forExtent: 1), 18, accuracy: 1e-5, "tiny repo floored to 18 so the strata still show")
-        XCTAssertEqual(Camera.frameDistance(forExtent: 20), 52, accuracy: 1e-5, "mid-range tracks extent × 2.6")
+        XCTAssertEqual(Camera.frameDistance(forExtent: 20), 46, accuracy: 1e-5, "mid-range tracks extent × 1.7 + the fixed strata headroom")
         XCTAssertEqual(Camera.frameDistance(forExtent: 100_000), Camera.maxDistance, accuracy: 1e-3, "huge repo capped")
     }
 
