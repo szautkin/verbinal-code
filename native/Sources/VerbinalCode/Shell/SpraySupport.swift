@@ -26,6 +26,64 @@ func sprayColor(_ index: Int) -> Color {
     return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
 }
 
+// The "Mark" section of the file card: quick per-FILE colour + shape overrides (the fast path to
+// `legend.instanceOverrides[path]` — the same store the Edit-mode popover edits, no mode toggle needed).
+// Colour reuses the spray palette plus a free ColorPicker; shape is the full glyph lexicon.
+struct MarkSection: View {
+    @ObservedObject var model: AppModel
+    let path: String
+
+    private var ov: PrimitiveStyle { model.legend.instanceOverrides[path] ?? PrimitiveStyle() }
+    private func update(_ f: (inout PrimitiveStyle) -> Void) {
+        var s = ov; f(&s)
+        if s.isEmpty { model.clearInstanceOverride(path) } else { model.setInstanceOverride(path, s) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider().overlay(Color.cardHairline)
+            HStack {
+                Text("MARK").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+                Spacer()
+                if !ov.isEmpty {
+                    Button { model.clearInstanceOverride(path) } label: {
+                        Image(systemName: "xmark.circle.fill").font(.panelBody)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear colour + shape marks")
+                }
+            }
+            // Colour: the spray palette as one-tap swatches, plus a free picker for anything else.
+            HStack(spacing: 10) {
+                ForEach(sprayRGB.indices, id: \.self) { i in
+                    Circle()
+                        .fill(sprayColor(i))
+                        .frame(width: 18, height: 18)
+                        .overlay(Circle().stroke(.white.opacity(ov.color == sprayRGBclamped(i) ? 0.95 : 0.25),
+                                                 lineWidth: ov.color == sprayRGBclamped(i) ? 2.5 : 1))
+                        .contentShape(Circle())
+                        .onTapGesture { update { $0.color = sprayRGBclamped(i) } }
+                }
+                ColorPicker("", selection: Binding(
+                    get: { (ov.color ?? SIMD3<Float>(0.7, 0.7, 0.7)).swiftColor },
+                    set: { c in DispatchQueue.main.async { update { $0.color = c.simd3 } } }))
+                    .labelsHidden().frame(width: 22)
+                    .help("Any colour")
+            }
+            // Shape: the box is the default; any other glyph makes the file a landmark (both view modes).
+            HStack(spacing: 6) {
+                Text("Shape").font(.cadCaption).foregroundStyle(.secondary)
+                Picker("", selection: Binding(get: { ov.shape }, set: { v in update { $0.shape = v } })) {
+                    Text("Box (default)").tag(ShapeClass?.none)
+                    ForEach(ShapeClass.allCases.filter { $0 != .prism && $0 != .octagon }, id: \.self) {
+                        Text($0.label).tag(ShapeClass?.some($0))
+                    }
+                }
+                .labelsHidden().pickerStyle(.menu).controlSize(.small)
+            }
+        }
+    }
+}
+
 // The "Spray" section at the bottom of the file card: round color swatches on top, then a
 // full-width initials field. Editing sprays live (the decal on the box updates as you type).
 struct SpraySection: View {

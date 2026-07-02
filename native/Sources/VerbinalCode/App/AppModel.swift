@@ -940,6 +940,41 @@ final class AppModel: ObservableObject {
     func setSpray(_ path: String, _ tag: SprayTag?) {
         if let tag { sprays[path] = tag } else { sprays[path] = nil }
         projectStore.saveSprays(sprays)
+        scheduleRepoMarksSave()
+    }
+
+    // MARK: committable MARKS (sprays + per-file colour/shape) — the marks.json shard beside overlay.json
+
+    /// The repo-shareable slice of the mark state: all sprays + the legend's FILE/DIR instance overrides
+    /// (function overrides — ids with a `#` — and pkg:/ch: glyph tweaks stay private; marks are about files).
+    var currentRepoMarks: RepoMarks {
+        RepoMarks(sprays: sprays,
+                  fileStyles: legend.instanceOverrides.filter { !$0.key.contains("#") && !$0.key.hasPrefix("pkg:") && !$0.key.hasPrefix("ch:") })
+    }
+    private var marksSaveWork: DispatchWorkItem?
+    /// Debounced dual-write of marks.json (mirrors the overlay's schedule — spray typing / colour drags
+    /// never write per keystroke). No-op unless repo storage is on.
+    func scheduleRepoMarksSave() {
+        guard repoStorageEnabled, repo != nil else { return }
+        marksSaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let root = self.repo?.root else { return }
+            self.marksSaveWork = nil
+            self.projectStore.repoStore.saveMarksAsync(self.currentRepoMarks, root: root)
+        }
+        marksSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+    /// Adopt in-repo marks (fresh load or a pulled change): sprays wholesale (pruned to live files), and
+    /// the legend's file/dir overrides replaced by the repo's — FUNCTION overrides stay local.
+    private func adoptRepoMarks(_ m: RepoMarks, validPaths: Set<String>) {
+        sprays = m.sprays.filter { validPaths.contains($0.key) }
+        var ov = legend.instanceOverrides.filter { $0.key.contains("#") || $0.key.hasPrefix("pkg:") || $0.key.hasPrefix("ch:") }
+        for (k, v) in m.fileStyles { ov[k] = v }
+        legend.instanceOverrides = ov
+        projectStore.saveSprays(sprays)     // refresh the private caches from the adopted truth
+        projectStore.saveLegend(legend)
+        sceneVersion += 1
     }
 
     /// Load the project's authored state (overlay / legend / sprays), migrating once from the legacy
@@ -954,12 +989,19 @@ final class AppModel: ObservableObject {
         let pruned = loaded.filter { validPaths.contains($0.key) }
         sprays = pruned
         if pruned.count != loaded.count { projectStore.saveSprays(pruned) }
+        // The committable in-repo MARKS win when present (a teammate's sprays/colours arrive by git pull) —
+        // adopt them over the private shards, exactly like the overlay's repo-wins rule.
+        if repoStorageEnabled, let root = repo?.root,
+           let marks = projectStore.repoStore.loadMarks(root: root) {
+            adoptRepoMarks(marks, validPaths: validPaths)
+        }
     }
 
     // MARK: legend (shape/material editing)
 
     private func legendChanged() {
         projectStore.saveLegend(legend)
+        scheduleRepoMarksSave()   // file colour/shape marks dual-write to the committable marks.json
         sceneVersion += 1   // rebuild the board with the new mapping
     }
     func setCategoryStyle(_ category: PrimitiveCategory, _ style: PrimitiveStyle) { legend.categories[category] = style; legendChanged() }
@@ -981,6 +1023,43 @@ final class AppModel: ObservableObject {
         legendChanged()
     }
     func resetLegend() { legend = .default; legendChanged() }
+
+    // MARK: bulk file MARKS — the Selection tab's "Mark" menu verbs (files only; ONE rebuild per batch,
+    // vs setInstanceOverride's rebuild-per-call). ids are `file:`-prefixed or plain paths.
+
+    /// Spray every file (initials auto-derived from its filename); nil colorIndex clears the sprays.
+    func sprayFiles(_ fileIDs: Set<String>, colorIndex: Int?) {
+        guard !fileIDs.isEmpty else { return }
+        for id in fileIDs {
+            let p = Self.plainPath(id)
+            if let ci = colorIndex {
+                let name = (p as NSString).lastPathComponent
+                sprays[p] = SprayTag(text: String(name.prefix(2)).uppercased(), colorIndex: ci)
+            } else {
+                sprays[p] = nil
+            }
+        }
+        projectStore.saveSprays(sprays)
+        scheduleRepoMarksSave()
+    }
+    /// Colour-mark every file (nil clears the colour, keeping any shape mark).
+    func setFilesColor(_ fileIDs: Set<String>, _ color: SIMD3<Float>?) {
+        mutateFileStyles(fileIDs) { $0.color = color }
+    }
+    /// Shape-mark every file (nil restores the default box, keeping any colour mark).
+    func setFilesShape(_ fileIDs: Set<String>, _ shape: ShapeClass?) {
+        mutateFileStyles(fileIDs) { $0.shape = shape }
+    }
+    private func mutateFileStyles(_ fileIDs: Set<String>, _ body: (inout PrimitiveStyle) -> Void) {
+        guard !fileIDs.isEmpty else { return }
+        for id in fileIDs {
+            let p = Self.plainPath(id)
+            var s = legend.instanceOverrides[p] ?? PrimitiveStyle()
+            body(&s)
+            legend.instanceOverrides[p] = s.isEmpty ? nil : s
+        }
+        commitLegend()
+    }
 
     /// The repo's top-level directories (the only ones promotable to a 3D module container). Sorted-unique,
     /// first-component-of-path; empty when no repo. Lifted out of LegendPanel so it's testable.
@@ -1014,9 +1093,21 @@ final class AppModel: ObservableObject {
     /// app-container shard keeps the state either way, so this never loses the layout).
     func setRepoStorage(_ on: Bool) {
         guard let root = repo?.root else { return }
-        if on { projectStore.repoStore.save(overlay, root: root) }
-        else { projectStore.repoStore.remove(root: root) }
+        if on {
+            projectStore.repoStore.save(overlay, root: root)
+            projectStore.repoStore.saveMarks(currentRepoMarks, root: root)   // marks ride along with the layout
+        } else {
+            projectStore.repoStore.remove(root: root)   // removes overlay.json + marks.json (+ the empty dir)
+        }
         repoStorageEnabled = projectStore.repoStore.isEnabled(root: root)
+    }
+
+    /// A watcher batch touched `.verbinal-code/marks.json` — same echo-guard-then-adopt as the overlay.
+    private func repoMarksFileChanged() {
+        guard let root = repo?.root,
+              let fresh = projectStore.repoStore.loadMarksIfExternallyChanged(root: root),
+              fresh != currentRepoMarks else { return }
+        adoptRepoMarks(fresh, validPaths: Set(repo?.files.map { $0.path } ?? []))
     }
 
     /// A watcher batch touched `.verbinal-code/overlay.json`. Our own debounced saves echo back through
@@ -1049,11 +1140,17 @@ final class AppModel: ObservableObject {
         overlaySaveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
-    /// Force any pending overlay write to disk now (synchronously) — call on quit so a just-made edit isn't lost.
+    /// Force any pending overlay/marks write to disk now (synchronously) — call on quit so a just-made
+    /// edit isn't lost.
     func flushOverlaySave() {
-        guard overlaySaveWork != nil else { return }
-        overlaySaveWork?.cancel(); overlaySaveWork = nil
-        projectStore.saveOverlay(overlay)
+        if overlaySaveWork != nil {
+            overlaySaveWork?.cancel(); overlaySaveWork = nil
+            projectStore.saveOverlay(overlay)
+        }
+        if marksSaveWork != nil, repoStorageEnabled, let root = repo?.root {
+            marksSaveWork?.cancel(); marksSaveWork = nil
+            projectStore.repoStore.saveMarks(currentRepoMarks, root: root)
+        }
     }
 
     /// The concrete NodeIDs a group covers right now (explicit ∪ rule matches against the current graph).
@@ -1781,14 +1878,17 @@ final class AppModel: ObservableObject {
     func applyRepoChanges(_ changed: Set<String>, structural: Bool) {
         guard let r = repo else { return }
         var changed = changed
-        // The in-repo overlay copy lives INSIDE the watched tree: route its changes to the overlay
-        // pipeline (echo-guarded), and drop the path from the file batch — it's metadata, not code, and
-        // a dot-dir top-level so it could never appear on the board anyway.
+        // The in-repo metadata lives INSIDE the watched tree: route its changes to the overlay/marks
+        // pipelines (echo-guarded), and drop the paths from the file batch — they're metadata, not code,
+        // and a dot-dir top-level so they could never appear on the board anyway.
         if changed.contains(RepoOverlayStore.relPath) || changed.contains(RepoOverlayStore.dirName) {
-            changed.subtract([RepoOverlayStore.relPath, RepoOverlayStore.dirName])
             repoOverlayFileChanged()
-            if changed.isEmpty && !structural { return }
         }
+        if changed.contains(RepoOverlayStore.marksRelPath) || changed.contains(RepoOverlayStore.dirName) {
+            repoMarksFileChanged()
+        }
+        changed.subtract([RepoOverlayStore.relPath, RepoOverlayStore.marksRelPath, RepoOverlayStore.dirName])
+        if changed.isEmpty && !structural { return }
         let root = r.root
         let oldFiles = r.files
         let store = projectStore.fileStore

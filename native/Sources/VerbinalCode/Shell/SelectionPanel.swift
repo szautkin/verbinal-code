@@ -14,6 +14,9 @@ struct SelectionPanel: View {
                 Text("\(ids.count) selected").font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if !ids.isEmpty {
+                    markMenu
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help("Mark the selected files: spray, colour, or shape — one command over the whole selection")
                     moveMenu
                     .menuStyle(.borderlessButton).fixedSize()
                     .help("Move the selected files onto any island — a slab or a default island — or undo their overrides")
@@ -40,6 +43,38 @@ struct SelectionPanel: View {
                     .listStyle(.plain)
             }
         }
+    }
+
+    /// Bulk MARKING over the selected files: spray (initials auto-derived per filename), colour-mark,
+    /// shape-mark, and clear — one command over N files, no per-file card round-trips.
+    private var markMenu: some View {
+        Menu("Mark") {
+            Section("Spray") {
+                ForEach(sprayRGB.indices, id: \.self) { i in
+                    Button { model.sprayFiles(model.selectionFileIDs(), colorIndex: i) } label: {
+                        Label(sprayName(i), systemImage: "circle.fill")
+                    }.tint(sprayColor(i))
+                }
+                Button("Clear sprays") { model.sprayFiles(model.selectionFileIDs(), colorIndex: nil) }
+            }
+            Section("Colour") {
+                ForEach(sprayRGB.indices, id: \.self) { i in
+                    Button { model.setFilesColor(model.selectionFileIDs(), sprayRGBclamped(i)) } label: {
+                        Label(sprayName(i), systemImage: "square.fill")
+                    }.tint(sprayColor(i))
+                }
+                Button("Clear colours") { model.setFilesColor(model.selectionFileIDs(), nil) }
+            }
+            Section("Shape") {
+                ForEach(ShapeClass.allCases.filter { $0 != .prism && $0 != .octagon }, id: \.self) { s in
+                    Button(s.label) { model.setFilesShape(model.selectionFileIDs(), s) }
+                }
+                Button("Box (default)") { model.setFilesShape(model.selectionFileIDs(), nil) }
+            }
+        }
+    }
+    private func sprayName(_ i: Int) -> String {
+        ["Red", "Orange", "Yellow", "Green", "Cyan", "Pink", "White"][min(i, 6)]
     }
 
     /// One "Move to" menu covering the whole move story: custom slabs, a new slab, any default island

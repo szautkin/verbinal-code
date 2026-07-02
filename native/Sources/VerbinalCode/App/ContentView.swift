@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var marqueeRect: CGRect?            // live area-select rectangle
     @State private var showLights = false              // the Lighting controls popover
     @State private var pinnedPlate: String?            // a clicked base island: its info card pins + tracks the island
+    @State private var pinnedFile: String?             // a clicked FILE: its card pins over the box (mark/spray one click away)
     @State private var hoveredBase: String?            // a hovered base island: transient tracked card (no cursor card)
     @State private var islandShowWork: DispatchWorkItem?  // dwell timer for the island card (so sweeping islands doesn't spam cards)
     private static let cardShowDelay: Double = 0.9        // ONE dwell for EVERY popover (island + file) — deliberate, not on a hair-trigger
@@ -74,6 +75,9 @@ struct ContentView: View {
                                   model.selectPicked(target, additive: additive)          // single → select (⇧/⌘ add)
                                   // Pin the info card when a whole island is clicked; any other click dismisses it.
                                   if case .base(let id)? = target { pinnedPlate = id } else { pinnedPlate = nil }
+                                  // Selecting a FILE pins ITS card (spray/mark controls one click away — no
+                                  // hover dwell, no Edit mode). ⇧-click adds silently; click-away unpins.
+                                  if case .file(let p)? = target, !additive { pinnedFile = p } else { pinnedFile = nil }
                               },
                               onMarquee: { rect, _ in marqueeRect = rect },
                               onHover: { target, point in
@@ -106,6 +110,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
                 hoverCard
                 baseCard
+                fileCard
                 if let r = marqueeRect {
                     Rectangle().fill(Color.cyan.opacity(0.12))
                         .overlay(Rectangle().stroke(Color.cyan.opacity(0.9), lineWidth: 1))
@@ -239,6 +244,17 @@ struct ContentView: View {
         }
     }
 
+    /// The pinned FILE card: selecting a file (plain click) anchors its full card — commit info + MARK
+    /// (colour/shape) + SPRAY — over the box, so marking is one click away (no hover dwell, no Edit mode).
+    @ViewBuilder private var fileCard: some View {
+        if model.livePlateDragCenter == nil, !model.fileDragActive,
+           let p = pinnedFile, let repo = model.repo {
+            anchoredCard(id: p, tint: .holoCyan, pinned: true) {
+                ScreenCard(path: p, repo: repo, model: model)
+            }
+        }
+    }
+
     /// The 3-D-anchored card chrome (tether + island-tracking position + pin/close), shared by the base and
     /// slab cards. `card` is the panel that floats over the island `id`.
     @ViewBuilder private func anchoredCard<Card: View>(id: String, tint: Color, pinned: Bool,
@@ -274,7 +290,7 @@ struct ContentView: View {
     }
 
     private var closeButton: some View {
-        Button { withAnimation(.easeIn(duration: 0.15)) { pinnedPlate = nil; hoveredBase = nil } } label: {
+        Button { withAnimation(.easeIn(duration: 0.15)) { pinnedPlate = nil; hoveredBase = nil; pinnedFile = nil } } label: {
             Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(5)
         }
         .buttonStyle(.plain).help("Unpin")
@@ -307,7 +323,9 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var hoverCard: some View {
-        if model.livePlateDragCenter == nil, let target = hoveredTarget {   // hide the cursor card too while a plate is being dragged
+        // (also skip the hover card for the file whose PINNED card is already up — no doubles)
+        if model.livePlateDragCenter == nil, let target = hoveredTarget,
+           !(pinnedFile != nil && NodeID.of(target) == "file:" + pinnedFile!) {
             cardView(for: target)
                 .overlay(alignment: .topTrailing) {
                     Button(action: closeCard) {

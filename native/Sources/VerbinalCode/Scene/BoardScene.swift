@@ -271,10 +271,19 @@ enum BoardScene {
                 let fr = r.legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
                 let fileColorOverride = r.legend.instanceOverrides[file.path]?.color ?? r.legend.categories[.file]?.color
                 let h = fileHeight(file.loc) * fr.heightScale
-                emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
-                                functions: r.functionsByFile[file.path] ?? [],
-                                colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
-                                addInstance: s.addInstance, addPick: s.addPick)
+                // A user SHAPE mark replaces the striped box with that solid shape (stripes only exist on
+                // the prism) — the "custom shapes for files" the Edit/Mark UIs offer. Default stays striped.
+                if fr.shape != .prism {
+                    let c = fileColorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
+                    let (inst, mn, mx) = shapeInstance(in: fileRect, height: h, shape: fr.shape, color: c,
+                                                       rough: fr.roughness, metal: fr.metalness, originY: elevation)
+                    s.emit(fr.shape, inst, mn, mx, .file(file.path))
+                } else {
+                    emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
+                                    functions: r.functionsByFile[file.path] ?? [],
+                                    colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
+                                    addInstance: s.addInstance, addPick: s.addPick)
+                }
                 s.filePos[file.path] = SIMD3<Float>(fileRect.centerX, elevation + h + 0.2, fileRect.centerZ)
                 let fi = innerRect(fileRect)
                 s.fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + h, fileRect.centerZ),
@@ -287,8 +296,17 @@ enum BoardScene {
 
             if funcs.isEmpty {
                 let r2 = r.legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
-                let (inst, mn, mx) = slab(in: fileRect, color: r2.color, rough: r2.roughness, metal: r2.metalness, originY: elevation)
-                s.emit(.prism, inst, mn, mx, .file(file.path))
+                if r2.shape != .prism {
+                    // Shape-marked file in FUNCTION mode too (its no-function pedestal becomes the mark, at
+                    // file height so it reads as a landmark, not a floor tile).
+                    let (inst, mn, mx) = shapeInstance(in: fileRect, height: fileHeight(file.loc) * r2.heightScale,
+                                                       shape: r2.shape, color: r2.color,
+                                                       rough: r2.roughness, metal: r2.metalness, originY: elevation)
+                    s.emit(r2.shape, inst, mn, mx, .file(file.path))
+                } else {
+                    let (inst, mn, mx) = slab(in: fileRect, color: r2.color, rough: r2.roughness, metal: r2.metalness, originY: elevation)
+                    s.emit(.prism, inst, mn, mx, .file(file.path))
+                }
                 let fi = innerRect(fileRect)
                 s.fileFaces[file.path] = FileFace(center: SIMD3<Float>(fileRect.centerX, elevation + Glossary.slabHeight, fileRect.centerZ),
                                                   halfX: max(fi.w * 0.5, 0.05), halfZ: max(fi.d * 0.5, 0.05))

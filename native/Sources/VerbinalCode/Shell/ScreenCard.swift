@@ -32,6 +32,7 @@ struct ScreenCard: View {
             Divider().overlay(Color.cardHairline)
             commitSection
             if let model {
+                MarkSection(model: model, path: path)
                 SpraySection(model: model, path: path)
             }
         }

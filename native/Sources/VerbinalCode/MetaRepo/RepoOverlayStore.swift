@@ -1,9 +1,21 @@
 import Foundation
 
+/// The committable file-MARK state — sprays + per-file style overrides (colour/shape) — the second
+/// shard of the in-repo metadata (`marks.json` beside `overlay.json`). Same rules as the overlay:
+/// deterministic bytes, repo-wins on load, dual-write, echo-guarded.
+struct RepoMarks: Codable, Equatable {
+    var sprays: [String: SprayTag] = [:]
+    var fileStyles: [String: PrimitiveStyle] = [:]   // file/dir keys of legend.instanceOverrides (never functions)
+
+    static let empty = RepoMarks()
+    var isEmpty: Bool { sprays.isEmpty && fileStyles.isEmpty }
+}
+
 /// The **committable** half of persistence: the authored `SceneOverlay` (slabs, pins, groups, plate
-/// layout, dir skips) stored INSIDE the repository at `.verbinal-code/overlay.json`, so a team can
-/// commit and share the CodeWorld layout. The app-container project shard remains the private cache /
-/// fallback; this file, when present, is the source of truth on load (see `ProjectStore.loadOverlay`).
+/// layout, dir skips) stored INSIDE the repository at `.verbinal-code/overlay.json` — plus the file
+/// MARKS at `marks.json` — so a team can commit and share the CodeWorld layout. The app-container
+/// project shards remain the private cache / fallback; these files, when present, are the source of
+/// truth on load (see `ProjectStore.loadOverlay` / `AppModel.loadAuthoredState`).
 ///
 /// On/off is the file's existence — no separate flag to drift out of sync: enabling writes the file,
 /// disabling deletes it (the folder too, when it holds nothing else the user put there... we only ever
@@ -22,81 +34,107 @@ import Foundation
 final class RepoOverlayStore: @unchecked Sendable {
     static let dirName = ".verbinal-code"
     static let fileName = "overlay.json"
-    /// The repo-relative path of the overlay file — what `applyRepoChanges` matches change batches against.
+    static let marksFileName = "marks.json"
+    /// Repo-relative paths — what `applyRepoChanges` matches change batches against.
     static let relPath = dirName + "/" + fileName
+    static let marksRelPath = dirName + "/" + marksFileName
 
     private let q = DispatchQueue(label: "verbinal.repo-overlay.save", qos: .utility)
     private let lock = NSLock()
-    private var lastSeen: [String: Data] = [:]   // root → bytes we last wrote or loaded
+    private var lastSeen: [String: Data] = [:]   // "root|file" → bytes we last wrote or loaded
 
-    static func url(root: String) -> URL {
+    static func url(root: String, file: String = fileName) -> URL {
         URL(fileURLWithPath: root, isDirectory: true)
             .appendingPathComponent(dirName, isDirectory: true)
-            .appendingPathComponent(fileName)
+            .appendingPathComponent(file)
     }
 
-    /// Repo storage is ON exactly when the file exists.
+    /// Repo storage is ON exactly when the OVERLAY file exists (the one switch; marks ride along).
     func isEnabled(root: String) -> Bool {
         FileManager.default.fileExists(atPath: Self.url(root: root).path)
     }
 
-    /// Deterministic bytes for `overlay` — the ONE encoder for this file (tests assert byte-stability).
-    static func encode(_ o: SceneOverlay) -> Data? {
+    /// Deterministic bytes — the ONE encoder for every in-repo shard (tests assert byte-stability).
+    static func encode<T: Encodable>(_ value: T) -> Data? {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
-        return try? enc.encode(o)
+        return try? enc.encode(value)
     }
 
-    /// Load the repo's overlay (nil when absent/corrupt) and remember its bytes for the echo guard.
-    func load(root: String) -> SceneOverlay? {
-        guard let data = try? Data(contentsOf: Self.url(root: root)),
-              let o = try? JSONDecoder().decode(SceneOverlay.self, from: data) else { return nil }
-        lock.lock(); lastSeen[root] = data; lock.unlock()
-        return o
-    }
+    // MARK: generic shard plumbing (overlay + marks share it; the echo guard is per root+file)
 
-    /// Re-read after a watcher event on `relPath`. nil = our own write echoing back (or unchanged /
-    /// deleted / unreadable); a decoded overlay = a genuinely external edit to adopt.
-    func loadIfExternallyChanged(root: String) -> SceneOverlay? {
-        guard let data = try? Data(contentsOf: Self.url(root: root)) else { return nil }
-        lock.lock(); let same = (lastSeen[root] == data); lock.unlock()
+    private func loadShard<T: Decodable>(_ type: T.Type, root: String, file: String) -> T? {
+        guard let data = try? Data(contentsOf: Self.url(root: root, file: file)),
+              let v = try? JSONDecoder().decode(T.self, from: data) else { return nil }
+        lock.lock(); lastSeen[root + "|" + file] = data; lock.unlock()
+        return v
+    }
+    private func loadShardIfExternallyChanged<T: Decodable>(_ type: T.Type, root: String, file: String) -> T? {
+        guard let data = try? Data(contentsOf: Self.url(root: root, file: file)) else { return nil }
+        lock.lock(); let same = (lastSeen[root + "|" + file] == data); lock.unlock()
         if same { return nil }
-        guard let o = try? JSONDecoder().decode(SceneOverlay.self, from: data) else { return nil }
-        lock.lock(); lastSeen[root] = data; lock.unlock()
-        return o
+        guard let v = try? JSONDecoder().decode(T.self, from: data) else { return nil }
+        lock.lock(); lastSeen[root + "|" + file] = data; lock.unlock()
+        return v
     }
-
-    /// Write `overlay` into the repo, synchronously (enable-toggle + quit-flush paths). Creates
-    /// `.verbinal-code/`; atomic write; skips the disk write when the bytes wouldn't change.
     @discardableResult
-    func save(_ o: SceneOverlay, root: String) -> Bool {
-        guard let data = Self.encode(o) else { return false }
-        lock.lock(); let same = (lastSeen[root] == data); lock.unlock()
-        if same, isEnabled(root: root) { return true }
-        let url = Self.url(root: root)
+    private func saveShard<T: Encodable>(_ value: T, root: String, file: String) -> Bool {
+        guard let data = Self.encode(value) else { return false }
+        let url = Self.url(root: root, file: file)
+        lock.lock(); let same = (lastSeen[root + "|" + file] == data); lock.unlock()
+        if same, FileManager.default.fileExists(atPath: url.path) { return true }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         } catch { return false }
-        lock.lock(); lastSeen[root] = data; lock.unlock()
+        lock.lock(); lastSeen[root + "|" + file] = data; lock.unlock()
         return true
     }
+
+    // MARK: overlay shard
+
+    /// Load the repo's overlay (nil when absent/corrupt) and remember its bytes for the echo guard.
+    func load(root: String) -> SceneOverlay? { loadShard(SceneOverlay.self, root: root, file: Self.fileName) }
+
+    /// Re-read after a watcher event on `relPath`. nil = our own write echoing back (or unchanged /
+    /// deleted / unreadable); a decoded overlay = a genuinely external edit to adopt.
+    func loadIfExternallyChanged(root: String) -> SceneOverlay? {
+        loadShardIfExternallyChanged(SceneOverlay.self, root: root, file: Self.fileName)
+    }
+
+    /// Write `overlay` into the repo, synchronously (enable-toggle + quit-flush paths). Creates
+    /// `.verbinal-code/`; atomic write; skips the disk write when the bytes wouldn't change.
+    @discardableResult
+    func save(_ o: SceneOverlay, root: String) -> Bool { saveShard(o, root: root, file: Self.fileName) }
 
     /// The debounced-editor-save path: encode + write off the main actor, serialised so writes never
     /// interleave (same pattern as `ProjectStore.saveOverlayAsync`).
     func saveAsync(_ o: SceneOverlay, root: String) {
-        q.async { [weak self] in self?.save(o, root: root) }
+        q.async { [weak self] in _ = self?.save(o, root: root) }
     }
 
-    /// Turn repo storage OFF: delete our file (and the `.verbinal-code` folder if that left it empty).
+    // MARK: marks shard (sprays + per-file colour/shape) — same lifecycle, second file
+
+    func loadMarks(root: String) -> RepoMarks? { loadShard(RepoMarks.self, root: root, file: Self.marksFileName) }
+    func loadMarksIfExternallyChanged(root: String) -> RepoMarks? {
+        loadShardIfExternallyChanged(RepoMarks.self, root: root, file: Self.marksFileName)
+    }
+    @discardableResult
+    func saveMarks(_ m: RepoMarks, root: String) -> Bool { saveShard(m, root: root, file: Self.marksFileName) }
+    func saveMarksAsync(_ m: RepoMarks, root: String) {
+        q.async { [weak self] in _ = self?.saveMarks(m, root: root) }
+    }
+
+    /// Turn repo storage OFF: delete our files (and the `.verbinal-code` folder if that left it empty).
     func remove(root: String) {
-        let url = Self.url(root: root)
-        try? FileManager.default.removeItem(at: url)
-        let dir = url.deletingLastPathComponent()
+        for file in [Self.fileName, Self.marksFileName] {
+            try? FileManager.default.removeItem(at: Self.url(root: root, file: file))
+            lock.lock(); lastSeen[root + "|" + file] = nil; lock.unlock()
+        }
+        let dir = Self.url(root: root).deletingLastPathComponent()
         if let left = try? FileManager.default.contentsOfDirectory(atPath: dir.path), left.isEmpty {
             try? FileManager.default.removeItem(at: dir)
         }
-        lock.lock(); lastSeen[root] = nil; lock.unlock()
     }
 }
