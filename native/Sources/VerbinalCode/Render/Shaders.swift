@@ -203,7 +203,8 @@ fragment float4 fmain(VOut in [[stage_in]],
     rgb += mix(albedo, float3(1.0), 0.28) * e;             // beacon: hot core + colored halo (bounded)
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     // Interaction highlight — a VALUE, not a bitmask (states are mutually exclusive per instance):
-    //   1 = selected · 2 = drop-target island · 3 = dragged glyph, valid drop · 4 = dragged glyph, will snap back.
+    //   1 = selected · 2 = drop-target island · 3 = dragged glyph, valid drop · 4 = dragged glyph, will snap back
+    //   · 5 = hovered (cursor is on it).
     if (in.flags == 1u) {
         // SELECTION: a cyan Fresnel RIM (edge-light) so it reads on a bright/emissive box as well as a dark one —
         // a plain albedo brighten washed out on hot glyphs (you couldn't tell what was selected).
@@ -224,6 +225,11 @@ fragment float4 fmain(VOut in [[stage_in]],
         float rim = pow(1.0 - ndv, 2.0);
         float3 c = float3(1.0, 0.3, 0.3);
         rgb = mix(rgb, c, 0.3 + rim * 0.4); rgb += c * 0.25;
+    } else if (in.flags == 5u) {
+        // HOVER: a faint white edge-light — instant "the cursor is on THIS". Deliberately quieter than the
+        // cyan selection (additive rim only, no fill tint) so sweeping the board reads as a whisper, not a glow.
+        float rim = pow(1.0 - ndv, 3.0);
+        rgb += float3(0.9, 0.98, 1.0) * rim * 0.5;
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
     rgb = mix(pow(max(u.skyGround.rgb, 0.0), 2.2), rgb, in.reveal);   // fade in toward the sky bottom (linearized)

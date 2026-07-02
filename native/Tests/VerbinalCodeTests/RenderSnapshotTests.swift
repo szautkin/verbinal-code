@@ -382,6 +382,38 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// The hover rim (flag 5): hovering a file changes the rendered frame; hover-off restores it EXACTLY
+    /// (the setHover restore invariant, checked byte-for-byte — renderFrameForTest is deterministic).
+    @MainActor
+    func testHoverRimRendersAndRestoresExactly() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let board = syntheticBoard()
+        renderer.setScene(board, animate: false)
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 46; camera.elevation = 0.55; camera.azimuth = 0.7
+
+        let w = 640, h = 480
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        func grab() -> [UInt8] {
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return bytes
+        }
+        var id = ""
+        if case .file(let p)? = board.picks.first(where: { if case .file = $0.target { return true }; return false })?.target { id = "file:" + p }
+        let base = grab()
+        renderer.setHover(id: id)
+        let hovered = grab()
+        XCTAssertNotEqual(hovered, base, "the hover rim visibly changes the frame")
+        renderer.setHover(id: nil)
+        XCTAssertEqual(grab(), base, "hover-off restores the exact pre-hover frame (flag restore is lossless)")
+    }
+
     // testMarqueeProjection moved device-free → RenderValueTests (ScenePicker.idsInScreenRect + Camera's
     // view-projection; both GPU-free — the Renderer only forwarded the matrix in).
 

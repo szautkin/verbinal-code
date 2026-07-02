@@ -191,6 +191,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func setScene(_ board: BuiltBoard, animate: Bool = true) {
         selectedGlobals = []
         flashPicks = []; flashEnd = 0   // a rebuild replaces `picks` → drop any in-flight command-flash (its indices are now stale)
+        hoverGlobal = nil               // …and the hover rim (same staleness; the next mouse move re-applies it)
         groups = [:]
         baseColorsByClass = [:]
         // (re)start the assemble-in reveal — unless this is a live watcher rebuild, where pushing the
@@ -299,7 +300,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func setSelection(_ ids: Set<String>) {
         var indices = Set<Int>()
         for id in ids { if let i = picker.index(forID: id) { indices.insert(i) } }
-        for i in selectedGlobals.subtracting(indices) { writeFlag(0, at: i) }
+        for i in selectedGlobals.subtracting(indices) { writeFlag(i == hoverGlobal ? 5 : 0, at: i) }   // a deselect under the cursor falls back to the hover rim
         for i in indices.subtracting(selectedGlobals) { writeFlag(1, at: i) }
         selectedGlobals = indices
     }
@@ -348,6 +349,32 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
 
+    // MARK: hover highlight
+
+    /// The pick currently wearing the hover rim (flag 5), or nil. Index into `picks`.
+    private var hoverGlobal: Int?
+
+    /// A faint rim on whatever is under the cursor (flag 5) — the instant "you're pointing at THIS"
+    /// affordance, quieter than selection. Never covers a meaningful state (selected / flashing / mid-drag);
+    /// on hover-off it restores exactly the flag the covered state would have (selection may have landed
+    /// while hovered).
+    func setHover(id: String?) {
+        let next = id.flatMap { picker.index(forID: $0) }
+        guard next != hoverGlobal else { return }
+        if let old = hoverGlobal, old < picks.count { writeFlag(baseFlag(at: old), at: old) }
+        hoverGlobal = nil
+        if let i = next, !glyphDragActive, baseFlag(at: i) == 0 {
+            writeFlag(5, at: i)
+            hoverGlobal = i
+        }
+    }
+    /// What an instance's flag should be with no hover on it — the restore value for `setHover`.
+    private func baseFlag(at i: Int) -> UInt32 {
+        if selectedGlobals.contains(i) { return 1 }
+        if flashPicks.contains(i) { return 2 }
+        return 0
+    }
+
     /// A brief GREEN pulse on `key`'s plate — "order landed" after a move/group commit. Greens the island's
     /// plate pick(s) (flag 2, the same green the drop-target uses) and self-clears after ~0.4s in the draw loop;
     /// a rebuild that lands first drops it in setScene. The plate isn't selected, so clearing to 0 is safe.
@@ -364,6 +391,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
     private func clearIslandFlash() {
         for i in flashPicks where i < picks.count { writeFlag(0, at: i) }
+        if let h = hoverGlobal, flashPicks.contains(h) { writeFlag(5, at: h) }   // the flash covered a live hover rim → give it back
         if !flashPicks.isEmpty { auxDirty = true }
         flashPicks = []; flashEnd = 0
     }
@@ -476,6 +504,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                                    radius: max($0.value.w, $0.value.d) * 0.5) }
     }
     func beginGlyphDrag(ids: Set<String>) {
+        setHover(id: nil)   // the drag flags (3/4) own the lifted glyphs now — never a stale hover rim under them
         glyphPreview = []
         for id in ids {
             guard let gi = picker.index(forID: id) else { continue }

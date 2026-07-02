@@ -112,12 +112,14 @@ struct BoardViewport: NSViewRepresentable {
             let hover = onHover
             view.onHoverRay = { [weak renderer] origin, dir, size in
                 if let info = renderer?.hoverInfo(origin: origin, dir: dir, viewSize: size) {
+                    renderer?.setHover(id: NodeID.of(info.target))   // instant rim on what's under the cursor
                     hover(info.target, info.point)
                 } else {
+                    renderer?.setHover(id: nil)
                     hover(nil, .zero)
                 }
             }
-            view.onHoverExit = { hover(nil, .zero) }
+            view.onHoverExit = { [weak renderer] in renderer?.setHover(id: nil); hover(nil, .zero) }
             let cameraMove = onCameraMove
             view.onCameraMove = { cameraMove() }
 
