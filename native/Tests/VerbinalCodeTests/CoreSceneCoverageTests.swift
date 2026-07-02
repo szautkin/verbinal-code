@@ -289,7 +289,7 @@ final class CoreSceneCoverageTests: XCTestCase {
     /// repo-global density — the SAME side whether it packs on a tiny slab or a huge one. The disc radius
     /// only SPREADS the boxes; it never sizes them.
     func testDiscPackSizesAreZoneIndependent() {
-        let unit = BoardScene.unitArea(totalLoc: 10_000)   // dense enough that neither side hits the clamps
+        let unit = BoardScene.unitArea(totalLoc: 40_000)   // dense enough that neither side hits the clamps
         let files = [(path: "a", loc: 100), (path: "b", loc: 25)]
         let small = BoardScene.discPack(files, center: .zero, radius: 3, unitArea: unit)
         let big = BoardScene.discPack(files, center: SIMD2<Float>(50, 0), radius: 30, unitArea: unit)
@@ -300,7 +300,7 @@ final class CoreSceneCoverageTests: XCTestCase {
 
     /// The slab's content floor: little content needs little room; lots of content grows the island.
     func testDiscContentRadiusScalesWithContent() {
-        let unit = BoardScene.unitArea(totalLoc: 10_000)   // a dense repo → small per-file boxes
+        let unit = BoardScene.unitArea(totalLoc: 40_000)   // a dense repo → small per-file boxes
         let one = [(path: "f", loc: 100)]
         XCTAssertLessThan(BoardScene.discContentRadius(one, unitArea: unit), 3, "one small file needs little room")
         let many = (0..<200).map { (path: "f\($0)", loc: 100) }

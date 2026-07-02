@@ -485,11 +485,13 @@ enum BoardScene {
     // MARK: the repo-global LOC→size scale (the grammar invariant: a box's footprint means √LOC — the SAME
     // √LOC — on every island, so moving a file between islands NEVER changes its size; only its place)
 
-    /// World-area per line of code. Exact, not tuned: the squarified treemap tiles the whole board rect,
-    /// so a file's global cell area is `loc · boardArea/Σloc`. Every island packer sizes boxes from this
-    /// one density.
+    /// World-area per line of code for ISLAND layouts. The base density is exact (the squarified treemap
+    /// tiles the board rect, so a file's global cell area is `loc · boardArea/Σloc`); the ×3.5 boost keeps
+    /// the archipelago at its established world scale (~1.9× the single board linearly) so the absolute-
+    /// width overlays tuned against it — inter-base ribbons, link beams, walkers — stay in proportion.
+    /// Every island packer sizes boxes from this ONE density: same LOC → same box on every island.
     static func unitArea(totalLoc: Int) -> Float {
-        Glossary.boardSize * Glossary.boardSize / Float(max(1, totalLoc))
+        Glossary.boardSize * Glossary.boardSize * 3.5 / Float(max(1, totalLoc))
     }
 
     /// A file box's side at the global density (its treemap cell squared up, with the packed-cell gap).
@@ -952,6 +954,10 @@ enum BoardScene {
             } else {            // peer / lateral (faint amber)
                 color = SIMD3<Float>(0.85, 0.70, 0.42) * 0.7
             }
+            // Energy-normalise the fan: n parallel strands add up in HDR, so without this a heavy bundle
+            // clipped to a white glow-pipe and the layering colour (teal/red — the E2 diagnostic) was
+            // unreadable exactly where it matters. A fat bundle should read WIDER, only mildly brighter.
+            let strandColor = color * (0.45 + 0.55 / sqrt(Float(n)))
             let steps = 7
             for k in 0..<n {
                 let off = perp * (Float(k) - Float(n - 1) * 0.5) * 0.28
@@ -961,7 +967,7 @@ enum BoardScene {
                 for sIdx in 1...steps {                  // quadratic bezier arc over the gap
                     let t = Float(sIdx) / Float(steps), omt = 1 - Float(sIdx) / Float(steps)
                     let p = omt * omt * aa + 2 * omt * t * ctrl + t * t * bb
-                    segments.append(LineSeg(a: prev, b: p, color: color))
+                    segments.append(LineSeg(a: prev, b: p, color: strandColor))
                     prev = p
                 }
             }

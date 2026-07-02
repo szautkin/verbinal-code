@@ -381,9 +381,11 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedGroupsSig == sig { return }
         coord.appliedGroupsSig = sig
         var segs: [LineSeg] = []
-        // Group footprints are flat ground outlines (single-board concept); in plate mode they'd strand as
-        // "routes" under the floating plates, so skip them there.
-        if !(AppModel.shared.platesEnabled || AppModel.shared.galaxyMode) {
+        // Group footprints are flat ground outlines (single-board concept); in ANY island layout (plates/
+        // galaxy/bases) they'd strand as giant rects across the water — a group's members usually span
+        // islands, so its bbox covers the sea (the "dashed rectangles" artifact). Selection glow is the
+        // group's rendering there; keep the outlines for the single board only.
+        if !(AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode) {
             for g in groups {
                 guard let box = coord.renderer?.boundingBox(ofIDs: g.memberIDs) else { continue }
                 segs += Self.rectOutline(box, y: 0.08, color: g.color)
