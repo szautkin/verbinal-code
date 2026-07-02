@@ -665,7 +665,9 @@ struct BoardViewport: NSViewRepresentable {
         // rotate/focus, layout toggle, watcher save) is instant, so interacting doesn't make the board
         // "disappear and grow again" each time. A fresh load re-arms animateNextReveal.
         let animate = AppModel.shared.animateNextReveal
-        coord.renderer?.setScene(board, animate: animate)
+        // Rebuilds MORPH (matched picks glide from their on-screen spots to the new layout — a file move, a
+        // slab commit, or a layout toggle never hard-cuts); the fresh-load reveal keeps its assemble-in rise.
+        coord.renderer?.setScene(board, animate: animate, morph: !animate)
         if animate { AppModel.shared.animateNextReveal = false }
         // Plate focus: the selected plate's footprint feeds the shader dim (the OTHER plates fade out
         // smoothly via focusDim — no baked muting). Recomputed against the rebuilt picks. (`platesOn`

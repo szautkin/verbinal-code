@@ -189,7 +189,20 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     // MARK: scene
 
-    func setScene(_ board: BuiltBoard, animate: Bool = true) {
+    func setScene(_ board: BuiltBoard, animate: Bool = true, morph: Bool = false) {
+        // Rebuild MORPH: capture where every pick sits on screen RIGHT NOW — read from the LIVE buffers, not
+        // the outgoing build, so a just-committed drag SETTLES from where the user dropped it instead of
+        // replaying from its old home. Matched picks then glide to their new spot; a rebuild never hard-cuts.
+        var oldPos: [String: SIMD3<Float>] = [:]
+        if morph {
+            for e in picks {
+                guard let g = groups[e.shape], let buf = g.buffer, e.local < g.count else { continue }
+                let t = buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * e.local)
+                    .load(as: simd_float4x4.self).columns.3
+                oldPos[NodeID.of(e.target)] = SIMD3<Float>(t.x, t.y, t.z)
+            }
+        }
+        morphList = []                  // stale indices — rebuilt below when morphing
         selectedGlobals = []
         flashPicks = []; flashEnd = 0   // a rebuild replaces `picks` → drop any in-flight command-flash (its indices are now stale)
         hoverGlobal = nil               // …and the hover rim (same staleness; the next mouse move re-applies it)
@@ -223,6 +236,57 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         people.setBoardTargets(board)        // where the ambient walkers may roam
         lastActivity = CACurrentMediaTime()  // a rebuild is activity → defer idle wandering
         auxDirty = true                      // new geometry → shadow/SSAO/reflection must re-render
+        if !oldPos.isEmpty {
+            for e in board.picks {
+                guard let old = oldPos[NodeID.of(e.target)],
+                      let insts = board.instancesByClass[e.shape], e.local < insts.count else { continue }
+                let nt = insts[e.local].model.columns.3
+                let delta = old - SIMD3<Float>(nt.x, nt.y, nt.z)
+                guard simd_length(delta) > 0.01 else { continue }   // didn't move → nothing to glide
+                let hi = min(e.local + e.count, insts.count)
+                morphList.append(Morph(shape: e.shape, slice: e.local..<hi, delta: delta,
+                                       finals: (e.local..<hi).map { insts[$0].model }))
+            }
+            morphStart = CACurrentMediaTime()
+            advanceMorph(now: morphStart)   // seat matched picks at their OLD spot before the first frame shows
+        }
+    }
+
+    // MARK: rebuild morph — a rebuild GLIDES matched picks from where they were (no pops)
+
+    private struct Morph { let shape: ShapeClass; let slice: Range<Int>; let delta: SIMD3<Float>; let finals: [simd_float4x4] }
+    private var morphList: [Morph] = []
+    private var morphStart: CFTimeInterval = 0
+    static let morphDuration: CFTimeInterval = 0.35
+    var morphActive: Bool { !morphList.isEmpty }
+
+    /// Ease every morphing pick toward its final transform; writes model matrices in-buffer (the same
+    /// in-flight-tolerant poke the live plate drag uses). Called once per frame from `draw`.
+    private func advanceMorph(now: CFTimeInterval) {
+        guard !morphList.isEmpty else { return }
+        let t = Float(min(1, max(0, (now - morphStart) / Self.morphDuration)))
+        let e = t * t * (3 - 2 * t)   // smoothstep
+        for m in morphList {
+            guard let g = groups[m.shape], let buf = g.buffer else { continue }
+            let off = SIMD4<Float>(m.delta * (1 - e), 0)
+            for (j, k) in m.slice.enumerated() where k < g.count {
+                var model = m.finals[j]
+                model.columns.3 += off
+                withUnsafeBytes(of: &model) {
+                    buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * k)
+                        .copyMemory(from: $0.baseAddress!, byteCount: 64)
+                }
+            }
+        }
+        auxDirty = true   // geometry moved → shadow/SSAO/reflection follow the glide
+        if t >= 1 { morphList = [] }
+    }
+
+    /// Land an in-flight rebuild morph on its finals NOW. The drag paths call this before capturing buffer
+    /// models, so a grab never bakes a mid-morph pose in as its base transform.
+    func finishMorph() {
+        guard !morphList.isEmpty else { return }
+        advanceMorph(now: morphStart + Self.morphDuration)
     }
 
     /// Cache the SURFACE-stratum bounds (boxes above the ground) once per scene — the shadow frustum is then
@@ -419,6 +483,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var plateBoundsByModule: [String: Rect] = [:]    // module → build's plate footprint (live-drag selection territory)
 
     func beginPlatePreview(module: String) {
+        finishMorph()   // the capture below reads live buffer models — never bake a mid-morph pose in
         platePreview = []; previewFoot = nil
         let foot: PlateFootprint
         if let b = plateBoundsByModule[module] {
@@ -509,6 +574,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
     func beginGlyphDrag(ids: Set<String>) {
         setHover(id: nil)   // the drag flags (3/4) own the lifted glyphs now — never a stale hover rim under them
+        finishMorph()       // the capture below reads live buffer models — never bake a mid-morph pose in
         glyphPreview = []
         for id in ids {
             guard let gi = picker.index(forID: id) else { continue }
@@ -655,6 +721,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
         camera.advanceAnimations(now: now)   // camera flight / eased zoom / flick coast
+        advanceMorph(now: now)               // rebuild morph — matched picks glide to their new spots
         // Framerate-independent per-frame dt (clamped: a hitch or a backgrounded window must not teleport eases).
         let dt = Float(min(max(now - (lastDrawTime ?? now - 1.0 / 60.0), 0), 0.1))
         lastDrawTime = now

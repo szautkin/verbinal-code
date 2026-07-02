@@ -451,6 +451,47 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertLessThan(dLate, dPop / 2, "near the end of the 0.6s the pulse has (mostly) decayed")
     }
 
+    /// Rebuild morph: a rebuild with `morph: true` does NOT hard-cut — the matched pick is seated at its
+    /// OLD spot the moment the new scene lands (frame == the old layout, byte-exact), and finishMorph()
+    /// lands it on the new layout (frame == a fresh build of it, byte-exact).
+    @MainActor
+    func testRebuildMorphSeatsOldPositionThenLandsFinal() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        func board(x: Float) -> BuiltBoard {
+            let model = translationMatrix(SIMD3<Float>(x, 0, 0)) * scaleMatrix(SIMD3<Float>(2.5, 2, 2.5))
+            let inst = GPUInstance(model: model, color: SIMD4<Float>(0.85, 0.4, 0.3, 1), roughness: 0.5)
+            let pick = PickEntry(shape: .prism, local: 0, count: 1,
+                                 mn: SIMD3<Float>(x - 1.25, 0, -1.25), mx: SIMD3<Float>(x + 1.25, 2, 1.25),
+                                 target: .file("mover.swift"))
+            return BuiltBoard(instancesByClass: [.prism: [inst]], picks: [pick], fileRegions: [], dirRegions: [])
+        }
+        camera.target = SIMD3<Float>(0, 1, 0); camera.distance = 40; camera.elevation = 0.55; camera.azimuth = 0.7
+        let w = 480, h = 360
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        func grab() -> [UInt8] {
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return bytes
+        }
+        renderer.setScene(board(x: 8), animate: false)      // reference: the NEW layout, built cold
+        let atNew = grab()
+        renderer.setScene(board(x: -8), animate: false)     // the OLD layout on screen
+        let atOld = grab()
+        XCTAssertNotEqual(atOld, atNew, "precondition: the two layouts render differently")
+        renderer.setScene(board(x: 8), animate: false, morph: true)   // the rebuild lands…
+        XCTAssertTrue(renderer.morphActive)
+        XCTAssertEqual(grab(), atOld, "…but the box is SEATED where it was — no hard cut on the rebuild frame")
+        renderer.finishMorph()
+        XCTAssertFalse(renderer.morphActive)
+        XCTAssertEqual(grab(), atNew, "finishMorph lands the box exactly on the new layout")
+    }
+
     // testMarqueeProjection moved device-free → RenderValueTests (ScenePicker.idsInScreenRect + Camera's
     // view-projection; both GPU-free — the Renderer only forwarded the matrix in).
 
