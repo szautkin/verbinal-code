@@ -374,6 +374,8 @@ final class BoardMTKView: MTKView {
         case "d": camera.pan(dx: -panStep, dy: 0); onCameraMove?()
         case "q": camera.orbit(dx: -turnStep, dy: 0); onCameraMove?()        // Q/E rotate the camera (RTS)
         case "e": camera.orbit(dx: +turnStep, dy: 0); onCameraMove?()
+        case "=", "+": camera.zoom(+25); onCameraMove?()                     // keyboard dolly — rides the eased zoom
+        case "-", "_": camera.zoom(-25); onCameraMove?()
         default:  super.keyDown(with: event)
         }
     }
