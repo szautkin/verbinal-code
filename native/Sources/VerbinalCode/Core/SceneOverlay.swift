@@ -66,6 +66,9 @@ struct SceneOverlay: Codable, Equatable {
         basePins = try c.decodeIfPresent([String: String].self, forKey: .basePins) ?? [:]
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
+    // Sets encode as SORTED arrays (and `.sortedKeys` orders the dictionaries) so the encoded overlay is
+    // byte-deterministic — required for the committable in-repo copy, where a spurious set-order shuffle
+    // would show up as a git diff on every save.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(groups, forKey: .groups)
@@ -73,8 +76,8 @@ struct SceneOverlay: Codable, Equatable {
         try c.encode(plateOffsets, forKey: .plateOffsets)
         try c.encode(plateRotations, forKey: .plateRotations)
         try c.encode(plateShapes, forKey: .plateShapes)
-        try c.encode(excludedDirs, forKey: .excludedDirs)
-        try c.encode(includedDirs, forKey: .includedDirs)
+        try c.encode(excludedDirs.sorted(), forKey: .excludedDirs)
+        try c.encode(includedDirs.sorted(), forKey: .includedDirs)
         try c.encode(basePins, forKey: .basePins)
         try c.encode(version, forKey: .version)
     }
@@ -141,6 +144,19 @@ struct BoardGroup: Codable, Equatable, Identifiable {
         dz = try c.decodeIfPresent(Float.self, forKey: .dz) ?? 0
         scatter = try c.decodeIfPresent(Float.self, forKey: .scatter) ?? 0
     }
+    // Sorted member ids → byte-deterministic encoding (see SceneOverlay.encode).
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(members.sorted(), forKey: .members)
+        try c.encodeIfPresent(rule, forKey: .rule)
+        try c.encodeIfPresent(colorHex, forKey: .colorHex)
+        try c.encode(collapsed, forKey: .collapsed)
+        try c.encode(dx, forKey: .dx)
+        try c.encode(dz, forKey: .dz)
+        try c.encode(scatter, forKey: .scatter)
+    }
 }
 
 /// A declarative membership predicate — mirrors the `find_nodes` filters so "find" and "group" share one
@@ -198,6 +214,21 @@ struct Slab: Codable, Equatable, Identifiable {
         centerX = try c.decodeIfPresent(Float.self, forKey: .centerX)
         centerZ = try c.decodeIfPresent(Float.self, forKey: .centerZ)
         radius = try c.decodeIfPresent(Float.self, forKey: .radius)
+    }
+    // Sorted member/excluded ids → byte-deterministic encoding (see SceneOverlay.encode).
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(rule, forKey: .rule)
+        try c.encode(members.sorted(), forKey: .members)
+        try c.encode(excluded.sorted(), forKey: .excluded)
+        try c.encodeIfPresent(colorHex, forKey: .colorHex)
+        try c.encode(order, forKey: .order)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encodeIfPresent(centerX, forKey: .centerX)
+        try c.encodeIfPresent(centerZ, forKey: .centerZ)
+        try c.encodeIfPresent(radius, forKey: .radius)
     }
     static let keyPrefix = "slab:"
 }

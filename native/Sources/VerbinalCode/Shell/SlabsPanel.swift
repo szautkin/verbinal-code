@@ -46,6 +46,7 @@ struct SlabsPanel: View {
                     hiddenRows(hidden)
                 }
             }
+            Section("Layout storage") { storageRow }
         }
         .listStyle(.sidebar)
         .animation(.default, value: model.activePlateModule)
@@ -89,6 +90,24 @@ struct SlabsPanel: View {
             }
             .padding(.vertical, 2)
         }
+    }
+
+    /// The committable-layout toggle: keep the authored layout (slabs, moved files, groups, plate
+    /// positions, hidden islands) in `.verbinal-code/overlay.json` inside the repo, so committing it
+    /// shares the CodeWorld with the team. Off = private app storage only (the default).
+    private var storageRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { model.repoStorageEnabled }, set: { model.setRepoStorage($0) })) {
+                Text("Store layout in repo").font(.panelRowSubtitle)
+            }
+            .toggleStyle(.switch).controlSize(.small)
+            .help("Write the layout to .verbinal-code/overlay.json in the repository — commit it to share slabs, moved files and island positions with your team")
+            Text(model.repoStorageEnabled
+                 ? "Saving to .verbinal-code/overlay.json — commit it to share this layout. A pulled change applies live."
+                 : "Layout is stored privately in the app. Turn on to keep it in the repo as .verbinal-code/overlay.json.")
+                .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 3)
     }
 
     private var header: some View {

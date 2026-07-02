@@ -230,6 +230,8 @@ enum VerbinalTools {
                 { a in actions.sendToAutoBase((a["files"] as? [String]) ?? []) },
             tool("delete_slab", "Delete a slab — its files return to their auto-bases.", obj(["id": str("slab id")], required: ["id"]))
                 { a in actions.deleteSlab(a["id"] as? String ?? "") },
+            tool("layout_storage", "Where the authored CodeWorld layout (slabs, moved-file pins, groups, plate positions, hidden islands) is persisted. on=true writes it to .verbinal-code/overlay.json INSIDE the repo (deterministic pretty JSON — commit it to share the layout; a pulled change applies live); on=false deletes the repo file and keeps the layout in private app storage only. Omit `on` to just report the current location.", obj(["on": boolp("true = store in repo (.verbinal-code/overlay.json), false = private app storage only; omit to report")]))
+                { a in actions.layoutStorage(a["on"] as? Bool) },
         ]
     }
 

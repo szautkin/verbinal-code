@@ -9,6 +9,10 @@ import Combine
 final class ProjectStore: ObservableObject {
     /// The `Sendable` backing store, exposed for the off-main snapshot read/write in `AppModel.analyze`.
     let fileStore: MetaRepoStore
+    /// The committable in-repo overlay copy (`.verbinal-code/overlay.json`). When the file exists it is
+    /// the overlay's source of truth on load, and every overlay save dual-writes it; the project shard
+    /// stays the private cache/fallback either way.
+    let repoStore = RepoOverlayStore()
     @Published private(set) var projects: [ProjectMeta] = []
     /// The project the app is currently showing; nil until a repo is activated. Persistence no-ops while
     /// nil, so tests that seed `AppModel` directly (bypassing a real load) never touch disk.
@@ -43,9 +47,23 @@ final class ProjectStore: ObservableObject {
     // MARK: authored shards — load migrates once from the legacy per-repo UserDefaults keys
 
     func loadOverlay(legacy defaults: UserDefaults) -> SceneOverlay? {
-        load(.overlay) ?? migrate(SceneOverlay.self, .overlay, legacyKey: "VerbinalOverlay:", defaults: defaults)
+        // The committable in-repo copy wins when present (a teammate's layout arrives by `git pull`);
+        // refresh the private shard from it so the cache never serves a stale overlay later.
+        if let root = current?.repoRoot, let o = repoStore.load(root: root) {
+            save(o, .overlay)
+            return o
+        }
+        return load(.overlay) ?? migrate(SceneOverlay.self, .overlay, legacyKey: "VerbinalOverlay:", defaults: defaults)
     }
-    func saveOverlay(_ o: SceneOverlay) { save(o, .overlay) }
+    /// Whether the current project keeps its overlay in the repo (`.verbinal-code/overlay.json` exists).
+    var repoStorageEnabled: Bool {
+        guard let root = current?.repoRoot else { return false }
+        return repoStore.isEnabled(root: root)
+    }
+    func saveOverlay(_ o: SceneOverlay) {
+        save(o, .overlay)
+        if let root = current?.repoRoot, repoStore.isEnabled(root: root) { repoStore.save(o, root: root) }
+    }
     /// Persist the overlay WITHOUT blocking the main actor: the project id is read on main, then the heavy
     /// encode+compress+bak+atomic-write runs on a SERIAL background queue (the file backing is a Sendable
     /// value type — the same off-main pattern the analysis snapshot uses; serial → no two writes interleave).
@@ -54,6 +72,7 @@ final class ProjectStore: ObservableObject {
         guard let id = current?.id else { return }
         let store = fileStore
         Self.overlaySaveQueue.async { store.save(o, .overlay, project: id) }
+        if let root = current?.repoRoot, repoStore.isEnabled(root: root) { repoStore.saveAsync(o, root: root) }
     }
     private static let overlaySaveQueue = DispatchQueue(label: "verbinal.overlay.save", qos: .utility)
 

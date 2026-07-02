@@ -717,6 +717,16 @@ struct AppActions {
         m.moveFilesToIsland(island, use)
         return "moved \(use.count) file(s) onto \(island)"
     }
+    /// Where the authored layout lives: toggle the committable in-repo copy (`.verbinal-code/overlay.json`)
+    /// on/off, or report the current location when `on` is omitted.
+    func layoutStorage(_ on: Bool?) -> String {
+        guard m.repo != nil else { return "no repo open" }
+        if let on { m.setRepoStorage(on) }
+        return m.repoStorageEnabled
+            ? "layout stored IN THE REPO at \(RepoOverlayStore.relPath) (commit it to share; a pulled change applies live) + mirrored in the app"
+            : "layout stored privately in the app only — layout_storage(on: true) writes \(RepoOverlayStore.relPath)"
+    }
+
     /// Arrange all groups as concentric onion rings (group order = inner→outer).
     func applyOnionLayout(_ spacing: Double?) -> String {
         m.applyOnionLayout(spacing: Float(spacing ?? 6))

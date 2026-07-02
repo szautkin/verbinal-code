@@ -909,6 +909,7 @@ final class AppModel: ObservableObject {
     /// can't accumulate dead keys.
     private func loadAuthoredState(validPaths: Set<String>) {
         overlay = projectStore.loadOverlay(legacy: .standard) ?? .default
+        repoStorageEnabled = projectStore.repoStorageEnabled
         legend = projectStore.loadLegend(legacy: .standard) ?? .default
         notes = projectStore.loadNotes() ?? .default   // not pruned — a note survives its target's absence
         let loaded = projectStore.loadSprays(legacy: .standard) ?? [:]
@@ -966,6 +967,33 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: groups (scene overlay) — persisted per repo like the legend; mutating bumps sceneVersion
+
+    /// Mirrors "does `.verbinal-code/overlay.json` exist in the current repo" for SwiftUI (refreshed on
+    /// load + toggle — a stored flag so panel renders never stat the disk).
+    @Published private(set) var repoStorageEnabled = false
+
+    /// Turn the committable in-repo overlay copy on (write it now) / off (delete it; the private
+    /// app-container shard keeps the state either way, so this never loses the layout).
+    func setRepoStorage(_ on: Bool) {
+        guard let root = repo?.root else { return }
+        if on { projectStore.repoStore.save(overlay, root: root) }
+        else { projectStore.repoStore.remove(root: root) }
+        repoStorageEnabled = projectStore.repoStore.isEnabled(root: root)
+    }
+
+    /// A watcher batch touched `.verbinal-code/overlay.json`. Our own debounced saves echo back through
+    /// FSEvents — the store's byte guard returns nil for those; a genuinely external write (git pull /
+    /// checkout / a teammate) decodes here and is adopted as if edited in-app.
+    private func repoOverlayFileChanged() {
+        guard let root = repo?.root else { return }
+        repoStorageEnabled = projectStore.repoStore.isEnabled(root: root)
+        guard let fresh = projectStore.repoStore.loadIfExternallyChanged(root: root),
+              fresh != overlay else { return }
+        let dirsChanged = fresh.excludedDirs != overlay.excludedDirs || fresh.includedDirs != overlay.includedDirs
+        overlay = fresh
+        if dirsChanged { analysisVersion += 1 }   // excludedDirs/includedDirs feed analysisRepo → re-graph
+        overlayChanged()   // rebuild + persist to the shard (the repo re-write is byte-identical → skipped)
+    }
 
     private var overlaySaveWork: DispatchWorkItem?
     private func overlayChanged() {
@@ -1693,6 +1721,15 @@ final class AppModel: ObservableObject {
     /// Runs off-main and supersedes any in-flight load/apply via `loadGen`. No reveal-replay.
     func applyRepoChanges(_ changed: Set<String>, structural: Bool) {
         guard let r = repo else { return }
+        var changed = changed
+        // The in-repo overlay copy lives INSIDE the watched tree: route its changes to the overlay
+        // pipeline (echo-guarded), and drop the path from the file batch — it's metadata, not code, and
+        // a dot-dir top-level so it could never appear on the board anyway.
+        if changed.contains(RepoOverlayStore.relPath) || changed.contains(RepoOverlayStore.dirName) {
+            changed.subtract([RepoOverlayStore.relPath, RepoOverlayStore.dirName])
+            repoOverlayFileChanged()
+            if changed.isEmpty && !structural { return }
+        }
         let root = r.root
         let oldFiles = r.files
         let store = projectStore.fileStore
