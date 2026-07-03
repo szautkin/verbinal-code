@@ -20,4 +20,11 @@ let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+// Dock + About icon: a bare binary has no bundle Info.plist to name one, so set it at runtime from
+// the SPM resource bundle. (The signed .app gets it from its asset catalog; this also overrides —
+// harmlessly — with the identical family icon there.)
+if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns"),
+   let icon = NSImage(contentsOf: iconURL) {
+    app.applicationIconImage = icon
+}
 app.run()

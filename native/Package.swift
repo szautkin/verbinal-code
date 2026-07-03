@@ -20,7 +20,11 @@ let package = Package(
             dependencies: [
                 .product(name: "ParserKit", package: "ParserKit"),
             ],
-            path: "Sources/VerbinalCode"
+            path: "Sources/VerbinalCode",
+            // The Dock/About icon for the bare SPM binary (no .app bundle → no Info.plist icon):
+            // main.swift sets NSApp.applicationIconImage from this at launch. The signed .app uses
+            // Packaging/AppIcon.appiconset via its asset catalog instead.
+            resources: [.copy("Resources/AppIcon.icns")]
         ),
         // Test-only helpers shared across the suite (git shell-out, temp dirs, offscreen-render
         // pixel counting, JSON-RPC). XCTest is available to library targets on Apple platforms, so
