@@ -85,9 +85,31 @@ struct SourceView: View {
                     .font(.cadCaption)
                     .foregroundStyle(.tertiary)
             }
+            jumpBar
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+    }
+
+    /// The function JUMP-BAR: every symbol of the open file (already extracted by the analyzer, with
+    /// line ranges) → selecting one drives the existing spotlight + center-scroll.
+    @ViewBuilder private var jumpBar: some View {
+        if let path = document.path,
+           let fns = model.functionsByFile[path], !fns.isEmpty {
+            Menu {
+                ForEach(fns.sorted { $0.startLine < $1.startLine }, id: \.id) { fn in
+                    Button("\(fn.name)  ·  L\(fn.startLine)") {
+                        model.selectedFunction = fn
+                        model.selectedFocusID = fn.id
+                    }
+                }
+            } label: {
+                Label("\(fns.count)", systemImage: "function")
+                    .font(.cadCaption)
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .help("Jump to a function in this file (\(fns.count))")
+        }
     }
 
     private func diagBadge(icon: String, count: Int, color: Color, noun: String) -> some View {

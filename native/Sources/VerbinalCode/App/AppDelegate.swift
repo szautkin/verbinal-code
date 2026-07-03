@@ -183,6 +183,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let findPrev = NSMenuItem(title: "Find Previous", action: findSel, keyEquivalent: "G")
         findPrev.tag = NSTextFinder.Action.previousMatch.rawValue
         editMenu.addItem(findPrev)
+        let replace = NSMenuItem(title: "Find and Replace…", action: findSel, keyEquivalent: "f")
+        replace.keyEquivalentModifierMask = [.command, .option]
+        replace.tag = NSTextFinder.Action.showReplaceInterface.rawValue
+        editMenu.addItem(replace)
+        let useSel = NSMenuItem(title: "Use Selection for Find", action: findSel, keyEquivalent: "e")
+        useSel.tag = NSTextFinder.Action.setSearchString.rawValue
+        editMenu.addItem(useSel)
+
+        // Structure editing — routed through the responder chain to the Code panel's EditorTextView
+        // (items validate/disable when the editor isn't focused or the language has no line comments).
+        editMenu.addItem(.separator())
+        func editorItem(_ title: String, _ action: Selector, _ key: String,
+                        _ mods: NSEvent.ModifierFlags = [.command]) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mods
+            editMenu.addItem(item)   // nil target → responder chain (the focused EditorTextView)
+        }
+        editorItem("Toggle Comment", #selector(EditorTextView.toggleComment(_:)), "/")
+        editorItem("Shift Right", #selector(EditorTextView.shiftRight(_:)), "]")
+        editorItem("Shift Left", #selector(EditorTextView.shiftLeft(_:)), "[")
+        editorItem("Move Line Up", #selector(EditorTextView.moveLineUp(_:)), "[", [.command, .option])
+        editorItem("Move Line Down", #selector(EditorTextView.moveLineDown(_:)), "]", [.command, .option])
+        editorItem("Duplicate Line", #selector(EditorTextView.duplicateLine(_:)), "d")
+        editorItem("Delete Line", #selector(EditorTextView.deleteLine(_:)), "k", [.control, .shift])
+        editorItem("Go to Line…", #selector(EditorTextView.goToLine(_:)), "l")
 
         // View menu — mirrors the toolbar's key toggles; rebuilt fresh on every open (menuNeedsUpdate)
         // so checkmarks always match the model without state-sync plumbing.
@@ -198,11 +223,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainMenu.addItem(navItem)
         let navMenu = NSMenu(title: "Navigate")
         navItem.submenu = navMenu
-        let back = NSMenuItem(title: "Back", action: #selector(navigateBack), keyEquivalent: "[")
+        // ⌃⌘← like Xcode's Back — ⌘[ belongs to Shift Left, ⌥⌘F to Find and Replace (both above).
+        let back = NSMenuItem(title: "Back", action: #selector(navigateBack),
+                              keyEquivalent: String(UnicodeScalar(UInt16(NSLeftArrowFunctionKey))!))
+        back.keyEquivalentModifierMask = [.command, .control]
         back.target = self
         navMenu.addItem(back)
-        let frame = NSMenuItem(title: "Frame Selection", action: #selector(frameSelection), keyEquivalent: "f")
-        frame.keyEquivalentModifierMask = [.command, .option]
+        let frame = NSMenuItem(title: "Frame Selection", action: #selector(frameSelection), keyEquivalent: "j")
         frame.target = self
         navMenu.addItem(frame)
         let home = NSMenuItem(title: "Home", action: #selector(goHome), keyEquivalent: "h")

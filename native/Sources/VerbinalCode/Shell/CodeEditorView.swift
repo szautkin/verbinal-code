@@ -17,17 +17,26 @@ struct CodeEditorView: NSViewRepresentable {
     /// the exact configuration the panel uses. Extracted from `makeNSView` so tests can exercise the
     /// real setup (and render it offscreen).
     ///
-    /// Uses `NSTextView.scrollableTextView()` — the AppKit-vended scroll view — like the original
-    /// read-only source view did. (The earlier "blank Code panel" was NOT a scroll-view or
-    /// layer-backing fault, despite a long hunt in that direction; it was the line-number gutter
-    /// filling an oversized rect — see `LineNumberRulerView.drawHashMarksAndLabels`.)
+    /// Builds the classic TextKit-1 stack by hand around our `EditorTextView` subclass (the typing
+    /// features — auto-indent, ⌘/, line ops — live on it). Configuration matches what
+    /// `NSTextView.scrollableTextView()` produced before. (The earlier "blank Code panel" was NOT a
+    /// scroll-view or layer-backing fault, despite a long hunt in that direction; it was the
+    /// line-number gutter filling an oversized rect — see `LineNumberRulerView`. The offscreen
+    /// editor render tests guard this construction.)
     static func makeEditorScrollView() -> (scroll: NSScrollView, textView: NSTextView, ruler: LineNumberRulerView)? {
-        let scroll = NSTextView.scrollableTextView()
+        let storage = NSTextStorage()
+        let lm = NSLayoutManager()
+        storage.addLayoutManager(lm)
+        let tc = NSTextContainer(size: NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                              height: CGFloat.greatestFiniteMagnitude))
+        lm.addTextContainer(tc)
+        let tv = EditorTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), textContainer: tc)
+        let scroll = NSScrollView()
+        scroll.documentView = tv
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = false
         scroll.borderType = .noBorder
-        guard let tv = scroll.documentView as? NSTextView else { return nil }
 
         tv.minSize = .zero
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -77,6 +86,7 @@ struct CodeEditorView: NSViewRepresentable {
         coord.ruler = ruler
         coord.spotlight = highlight
         coord.language = language
+        (tv as? EditorTextView)?.editorLanguage = language
         coord.appliedBufferVersion = document.bufferVersion
         coord.onBufferReplaced()
         coord.pinViewport(hasSpotlight: highlight != nil)
@@ -88,6 +98,7 @@ struct CodeEditorView: NSViewRepresentable {
         guard let tv = coord.textView else { return }
         coord.spotlight = highlight
         coord.language = language
+        (tv as? EditorTextView)?.editorLanguage = language
         // Replace the buffer ONLY on a wholesale change (file switch / reload / save-reformat),
         // never on per-keystroke @Published churn — otherwise SwiftUI fights the typist.
         if coord.appliedBufferVersion != document.bufferVersion {

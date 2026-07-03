@@ -1,0 +1,185 @@
+import Foundation
+import ParserKit
+
+/// The PURE text-editing brain behind the Code panel's typing features: auto-indent, Tab/⇧Tab block
+/// shift, ⌘/ comment toggle, and the line operations (move/duplicate/delete). Every function is
+/// string+NSRange in → `Edit` out, so the whole surface is unit-testable without an NSTextView;
+/// `EditorTextView` merely routes commands here and applies the result in one undo group.
+enum IndentEngine {
+    /// One atomic buffer change: replace `range` with `replacement`, then select `selection`
+    /// (coordinates in the POST-edit string).
+    struct Edit: Equatable {
+        var range: NSRange
+        var replacement: String
+        var selection: NSRange
+    }
+
+    // MARK: indent unit
+
+    /// The file's indentation unit: "\t" if any line is tab-indented, else the smallest positive
+    /// leading-space count seen (clamped 2…8). A file with no indented lines defaults to 4 spaces.
+    static func indentUnit(for text: String) -> String {
+        var minSpaces = Int.max
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            if line.first == "\t" { return "\t" }
+            guard line.first == " " else { continue }
+            let n = line.prefix(while: { $0 == " " }).count
+            if n < line.count { minSpaces = min(minSpaces, n) }   // ignore whitespace-only lines
+        }
+        if minSpaces == Int.max { return String(repeating: " ", count: 4) }
+        return String(repeating: " ", count: min(max(minSpaces, 2), 8))
+    }
+
+    // MARK: newline auto-indent
+
+    /// What Return should INSERT at `caret`: "\n" + the current line's leading whitespace, one unit
+    /// deeper when the line (up to the caret) ends with an opener — `{ ( [`, or `:` in Python.
+    static func newlineInsertion(text: String, caret: Int, language: Language) -> String {
+        let ns = text as NSString
+        let caret = max(0, min(caret, ns.length))
+        let line = ns.lineRange(for: NSRange(location: caret, length: 0))
+        let head = ns.substring(with: NSRange(location: line.location, length: caret - line.location))
+        let leading = head.prefix(while: { $0 == " " || $0 == "\t" })
+        var indent = String(leading)
+        if let last = head.trimmingCharacters(in: .whitespaces).last {
+            let openers: Set<Character> = language == .python ? ["{", "(", "[", ":"] : ["{", "(", "["]
+            if openers.contains(last) { indent += indentUnit(for: text) }
+        }
+        return "\n" + indent
+    }
+
+    // MARK: block shift (Tab / ⇧Tab / ⌘] / ⌘[)
+
+    /// Indent (or outdent) every line the selection touches by one unit. Outdent removes a leading
+    /// tab or up to unit-width spaces. Selection follows the shifted block.
+    static func shift(text: String, selection: NSRange, outdent: Bool) -> Edit {
+        let unit = indentUnit(for: text)
+        return transformLines(text: text, selection: selection) { line in
+            if outdent {
+                if line.hasPrefix("\t") { return String(line.dropFirst()) }
+                var drop = 0
+                while drop < unit.count, drop < line.count,
+                      line[line.index(line.startIndex, offsetBy: drop)] == " " { drop += 1 }
+                return String(line.dropFirst(drop))
+            } else {
+                return line.isEmpty ? line : unit + line
+            }
+        }
+    }
+
+    // MARK: comment toggle (⌘/)
+
+    /// The language's LINE-comment prefix, or nil where line comments don't exist (the toggle no-ops).
+    static func commentPrefix(for language: Language) -> String? {
+        switch language {
+        case .python, .ruby, .shell, .yaml, .toml, .dockerfile, .ini: return "#"
+        case .html, .markdown, .json, .plain:                         return nil
+        case .css:                                                    return nil   // block comments only
+        default:                                                      return "//"  // C family + Swift/JS/TS/Go/Kotlin/Rust/Java/C#/PHP
+        }
+    }
+
+    /// Toggle line comments across the selection: if EVERY non-blank line is commented, uncomment
+    /// (prefix + one optional space removed); else comment every non-blank line after its leading
+    /// whitespace. nil when the language has no line comments.
+    static func toggleComment(text: String, selection: NSRange, language: Language) -> Edit? {
+        guard let prefix = commentPrefix(for: language) else { return nil }
+        let ns = text as NSString
+        let block = ns.lineRange(for: clamp(selection, ns.length))
+        let lines = ns.substring(with: block).components(separatedBy: "\n")
+        func isBlank(_ s: String) -> Bool { s.allSatisfy { $0 == " " || $0 == "\t" } }
+        let nonBlank = lines.filter { !isBlank($0) }
+        let allCommented = !nonBlank.isEmpty && nonBlank.allSatisfy {
+            $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix(prefix)
+        }
+        return transformLines(text: text, selection: selection) { line in
+            if isBlank(line) { return line }
+            let ws = line.prefix(while: { $0 == " " || $0 == "\t" })
+            var body = String(line.dropFirst(ws.count))
+            if allCommented {
+                body = String(body.dropFirst(prefix.count))
+                if body.first == " " { body = String(body.dropFirst()) }
+            } else {
+                body = prefix + " " + body
+            }
+            return ws + body
+        }
+    }
+
+    // MARK: line operations
+
+    /// Swap the selection's line block with the line above/below. nil at the buffer boundary.
+    static func moveLines(text: String, selection: NSRange, up: Bool) -> Edit? {
+        let ns = text as NSString
+        let block = ns.lineRange(for: clamp(selection, ns.length))
+        if up {
+            guard block.location > 0 else { return nil }
+            let prev = ns.lineRange(for: NSRange(location: block.location - 1, length: 0))
+            let blockStr = normalizedLine(ns.substring(with: block))
+            let prevStr = normalizedLine(ns.substring(with: prev))
+            let union = NSRange(location: prev.location, length: prev.length + block.length)
+            let hadFinalNewline = ns.substring(with: union).hasSuffix("\n")
+            let repl = blockStr + prevStr
+            let replacement = hadFinalNewline ? repl : String(repl.dropLast())
+            return Edit(range: union, replacement: replacement,
+                        selection: NSRange(location: prev.location, length: blockStr.utf16.count))
+        } else {
+            let end = NSMaxRange(block)
+            guard end < ns.length else { return nil }
+            let next = ns.lineRange(for: NSRange(location: end, length: 0))
+            let blockStr = normalizedLine(ns.substring(with: block))
+            let nextStr = normalizedLine(ns.substring(with: next))
+            let union = NSRange(location: block.location, length: block.length + next.length)
+            let hadFinalNewline = ns.substring(with: union).hasSuffix("\n")
+            let repl = nextStr + blockStr
+            let replacement = hadFinalNewline ? repl : String(repl.dropLast())
+            return Edit(range: union, replacement: replacement,
+                        selection: NSRange(location: block.location + nextStr.utf16.count, length: blockStr.utf16.count))
+        }
+    }
+
+    /// Duplicate the selection's line block below itself; the caret/selection moves to the copy.
+    static func duplicateLines(text: String, selection: NSRange) -> Edit {
+        let ns = text as NSString
+        let block = ns.lineRange(for: clamp(selection, ns.length))
+        let blockStr = normalizedLine(ns.substring(with: block))
+        let insertion = "\(blockStr)"
+        // Replace the block with block+copy (block normalized to end in \n so the copy starts on its own line).
+        return Edit(range: block, replacement: blockStr + insertion,
+                    selection: NSRange(location: block.location + blockStr.utf16.count,
+                                       length: max(0, insertion.utf16.count - 1)))
+    }
+
+    /// Delete the selection's line block; the caret lands at the start of what followed.
+    static func deleteLines(text: String, selection: NSRange) -> Edit {
+        let ns = text as NSString
+        let block = ns.lineRange(for: clamp(selection, ns.length))
+        return Edit(range: block, replacement: "", selection: NSRange(location: block.location, length: 0))
+    }
+
+    // MARK: shared plumbing
+
+    /// Apply a per-line transform to every line the selection touches; the edit selects the whole
+    /// transformed block (predictable for repeated shifts/toggles).
+    private static func transformLines(text: String, selection: NSRange,
+                                       _ transform: (String) -> String) -> Edit {
+        let ns = text as NSString
+        let block = ns.lineRange(for: clamp(selection, ns.length))
+        let original = ns.substring(with: block)
+        let hadFinalNewline = original.hasSuffix("\n")
+        var lines = original.components(separatedBy: "\n")
+        if hadFinalNewline { lines.removeLast() }   // the trailing "" from the final \n
+        let out = lines.map(transform).joined(separator: "\n") + (hadFinalNewline ? "\n" : "")
+        return Edit(range: block, replacement: out,
+                    selection: NSRange(location: block.location, length: max(0, out.utf16.count - (hadFinalNewline ? 1 : 0))))
+    }
+
+    /// A line block that always ends in exactly one \n (the last line of a file may lack one).
+    private static func normalizedLine(_ s: String) -> String { s.hasSuffix("\n") ? s : s + "\n" }
+
+    private static func clamp(_ r: NSRange, _ len: Int) -> NSRange {
+        let lo = max(0, min(r.location, len))
+        let hi = max(lo, min(NSMaxRange(r), len))
+        return NSRange(location: lo, length: hi - lo)
+    }
+}

@@ -1,0 +1,116 @@
+import XCTest
+import ParserKit
+@testable import VerbinalCode
+
+/// The editor's pure typing brain: indent-unit inference, Return auto-indent, Tab/⇧Tab block shift,
+/// ⌘/ comment toggle per language, and the line operations — all as string transforms with exact
+/// post-edit selections, no NSTextView involved.
+final class IndentEngineTests: XCTestCase {
+
+    private func applied(_ e: IndentEngine.Edit, to text: String) -> String {
+        (text as NSString).replacingCharacters(in: e.range, with: e.replacement)
+    }
+
+    // MARK: indent unit
+
+    func testIndentUnitInference() {
+        XCTAssertEqual(IndentEngine.indentUnit(for: "a\n\tb\n"), "\t", "any tab-indented line → tabs")
+        XCTAssertEqual(IndentEngine.indentUnit(for: "a\n  b\n    c\n"), "  ", "smallest space indent wins (2)")
+        XCTAssertEqual(IndentEngine.indentUnit(for: "a\n    b\n"), "    ", "4-space file → 4")
+        XCTAssertEqual(IndentEngine.indentUnit(for: "flat\nfile\n"), "    ", "no indentation anywhere → default 4")
+    }
+
+    // MARK: Return auto-indent
+
+    func testNewlineCopiesIndentAndDeepensAfterOpeners() {
+        let swift = "func f() {\n    let x = 1\n"
+        // caret at end of "    let x = 1" → same indent
+        let caret = ("func f() {\n    let x = 1" as NSString).length
+        XCTAssertEqual(IndentEngine.newlineInsertion(text: swift, caret: caret, language: .swift), "\n    ")
+        // caret after the opening brace → one unit deeper
+        let brace = ("func f() {" as NSString).length
+        XCTAssertEqual(IndentEngine.newlineInsertion(text: swift, caret: brace, language: .swift), "\n    ")
+        // Python: a colon opens a block
+        let py = "def f():\n"
+        XCTAssertEqual(IndentEngine.newlineInsertion(text: py, caret: 8, language: .python), "\n    ")
+        // …but not for C-family
+        XCTAssertEqual(IndentEngine.newlineInsertion(text: "case x:\n", caret: 7, language: .swift), "\n")
+    }
+
+    // MARK: block shift
+
+    func testShiftIndentsAndOutdentsTheTouchedLines() {
+        let text = "one\ntwo\nthree\n"
+        let sel = NSRange(location: 0, length: 9)   // reaches into "three" → lines 1-3
+        let ind = IndentEngine.shift(text: text, selection: sel, outdent: false)
+        XCTAssertEqual(applied(ind, to: text), "    one\n    two\n    three\n")
+        // A selection ending EXACTLY at a line start does not touch that line (editor convention).
+        let two = IndentEngine.shift(text: text, selection: NSRange(location: 0, length: 8), outdent: false)
+        XCTAssertEqual(applied(two, to: text), "    one\n    two\nthree\n")
+        let indented = "    one\n    two\n"
+        let out = IndentEngine.shift(text: indented, selection: NSRange(location: 0, length: 10), outdent: true)
+        XCTAssertEqual(applied(out, to: indented), "one\ntwo\n", "outdent removes one unit per line")
+        let tabbed = "\ta\n\tb\n"
+        let outTab = IndentEngine.shift(text: tabbed, selection: NSRange(location: 0, length: 4), outdent: true)
+        XCTAssertEqual(applied(outTab, to: tabbed), "a\nb\n")
+    }
+
+    // MARK: comment toggle
+
+    func testToggleCommentRoundTripsPerLanguage() {
+        let swift = "let a = 1\nlet b = 2\n"
+        let sel = NSRange(location: 0, length: swift.utf16.count - 1)
+        let on = IndentEngine.toggleComment(text: swift, selection: sel, language: .swift)!
+        let commented = applied(on, to: swift)
+        XCTAssertEqual(commented, "// let a = 1\n// let b = 2\n")
+        let off = IndentEngine.toggleComment(text: commented, selection: NSRange(location: 0, length: commented.utf16.count - 1), language: .swift)!
+        XCTAssertEqual(applied(off, to: commented), swift, "toggling twice round-trips")
+
+        let py = "    x = 1\n"
+        let pyOn = IndentEngine.toggleComment(text: py, selection: NSRange(location: 0, length: 3), language: .python)!
+        XCTAssertEqual(applied(pyOn, to: py), "    # x = 1\n", "# for Python, inserted AFTER the leading whitespace")
+
+        XCTAssertNil(IndentEngine.toggleComment(text: "{}", selection: NSRange(location: 0, length: 1), language: .json),
+                     "no line comments in JSON → no-op")
+        // Mixed commented/uncommented block → comments everything (the 'else' branch)
+        let mixed = "// a\nb\n"
+        let m = IndentEngine.toggleComment(text: mixed, selection: NSRange(location: 0, length: mixed.utf16.count - 1), language: .swift)!
+        XCTAssertEqual(applied(m, to: mixed), "// // a\n// b\n")
+    }
+
+    // MARK: line operations
+
+    func testMoveDuplicateDeleteLines() {
+        let text = "alpha\nbeta\ngamma\n"
+        // move "beta" up
+        let up = IndentEngine.moveLines(text: text, selection: NSRange(location: 7, length: 0), up: true)!
+        XCTAssertEqual(applied(up, to: text), "beta\nalpha\ngamma\n")
+        XCTAssertEqual(up.selection, NSRange(location: 0, length: 5), "the moved block stays selected")
+        // move "beta" down
+        let down = IndentEngine.moveLines(text: text, selection: NSRange(location: 7, length: 0), up: false)!
+        XCTAssertEqual(applied(down, to: text), "alpha\ngamma\nbeta\n")
+        // boundaries
+        XCTAssertNil(IndentEngine.moveLines(text: text, selection: NSRange(location: 0, length: 0), up: true))
+        XCTAssertNil(IndentEngine.moveLines(text: text, selection: NSRange(location: 12, length: 0), up: false))
+        // last line WITHOUT a trailing newline survives a move intact
+        let noEOL = "a\nb"
+        let lastUp = IndentEngine.moveLines(text: noEOL, selection: NSRange(location: 2, length: 0), up: true)!
+        XCTAssertEqual(applied(lastUp, to: noEOL), "b\na")
+
+        let dup = IndentEngine.duplicateLines(text: text, selection: NSRange(location: 7, length: 0))
+        XCTAssertEqual(applied(dup, to: text), "alpha\nbeta\nbeta\ngamma\n")
+
+        let del = IndentEngine.deleteLines(text: text, selection: NSRange(location: 7, length: 0))
+        XCTAssertEqual(applied(del, to: text), "alpha\ngamma\n")
+        XCTAssertEqual(del.selection, NSRange(location: 6, length: 0), "caret lands where the next line begins")
+    }
+
+    func testCommentPrefixMap() {
+        XCTAssertEqual(IndentEngine.commentPrefix(for: .swift), "//")
+        XCTAssertEqual(IndentEngine.commentPrefix(for: .rust), "//")
+        XCTAssertEqual(IndentEngine.commentPrefix(for: .python), "#")
+        XCTAssertEqual(IndentEngine.commentPrefix(for: .yaml), "#")
+        XCTAssertNil(IndentEngine.commentPrefix(for: .markdown))
+        XCTAssertNil(IndentEngine.commentPrefix(for: .html))
+    }
+}
