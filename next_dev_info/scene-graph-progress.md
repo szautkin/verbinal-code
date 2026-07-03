@@ -1,3 +1,8 @@
+> **SUPERSEDED — 2026-07-03.** This progress doc froze on 2026-06-17 and is kept as history.
+> Reality since: every "remaining phase" below shipped (marquee, move-drag, LOD collapse, link
+> declutter, the full MCP mutation surface — now **116 tools**, and the test suite is **560+**).
+> Current state lives in the git log on `feat/scene-graph` and the session memory docs.
+
 # Scene-graph implementation — progress
 
 - **Branch:** `feat/scene-graph` (off `feat/native-macos-viewer`)
