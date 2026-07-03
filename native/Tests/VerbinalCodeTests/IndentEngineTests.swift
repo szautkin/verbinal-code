@@ -105,6 +105,34 @@ final class IndentEngineTests: XCTestCase {
         XCTAssertEqual(del.selection, NSRange(location: 6, length: 0), "caret lands where the next line begins")
     }
 
+    // CRLF regressions: `hasSuffix("\n")` is FALSE for "\r\n" (one grapheme) — these corrupted
+    // CRLF files (spurious blank lines from move/duplicate; comment toggle that could never uncomment).
+    func testCRLFLineOperationsDoNotCorrupt() {
+        let text = "a\r\nb\r\nc\r\n"
+        let dup = IndentEngine.duplicateLines(text: text, selection: NSRange(location: 0, length: 0))
+        XCTAssertEqual(applied(dup, to: text), "a\r\na\r\nb\r\nc\r\n", "no spurious blank line")
+        let down = IndentEngine.moveLines(text: text, selection: NSRange(location: 0, length: 0), up: false)!
+        XCTAssertEqual(applied(down, to: text), "b\r\na\r\nc\r\n")
+        let up = IndentEngine.moveLines(text: text, selection: NSRange(location: 3, length: 0), up: true)!
+        XCTAssertEqual(applied(up, to: text), "b\r\na\r\nc\r\n")
+    }
+
+    func testCRLFCommentToggleWithBlankLineUncomments() {
+        let commented = "// a\r\n\r\n// b\r\n"
+        let off = IndentEngine.toggleComment(text: commented,
+                                             selection: NSRange(location: 0, length: commented.utf16.count - 1),
+                                             language: .swift)!
+        XCTAssertEqual(applied(off, to: commented), "a\r\n\r\nb\r\n",
+                       "a blank CRLF line (\"\\r\") must count as blank, not as an uncommented line")
+    }
+
+    func testIndentUnitScanIsCapped() {
+        // A huge unindented prefix followed by tab-indented lines beyond the 64K cap: the cap wins
+        // (default unit) — this is the deliberate trade for keystroke-time O(1)-ish behavior.
+        let huge = String(repeating: "x\n", count: 40_000) + "\tindented\n"
+        XCTAssertEqual(IndentEngine.indentUnit(for: huge), "    ")
+    }
+
     func testCommentPrefixMap() {
         XCTAssertEqual(IndentEngine.commentPrefix(for: .swift), "//")
         XCTAssertEqual(IndentEngine.commentPrefix(for: .rust), "//")

@@ -95,10 +95,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor @objc private func reanalyzeRepo() { AppModel.shared.reanalyze() }
 
     // Enable Save only when there are unsaved edits; Export only when a repo is loaded (the standard
-    // Edit items validate themselves through the responder chain on the text view).
+    // Edit items validate themselves through the responder chain on the text view). Close Repository
+    // only applies to the MAIN window with a repo open — a reflexive ⌘W inside Settings/Help must not
+    // tear down the session. Save As needs an open file.
     @MainActor @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(saveFile) { return AppModel.shared.document.isDirty }
+        if item.action == #selector(saveFileAs) { return AppModel.shared.document.path != nil }
         if item.action == #selector(exportBoardImage) { return AppModel.shared.repo != nil }
+        if item.action == #selector(closeRepository) {
+            return AppModel.shared.repo != nil && (NSApp.keyWindow === window || NSApp.keyWindow == nil)
+        }
         return true
     }
 
@@ -133,12 +139,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         let recents = NSMenu(title: "Open Recent")
         recents.delegate = self
+        recents.autoenablesItems = false   // else AppKit re-enables the disabled placeholder (ClosureMenuItem always responds)
         recentItem.submenu = recents
         recentMenu = recents
         fileMenu.addItem(recentItem)
         let close = NSMenuItem(title: "Close Repository", action: #selector(closeRepository), keyEquivalent: "w")
         close.target = self
         fileMenu.addItem(close)
+        // Close the KEY window (Settings/Help) — without this, cmd-W in Settings closed the repo session.
+        let closeWin = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "W")
+        fileMenu.addItem(closeWin)
         fileMenu.addItem(.separator())
         let save = NSMenuItem(title: "Save", action: #selector(saveFile), keyEquivalent: "s")
         save.target = self
@@ -266,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if menu === recentMenu {
             menu.removeAllItems()
             for p in m.recentProjects {
-                menu.addItem(ClosureMenuItem("\(p.name) — \(p.repoRoot)") { AppModel.shared.load(root: p.repoRoot) })
+                menu.addItem(ClosureMenuItem("\(p.name) — \(p.repoRoot)") { AppModel.shared.openRepoFromUI(root: p.repoRoot) })
             }
             if m.recentProjects.isEmpty {
                 let none = ClosureMenuItem("No Recent Projects") {}
@@ -301,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = doc.path.map { ($0 as NSString).lastPathComponent } ?? "Untitled.txt"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try doc.text.write(to: url, atomically: true, encoding: .utf8) }
+        do { try SourceFormatter.normalize(doc.text).write(to: url, atomically: true, encoding: .utf8) }   // same bytes cmd-S would write
         catch {
             let a = NSAlert(); a.messageText = "Couldn't save"; a.informativeText = error.localizedDescription; a.runModal()
         }

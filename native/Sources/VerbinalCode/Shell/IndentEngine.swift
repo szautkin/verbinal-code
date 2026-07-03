@@ -20,7 +20,9 @@ enum IndentEngine {
     /// leading-space count seen (clamped 2…8). A file with no indented lines defaults to 4 spaces.
     static func indentUnit(for text: String) -> String {
         var minSpaces = Int.max
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+        // Cap the scan: this runs on EVERY Tab/Return, and grapheme-walking a multi-MB file cost
+        // ~93ms per keystroke. The first 64K characters decide the style in any real file.
+        for line in text.prefix(65_536).split(separator: "\n", omittingEmptySubsequences: true) {
             if line.first == "\t" { return "\t" }
             guard line.first == " " else { continue }
             let n = line.prefix(while: { $0 == " " }).count
@@ -87,7 +89,7 @@ enum IndentEngine {
         let ns = text as NSString
         let block = ns.lineRange(for: clamp(selection, ns.length))
         let lines = ns.substring(with: block).components(separatedBy: "\n")
-        func isBlank(_ s: String) -> Bool { s.allSatisfy { $0 == " " || $0 == "\t" } }
+        func isBlank(_ s: String) -> Bool { s.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" } }
         let nonBlank = lines.filter { !isBlank($0) }
         let allCommented = !nonBlank.isEmpty && nonBlank.allSatisfy {
             $0.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix(prefix)
@@ -118,7 +120,7 @@ enum IndentEngine {
             let blockStr = normalizedLine(ns.substring(with: block))
             let prevStr = normalizedLine(ns.substring(with: prev))
             let union = NSRange(location: prev.location, length: prev.length + block.length)
-            let hadFinalNewline = ns.substring(with: union).hasSuffix("\n")
+            let hadFinalNewline = endsWithLF(ns.substring(with: union))
             let repl = blockStr + prevStr
             let replacement = hadFinalNewline ? repl : String(repl.dropLast())
             return Edit(range: union, replacement: replacement,
@@ -130,7 +132,7 @@ enum IndentEngine {
             let blockStr = normalizedLine(ns.substring(with: block))
             let nextStr = normalizedLine(ns.substring(with: next))
             let union = NSRange(location: block.location, length: block.length + next.length)
-            let hadFinalNewline = ns.substring(with: union).hasSuffix("\n")
+            let hadFinalNewline = endsWithLF(ns.substring(with: union))
             let repl = nextStr + blockStr
             let replacement = hadFinalNewline ? repl : String(repl.dropLast())
             return Edit(range: union, replacement: replacement,
@@ -166,7 +168,7 @@ enum IndentEngine {
         let ns = text as NSString
         let block = ns.lineRange(for: clamp(selection, ns.length))
         let original = ns.substring(with: block)
-        let hadFinalNewline = original.hasSuffix("\n")
+        let hadFinalNewline = endsWithLF(original)
         var lines = original.components(separatedBy: "\n")
         if hadFinalNewline { lines.removeLast() }   // the trailing "" from the final \n
         let out = lines.map(transform).joined(separator: "\n") + (hadFinalNewline ? "\n" : "")
@@ -174,8 +176,12 @@ enum IndentEngine {
                     selection: NSRange(location: block.location, length: max(0, out.utf16.count - (hadFinalNewline ? 1 : 0))))
     }
 
+    /// Whether the string's LAST UTF-16 unit is a linefeed — `hasSuffix("\n")` is false for CRLF
+    /// ("\r\n" is one grapheme), which silently corrupted move/duplicate on CRLF files.
+    private static func endsWithLF(_ s: String) -> Bool { s.utf16.last == 0x0A }
+
     /// A line block that always ends in exactly one \n (the last line of a file may lack one).
-    private static func normalizedLine(_ s: String) -> String { s.hasSuffix("\n") ? s : s + "\n" }
+    private static func normalizedLine(_ s: String) -> String { endsWithLF(s) ? s : s + "\n" }
 
     private static func clamp(_ r: NSRange, _ len: Int) -> NSRange {
         let lo = max(0, min(r.location, len))

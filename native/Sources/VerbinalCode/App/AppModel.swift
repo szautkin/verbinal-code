@@ -1156,9 +1156,35 @@ final class AppModel: ObservableObject {
         projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }
     }
 
+    /// Guard for anything that tears down the editing session (Close Repository, UI repo switches):
+    /// if the Code panel holds unsaved edits, offer Save / Discard / Cancel. Returns false on Cancel
+    /// (or a failed save) — the caller must abort. Without this, a reflexive ⌘W silently wiped edits.
+    func confirmDiscardEditorForSessionChange() -> Bool {
+        guard document.isDirty, let p = document.path else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Unsaved changes in \(p.pathFileName)"
+        alert.informativeText = "Save your edits before closing this repository session?"
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Discard")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:  return document.save() == .saved
+        case .alertSecondButtonReturn: return true
+        default:                       return false
+        }
+    }
+
+    /// UI entry point for switching repositories (toolbar project switcher, File ▸ Open Recent):
+    /// the unsaved-edits guard, then load. MCP's open_project stays direct (no modal in agent paths).
+    func openRepoFromUI(root: String) {
+        guard confirmDiscardEditorForSessionChange() else { return }
+        load(root: root)
+    }
+
     /// Close the current repository back to the empty state (File ▸ Close Repository). The project and
     /// its authored state persist untouched — this only clears the SESSION.
     func closeRepository() {
+        guard confirmDiscardEditorForSessionChange() else { return }
         stopWatching()
         analysisTask?.cancel()
         history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
@@ -1851,6 +1877,7 @@ final class AppModel: ObservableObject {
 
     /// Show the folder chooser and load the picked repository.
     func promptAndLoad() {
+        guard confirmDiscardEditorForSessionChange() else { return }
         NSApp.activate(ignoringOtherApps: true)
         if let root = promptForRepoRoot() { load(root: root) }
     }

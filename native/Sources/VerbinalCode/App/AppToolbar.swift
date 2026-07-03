@@ -74,7 +74,7 @@ private struct ProjectSwitcher: View {
     var body: some View {
         Menu {
             ForEach(model.recentProjects, id: \.id) { p in
-                Button(p.name) { model.load(root: p.repoRoot) }
+                Button(p.name) { model.openRepoFromUI(root: p.repoRoot) }   // guarded: prompts on unsaved edits
             }
             if !model.recentProjects.isEmpty { Divider() }
             Button("Open Folder…") { model.promptAndLoad() }
@@ -191,6 +191,7 @@ private struct LightsButton: View {
     var body: some View {
         Button { show.toggle() } label: { Image(systemName: "lightbulb") }
             .buttonStyle(.bordered)
+            .disabled(model.repo == nil)
             .help("Scene lights: mode, key position + brightness, ambient, glow")
             .popover(isPresented: $show, arrowEdge: .bottom) { LightingPanel(model: model) }
     }

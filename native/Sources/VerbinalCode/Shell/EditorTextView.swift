@@ -13,12 +13,15 @@ final class EditorTextView: NSTextView {
 
     override func insertNewline(_ sender: Any?) {
         let sel = selectedRange()
-        guard sel.length == 0 else { super.insertNewline(sender); return }   // typing over a selection: default
+        // During IME composition (Japanese/Chinese/Korean marked text) let AppKit handle the key —
+        // rewriting the buffer under a marked range desyncs the input context.
+        guard !hasMarkedText(), sel.length == 0 else { super.insertNewline(sender); return }
         let insertion = IndentEngine.newlineInsertion(text: string, caret: sel.location, language: editorLanguage)
         insertText(insertion, replacementRange: sel)   // one undoable insert; delegate's textDidChange fires
     }
 
     override func insertTab(_ sender: Any?) {
+        guard !hasMarkedText() else { super.insertTab(sender); return }
         let sel = selectedRange()
         if isMultiline(sel) {
             apply(IndentEngine.shift(text: string, selection: sel, outdent: false))
@@ -28,6 +31,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func insertBacktab(_ sender: Any?) {
+        guard !hasMarkedText() else { super.insertBacktab(sender); return }
         apply(IndentEngine.shift(text: string, selection: selectedRange(), outdent: true))
     }
 
@@ -97,6 +101,7 @@ final class EditorTextView: NSTextView {
     /// Apply one engine `Edit` as a single undoable change (shouldChange → replace → didChange),
     /// then restore the engine's post-edit selection.
     private func apply(_ edit: IndentEngine.Edit) {
+        guard !hasMarkedText() else { NSSound.beep(); return }   // never rewrite under IME composition
         guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
         textStorage?.replaceCharacters(in: edit.range, with: edit.replacement)
         didChangeText()

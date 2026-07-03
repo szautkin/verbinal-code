@@ -21,9 +21,16 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 // Dock + About icon: a bare binary has no bundle Info.plist to name one, so set it at runtime from
-// the SPM resource bundle. (The signed .app gets it from its asset catalog; this also overrides —
-// harmlessly — with the identical family icon there.)
-if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns"),
+// the SPM resource bundle. Resolved NON-fatally by probing next to the executable / in Resources —
+// `Bundle.module` fatalErrors at launch when the bundle isn't shipped alongside the binary (a copied
+// binary, or a packaging step that forgets to embed it). Missing bundle → generic icon, not a crash.
+// (The signed .app gets the icon from its asset catalog anyway.)
+let iconBundleName = "VerbinalCode_VerbinalCode.bundle"
+let iconBundleDirs = [Bundle.main.resourceURL,
+                      Bundle.main.executableURL?.deletingLastPathComponent()].compactMap { $0 }
+if let iconURL = iconBundleDirs.lazy
+       .compactMap({ Bundle(url: $0.appendingPathComponent(iconBundleName)) })
+       .compactMap({ $0.url(forResource: "AppIcon", withExtension: "icns") }).first,
    let icon = NSImage(contentsOf: iconURL) {
     app.applicationIconImage = icon
 }
