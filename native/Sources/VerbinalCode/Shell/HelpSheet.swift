@@ -23,6 +23,11 @@ struct HelpSheet: View {
             }
             Text("Selected shapes get a cyan box marker; the Selection tab lists them. Group → a tinted region; arrange groups (incl. onion layout) by hand or via the AI agent tools.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            // The legal footer: who/what/under which license — with the AS-IS terms one hover away.
+            Text("\(AppInfo.name) \(AppInfo.version)  ·  \(AppInfo.copyright)  ·  GPL-3.0")
+                .font(.caption2).foregroundStyle(.secondary)
+                .help(AppInfo.asIsNotice)
         }
         .padding(16).frame(width: 360)
     }

@@ -110,6 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
+        let about = NSMenuItem(title: "About Verbinal Code", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        appMenu.addItem(about)
+        appMenu.addItem(.separator())
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
@@ -274,6 +278,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catch {
             let a = NSAlert(); a.messageText = "Couldn't save"; a.informativeText = error.localizedDescription; a.runModal()
         }
+    }
+
+    /// The standard About panel, fed explicitly (a bare SPM binary has no bundle plist to read):
+    /// name, version, the family icon, and the legal notices — GPL-3 + the AS-IS/no-liability terms.
+    @MainActor @objc private func showAbout() {
+        let credits = NSMutableAttributedString()
+        credits.append(NSAttributedString(
+            string: "A live 3-D map of your repository — files, functions, dependencies — with an MCP surface for AI agents.\n\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]))
+        credits.append(NSAttributedString(
+            string: AppInfo.licenseLine + "\n\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.labelColor]))
+        credits.append(NSAttributedString(
+            string: AppInfo.asIsNotice,
+            attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.secondaryLabelColor]))
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [
+            .applicationName: AppInfo.name,
+            .applicationVersion: AppInfo.version,
+            .version: "",
+            .credits: credits,
+            NSApplication.AboutPanelOptionKey(rawValue: "Copyright"): AppInfo.copyright,
+        ]
+        if let icon = NSApp.applicationIconImage { options[.applicationIcon] = icon }
+        NSApp.orderFrontStandardAboutPanel(options: options)
     }
 
     @MainActor @objc private func showControlsHelp() {
