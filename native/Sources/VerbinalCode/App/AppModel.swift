@@ -178,6 +178,38 @@ final class AppModel: ObservableObject {
 
     // Move mode: drag a group across the board to rearrange it (instead of orbiting). `activeGroupID` is
     // the group a drag relocates — set when a group is created or selected.
+    // MARK: the board TOOL (the IDE toolbar's fixed tool palette) — one enum over the four exclusive
+    // mode flags below (kept as the stored truth so every existing call site & MCP tool is untouched).
+    enum BoardTool: String, CaseIterable { case select, moveFiles, move, rotate, resize }
+    var boardTool: BoardTool {
+        get {
+            if moveFilesMode { return .moveFiles }
+            if moveMode { return .move }
+            if rotateMode { return .rotate }
+            if resizeMode { return .resize }
+            return .select
+        }
+        set {
+            switch newValue {   // each setter's didSet clears the siblings (exclusivity lives on the flags)
+            case .select:    moveFilesMode = false; moveMode = false; rotateMode = false; resizeMode = false
+            case .moveFiles: moveFilesMode = true
+            case .move:      moveMode = true
+            case .rotate:    rotateMode = true
+            case .resize:    resizeMode = true
+            }
+        }
+    }
+    /// Whether a tool is APPLICABLE right now — the toolbar palette disables (never hides) segments.
+    /// Pure state → unit-testable.
+    func canUse(_ tool: BoardTool) -> Bool {
+        switch tool {
+        case .select:    return true
+        case .moveFiles: return !selection.isEmpty
+        case .move, .rotate: return activeGroupID != nil || activePlateModule != nil
+        case .resize:    return activePlateModule?.isSlabKey == true
+        }
+    }
+
     @Published var moveMode = false { didSet { if moveMode { rotateMode = false; resizeMode = false; moveFilesMode = false } } }   // drag relocates the active plate
     @Published var rotateMode = false { didSet { if rotateMode { moveMode = false; resizeMode = false; moveFilesMode = false } } }  // drag SPINS the active plate
     @Published var resizeMode = false { didSet { if resizeMode { moveMode = false; rotateMode = false; moveFilesMode = false } } }  // drag a SLAB's edge → its zone radius
@@ -1099,6 +1131,45 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: groups (scene overlay) — persisted per repo like the legend; mutating bumps sceneVersion
+
+    /// Frame the selection (or fly home when it's empty) — the F key, the toolbar's Frame button, and
+    /// Navigate ▸ Frame Selection all land here.
+    func frameSelectionOrHome() {
+        guard let cam = boardCamera else { return }
+        let now = CACurrentMediaTime()
+        if !selection.isEmpty, let bb = boardRenderProxy?.boundingBox(ofIDs: selection) {
+            let s = bb.max - bb.min
+            cam.flyTo(target: (bb.min + bb.max) * 0.5,
+                      distance: Camera.fitDistance(forHalfExtent: max(s.x, max(s.y, s.z)) * 0.5), now: now)
+        } else {
+            cam.goHome(now: now)
+        }
+    }
+    /// Fly back through the camera history — B, the toolbar's Back button, Navigate ▸ Back.
+    func navigateBack() { _ = boardCamera?.goBack(now: CACurrentMediaTime()) }
+
+    /// Whether the right-hand inspector panel is shown (the IDE toolbar's inspector toggle). Persisted.
+    @Persisted("VerbinalInspectorVisible") var inspectorVisible: Bool = true
+
+    /// Recent projects for the toolbar switcher + File ▸ Open Recent, newest first.
+    var recentProjects: [ProjectMeta] {
+        projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }
+    }
+
+    /// Close the current repository back to the empty state (File ▸ Close Repository). The project and
+    /// its authored state persist untouched — this only clears the SESSION.
+    func closeRepository() {
+        stopWatching()
+        analysisTask?.cancel()
+        history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
+        repo = nil
+        tree = []
+        selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
+        activePlateModule = nil; activeGroupID = nil
+        functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
+        defaults.removeObject(forKey: lastRepoKey)   // an explicit close shouldn't auto-reopen on relaunch
+        sceneVersion += 1
+    }
 
     /// Mirrors "does `.verbinal-code/overlay.json` exist in the current repo" for SwiftUI (refreshed on
     /// load + toggle — a stored flag so panel renders never stat the disk).

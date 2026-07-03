@@ -17,6 +17,7 @@ import simd
     @discardableResult func setPlateRadius(_ module: String, _ radius: Float) -> Bool            // INCREMENTAL: rescale a round slab plate in-buffer (live edge-drag); false if not found → caller falls back
     func flashIsland(_ key: String)   // a brief GREEN pulse on that island's plate — "order landed" on a move/group commit
     func flashNode(_ id: String)      // a brief GREEN pulse on ONE glyph (file box / function) — the "show me THIS" reveal
+    func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)?   // union AABB — the F-frame fit
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm

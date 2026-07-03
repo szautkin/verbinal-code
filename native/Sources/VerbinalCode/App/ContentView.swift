@@ -11,9 +11,7 @@ struct ContentView: View {
     @State private var closedID: String?               // user-closed card: suppress reshow while still on it
     @State private var suppressShowUntil: CFTimeInterval = 0   // no hover card during / just after a camera/plate gesture
     @State private var editTarget: EditTarget?         // shape-edit mode: the instance being edited
-    @State private var showHelp = false                // controls help popover (decluttered off the board)
     @State private var marqueeRect: CGRect?            // live area-select rectangle
-    @State private var showLights = false              // the Lighting controls popover
     @State private var pinnedPlate: String?            // a clicked base island: its info card pins + tracks the island
     @State private var pinnedFile: String?             // a clicked FILE: its card pins over the box (mark/spray one click away)
     @State private var hoveredBase: String?            // a hovered base island: transient tracked card (no cursor card)
@@ -118,8 +116,6 @@ struct ContentView: View {
                         .position(x: r.midX, y: r.midY)
                         .allowsHitTesting(false)
                 }
-                helpButton
-                if model.repo != nil { viewToggle }
                 if model.repo == nil { emptyState }
                 buildProgressBar
                 MCPActivityBadge(pulse: model.mcpToolPulse, tool: model.mcpLastTool, total: model.mcpToolTotal)
@@ -162,9 +158,10 @@ struct ContentView: View {
             }
             .frame(minWidth: 480, minHeight: 400)
             .animation(.easeInOut(duration: 0.2), value: editTarget)
+            .onChange(of: model.shapeEditMode) { _, on in if !on { editTarget = nil } }   // toolbar Edit off → close the editor popover
             .animation(.easeInOut(duration: 0.25), value: model.buildProgress)
 
-            RightPanel(model: model)
+            if model.inspectorVisible { RightPanel(model: model) }
         }
         .frame(minWidth: 960, minHeight: 600)
     }
@@ -289,7 +286,7 @@ struct ContentView: View {
     /// island's projected footprint (ground rect swept up to typical glyph height, so tall towers count).
     private func avoidRects(in size: CGSize) -> [CGRect] {
         var rects: [CGRect] = [
-            CGRect(x: 0, y: 0, width: size.width, height: 130),                     // toolbar + HUD pills
+            CGRect(x: 0, y: 0, width: size.width, height: 48),                      // the floating HUD pills (the toolbar is real chrome now, above the scene)
             CGRect(x: 0, y: max(0, size.height - 350), width: 370, height: 350),    // RTS minimap
         ]
         guard let cam = model.boardCamera, size.width > 0, size.height > 0 else { return rects }
@@ -449,57 +446,6 @@ struct ContentView: View {
         }
     }
 
-    // Compact "?" button (top-left) — the controls live in its popover so they don't clutter the board.
-    private var helpButton: some View {
-        Button { showHelp = true } label: {
-            Image(systemName: "questionmark.circle.fill").font(.system(size: 18))
-                .symbolRenderingMode(.hierarchical)
-        }
-        .buttonStyle(.plain).foregroundStyle(.white.opacity(0.65))
-        .padding(12)
-        .help("Controls")
-        .popover(isPresented: $showHelp, arrowEdge: .bottom) { helpContent }
-    }
-    private var helpContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("CodeWorld — controls").font(.headline)
-            VStack(alignment: .leading, spacing: 6) {
-                helpRow("Orbit", "drag — spins around the spot you grab");  helpRow("Pan", "right-drag");  helpRow("Zoom", "scroll")
-                helpRow("Reset view / projection", "F  /  P")
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                helpRow("Orbit the scene", "drag — 360°, around the spot you grab  (⌥/right-drag = pan)")
-                helpRow("Inspect an island", "⌃-drag — orbit around ITS centre, see its files from all sides")
-                helpRow("Select", "click  ·  box-select: ⇧-drag")
-                helpRow("Select behind", "click the same spot again — walks the stack (…down to the island)")
-                helpRow("Add / remove", "⇧-click  /  ⇧-drag")
-                helpRow("Clear selection", "click empty space  ·  Esc")
-                helpRow("Relocate an island", "drag its plate")
-                helpRow("Move files → island", "select · drag the file onto an island (or right-click it)")
-                helpRow("Pan / zoom", "⌥- or right-drag  ·  scroll")
-                helpRow("Keyboard camera", "WASD/arrows pan · Q/E rotate · +/− zoom · F frame")
-                helpRow("Frame selection", "F flies to fit it  ·  F again (empty) = home")
-                helpRow("Back", "B — return to where you were before the last jump (island click, double-click, minimap, F)")
-                helpRow("Flick the view", "release a moving drag — it coasts")
-                helpRow("Open code", "double-click")
-            }
-            Text("Selected shapes get a cyan box marker; the Selection tab lists them. Group → a tinted region; arrange groups (incl. onion layout) by hand or via the AI agent tools.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16).frame(width: 340)
-    }
-    private func linkBinding(_ kind: LinkKind) -> Binding<Bool> {
-        Binding(get: { !model.hiddenLinkKinds.contains(kind) }, set: { model.setLinkKind(kind, visible: $0) })
-    }
-    private func tierBinding(_ tier: Tier) -> Binding<Bool> {
-        Binding(get: { model.visibleTiers.contains(tier) }, set: { model.setTierVisible(tier, $0) })
-    }
-    private func helpRow(_ label: String, _ keys: String) -> some View {
-        HStack { Text(label).font(.system(size: 12)); Spacer()
-            Text(keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) }
-    }
-
     // Slim build-progress bar (load → analyze → compose); fades out as the board assembles in.
     @ViewBuilder private var buildProgressBar: some View {
         if let bp = model.buildProgress {
@@ -533,195 +479,6 @@ struct ContentView: View {
         // One monotonic percent across every phase — legible and always climbing, so no phase ever
         // looks "stuck" (the count denominators differ per phase, but the global fraction doesn't).
         return "\(bp.phase.rawValue) · \(Int((bp.fraction * 100).rounded()))%"
-    }
-
-    // Tools button in the scene: toggle function-level ↔ file-level granularity.
-    private var viewToggle: some View {
-        VStack {
-            HStack(spacing: 6) {
-                Spacer()
-                if !model.selection.isEmpty {
-                    Button {
-                        _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)")
-                        model.flashInfo("Grouped \(model.selection.count) element(s). Toggle “Move” to drag it.")
-                    } label: {
-                        Label("Group (\(model.selection.count))", systemImage: "square.on.square")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Create a logical group from the current selection (doesn't move files)")
-                    Button {
-                        model.moveFilesMode.toggle()
-                    } label: {
-                        Label("Move files", systemImage: "doc.on.doc.fill")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    }
-                    .buttonStyle(.bordered).controlSize(.small)
-                    .tint(model.moveFilesMode ? .accentColor : nil)
-                    .help("Move-files mode: drag the SELECTED files onto another island to re-home them (or right-click the island). The slab itself can't be dragged while this is on.")
-                }
-                if model.activeGroupID != nil || model.activePlateModule != nil {
-                    Button {
-                        model.moveMode.toggle()
-                    } label: {
-                        Label("Move", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    }
-                    .buttonStyle(.bordered).controlSize(.small)
-                    .tint(model.moveMode ? .accentColor : nil)
-                    .help("Move mode: drag the active group/plate to relocate it; ⌥-drag tumbles the active plate (files stay on disk)")
-                    Button {
-                        model.rotateMode.toggle()
-                    } label: {
-                        Label("Rotate", systemImage: "rotate.3d")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    }
-                    .buttonStyle(.bordered).controlSize(.small)
-                    .tint(model.rotateMode ? .accentColor : nil)
-                    .help("Rotate mode: drag to tumble the selected plate about its centre on all 3 axes — horizontal = spin (yaw), vertical = tip (pitch), ⇧-drag = roll. Its files, sky beacons, and underground packages all turn with it")
-                    if model.activePlateModule?.isSlabKey == true {
-                        Button { model.resizeMode.toggle() } label: {
-                            Label("Resize", systemImage: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .tint(model.resizeMode ? .accentColor : nil)
-                        .help("Resize mode: drag the slab's edge to grow/shrink its zone — its files re-pack inside")
-                    }
-
-                    if model.activeGroupID != nil {
-                        // Split-button: click to spread the active group a bit more (repeatable); the menu
-                        // gathers back, onion-arranges, or resets. Files never move on disk.
-                        Menu {
-                            Button("Spread more") { model.scatterActiveGroup(by: 0.35) }
-                            Button("Gather") { model.scatterActiveGroup(by: -0.35) }
-                            Divider()
-                            Button("Onion layout (all groups)") { model.applyOnionLayout() }
-                            Button("Reset layout") { model.resetLayout() }
-                        } label: {
-                            Label("Scatter", systemImage: "circle.hexagongrid")
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        } primaryAction: {
-                            model.scatterActiveGroup(by: 0.35)
-                        }
-                        .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
-                        .help("Spread the active group's members apart (click); gather / onion / reset in the menu")
-                    } else if !model.overlay.plateOffsets.isEmpty {
-                        Button { model.resetPlateOffsets() } label: {
-                            Label("Reset plates", systemImage: "arrow.uturn.backward")
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .help("Clear all manual plate moves — back to the auto layout")
-                    }
-                }
-                Button {
-                    model.exportBoardImage()
-                } label: {
-                    Image(systemName: "camera")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Export the board as a PNG image (⇧⌘E)")
-                Menu {
-                    Section("Tiers") {
-                        Toggle("Sky (heaven)", isOn: tierBinding(.sky))
-                        Toggle("Surface (ground)", isOn: tierBinding(.surface))
-                        Toggle("Underground", isOn: tierBinding(.underground))
-                    }
-                    Section("Links") {
-                        Toggle("All links", isOn: Binding(get: { model.showLinks }, set: { model.showLinks = $0 }))
-                        Toggle("Imports", isOn: linkBinding(.imports))
-                        Toggle("Calls", isOn: linkBinding(.calls))
-                        Toggle("External I/O", isOn: linkBinding(.external))
-                        Toggle("Islands: bundles only", isOn: Binding(get: { model.declutterBaseLinks }, set: { model.setDeclutterBaseLinks($0) }))
-                            .help("In the islands view, show only inter-island bundles — hide the per-file links that bloom into a blob on dense islands")
-                    }
-                    Divider()
-                    Toggle("3D view (off = top-down)", isOn: Binding(get: { model.is3D }, set: { model.setThreeD($0) }))
-                    Toggle("Watch repo for changes", isOn: Binding(get: { model.watchEnabled }, set: { model.setWatchEnabled($0) }))
-                    Toggle("Little developers ✨", isOn: Binding(get: { model.showPeople }, set: { model.setShowPeople($0) }))
-                    Toggle("Spatial plates (separate modules)", isOn: Binding(get: { model.platesEnabled }, set: { model.setPlatesEnabled($0) }))
-                    Toggle("Paradigm hue (tint by module paradigm)", isOn: Binding(get: { model.paradigmHue }, set: { model.setParadigmHue($0) }))
-                    Toggle("Volatility galaxy (rings by volatility)", isOn: Binding(get: { model.galaxyMode }, set: { model.setGalaxyMode($0) }))
-                    Toggle("Isolated bases (octagon islands)", isOn: Binding(get: { model.basesMode }, set: { model.setBasesMode($0) }))
-                    Menu("Skip directories…") {
-                        let dirs = model.skippableDirs()
-                        if dirs.isEmpty {
-                            Button("Open a repo first") {}.disabled(true)
-                        } else {
-                            Section("Checked dirs are hidden from the board + bases") {
-                                ForEach(dirs, id: \.dir) { d in
-                                    Toggle("\(d.dir)  ·  \(d.files) files",
-                                           isOn: Binding(get: { d.excluded },
-                                                         set: { model.setDirExcluded(d.dir, $0) }))
-                                }
-                            }
-                        }
-                    }
-                    Picker("Lock/generated files", selection: Binding(get: { model.noiseDisplay }, set: { model.setNoiseDisplay($0) })) {
-                        Text("Shrink").tag(NoiseDisplay.shrunk)
-                        Text("Real size").tag(NoiseDisplay.real)
-                        Text("Hide").tag(NoiseDisplay.hidden)
-                    }.pickerStyle(.menu)
-                    // The DEFAULT shape for plates without an override; right-click a single plate →
-                    // "Foundation shape" overrides just that one (and "All plates →" clears overrides).
-                    Picker("Default plate shape", selection: Binding(get: { model.plateShape }, set: { model.setPlateShape($0) })) {
-                        Text("Rectangle").tag(PlateShape.rect)
-                        Text("Circle").tag(PlateShape.circle)
-                        Text("Octagon").tag(PlateShape.octagon)
-                    }.pickerStyle(.menu)
-                    Divider()
-                    Picker("Background", selection: Binding(get: { model.backgroundStyle }, set: { model.setBackgroundStyle($0) })) {
-                        ForEach(BackgroundStyle.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }.pickerStyle(.menu)
-                    Picker("Material finish", selection: Binding(get: { model.materialFinish }, set: { model.setMaterialFinish($0) })) {
-                        ForEach(MaterialFinish.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }.pickerStyle(.menu)
-                    Picker("Lighting", selection: Binding(get: { model.lightMode }, set: { model.setLightMode($0) })) {
-                        ForEach(LightMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }.pickerStyle(.menu)
-                } label: {
-                    Label("View", systemImage: "eye")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                }
-                .menuStyle(.borderlessButton).controlSize(.small).fixedSize()
-                .help("Show / hide tiers (sky / surface / underground), links, and 3D")
-                Button { showLights.toggle() } label: {
-                    Label("Lights", systemImage: "lightbulb")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                }
-                .buttonStyle(.bordered).controlSize(.small)
-                .help("Control the scene lights: mode, key position + brightness, ambient, and glow")
-                .popover(isPresented: $showLights, arrowEdge: .bottom) { LightingPanel(model: model) }
-                Button {
-                    model.shapeEditMode.toggle()
-                    if !model.shapeEditMode { editTarget = nil }
-                } label: {
-                    Label("Edit", systemImage: model.shapeEditMode ? "cube.fill" : "cube")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(model.shapeEditMode ? .accentColor : nil)
-                .help("Edit shapes: click a shape to change its appearance")
-                // An explicit two-segment choice, not a toggle: the old button was labeled with the
-                // CURRENT mode, so clicking "Files" switched AWAY from files — read as broken ("the
-                // Files button does not work"). A segmented control shows which mode is active and a
-                // click means the segment you clicked.
-                Picker("", selection: Binding(get: { model.viewMode },
-                                              set: { if $0 != model.viewMode { model.toggleViewMode() } })) {
-                    Text("Files").tag(ViewMode.file)
-                    Text("Functions").tag(ViewMode.function)
-                }
-                .pickerStyle(.segmented).controlSize(.small).fixedSize().labelsHidden()
-                .help("Board granularity: one box per file, or a glyph per function")
-            }
-            Spacer()
-        }
-        .padding(12)
     }
 
     private var emptyState: some View {

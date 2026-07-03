@@ -1,9 +1,14 @@
 import AppKit
+import Combine
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var window: NSWindow!
     private var settingsWindow: NSWindow?
+    private var helpWindow: NSWindow?
+    private var recentMenu: NSMenu?
+    private var viewBarMenu: NSMenu?
+    private var subs = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -20,6 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Verbinal Code"
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = content
+        // The IDE chassis: a real unified NSToolbar (fixed items that disable, never reflow) and a
+        // document-style subtitle carrying the open repo's name.
+        window.toolbar = AppToolbarController.shared.makeToolbar()
+        window.toolbarStyle = .unified
+        AppModel.shared.$repo
+            .receive(on: RunLoop.main)
+            .sink { [weak self] r in self?.window?.subtitle = r.map { ($0.root as NSString).lastPathComponent } ?? "" }
+            .store(in: &subs)
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(content)
@@ -112,9 +125,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Open Folder…", action: #selector(openFolder), keyEquivalent: "o")
         open.target = self
         fileMenu.addItem(open)
+        // Open Recent ▸ — populated fresh from the ProjectStore each time it opens (menuNeedsUpdate).
+        let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        let recents = NSMenu(title: "Open Recent")
+        recents.delegate = self
+        recentItem.submenu = recents
+        recentMenu = recents
+        fileMenu.addItem(recentItem)
+        let close = NSMenuItem(title: "Close Repository", action: #selector(closeRepository), keyEquivalent: "w")
+        close.target = self
+        fileMenu.addItem(close)
+        fileMenu.addItem(.separator())
         let save = NSMenuItem(title: "Save", action: #selector(saveFile), keyEquivalent: "s")
         save.target = self
         fileMenu.addItem(save)
+        let saveAs = NSMenuItem(title: "Save As…", action: #selector(saveFileAs), keyEquivalent: "S")
+        saveAs.target = self
+        fileMenu.addItem(saveAs)
         fileMenu.addItem(.separator())
         let export = NSMenuItem(title: "Export Board Image…", action: #selector(exportBoardImage), keyEquivalent: "e")
         export.keyEquivalentModifierMask = [.command, .shift]
@@ -153,6 +180,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         findPrev.tag = NSTextFinder.Action.previousMatch.rawValue
         editMenu.addItem(findPrev)
 
+        // View menu — mirrors the toolbar's key toggles; rebuilt fresh on every open (menuNeedsUpdate)
+        // so checkmarks always match the model without state-sync plumbing.
+        let viewItem = NSMenuItem()
+        mainMenu.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.delegate = self
+        viewItem.submenu = viewMenu
+        viewBarMenu = viewMenu
+
+        // Navigate menu — the camera verbs with proper menu equivalents.
+        let navItem = NSMenuItem()
+        mainMenu.addItem(navItem)
+        let navMenu = NSMenu(title: "Navigate")
+        navItem.submenu = navMenu
+        let back = NSMenuItem(title: "Back", action: #selector(navigateBack), keyEquivalent: "[")
+        back.target = self
+        navMenu.addItem(back)
+        let frame = NSMenuItem(title: "Frame Selection", action: #selector(frameSelection), keyEquivalent: "f")
+        frame.keyEquivalentModifierMask = [.command, .option]
+        frame.target = self
+        navMenu.addItem(frame)
+        let home = NSMenuItem(title: "Home", action: #selector(goHome), keyEquivalent: "h")
+        home.keyEquivalentModifierMask = [.command, .option]
+        home.target = self
+        navMenu.addItem(home)
+
+        // Window menu — the standard one (was missing entirely: no Minimize/Zoom).
+        let windowItem = NSMenuItem()
+        mainMenu.addItem(windowItem)
+        let windowMenu = NSMenu(title: "Window")
+        windowItem.submenu = windowMenu
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = windowMenu
+
+        // Help menu — the controls reference (what the toolbar's "?" shows).
+        let helpItem = NSMenuItem()
+        mainMenu.addItem(helpItem)
+        let helpMenu = NSMenu(title: "Help")
+        helpItem.submenu = helpMenu
+        let controls = NSMenuItem(title: "Verbinal Code Controls", action: #selector(showControlsHelp), keyEquivalent: "?")
+        controls.target = self
+        helpMenu.addItem(controls)
+        NSApp.helpMenu = helpMenu
+
         NSApp.mainMenu = mainMenu
+    }
+
+    // Rebuild dynamic menus fresh each time they open — recents from the ProjectStore, View toggles
+    // with checkmarks straight off the model (no stale state to sync).
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
+        let m = AppModel.shared
+        if menu === recentMenu {
+            menu.removeAllItems()
+            for p in m.recentProjects {
+                menu.addItem(ClosureMenuItem("\(p.name) — \(p.repoRoot)") { AppModel.shared.load(root: p.repoRoot) })
+            }
+            if m.recentProjects.isEmpty {
+                let none = ClosureMenuItem("No Recent Projects") {}
+                none.isEnabled = false
+                menu.addItem(none)
+            }
+        } else if menu === viewBarMenu {
+            menu.removeAllItems()
+            menu.addItem(ClosureMenuItem("Files View", checked: m.viewMode == .file) { if AppModel.shared.viewMode != .file { AppModel.shared.toggleViewMode() } })
+            menu.addItem(ClosureMenuItem("Functions View", checked: m.viewMode == .function) { if AppModel.shared.viewMode != .function { AppModel.shared.toggleViewMode() } })
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Isolated Islands (Archipelago)", checked: m.basesMode) { AppModel.shared.setBasesMode(!AppModel.shared.basesMode) })
+            menu.addItem(ClosureMenuItem("Spatial Plates", checked: m.platesEnabled) { AppModel.shared.setPlatesEnabled(!AppModel.shared.platesEnabled) })
+            menu.addItem(ClosureMenuItem("Volatility Galaxy", checked: m.galaxyMode) { AppModel.shared.setGalaxyMode(!AppModel.shared.galaxyMode) })
+            menu.addItem(ClosureMenuItem("3D View", checked: m.is3D) { AppModel.shared.setThreeD(!AppModel.shared.is3D) })
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Paradigm Hue", checked: m.paradigmHue) { AppModel.shared.setParadigmHue(!AppModel.shared.paradigmHue) })
+            menu.addItem(ClosureMenuItem("Little Developers ✨", checked: m.showPeople) { AppModel.shared.setShowPeople(!AppModel.shared.showPeople) })
+            menu.addItem(ClosureMenuItem("Watch Repo for Changes", checked: m.watchEnabled) { AppModel.shared.setWatchEnabled(!AppModel.shared.watchEnabled) })
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Show Inspector", checked: m.inspectorVisible) { AppModel.shared.inspectorVisible.toggle() })
+        }
+    }
+
+    @MainActor @objc private func navigateBack() { AppModel.shared.navigateBack() }
+    @MainActor @objc private func frameSelection() { AppModel.shared.frameSelectionOrHome() }
+    @MainActor @objc private func goHome() { AppModel.shared.boardCamera?.goHome(now: CACurrentMediaTime()) }
+    @MainActor @objc private func closeRepository() { AppModel.shared.closeRepository() }
+
+    @MainActor @objc private func saveFileAs() {
+        let doc = AppModel.shared.document
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = doc.path.map { ($0 as NSString).lastPathComponent } ?? "Untitled.txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try doc.text.write(to: url, atomically: true, encoding: .utf8) }
+        catch {
+            let a = NSAlert(); a.messageText = "Couldn't save"; a.informativeText = error.localizedDescription; a.runModal()
+        }
+    }
+
+    @MainActor @objc private func showControlsHelp() {
+        if helpWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 520),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.title = "Verbinal Code Controls"
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.contentView = NSHostingView(rootView: HelpSheet())
+            w.isReleasedWhenClosed = false
+            w.center()
+            helpWindow = w
+        }
+        helpWindow?.makeKeyAndOrderFront(nil)
     }
 }
