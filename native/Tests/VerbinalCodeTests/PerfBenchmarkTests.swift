@@ -155,8 +155,9 @@ final class PerfBenchmarkTests: XCTestCase {
         // Stage 2: call graph. buildIndex (a serial reduction) timed separately from the per-file edge scan —
         // the scan is the O(files×names) part §6/CallGraph call out as the freeze risk, and the one most worth
         // parallelising. `CallGraph.extract` does buildIndex+scan; time the scan alone via the same fan-out.
-        var index: CallGraph.Index!
-        let tIndex = ms { index = CallGraph.buildIndex(functionsByFile: functionsByFile) }
+        var indexBox: CallGraph.Index!
+        let tIndex = ms { indexBox = CallGraph.buildIndex(functionsByFile: functionsByFile) }
+        let index = indexBox!   // immutable from here — a captured VAR in the parallel closure is a Swift 6 error
         var callEdges: [CallEdge] = []
         let tEdges = ms {
             let fns = functionsByFile, masked = maskedByFile
@@ -172,7 +173,7 @@ final class PerfBenchmarkTests: XCTestCase {
         let tEffects = ms {
             let fns = functionsByFile, masked = maskedByFile
             let keys = fns.keys.sorted()
-            let classifyFile: (String) -> [ExternalRef] = { key in
+            let classifyFile: @Sendable (String) -> [ExternalRef] = { key in   // captures only lets — annotate for the parallel map
                 let lines = masked[key] ?? []
                 var refs: [ExternalRef] = []
                 for s in fns[key] ?? [] {

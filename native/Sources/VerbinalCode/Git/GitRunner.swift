@@ -11,6 +11,10 @@ protocol GitRunning: Sendable {
 struct SystemGitRunner: GitRunning {
     static let shared = SystemGitRunner()
     static let gitPath = "/usr/bin/git"
+    /// Whether git can actually RUN. `/usr/bin/git` always exists but is the Xcode CLT *shim* — on a Mac
+    /// without the Command Line Tools it exits non-zero ("invalid active developer path"). Probed once so
+    /// a repo-open failure can say "install the Command Line Tools" instead of blaming the folder.
+    static let isAvailable: Bool = shared.run(["--version"]) != nil
     func run(_ args: [String]) -> String? {
         let p = Process(); p.executableURL = URL(fileURLWithPath: Self.gitPath); p.arguments = args
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice

@@ -937,8 +937,15 @@ final class AppModel: ObservableObject {
         FileHandle.standardError.write(Data("[verbinal] load FAILED root=\(root) (git returned no files)\n".utf8))
         #endif
         let a = NSAlert()
-        a.messageText = "Couldn’t open that folder"
-        a.informativeText = "“\((root as NSString).lastPathComponent)” doesn’t look like a readable git repository — git reported no files. Open the repository’s root folder (the one containing .git)."
+        if !SystemGitRunner.isAvailable {
+            // /usr/bin/git is the Xcode CLT shim — without the Command Line Tools EVERY repo fails this
+            // way, and blaming the folder sends the user down the wrong path.
+            a.messageText = "Git isn’t available"
+            a.informativeText = "Verbinal Code reads repositories with Apple’s git, which needs the Xcode Command Line Tools. Install them by running “xcode-select --install” in Terminal, then open the repository again."
+        } else {
+            a.messageText = "Couldn’t open that folder"
+            a.informativeText = "“\((root as NSString).lastPathComponent)” doesn’t look like a readable git repository — git reported no files. Open the repository’s root folder (the one containing .git)."
+        }
         a.runModal()
     }
 
