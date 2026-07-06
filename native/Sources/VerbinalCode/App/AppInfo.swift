@@ -14,4 +14,7 @@ enum AppInfo {
         authors be liable for any claim, damages or other liability arising from the use of this \
         software (GPL-3.0 §15–16). No telemetry; no network connections; your repositories stay yours.
         """
+    /// Third-party attribution (Apache-2.0 §4d NOTICE reproduction). Full text: THIRD-PARTY.md.
+    static let acknowledgements = "Includes swift-syntax © Apple Inc. and the Swift project authors, "
+        + "licensed under Apache-2.0 with the Runtime Library Exception (see THIRD-PARTY.md)."
 }

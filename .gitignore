@@ -21,7 +21,6 @@ DerivedData/
 *.xcworkspace/xcuserdata/
 *.xcuserstate
 .swiftpm/
-Package.resolved
 *.dSYM/
 
 # coverage artifacts from `swift test`

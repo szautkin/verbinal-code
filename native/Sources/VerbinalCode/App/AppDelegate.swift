@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] r in self?.window?.subtitle = r.map { ($0.root as NSString).lastPathComponent } ?? "" }
             .store(in: &subs)
         window.center()
+        window.setFrameAutosaveName("VerbinalMainWindow")   // restore size/position across launches (else re-centers every time)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(content)
         NSApp.activate(ignoringOtherApps: true)
@@ -328,8 +329,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             string: AppInfo.licenseLine + "\n\n",
             attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.labelColor]))
         credits.append(NSAttributedString(
-            string: AppInfo.asIsNotice,
+            string: AppInfo.asIsNotice + "\n\n",
             attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.secondaryLabelColor]))
+        credits.append(NSAttributedString(
+            string: AppInfo.acknowledgements,
+            attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.tertiaryLabelColor]))
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: AppInfo.name,
             .applicationVersion: AppInfo.version,

@@ -60,8 +60,14 @@ final class ProjectStore: ObservableObject {
         guard let root = current?.repoRoot else { return false }
         return repoStore.isEnabled(root: root)
     }
+    /// Synchronous overlay save (quit-flush, resign-active). Routed through the SAME serial queue as
+    /// saveOverlayAsync so an in-flight debounced write can never land AFTER this newer flush and lose
+    /// the very edit the flush exists to protect (mirrors the RepoOverlayStore q.sync ordering fix).
     func saveOverlay(_ o: SceneOverlay) {
-        save(o, .overlay)
+        if let id = current?.id {
+            let store = fileStore
+            Self.overlaySaveQueue.sync { store.save(o, .overlay, project: id) }
+        }
         if let root = current?.repoRoot, repoStore.isEnabled(root: root) { repoStore.save(o, root: root) }
     }
     /// Persist the overlay WITHOUT blocking the main actor: the project id is read on main, then the heavy
