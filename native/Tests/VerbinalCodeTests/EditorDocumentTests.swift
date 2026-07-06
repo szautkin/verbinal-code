@@ -72,6 +72,8 @@ final class EditorDocumentTests: XCTestCase {
         try "EXTERNALLY CHANGED\n".write(to: f.url, atomically: true, encoding: .utf8)
         XCTAssertTrue(doc.hasExternalChange())
         XCTAssertEqual(doc.save(), .externalConflict)
+        XCTAssertTrue(doc.isDirty, "a blocked save must NOT clear dirty — the edit isn't lost")
+        XCTAssertEqual(doc.text, "let x = 9\n", "the in-editor edit survives the conflict")
         // The external content is preserved, not clobbered.
         XCTAssertEqual(try String(contentsOf: f.url, encoding: .utf8), "EXTERNALLY CHANGED\n")
     }

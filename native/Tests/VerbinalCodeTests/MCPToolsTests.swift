@@ -119,6 +119,7 @@ final class MCPToolsTests: XCTestCase {
         let r = AppActions(model: .shared).captureScene(64, 64, nil)
         XCTAssertTrue(r.isError)
         XCTAssertEqual(r.content.first?["type"] as? String, "text")
+        XCTAssertEqual(r.content.first?["text"] as? String, "No board to capture — open a repository first.")
     }
 
     /// A stub board proxy that records the dimensions it's asked to render and returns a PNG of a chosen
@@ -164,9 +165,9 @@ final class MCPToolsTests: XCTestCase {
         let saved = m.boardRenderProxy; defer { m.boardRenderProxy = saved }
         m.boardRenderProxy = probe
         let actions = AppActions(model: m)
-        XCTAssertTrue(actions.cameraFrame("a/b.swift").hasPrefix("framed"), "raw file path still works")
-        XCTAssertTrue(actions.cameraFrame("file:a/b.swift").hasPrefix("framed"), "canonical file: id resolves via the raw-key fallback")
-        XCTAssertTrue(actions.cameraFrame("file:missing.swift").hasPrefix("no board element"), "unknown ids still report cleanly")
+        XCTAssertEqual(actions.cameraFrame("a/b.swift"), "framed a/b.swift", "raw file path still works")
+        XCTAssertEqual(actions.cameraFrame("file:a/b.swift"), "framed file:a/b.swift", "canonical file: id resolves via the raw-key fallback")
+        XCTAssertEqual(actions.cameraFrame("file:missing.swift"), "no board element with id file:missing.swift", "unknown ids still report cleanly")
     }
 
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in

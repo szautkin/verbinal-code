@@ -42,8 +42,8 @@ final class EditorGutterClearanceTests: XCTestCase {
     /// The text view's left inset must clear the gutter, else the ruler hides the start of every line.
     func testTextInsetClearsGutter() throws {
         guard let (_, tv, _) = CodeEditorView.makeEditorScrollView() else { return XCTFail("nil factory") }
-        XCTAssertGreaterThanOrEqual(tv.textContainerInset.width, LineNumberRulerView.gutterWidth,
-            "text inset (\(tv.textContainerInset.width)) must clear the gutter (\(LineNumberRulerView.gutterWidth)) or line starts hide behind it")
+        XCTAssertEqual(tv.textContainerInset.width, LineNumberRulerView.gutterWidth + 6, "inset is exactly gutterWidth + 6 padding")
+        XCTAssertEqual(tv.textContainerInset.height, 8)
     }
 
     /// Integration: a line's first glyph must render to the RIGHT of the gutter's right edge.

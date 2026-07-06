@@ -35,6 +35,8 @@ final class NoteTests: XCTestCase {
         XCTAssertEqual(n.author, "user")   // defaulted
         XCTAssertEqual(n.body, "legacy")
         XCTAssertEqual(book.version, 1)
+        XCTAssertEqual(n.createdAt, Date(timeIntervalSince1970: 0), "missing createdAt defaults to the epoch")
+        XCTAssertEqual(n.updatedAt, n.createdAt, "missing updatedAt defaults to createdAt")
     }
 
     func testNotesRoundTripThroughPreciousShard() {

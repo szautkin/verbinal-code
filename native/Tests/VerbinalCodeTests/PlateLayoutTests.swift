@@ -80,7 +80,7 @@ final class PlateLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testMCPGalaxyToggleWinsOverPlates() {
+    func testMCPGalaxyToggleWinsOverPlates() throws {
         let m = AppModel.shared
         let actions = AppActions(model: m)
         let saved = (m.repo, m.galaxyMode, m.platesEnabled, m.functionsByFile, m.externalRefs, m.overlay)
@@ -89,9 +89,11 @@ final class PlateLayoutTests: XCTestCase {
         m.overlay = SceneOverlay(); m.functionsByFile = [:]; m.externalRefs = []
         m.repo = RepoModel(root: "/r", files: [FileEntry(path: "a/x.swift", loc: 10, bytes: 100),
                                                FileEntry(path: "b/y.swift", loc: 10, bytes: 100)])
+        m.setPlatesEnabled(true)   // both modes on → galaxy must WIN
+        let gal = try XCTUnwrap(AppModel.galaxyFileOffsets(repo: m.repo, functionsByFile: [:], externalRefs: []))
         XCTAssertTrue(actions.setGalaxy(true).contains("galaxy on"))
         XCTAssertTrue(m.galaxyMode)
-        XCTAssertEqual(m.memberFileOffsets().count, 2, "galaxy relocates every file")
+        XCTAssertEqual(m.memberFileOffsets(), gal, "galaxy layout wins over plates when both are on")
         XCTAssertTrue(actions.setGalaxy(false).contains("off"))
     }
 }

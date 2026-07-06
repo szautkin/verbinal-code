@@ -43,7 +43,9 @@ final class HistoryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: headDir) }
         let head = RepoLoader.filesInDirectory(headDir.path)
         XCTAssertEqual(Set(head.map { $0.path }), ["a.swift", "b.swift"])
-        XCTAssertTrue(head.allSatisfy { $0.loc >= 1 && $0.bytes > 0 }, "stat (LOC/bytes) reconstructed from the extracted tree")
+        let byPath = Dictionary(uniqueKeysWithValues: head.map { ($0.path, $0) })
+        XCTAssertEqual(byPath["a.swift"]?.loc, 1); XCTAssertEqual(byPath["a.swift"]?.bytes, 22)
+        XCTAssertEqual(byPath["b.swift"]?.loc, 1); XCTAssertEqual(byPath["b.swift"]?.bytes, 12)
     }
 
     @MainActor

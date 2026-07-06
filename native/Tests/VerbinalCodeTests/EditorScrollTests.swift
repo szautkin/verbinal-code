@@ -127,7 +127,7 @@ final class EditorScrollTests: XCTestCase {
         let ns = tv.string as NSString
         var lineNo = 1, i = 0
         while i < firstChar { if ns.character(at: i) == 10 { lineNo += 1 }; i += 1 }
-        XCTAssertGreaterThan(lineNo, 40, "gutter's first visible line should advance past 40 when scrolled deep (was pinned at the first viewport)")
+        XCTAssertGreaterThan(lineNo, 110, "gutter's first visible line should track the scroll target (~line 120 at top), not lag near the first viewport")
     }
 
     /// No spotlight + a tall file: pinning the clip to the top-left makes line 1 visible.

@@ -46,7 +46,7 @@ final class MCPParityTests: XCTestCase {
         let base = try? XCTUnwrap(m.basePartition.bases.first { $0.rootPath == "src/alpha" })
         XCTAssertTrue(a.focusBase(base!.id).contains("focused"))
         XCTAssertEqual(m.activePlateModule, base!.id, "the island is focused (camera frames it)")
-        XCTAssertTrue(m.selection.contains("file:src/alpha/a.ts"), "its files are selected")
+        XCTAssertEqual(m.selection, ["file:src/alpha/a.ts", "file:src/alpha/b.ts"], "exactly the base's two files are selected — the beta base's file is NOT")
         XCTAssertTrue(a.focusBase("base:nope").contains("unknown"))
     }
 

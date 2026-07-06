@@ -108,7 +108,7 @@ final class RepoWatcherIntegrationTests: XCTestCase {
                        "full reload picked up the new on-disk file set")
         XCTAssertEqual(m.selection, ["file:a.swift"], "selection pruned to surviving files")
         XCTAssertFalse(m.callEdges.contains { $0.fromID.hasPrefix("b.swift#bar") }, "call graph rebuilt — bar→foo gone")
-        XCTAssertNotNil(m.functionsByFile["c.swift"], "the added file was analyzed")
+        XCTAssertEqual(m.functionsByFile["c.swift"]?.map(\.name), ["baz"], "the added file was analyzed — its one function extracted")
     }
 
     @MainActor

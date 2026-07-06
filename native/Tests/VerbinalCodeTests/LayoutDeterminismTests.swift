@@ -89,6 +89,11 @@ final class LayoutDeterminismTests: XCTestCase {
         // Same number of cells.
         XCTAssertEqual(first.cells.count, second.cells.count)
         XCTAssertEqual(first.cells.count, files.count, "every file should produce one cell")
+        // Absolute layout pin: at depth 0 the padding is 0, so the top-level tiles
+        // (4 dir regions at depth 1 + the 2 root-level file cells) exactly fill the 20x20 = 400 rect.
+        let topCellArea = first.cells.filter { !$0.0.path.contains("/") }.reduce(Float(0)) { $0 + $1.1.w * $1.1.d }
+        let topRegionArea = first.regions.filter { $0.2 == 1 }.reduce(Float(0)) { $0 + $1.1.w * $1.1.d }
+        XCTAssertEqual(topCellArea + topRegionArea, 400, accuracy: 0.01, "top-level treemap tiles conserve the full ground-plane area")
 
         let mapA = cellMap(first.cells)
         let mapB = cellMap(second.cells)
@@ -140,7 +145,7 @@ final class LayoutDeterminismTests: XCTestCase {
         let regionsShuffled = regionMap(reshuffled.regions)
 
         XCTAssertEqual(regionsOrdered.count, regionsShuffled.count)
-        XCTAssertFalse(regionsOrdered.isEmpty, "nested directories should yield regions")
+        XCTAssertEqual(Set(regionsOrdered.keys), ["src", "src/ui", "src/ui/widgets", "src/net", "lib", "lib/util", "tests", "docs", "docs/api"], "the exact set of directory regions the fixture yields")
         XCTAssertEqual(Set(regionsOrdered.keys), Set(regionsShuffled.keys),
                        "region set must be order-independent")
 

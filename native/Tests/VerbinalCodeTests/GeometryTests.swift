@@ -56,21 +56,35 @@ final class GeometryTests: XCTestCase {
     func testCylinder() {
         let mesh = ShapeMesh.cylinder(segments: 24)
         assertMeshValid("cylinder", vertices: mesh.vertices, indices: mesh.indices)
+        // 2 side rings (segments+1=25 each) + 2 caps (center + 25-vert ring) = 102 verts.
+        XCTAssertEqual(mesh.vertices.count, 2 * 25 + 2 * 26, "cylinder verts (102)")
+        // side stitch 24*6 + 2 caps of 24 tris*3 = 288.
+        XCTAssertEqual(mesh.indices.count, 24 * 6 + 2 * (24 * 3), "cylinder indices (288)")
     }
 
     func testFrustum() {
         let mesh = ShapeMesh.frustum(segments: 24)
         assertMeshValid("frustum", vertices: mesh.vertices, indices: mesh.indices)
+        // Same topology as the cylinder: 2 side rings + 2 caps.
+        XCTAssertEqual(mesh.vertices.count, 2 * 25 + 2 * 26, "frustum verts (102)")
+        XCTAssertEqual(mesh.indices.count, 24 * 6 + 2 * (24 * 3), "frustum indices (288)")
     }
 
     func testCapsule() {
         let mesh = ShapeMesh.capsule(segments: 16)
         assertMeshValid("capsule", vertices: mesh.vertices, indices: mesh.indices)
+        // 2 hemispheres (7 rings*17) + cylindrical middle (2*17); no caps (closed by the hemispheres).
+        XCTAssertEqual(mesh.vertices.count, 2 * (7 * 17) + 2 * 17, "capsule verts (272)")
+        // hemi stitches 2*(6*16*6) + middle 1*(16*6) = 1248.
+        XCTAssertEqual(mesh.indices.count, 2 * (6 * 16 * 6) + (16 * 6), "capsule indices (1248)")
     }
 
     func testCappedPrism() {
         let mesh = ShapeMesh.cappedPrism()
         assertMeshValid("cappedPrism", vertices: mesh.vertices, indices: mesh.indices)
+        // 5 body faces (top omitted, hidden under the cap) *4 verts + 4 pyramidal cap faces *3 verts.
+        XCTAssertEqual(mesh.vertices.count, 5 * 4 + 4 * 3, "cappedPrism verts (32)")
+        XCTAssertEqual(mesh.indices.count, 5 * 6 + 4 * 3, "cappedPrism indices (42)")
     }
 
     // The box is the highest-traffic mesh (both .prism and .panel map to it: every function glyph,

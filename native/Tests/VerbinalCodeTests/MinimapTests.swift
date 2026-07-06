@@ -30,7 +30,7 @@ final class MinimapTests: XCTestCase {
 
     func testFitOnEmptyIslandsIsSane() {
         let proj = MinimapProjection.fit(islands: [], side: 168)
-        XCTAssertGreaterThan(proj.scale, 0, "empty geography still yields a usable (unit-extent) mapping")
+        XCTAssertEqual(proj.scale, 74, accuracy: 1e-4, "empty → unit extent (−1…1, span 2): scale = (side − 2·margin)/2 = (168 − 20)/2 = 74")
     }
 
     func testFrustumQuadTopDownAndHeading() {
@@ -49,7 +49,7 @@ final class MinimapTests: XCTestCase {
         // A flatter camera sees DEEPER along the view axis (1/sin(elevation) stretch).
         let flat = MinimapProjection.frustumQuad(targetX: 0, targetZ: 0, distance: 20,
                                                  azimuth: 0, elevation: 0.6, aspect: 1)
-        XCTAssertGreaterThan(abs(flat[0].y), abs(q[0].y), "shallower elevation → longer ground footprint")
+        XCTAssertEqual(abs(flat[0].y), 10 / sin(Float(0.6)), accuracy: 1e-3, "footprint half-depth = (distance/2)/max(sin(elevation),0.35): at elev 0.6 that is 10/sin(0.6) ≈ 17.71")
     }
 
     @MainActor
@@ -80,6 +80,7 @@ final class MinimapTests: XCTestCase {
         host.displayIfNeeded()
 
         guard let rep = EditorRender.offscreenRep(for: host) else { throw XCTSkip("host cannot rasterize a bitmap") }
+        XCTAssertGreaterThan(EditorRender.lightPixels(rep, stride: 4), 0, "the minimap actually drew islands + camera frustum, not a blank overlay")
         if let data = rep.representation(using: .png, properties: [:]) {
             try data.write(to: URL(fileURLWithPath: "/tmp/verbinal-minimap.png"))
             print("[minimap] wrote /tmp/verbinal-minimap.png  px=\(rep.pixelsWide)x\(rep.pixelsHigh)")

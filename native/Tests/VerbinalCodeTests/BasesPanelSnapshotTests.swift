@@ -35,6 +35,7 @@ final class BasesPanelSnapshotTests: XCTestCase {
         _ = m.basePartition                              // force the cluster
         m.setBaseCollapsed("base:src/shared", true)      // show a collapsed-island chevron too
         XCTAssertGreaterThanOrEqual(m.basePartition.bases.count, 3)
+        XCTAssertEqual(m.basePartition.baseByFile.count, 9, "all 9 input files are assigned to a base")
 
         let size = NSSize(width: 340, height: 640)
         let host = NSHostingView(rootView:

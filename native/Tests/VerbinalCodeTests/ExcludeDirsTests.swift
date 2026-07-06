@@ -26,7 +26,7 @@ final class ExcludeDirsTests: XCTestCase {
         XCTAssertTrue(m.isFileExcluded("docs/x.ts"), "user-skipped")
         XCTAssertTrue(m.isFileExcluded(".agents/t1.ts"), "default-skipped")
         XCTAssertFalse(m.isFileExcluded("src/a.ts"))
-        XCTAssertEqual(m.analysisRepo?.files.count, 2, "only src/* remain (docs skipped by user, .agents by default)")
+        XCTAssertEqual(Set((m.analysisRepo?.files ?? []).map(\.path)), ["src/a.ts", "src/b.ts"], "exactly src/a and src/b remain (docs skipped by user, .agents by default)")
         XCTAssertEqual(m.displayRepo?.files.count, 2, "and on the board")
 
         m.setDirExcluded("docs", false)                       // un-skip restores it

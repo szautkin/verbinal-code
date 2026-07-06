@@ -45,8 +45,8 @@ final class ProjectMigrationTests: XCTestCase {
                      forKey: "VerbinalSprays:/repo/z")
         let store = makeStore()
         store.activate(repoRoot: "/repo/z", name: "z")
-        XCTAssertNotNil(store.loadLegend(legacy: defaults), "legend migrates")
-        XCTAssertEqual(store.loadSprays(legacy: defaults)?["a.swift"]?.text, "AB", "sprays migrate")
+        XCTAssertEqual(store.loadLegend(legacy: defaults), BoardLegend.default, "legend migrates verbatim")
+        XCTAssertEqual(store.loadSprays(legacy: defaults)?["a.swift"], SprayTag(text: "AB", colorIndex: 2), "the full spray tag migrates")
     }
 
     func testSaveThenLoadSurvivesAFreshStore() {
@@ -86,6 +86,6 @@ final class ProjectMigrationTests: XCTestCase {
                       "the activated project is listed and marked current")
         let cur = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(actions.currentProject().utf8)) as? [String: Any])
         XCTAssertEqual(cur["repoRoot"] as? String, "/tmp/verbinal-mcp-proj")
-        XCTAssertTrue(actions.openProject("does-not-exist").contains("no such project"))
+        XCTAssertEqual(actions.openProject("does-not-exist"), "no such project: does-not-exist (use list_projects for ids)")
     }
 }

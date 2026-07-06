@@ -173,7 +173,7 @@ final class ScenePickerTests: XCTestCase {
         let vp = proj * view
 
         let all = picker.idsInScreenRect(CGRect(x: 0, y: 0, width: 900, height: 650), viewProjection: vp, viewSize: size)
-        XCTAssertGreaterThan(all.count, 5, "a full-screen marquee should catch the visible files")
+        XCTAssertEqual(all.count, 9, "a full-screen marquee catches ALL nine visible files")
         XCTAssertTrue(all.allSatisfy { $0.hasPrefix("file:") })
         let none = picker.idsInScreenRect(CGRect(x: -500, y: -500, width: 2, height: 2), viewProjection: vp, viewSize: size)
         XCTAssertTrue(none.isEmpty, "an off-screen rect catches nothing")

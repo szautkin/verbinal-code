@@ -60,10 +60,11 @@ final class ParadigmClassifierTests: XCTestCase {
         defer { m.functionsByFile = savedFns; m.setParadigmHue(savedHue) }
         m.functionsByFile = byFile([fn("reduceX", "state/R.swift", kind: .pure), fn("applyY", "state/R.swift", kind: .pure)])
         let arr = try JSONSerialization.jsonObject(with: Data(actions.listParadigms().utf8)) as? [[String: Any]]
-        XCTAssertTrue(arr?.contains { ($0["module"] as? String) == "state" && ($0["paradigm"] as? String) == "mvu" } ?? false,
-                      "list_paradigms reports the module's paradigm")
-        XCTAssertTrue(actions.setParadigmHue(true).contains("paradigm hue on"))
+        XCTAssertEqual(arr?.count, 1, "only the `state` module is present")
+        XCTAssertEqual(arr?.first?["module"] as? String, "state")
+        XCTAssertEqual(arr?.first?["paradigm"] as? String, "mvu", "list_paradigms reports the module's paradigm")
+        XCTAssertEqual(actions.setParadigmHue(true), "paradigm hue on — functions tinted by their module's paradigm")
         XCTAssertTrue(m.paradigmHue)
-        XCTAssertTrue(actions.setParadigmHue(false).contains("off"))
+        XCTAssertEqual(actions.setParadigmHue(false), "paradigm hue off — kind colors")
     }
 }

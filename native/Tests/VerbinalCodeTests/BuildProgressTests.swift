@@ -29,7 +29,9 @@ final class BuildProgressTests: XCTestCase {
         for phase in [BP.Phase.analyzing, .linking, .effects] {
             let a = BP(phase: phase, done: 10, total: 100).fraction
             let b = BP(phase: phase, done: 90, total: 100).fraction
-            XCTAssertGreaterThan(b, a, "\(phase) should advance as files are processed")
+            let want: [BP.Phase: (Double, Double)] = [.analyzing: (0.104, 0.456), .linking: (0.535, 0.815), .effects: (0.862, 0.958)]
+            XCTAssertEqual(a, want[phase]!.0, accuracy: 1e-9, "\(phase) at 10%")
+            XCTAssertEqual(b, want[phase]!.1, accuracy: 1e-9, "\(phase) at 90%")
         }
     }
 
@@ -37,7 +39,8 @@ final class BuildProgressTests: XCTestCase {
     func testBoundsAndIndeterminacy() {
         for phase in order {
             let f = BP(phase: phase, done: 50, total: 100).fraction
-            XCTAssertGreaterThanOrEqual(f, 0); XCTAssertLessThanOrEqual(f, 1)
+            let atHalf: [BP.Phase: Double] = [.reading: 0.03, .analyzing: 0.28, .linking: 0.675, .effects: 0.91, .composing: 1.0]
+            XCTAssertEqual(f, atHalf[phase]!, accuracy: 1e-9, "\(phase) at done=50/total=100")
         }
         XCTAssertEqual(BP(phase: .composing, done: 0, total: 0).fraction, 1.0, accuracy: 0.0001)
         XCTAssertTrue(BP(phase: .reading, done: 0, total: 0).isIndeterminate)
@@ -49,6 +52,6 @@ final class BuildProgressTests: XCTestCase {
     /// A zero-total determinate phase never divides by zero — it sits at its band start, not NaN.
     func testZeroTotalIsBandStartNotNaN() {
         let f = BP(phase: .linking, done: 0, total: 0).fraction
-        XCTAssertFalse(f.isNaN); XCTAssertGreaterThan(f, 0.49); XCTAssertLessThan(f, 0.86)
+        XCTAssertFalse(f.isNaN); XCTAssertEqual(f, 0.5, accuracy: 0.0001)
     }
 }

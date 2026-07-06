@@ -57,7 +57,7 @@ final class MCPSandboxTests: XCTestCase {
     func testAppGroupIdentifierShape() {
         XCTAssertTrue(MCPSidecar.appGroupID.hasSuffix(MCPSidecar.appBundleID),
                       "App Group should be <TEAMID>.\(MCPSidecar.appBundleID)")
-        XCTAssertTrue(MCPSidecar.appGroupID.contains("."), "macOS App Group ids are team-prefixed")
+        XCTAssertEqual(MCPSidecar.appGroupID, "A4ABW5VD88." + MCPSidecar.appBundleID, "App Group is exactly <TEAMID>.<bundleID>")
     }
 
     /// `realHomeDirectory` (passwd-derived) is the REAL `~`, never an app container — that's the whole

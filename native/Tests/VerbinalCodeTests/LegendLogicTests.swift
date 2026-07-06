@@ -28,7 +28,13 @@ final class LegendLogicTests: XCTestCase {
     func testEnabledCategoryStyleCarriesBuiltinMaterialAndNeutralHeight() {
         for c in PrimitiveCategory.allCases {
             let s = BoardLegend.enabledCategoryStyle(c)
-            let mat = BoardLegend.builtinMaterial(c)
+            let mat: (roughness: Float, metalness: Float)
+            switch c {
+            case .function: mat = (0.38, 0.0)
+            case .file:     mat = (0.45, 0.0)
+            case .module:   mat = (0.60, 0.0)
+            case .package:  mat = (0.5, 0.28)
+            }
             XCTAssertEqual(s.roughness, mat.roughness, "\(c) roughness = built-in")
             XCTAssertEqual(s.metalness, mat.metalness, "\(c) metalness = built-in")
             XCTAssertEqual(s.heightScale, 1, "\(c) starts at neutral height")

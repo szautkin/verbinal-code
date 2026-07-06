@@ -63,7 +63,7 @@ final class ChangeBatcherTests: XCTestCase {
         // An event every 0.3s (< quiet window) would never flush on quiet alone — maxWait must force it.
         var t = 0.0
         while t < 2.2 { b.ingest(["/repo/f\(Int(t*10)).swift"]); t += 0.3; clock.advance(to: t) }
-        XCTAssertGreaterThanOrEqual(batches.count, 1, "the max-wait cap flushes a non-stop stream")
+        XCTAssertEqual(batches.count, 1, "the max-wait cap flushes the non-stop stream exactly once (quiet never fires)")
     }
 
     func testStructuralFlagSurfacedAndDropsNoise() {

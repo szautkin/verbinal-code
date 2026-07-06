@@ -41,12 +41,16 @@ final class BoardSceneTests: XCTestCase {
         let board = BoardScene.build(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
                                      callEdges: f.edges, externalRefs: f.refs, mode: .function)
         // The cross-file call arc is reachable from BOTH function ids (select either end → it glows).
-        XCTAssertTrue(nonEmpty(board.linksBySelectable, f.alpha.id))
-        XCTAssertTrue(nonEmpty(board.linksBySelectable, f.beta.id))
+        // alpha owns its call arc (12) AND its own network beam (10, keyed under ref.functionID) = 22;
+        // beta owns only the shared arc (12).
+        XCTAssertEqual(board.linksBySelectable[f.alpha.id]?.count, 22,
+                       "alpha = 12-seg call arc + 10-seg network beam (the beam keys under its function id)")
+        XCTAssertEqual(board.linksBySelectable[f.beta.id]?.count, 12,
+                       "…and the same arc is reachable from beta (no beam — beta touches no channel)")
         // The sky beam is keyed under the channel.
-        XCTAssertTrue(nonEmpty(board.linksBySelectable, "ch:network"))
+        XCTAssertEqual(board.linksBySelectable["ch:network"]?.count, 10, "the network beam (10 segments) is keyed under the channel")
         // The import riser belongs to the PACKAGE key — never the importing file (load-bearing).
-        XCTAssertTrue(nonEmpty(board.linksBySelectable, "pkg:Foundation"))
+        XCTAssertEqual(board.linksBySelectable["pkg:Foundation"]?.count, 1, "exactly one import riser (a.swift→Foundation) under the package key")
         XCTAssertNil(board.linksBySelectable["a.swift"], "function mode never keys links by bare file path")
     }
 
@@ -275,7 +279,9 @@ final class BoardSceneTests: XCTestCase {
         let imp = board.segmentsByKind[.imports]?.count ?? 0
         let ext = board.segmentsByKind[.external]?.count ?? 0
         let cal = board.segmentsByKind[.calls]?.count ?? 0
-        XCTAssertGreaterThan(imp, 0); XCTAssertGreaterThan(ext, 0); XCTAssertGreaterThan(cal, 0)
+        XCTAssertEqual(imp, 1, "one import riser — a.swift imports Foundation (a single straight segment)")
+        XCTAssertEqual(ext, 10, "one network beam = 10 gradient segments (addBeam n=10)")
+        XCTAssertEqual(cal, 12, "one alpha→beta call arc = 12 bézier segments (arc() steps=12)")
         XCTAssertEqual(imp + ext + cal, board.segments.count, "kind tagging must partition the segments")
     }
 

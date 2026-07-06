@@ -94,7 +94,8 @@ final class ConstructClassifierTests: XCTestCase {
     }
 
     func testConfidenceClearsFloorWhenClassified() {
-        XCTAssertGreaterThanOrEqual(classify(fn("reduceTree", kind: .pure)).confidence, 0.45)
+        XCTAssertEqual(classify(fn("reduceTree", kind: .pure)).confidence, 0.8458, accuracy: 0.001,
+            "reducer score 3.0 (reduce name +2, .pure +1), runner-up valueObject 0.5 → 0.30 + 0.45·min(1,3/4) + 0.25·((3-0.5)/3)")
     }
 
     func testGrammarMappingAndNewShapesReachable() {
@@ -102,10 +103,12 @@ final class ConstructClassifierTests: XCTestCase {
         XCTAssertEqual(Construct.port.shape, .torus)
         XCTAssertEqual(Construct.godObject.shape, .spikedSphere)
         XCTAssertEqual(Construct.plain.shape, .prism)
-        let used = Set(Construct.allCases.map(\.shape))
-        for s in [ShapeClass.octahedron, .icosahedron, .sphere, .cone, .pyramid, .torus, .strata, .spikedSphere, .shard] {
-            XCTAssertTrue(used.contains(s), "\(s) is the home shape of some construct")
-        }
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: Construct.allCases.map { ($0, $0.shape) }),
+            [.reducer: .octahedron, .valueObject: .icosahedron, .factory: .frustum, .entity: .sphere,
+             .useCase: .cylinder, .port: .torus, .adapter: .cone, .handler: .cappedPrism,
+             .entryPoint: .pyramid, .godObject: .spikedSphere, .isr: .shard, .eventLog: .strata,
+             .actor: .capsule, .component: .panel, .plain: .prism],
+            "each construct maps to its exact home shape (role-isomorphism §4)")
     }
 
     func testClassifyAllIsDeterministicAndKeyedById() {

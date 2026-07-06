@@ -19,7 +19,12 @@ final class SlabsPanelSnapshotTests: XCTestCase {
         ])
         m.functionsByFile = [:]; m.importsByFile = [:]; m.callEdges = []; m.externalRefs = []
         m.setBasesMode(true)
-        _ = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        let slabID = m.createSlab(name: "Tests", rule: GroupRule(query: ".test."))
+        XCTAssertTrue(slabID.hasPrefix(Slab.keyPrefix))
+        XCTAssertEqual(m.overlay.slabs.count, 1)
+        XCTAssertEqual(m.overlay.slabs.first?.name, "Tests")
+        XCTAssertEqual(m.overlay.slabs.first?.rule?.query, ".test.")
+        XCTAssertEqual(m.overlay.slabs.first?.id, slabID)
         m.focusPlate(m.basePartition.bases[0].id)   // board-selected island → its row highlights + expands
 
         let size = NSSize(width: 340, height: 640)

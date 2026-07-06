@@ -179,7 +179,7 @@ final class PlateControlTests: XCTestCase {
         let offs = AppModel.plateFileOffsets(repo: r) ?? [:]
         let board = BoardScene.build(repo: r, functionsByFile: [:], importsByFile: [:], callEdges: [],
                                      externalRefs: [], offsets: offs, platesActive: true, plateShape: .octagon, mode: .file)
-        XCTAssertFalse(board.instancesByClass[.octagon]?.isEmpty ?? true, "octagon plate slabs rendered")
+        XCTAssertEqual(board.instancesByClass[.octagon]?.count, 2, "one octagon slab per module (alpha, beta)")
         XCTAssertEqual(PlateShape.circle.shapeClass, .cylinder)
         XCTAssertEqual(PlateShape.rect.shapeClass, .prism)
     }

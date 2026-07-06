@@ -41,8 +41,8 @@ final class FileMarkingTests: XCTestCase {
         for mode in [ViewMode.file, ViewMode.function] {
             let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: [:],
                                          callEdges: [], externalRefs: [], legend: legend, mode: mode)
-            XCTAssertFalse(board.instancesByClass[.cone]?.isEmpty ?? true,
-                           "\(mode): the shape-marked file emits a cone")
+            XCTAssertEqual(board.instancesByClass[.cone]?.count, 1,
+                           "\(mode): the shape-marked file emits exactly one cone")
             let conePick = board.picks.first { $0.shape == .cone && NodeID.of($0.target) == "file:a.ts" }
             XCTAssertNotNil(conePick, "\(mode): the cone is pickable AS the file")
             let bPick = board.picks.first { NodeID.of($0.target) == "file:b.ts" }

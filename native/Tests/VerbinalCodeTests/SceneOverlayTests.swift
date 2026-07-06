@@ -37,9 +37,8 @@ final class SceneOverlayTests: XCTestCase {
                                members: ["file:core/Engine.swift"],      // explicit
                                rule: GroupRule(under: "app/"))           // + rule
         let members = SceneOverlay().effectiveMembers(of: group, in: g)
-        XCTAssertTrue(members.contains("file:core/Engine.swift"))         // explicit
-        XCTAssertTrue(members.contains("file:app/Main.swift"))            // rule
-        XCTAssertTrue(members.contains("file:app/Util.swift"))           // rule
+        XCTAssertEqual(members, ["file:core/Engine.swift", "file:app/Main.swift", "file:app/Util.swift", "fn:app/Main.swift#main#0"],
+                       "explicit ∪ rule(under: app/): the two app files AND the function node (its path is app/Main.swift, so it matches the app/ prefix)")
     }
 
     func testRuleOnlyGroupMatchesGraph() {

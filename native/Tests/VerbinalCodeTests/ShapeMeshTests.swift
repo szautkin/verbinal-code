@@ -46,5 +46,6 @@ final class ShapeMeshTests: XCTestCase {
         XCTAssertEqual(ShapeClass.prism.rawValue, 0)
         XCTAssertEqual(ShapeClass.capsule.rawValue, 5)
         XCTAssertEqual(ShapeClass.sphere.rawValue, 6, "the lexicon is appended after the original six")
+        XCTAssertEqual(ShapeClass.octagon.rawValue, 15, "octagon (the persisted default base) stays last — new cases append after it, never before")
     }
 }

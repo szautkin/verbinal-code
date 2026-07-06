@@ -263,7 +263,7 @@ final class AppModelCoverageTests: XCTestCase {
         XCTAssertEqual(m.activePlateModule, slab, "the slab becomes the active plate")
         XCTAssertEqual(m.sceneVersion, sv, "grab-for-move must NOT bump sceneVersion (no mid-drag rebuild → no snap-back)")
         m.activePlateModule = nil                       // a normal change DOES rebuild the focus visual
-        XCTAssertGreaterThan(m.sceneVersion, sv, "a normal activePlateModule change still bumps sceneVersion")
+        XCTAssertEqual(m.sceneVersion, sv + 1, "a normal activePlateModule change bumps sceneVersion by exactly one")
     }
 
     /// Escape's `clearAllInteraction` resets selection + the active plate + every tool mode in one shot.
@@ -288,21 +288,21 @@ final class AppModelCoverageTests: XCTestCase {
         var sv = m.sceneVersion
         m.setBaseCollapsed(first, true)
         XCTAssertEqual(m.collapsedBases, [first], "exactly the one base is collapsed")
-        XCTAssertGreaterThan(m.sceneVersion, sv, "collapsing bumps sceneVersion (board rebuilds)")
+        XCTAssertEqual(m.sceneVersion, sv + 1, "collapsing bumps sceneVersion by exactly one")
 
         sv = m.sceneVersion
         m.setBaseCollapsed(first, false)
         XCTAssertTrue(m.collapsedBases.isEmpty, "un-collapsing removes it")
-        XCTAssertGreaterThan(m.sceneVersion, sv)
+        XCTAssertEqual(m.sceneVersion, sv + 1, "un-collapsing bumps sceneVersion by exactly one")
 
         sv = m.sceneVersion
         m.collapseAllBases(true)
         XCTAssertEqual(m.collapsedBases, Set(ids), "collapse-all = every current base id")
-        XCTAssertGreaterThan(m.sceneVersion, sv)
+        XCTAssertEqual(m.sceneVersion, sv + 1, "collapse-all bumps sceneVersion by exactly one")
 
         sv = m.sceneVersion
         m.collapseAllBases(false)
         XCTAssertTrue(m.collapsedBases.isEmpty, "collapse-all(false) clears the set")
-        XCTAssertGreaterThan(m.sceneVersion, sv)
+        XCTAssertEqual(m.sceneVersion, sv + 1, "collapse-all(false) bumps sceneVersion by exactly one")
     }
 }

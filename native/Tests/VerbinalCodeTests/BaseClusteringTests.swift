@@ -69,7 +69,7 @@ final class BaseClusteringTests: XCTestCase {
 
         // The decoupled roles split into separate islands.
         XCTAssertNotNil(byPath["src/roles/guardian"], "guardian is its own base")
-        XCTAssertNotNil(byPath["src/roles/coach"], "coach is its own base")
+        XCTAssertEqual(byPath["src/roles/coach"]?.files, ["src/roles/coach/cHome.ts"], "coach base holds exactly its one file")
         XCTAssertNotNil(byPath["src/roles/skater"], "skater is its own base")
         XCTAssertEqual(byPath["src/roles/guardian"]?.files.count, 2)
         XCTAssertEqual(byPath["src/roles"]?.files.count ?? 0, 0, "no empty roles-remainder base is emitted")
@@ -84,7 +84,7 @@ final class BaseClusteringTests: XCTestCase {
             p.links.first { $0.from == from && $0.to == to }
         }
         // Every role links INTO the store hub…
-        XCTAssertNotNil(link("base:src/roles/guardian", "base:src/store"))
+        XCTAssertEqual(link("base:src/roles/guardian", "base:src/store")?.weight, 2, "both guardian files call the store → bundled weight 2")
         XCTAssertNotNil(link("base:src/roles/coach", "base:src/store"))
         XCTAssertNotNil(link("base:src/roles/skater", "base:src/store"))
         // …and the decoupled roles have NO link between each other.
@@ -108,7 +108,7 @@ final class BaseClusteringTests: XCTestCase {
         let store = "base:src/store"
         let storeLinks = p.links(forBase: store)
         XCTAssertEqual(storeLinks.outbound.count, 0, "the hub depends on nothing")
-        XCTAssertGreaterThanOrEqual(storeLinks.inbound.count, 3, "every role depends on the hub")
+        XCTAssertEqual(storeLinks.inbound.count, 3, "exactly the three roles (guardian/coach/skater) depend on the hub — no more, no fewer")
         XCTAssertTrue(storeLinks.inbound.allSatisfy { $0.to == store })
 
         // guardian: depends on the store, depended on by none.
@@ -117,8 +117,7 @@ final class BaseClusteringTests: XCTestCase {
         XCTAssertTrue(g.outbound.contains { $0.to == store })
 
         // totalLOC = Σ base loc.
-        XCTAssertEqual(p.totalLOC, p.bases.reduce(0) { $0 + $1.loc })
-        XCTAssertGreaterThan(p.totalLOC, 0)
+        XCTAssertEqual(p.totalLOC, 1500, "Σ base loc = all 8 files (store 600 + guardian 400 + coach 200 + skater 200 + util 100)")
     }
 
     func testDeterministic() {

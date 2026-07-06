@@ -34,7 +34,9 @@ final class MetaRepoStoreTests: XCTestCase {
         XCTAssertEqual(a.id, b.id, "same repo root → same project (re-activated, not duplicated)")
         XCTAssertEqual(store.listProjects().count, 1)
         XCTAssertEqual(store.project(forRepoRoot: "/r/one")?.id, a.id)
-        XCTAssertGreaterThan(b.lastOpenedAt, a.lastOpenedAt, "re-activation bumps lastOpenedAt")
+        XCTAssertEqual(a.lastOpenedAt, now)
+        XCTAssertEqual(b.lastOpenedAt, now.addingTimeInterval(60), "re-activation sets lastOpenedAt to the new now")
+        XCTAssertEqual(b.createdAt, a.createdAt, "re-activation does NOT bump createdAt")
 
         let c = store.createOrActivate(repoRoot: "/r/two", name: "two", now: now)
         XCTAssertNotEqual(c.id, a.id, "a different repo root → a different project")

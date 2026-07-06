@@ -39,12 +39,13 @@ final class MCPServerTests: XCTestCase {
                                    "params": ["name": "describe_app", "arguments": [String: Any]()]]
         let resp = parse(server.handle(rpc(call)))
         let content = (resp?["result"] as? [String: Any])?["content"] as? [[String: Any]]
-        XCTAssertTrue((content?.first?["text"] as? String)?.contains("Verbinal") ?? false)
+        XCTAssertTrue((content?.first?["text"] as? String)?.hasPrefix("Verbinal Code — a native macOS app.") ?? false, "describe_app returns the CodeWorld overview, not just any string mentioning Verbinal")
     }
 
     func testUnknownMethodAndTool() {
         let server = MCPServer(tools: [])
-        XCTAssertNotNil(parse(server.handle(rpc(["jsonrpc": "2.0", "id": 4, "method": "bogus"])))?["error"])
+        let bogus = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 4, "method": "bogus"])))
+        XCTAssertEqual((bogus?["error"] as? [String: Any])?["code"] as? Int, -32601, "unknown method → -32601 Method not found")
         XCTAssertNil(server.handle(rpc(["jsonrpc": "2.0", "method": "notifications/initialized"])), "notifications get no reply")
     }
 
@@ -81,7 +82,9 @@ final class MCPServerTests: XCTestCase {
         }
 
         let tools = (parse(got)?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
-        XCTAssertGreaterThan(tools?.count ?? 0, 5, "round-tripped tools/list over the socket")
+        let names = Set((tools ?? []).compactMap { $0["name"] as? String })
+        XCTAssertGreaterThan(names.count, 5, "round-tripped tools/list over the socket")
+        XCTAssertTrue(names.contains("camera_orbit"), "the socket round-tripped the REAL tool list, not a garbled frame")
     }
 
     struct TimeoutError: Error {}

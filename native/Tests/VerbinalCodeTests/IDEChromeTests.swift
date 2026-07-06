@@ -64,6 +64,11 @@ final class IDEChromeTests: XCTestCase {
         m.projectStore.activate(repoRoot: "/repo/newer", name: "newer")
         let names = m.recentProjects.map(\.name)
         XCTAssertEqual(names.first, "newer", "the switcher lists newest first")
-        XCTAssertTrue(names.contains("older"))
+        // projectStore is the shared per-pid disk store (other test classes may seed it), so filter to
+        // just this test's two projects and pin their exact order + multiplicity: this catches a flipped
+        // sort comparator (would yield ["older","newer"]), a dedup regression (a dup "newer"/"older"), and
+        // a dropped/phantom entry — a bare contains("older") passes through all three.
+        let ours = names.filter { $0 == "newer" || $0 == "older" }
+        XCTAssertEqual(ours, ["newer", "older"], "newest-opened first, then the older one — each exactly once")
     }
 }

@@ -10,8 +10,8 @@ final class PeopleTests: XCTestCase {
 
     func testPersonMeshIsWellFormed() {
         let (verts, idx) = PersonMesh.make()
-        XCTAssertGreaterThan(verts.count, 0)
-        XCTAssertFalse(idx.isEmpty)
+        XCTAssertEqual(verts.count, 216, "9 flat-shaded boxes × 6 faces × 4 verts")
+        XCTAssertEqual(idx.count, 324, "9 boxes × 6 faces × 6 indices")
         XCTAssertEqual(idx.count % 3, 0, "triangles")
         for i in idx { XCTAssertLessThan(Int(i), verts.count, "index in range") }
 

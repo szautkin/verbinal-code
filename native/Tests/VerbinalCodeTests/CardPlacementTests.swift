@@ -25,7 +25,7 @@ final class CardPlacementTests: XCTestCase {
     func testPrefersAboveAndNeverCoversTheAnchor() {
         let anchor = CGPoint(x: 600, y: 700)
         let c = CardPlacement.best(anchor: anchor, card: card, viewport: viewport).center
-        XCTAssertLessThan(c.y, anchor.y, "with room and nothing to avoid, the card sits ABOVE (a callout)")
+        XCTAssertEqual(c, CGPoint(x: 600, y: 464), "slot 0 (above): x=anchor.x, y=anchor.y-(gap+hh)=700-236")
         XCTAssertFalse(rect(c).contains(anchor), "the card never covers the shape it annotates")
         assertOnScreen(c)
     }
@@ -33,7 +33,7 @@ final class CardPlacementTests: XCTestCase {
     func testFlipsBelowWhenTheAnchorIsNearTheTop() {
         let anchor = CGPoint(x: 600, y: 60)
         let c = CardPlacement.best(anchor: anchor, card: card, viewport: viewport).center
-        XCTAssertGreaterThan(c.y, anchor.y, "no room above → the card flips BELOW")
+        XCTAssertEqual(c, CGPoint(x: 600, y: 296), "above (slot 0) would cover the anchor → slot 1 below wins: y=anchor.y+(gap+hh)=60+236")
         XCTAssertFalse(rect(c).contains(anchor))
         assertOnScreen(c)
     }
@@ -53,7 +53,7 @@ final class CardPlacementTests: XCTestCase {
                           "the card stays off the island (tiny slivers at most)")
         XCTAssertTrue(r.intersection(toolbar).isNull || r.intersection(toolbar).height < 2,
                       "…and never slides under the toolbar strip")
-        XCTAssertLessThan(c.x, island.minX, "the empty sea is to the LEFT — that's where the card goes")
+        XCTAssertEqual(c, CGPoint(x: 140, y: 500), "ring-1 slots all cover the anchor or overlap the island; the left-edge slot 8 (x=hw+margin=140, y=anchor.y) is the unique minimum at score 320")
         assertOnScreen(c)
     }
 

@@ -6,11 +6,11 @@ import XCTest
 /// no function glyphs/cards/call-graph; routing them through ParserKit is a tracked follow-up, not a bug.
 final class FunctionExtractorScopeTests: XCTestCase {
     func testSupportedLanguagesExtractFunctions() {
-        XCTAssertFalse(FunctionExtractor.extract(path: "a.swift", content: "func foo() {\n}\n").isEmpty)
-        XCTAssertFalse(FunctionExtractor.extract(path: "a.js", content: "function foo() {\n}\n").isEmpty)
-        XCTAssertFalse(FunctionExtractor.extract(path: "a.ts", content: "function foo() {\n}\n").isEmpty)
-        XCTAssertFalse(FunctionExtractor.extract(path: "a.tsx", content: "function Foo() {\n  return null\n}\n").isEmpty)
-        XCTAssertFalse(FunctionExtractor.extract(path: "a.py", content: "def foo():\n    return 1\n").isEmpty)
+        XCTAssertEqual(FunctionExtractor.extract(path: "a.swift", content: "func foo() {\n}\n").map(\.name), ["foo"])
+        XCTAssertEqual(FunctionExtractor.extract(path: "a.js", content: "function foo() {\n}\n").map(\.name), ["foo"])
+        XCTAssertEqual(FunctionExtractor.extract(path: "a.ts", content: "function foo() {\n}\n").map(\.name), ["foo"])
+        XCTAssertEqual(FunctionExtractor.extract(path: "a.tsx", content: "function Foo() {\n  return null\n}\n").map(\.name), ["Foo"])
+        XCTAssertEqual(FunctionExtractor.extract(path: "a.py", content: "def foo():\n    return 1\n").map(\.name), ["foo"])
     }
 
     /// The id is keyed on an occurrence index, not startLine — so a line shift (blank line inserted above)

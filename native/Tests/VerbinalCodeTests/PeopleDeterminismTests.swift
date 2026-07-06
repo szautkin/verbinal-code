@@ -56,7 +56,7 @@ final class PeopleDeterminismTests: XCTestCase {
         let b = try walkerPositions(device: device, board: board, seed: 0xABCD_1234)
 
         XCTAssertEqual(a.count, b.count, "same seed → same number of walkers")
-        XCTAssertGreaterThan(a.count, 0, "walkers actually spawned (the board has targets)")
+        XCTAssertEqual(a.count, 3, "setWanderers(3) on an 8-box board (maxPeople 12) spawns exactly 3 walkers")
         for (i, (pa, pb)) in zip(a, b).enumerated() {
             XCTAssertEqual(pa.x, pb.x, accuracy: 1e-6, "walker \(i) X reproduced under the same seed")
             XCTAssertEqual(pa.y, pb.y, accuracy: 1e-6, "walker \(i) Y reproduced under the same seed")

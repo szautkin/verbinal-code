@@ -35,6 +35,6 @@ final class GlossaryTests: XCTestCase {
         XCTAssertEqual(Glossary.abbreviatePackage("URLSession"), "URLS")   // camelCase initials, clipped
         XCTAssertEqual(Glossary.abbreviatePackage("SwiftUI"), "SUI")       // camelCase initials
         XCTAssertEqual(Glossary.abbreviatePackage("react-dom"), "RD")      // separator initials
-        XCTAssertLessThanOrEqual(Glossary.abbreviatePackage("a-very-long-package-name").count, 5)
+        XCTAssertEqual(Glossary.abbreviatePackage("a-very-long-package-name"), "AVLPN")
     }
 }

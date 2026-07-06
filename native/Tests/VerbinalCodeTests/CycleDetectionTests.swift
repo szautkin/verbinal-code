@@ -37,7 +37,7 @@ final class CycleDetectionTests: XCTestCase {
                      e("d.swift#d#0", "e.swift#e#0")]                                    // d→e acyclic tail
         let fn = CycleDetection.functionCycles(callEdges: edges)
         XCTAssertEqual(fn.count, 1)
-        XCTAssertEqual(Set(fn[0]).count, 3)
+        XCTAssertEqual(Set(fn[0]), ["a.swift#a#0", "b.swift#b#0", "c.swift#c#0"])
         XCTAssertEqual(Set(CycleDetection.fileCycles(callEdges: edges).first ?? []), ["a.swift", "b.swift", "c.swift"])
     }
 

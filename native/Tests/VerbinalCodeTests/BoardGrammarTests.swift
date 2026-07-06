@@ -11,8 +11,8 @@ final class BoardGrammarTests: XCTestCase {
                                 kind: .pure, isAsync: false, isExported: true)
         let board = BoardScene.build(repo: repo, functionsByFile: ["core/Reducer.swift": [fn]],
                                      importsByFile: [:], callEdges: [], externalRefs: [], mode: .function)
-        XCTAssertFalse(board.instancesByClass[.octahedron]?.isEmpty ?? true,
-                       "a pure 'reduce' function renders as an octahedron (reducer construct)")
+        XCTAssertEqual(board.instancesByClass[.octahedron]?.count, 1,
+                       "the single pure 'reduce' function renders as exactly one octahedron (reducer construct)")
         XCTAssertNil(board.instancesByClass[.prism]?.first { _ in true },
                      "...and not as the old default box")
     }
@@ -24,8 +24,8 @@ final class BoardGrammarTests: XCTestCase {
         let board = BoardScene.build(repo: repo, functionsByFile: ["a.swift": [fn]],
                                      importsByFile: [:], callEdges: [], externalRefs: [], mode: .function)
         // 'doThing' has no construct signal beyond kind==.event → stays the event shape (cappedPrism).
-        XCTAssertFalse(board.instancesByClass[.cappedPrism]?.isEmpty ?? true,
-                       "an unclassified function falls back to its FunctionKind shape")
+        XCTAssertEqual(board.instancesByClass[.cappedPrism]?.count, 1,
+                       "the single event/handler function renders as exactly one cappedPrism")
     }
 
     func testHighFanInFunctionStandsTaller() throws {
@@ -43,7 +43,8 @@ final class BoardGrammarTests: XCTestCase {
         }
         let hp = try XCTUnwrap(height("a.swift#popular#0"))
         let hl = try XCTUnwrap(height("a.swift#lonely#0"))
-        XCTAssertGreaterThan(hp, hl, "a heavily-depended-on function stands taller (scale ∝ √(loc·fanIn))")
+        // popular & lonely share loc(10) & shape(box) → the height ratio is exactly importance(fanIn 9)/importance(fanIn 0)
+        XCTAssertEqual(hp / hl, 1.4, accuracy: 0.01, "fanIn-9 glyph is exactly 1.4× the fanIn-0 glyph (importance = 0.8 + 0.2·√fanIn)")
     }
 
     @MainActor

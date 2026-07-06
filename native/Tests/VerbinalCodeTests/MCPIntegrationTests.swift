@@ -24,7 +24,9 @@ final class MCPIntegrationTests: XCTestCase {
         // Other top-level keys + other servers untouched.
         XCTAssertEqual(root["globalSetting"] as? Bool, true)
         let servers = root["mcpServers"] as? [String: Any]
-        XCTAssertNotNil(servers?["some-other-server"])
+        let other = servers?["some-other-server"] as? [String: Any]
+        XCTAssertEqual(other?["command"] as? String, "/usr/bin/other", "an unrelated server's command survives the merge unchanged")
+        XCTAssertEqual(other?["args"] as? [String], ["x"], "an unrelated server's args survive unchanged")
         // Our entry's command updated; pre-existing non-command field (env) preserved.
         let mine = servers?["verbinal-code"] as? [String: Any]
         XCTAssertEqual(mine?["command"] as? String, "/new/verbinal")

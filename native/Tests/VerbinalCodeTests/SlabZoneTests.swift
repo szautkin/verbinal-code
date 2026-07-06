@@ -20,8 +20,8 @@ final class SlabZoneTests: XCTestCase {
         let occ: [(center: SIMD2<Float>, radius: Float)] = [(SIMD2(0, 0), 5), (SIMD2(9, 0), 5), (SIMD2(0, 9), 5)]
         let c = AppModel.nonOverlappingCenter(start: SIMD2<Float>(0, 0), radius: 4, occupied: occ)
         for o in occ {
-            XCTAssertGreaterThanOrEqual(simd_distance(c, o.center), o.radius + 4 - 0.001,
-                                        "placed zone must not overlap the island at \(o.center)")
+            XCTAssertGreaterThanOrEqual(simd_distance(c, o.center), o.radius + 4 + 1.5 - 0.001,
+                                        "placed zone clears every island by the full radius + radius(4) + gap(1.5)")
         }
     }
 

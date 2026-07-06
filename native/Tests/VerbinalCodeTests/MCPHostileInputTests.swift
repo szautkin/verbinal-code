@@ -33,7 +33,9 @@ final class MCPHostileInputTests: XCTestCase {
         let server = MCPServer(tools: VerbinalTools.all(model: freshModel()))
         for bad in [1e300, -1e300] {
             let out = try call(server, "list_files", ["limit": bad])
-            XCTAssertFalse(out.isEmpty, "limit \(bad) should yield a response, not a crash")
+            // int() rejects the non-representable Double (Int(exactly:) -> nil) -> default limit 200 -> all 5 fixture files.
+            XCTAssertEqual(out, "[\"f0.ts\",\"f1.ts\",\"f2.ts\",\"f3.ts\",\"f4.ts\"]",
+                           "overflow arg falls back to the default limit, not 0/empty/crash")
         }
         _ = try call(server, "get_structure", ["depth": 1e18])
         _ = try call(server, "find_nodes", ["limit": 1e300])
@@ -52,9 +54,17 @@ final class MCPHostileInputTests: XCTestCase {
         let m = freshModel()
         let slabID = m.createSlab(name: "Z")   // raw slab: id
         let a = AppActions(model: m)
-        for (x, z, r) in [(Double.infinity, 0.0, 1.0), (Double.nan, Double.nan, Double.nan), (1e300, -1e300, 1e300)] {
+        // Huge FINITE inputs clamp EXACTLY to the ±100_000 board bounds — the sanitization contract.
+        XCTAssertEqual(a.setSlabGeometry(slabID, 1e300, -1e300, 1e300),
+                       "slab \(slabID): centre=(100000,-100000) radius=100000",
+                       "huge finite coords clamp to ±100_000, radius to 100_000")
+        // Non-finite inputs must not crash, must never surface inf/NaN, and (per san's fallback) preserve
+        // the slab's current centre rather than moving it — assert crash-free + inf/NaN-free output.
+        for (x, z, r) in [(Double.infinity, 0.0, 5.0), (Double.nan, Double.nan, Double.nan)] {
             let out = a.setSlabGeometry(slabID, x, z, r)
-            XCTAssertTrue(out.contains("slab \(slabID)"), "got clean string: \(out)")
+            XCTAssertTrue(out.hasPrefix("slab \(slabID): centre=("), "clean, non-crashing result: \(out)")
+            XCTAssertFalse(out.lowercased().contains("inf") || out.lowercased().contains("nan"),
+                           "sanitized output carries no inf/NaN: \(out)")
         }
     }
 
@@ -67,6 +77,6 @@ final class MCPHostileInputTests: XCTestCase {
         try Data(count: 500_000).write(to: big)   // > 400 KB cap
         let m = freshModel(); m.repo = RepoModel(root: dir.path, files: [FileEntry(path: "big.txt", loc: 1, bytes: 500_000)])
         let out = AppActions(model: m).readFile("big.txt", nil, nil)
-        XCTAssertTrue(out.contains("400 KB") || out.contains("larger"), "oversize file rejected: \(out)")
+        XCTAssertEqual(out, "could not read big.txt (larger than ~400 KB)", "oversize file rejected before load")
     }
 }

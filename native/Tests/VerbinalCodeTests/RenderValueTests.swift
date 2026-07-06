@@ -370,7 +370,18 @@ final class RenderValueTests: XCTestCase {
         let board = BoardScene.build(repo: repo, functionsByFile: [:], importsByFile: imports, callEdges: [],
                                      externalRefs: [], platesActive: true, plateShape: .octagon, mode: .file)
         let core = try XCTUnwrap(board.plateBounds["core"], "the build computed a plate footprint")
-        XCTAssertGreaterThan(core.w, 0); XCTAssertGreaterThan(core.d, 0)
+        let coreBoxes = board.picks.compactMap { p -> (path: String, c: SIMD2<Float>)? in
+            guard case .file(let path) = p.target, ParadigmClassifier.module(of: path) == "core" else { return nil }
+            return (path, SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
+        }
+        // Pin the exact set of placed core files (a.swift's external import yields a second pick for it,
+        // so the raw pick count is incidental — the DISTINCT files are the invariant).
+        XCTAssertEqual(Set(coreBoxes.map(\.path)), ["core/a.swift", "core/b.swift", "core/c.swift"],
+                       "all three core files are placed on the plate")
+        for box in coreBoxes {
+            XCTAssertTrue(box.c.x >= core.x && box.c.x <= core.x + core.w, "\(box.path) box centre lies inside the plate footprint in x")
+            XCTAssertTrue(box.c.y >= core.z && box.c.y <= core.z + core.d, "\(box.path) box centre lies inside the plate footprint in z")
+        }
     }
 
     /// The glow rubber-band MATH (the per-plate glow-pool transform applied each drag frame) is a pure
