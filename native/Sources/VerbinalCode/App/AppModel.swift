@@ -820,8 +820,8 @@ final class AppModel: ObservableObject {
     /// CodeWorld History orchestration (commit list / select / time-travel reconstruct + temp-dir cleanup).
     /// Owned here; all history @Published state stays ON AppModel (read by HistoryPanel). Built in `init`.
     private var history: HistoryController!
-    /// The spatial-overlay mutation controller (groups, and incrementally slabs/island-style/plate
-    /// transforms). Owned like `history`/`watch`; AppModel delegates to it with 1-line forwarders.
+    /// The group-overlay mutation controller — the cleanly-separable overlay slice (see OverlayController
+    /// for why slabs/island-style stay here: they're interaction-entangled). Owned like `history`/`watch`.
     private var overlayController: OverlayController!
 
     // History public surface — 1-line delegations to the owned HistoryController. The @Published history

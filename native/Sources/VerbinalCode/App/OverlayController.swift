@@ -1,10 +1,16 @@
 import Foundation
 import simd
 
-/// The SPATIAL OVERLAY mutation verbs — groups (and, incrementally, slabs / island-style / plate
-/// transforms), extracted from AppModel. Everything here funnels one-directionally through
-/// `model.overlayChanged()` (bump sceneVersion + debounced overlay.json save); there is NO coupling to
-/// the legend/marks styling concern (which stays on AppModel because the two mutate each other).
+/// The GROUP-overlay mutation verbs, extracted from AppModel. Everything here funnels one-directionally
+/// through `model.overlayChanged()` (bump sceneVersion + debounced overlay.json save) with NO coupling to
+/// anything else — the cleanly-separable slice.
+///
+/// Scope note (why not more): the audit floated folding slabs + island-style in here too, but on
+/// inspection that region is ~33 methods of which ~25 are island INTERACTION / pick / selection-mapping
+/// coupled to the partition + selection systems (a different concern from overlay persistence), the
+/// mutators dispatch into each other (island-style → slab), and moving the few clean ones would poke holes
+/// in `basesMode`'s private setter and fragment cohesive interaction code. Groups is the honest boundary;
+/// the rest stays on AppModel until/unless island-INTERACTION is first separated from overlay-MUTATION.
 ///
 /// Follows the HistoryController/WatchController template: a plain `@MainActor final class` (NOT
 /// ObservableObject) that AppModel owns via a `let` and delegates to with 1-line forwarders, so every
