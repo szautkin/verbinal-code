@@ -230,11 +230,7 @@ final class AppModel: ObservableObject {
     }
     func commitLiveSlabRadius() { guard let l = liveSlabRadius else { return }; liveSlabRadius = nil; setSlabRadius(l.id, l.radius); sceneVersion += 1 }
     @Published var activeGroupID: String?
-    /// Add a finished drag's total delta to the active group's offset (one rebuild + persist on release).
-    func nudgeActiveGroup(dx: Float, dz: Float) {
-        guard let id = activeGroupID else { return }
-        mutateGroup(id) { $0.dx += dx; $0.dz += dz }
-    }
+    func nudgeActiveGroup(dx: Float, dz: Float) { overlayController.nudgeActiveGroup(dx: dx, dz: dz) }
 
     /// The selected plate (top-level module) — armed by clicking a file/package/slab on the board while a
     /// plate/galaxy layout is showing. It's the plate a Move-drag relocates AND the focus: on change the
@@ -824,6 +820,9 @@ final class AppModel: ObservableObject {
     /// CodeWorld History orchestration (commit list / select / time-travel reconstruct + temp-dir cleanup).
     /// Owned here; all history @Published state stays ON AppModel (read by HistoryPanel). Built in `init`.
     private var history: HistoryController!
+    /// The spatial-overlay mutation controller (groups, and incrementally slabs/island-style/plate
+    /// transforms). Owned like `history`/`watch`; AppModel delegates to it with 1-line forwarders.
+    private var overlayController: OverlayController!
 
     // History public surface — 1-line delegations to the owned HistoryController. The @Published history
     // vars above stay on AppModel (HistoryPanel binds them; a test writes selectedCommit directly), so every
@@ -916,6 +915,7 @@ final class AppModel: ObservableObject {
         // back-reference + the watcher seams. Must precede the `guard` so `watch` is set on every init path.
         self.watch = WatchController(model: self, makeWatcher: makeWatcher, liveWatcher: liveWatcher)
         self.history = HistoryController(model: self)
+        self.overlayController = OverlayController(model: self)
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
         guard autoLoadOnInit else { return }
@@ -1278,7 +1278,7 @@ final class AppModel: ObservableObject {
     }
 
     private var overlaySaveWork: DispatchWorkItem?
-    private func overlayChanged() {
+    func overlayChanged() {   // internal: the owned OverlayController calls it after mutating model.overlay
         sceneVersion += 1       // immediate: the in-memory overlay drives the rebuild (no wait on disk)
         scheduleOverlaySave()   // disk persist is DEBOUNCED + off-main, so rapid edits (drag/type/assign) never stall
     }
@@ -1307,70 +1307,28 @@ final class AppModel: ObservableObject {
     }
 
     /// The concrete NodeIDs a group covers right now (explicit ∪ rule matches against the current graph).
-    func groupMembers(_ id: String) -> Set<String> {
-        guard let g = overlay.groups.first(where: { $0.id == id }) else { return [] }
-        return overlay.effectiveMembers(of: g, in: codeGraph)
-    }
-
+    // MARK: groups — 1-line delegations to the owned OverlayController (see OverlayController.swift).
+    func groupMembers(_ id: String) -> Set<String> { overlayController.groupMembers(id) }
     @discardableResult
     func createGroup(name: String, members: Set<String> = [], rule: GroupRule? = nil, colorHex: String? = nil) -> String {
-        let id = "group:\(UUID().uuidString)"
-        overlay.groups.append(BoardGroup(id: id, name: name, members: members, rule: rule, colorHex: colorHex))
-        activeGroupID = id        // newly-created group is the one Move-drag relocates
-        overlayChanged()
-        return id
+        overlayController.createGroup(name: name, members: members, rule: rule, colorHex: colorHex)
     }
     @discardableResult
     func createGroupFromSelection(name: String, colorHex: String? = nil) -> String {
-        createGroup(name: name, members: selection, colorHex: colorHex)
+        overlayController.createGroupFromSelection(name: name, colorHex: colorHex)
     }
-    func deleteGroup(_ id: String) { overlay.groups.removeAll { $0.id == id }; overlayChanged() }
-    func renameGroup(_ id: String, _ name: String) { mutateGroup(id) { $0.name = name } }
-    func addToGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.formUnion(ids) } }
-    func removeFromGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.subtract(ids) } }
-    func setGroupRule(_ id: String, _ rule: GroupRule?) { mutateGroup(id) { $0.rule = rule } }
-    func setGroupColor(_ id: String, _ colorHex: String?) { mutateGroup(id) { $0.colorHex = colorHex } }
-    func setGroupOffset(_ id: String, dx: Float, dz: Float) { mutateGroup(id) { $0.dx = dx; $0.dz = dz } }
-
-    /// Arrange the groups as concentric "onion" rings by their order (group 0 innermost → outermost),
-    /// offsetting each group's files so its centroid lands on its ring. Files on disk are untouched.
-    /// Idempotent — offsets are computed from the un-offset treemap, not the current arrangement.
-    func applyOnionLayout(spacing: Float = 6) {
-        guard let repo else { return }
-        let centers = Self.treemapCenters(repo: displayRepo ?? repo)
-        let golden = 2.39996323   // ~137.5° — spreads same-radius rings so clusters don't stack
-        for (i, g) in overlay.groups.enumerated() {
-            let pts = groupMembers(g.id).compactMap { Self.fileOfNode($0).flatMap { centers[$0] } }
-            guard !pts.isEmpty else { continue }
-            let cx = pts.reduce(Float(0)) { $0 + $1.x } / Float(pts.count)
-            let cz = pts.reduce(Float(0)) { $0 + $1.y } / Float(pts.count)
-            let radius = Double(i) * Double(spacing), angle = Double(i) * golden
-            overlay.groups[i].dx = Float(radius * cos(angle)) - cx
-            overlay.groups[i].dz = Float(radius * sin(angle)) - cz
-        }
-        overlayChanged()
-    }
-    /// Clear all group rearrange offsets AND scatter (back to the packed treemap layout).
-    func resetLayout() {
-        for i in overlay.groups.indices { overlay.groups[i].dx = 0; overlay.groups[i].dz = 0; overlay.groups[i].scatter = 0 }
-        overlayChanged()
-    }
-
-    /// Spread a group's members apart, fanning them out about the group's centre without touching disk
-    /// (and without moving non-members). `setGroupScatter` is absolute; `scatterActiveGroup` is the
-    /// incremental UI gesture — press repeatedly to spread more, negative to gather back. Reset Layout
-    /// (or scatter back to 0) un-spreads. Clamped so members don't fly off the board.
-    func setGroupScatter(_ id: String, _ amount: Float) { mutateGroup(id) { $0.scatter = max(0, min(3, amount)) } }
-    func groupScatter(_ id: String) -> Float { overlay.groups.first { $0.id == id }?.scatter ?? 0 }
-    func scatterActiveGroup(by delta: Float = 0.35) {
-        guard let id = activeGroupID else { return }
-        setGroupScatter(id, groupScatter(id) + delta)
-    }
-    private func mutateGroup(_ id: String, _ body: (inout BoardGroup) -> Void) {
-        guard let i = overlay.groups.firstIndex(where: { $0.id == id }) else { return }
-        body(&overlay.groups[i])
-        overlayChanged()
-    }
+    func deleteGroup(_ id: String) { overlayController.deleteGroup(id) }
+    func renameGroup(_ id: String, _ name: String) { overlayController.renameGroup(id, name) }
+    func addToGroup(_ id: String, _ ids: Set<String>) { overlayController.addToGroup(id, ids) }
+    func removeFromGroup(_ id: String, _ ids: Set<String>) { overlayController.removeFromGroup(id, ids) }
+    func setGroupRule(_ id: String, _ rule: GroupRule?) { overlayController.setGroupRule(id, rule) }
+    func setGroupColor(_ id: String, _ colorHex: String?) { overlayController.setGroupColor(id, colorHex) }
+    func setGroupOffset(_ id: String, dx: Float, dz: Float) { overlayController.setGroupOffset(id, dx: dx, dz: dz) }
+    func applyOnionLayout(spacing: Float = 6) { overlayController.applyOnionLayout(spacing: spacing) }
+    func resetLayout() { overlayController.resetLayout() }
+    func setGroupScatter(_ id: String, _ amount: Float) { overlayController.setGroupScatter(id, amount) }
+    func groupScatter(_ id: String) -> Float { overlayController.groupScatter(id) }
+    func scatterActiveGroup(by delta: Float = 0.35) { overlayController.scatterActiveGroup(by: delta) }
 
     // MARK: user slabs — place files on islands by filter rule and/or by hand (see `effectivePartition`)
     /// Slabs in priority order (lowest `order` first) — the order a file is claimed in.
