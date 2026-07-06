@@ -1,0 +1,63 @@
+name: CI
+
+# Mirrors .githooks/pre-push so the gate runs on GitHub even when a push used --no-verify.
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build + test (macOS)
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.app || true
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Cache SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/.build
+            native/ParserKit/.build
+          key: spm-${{ runner.os }}-${{ hashFiles('native/Package.resolved', 'native/ParserKit/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Build (warnings-as-errors would be ideal; assert 0 warnings)
+        working-directory: native
+        run: |
+          set -o pipefail
+          swift build 2>&1 | tee build.log
+          if grep -q "warning:" build.log; then echo "::error::build produced warnings"; exit 1; fi
+
+      - name: Test — app
+        working-directory: native
+        run: swift test
+
+      - name: Test — ParserKit (path dependency; the FP-free soundness oracle lives here)
+        working-directory: native/ParserKit
+        run: swift test
+
+      - name: Invariant — shipped binary links zero tree-sitter
+        working-directory: native
+        run: |
+          swift build --product VerbinalCode
+          BIN=.build/debug/VerbinalCode
+          if nm -a "$BIN" 2>/dev/null | grep -Eiq 'ts_parser|ts_tree|tree_sitter|SwiftTreeSitter'; then
+            echo "::error::tree-sitter symbols linked into the app (must be test-only)"; exit 1
+          fi
+
+      - name: Perf budgets (§6, release)
+        working-directory: native
+        run: PERF=1 swift test -c release --filter PerfBenchmarkTests

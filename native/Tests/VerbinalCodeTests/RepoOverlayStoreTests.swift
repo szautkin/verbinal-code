@@ -66,6 +66,28 @@ final class RepoOverlayStoreTests: XCTestCase {
                        "an otherwise-empty .verbinal-code folder is cleaned up with the file")
     }
 
+    /// Cross-version data-loss guard: this build must NOT overwrite an on-disk overlay written by a NEWER
+    /// schema (it would drop the keys it can't decode, clobbering a teammate's committed fields).
+    func testSaveRefusesToClobberANewerSchema() throws {
+        let store = RepoOverlayStore()
+        let root = repoRoot.path
+        // Simulate a teammate's file from a future build: same shape + a version above ours + an unknown key.
+        let dir = repoRoot.appendingPathComponent(".verbinal-code")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let future = "{\n  \"version\" : \(SceneOverlay.schemaVersion + 1),\n  \"futureOnlyKey\" : 42,\n  \"groups\" : []\n}"
+        let url = dir.appendingPathComponent("overlay.json")
+        try future.write(to: url, atomically: true, encoding: .utf8)
+
+        let mine = sampleOverlay(insertOrder: ["m.swift"])
+        XCTAssertFalse(store.save(mine, root: root), "save must decline to overwrite a newer-schema file")
+        let onDisk = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains("futureOnlyKey"), "the teammate's newer file is preserved untouched")
+
+        // An EQUAL-or-older on-disk version is fine to overwrite.
+        try "{ \"version\" : 1, \"groups\" : [] }".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertTrue(store.save(mine, root: root), "same-or-older schema overwrites normally")
+    }
+
     func testEchoGuardIgnoresOwnWriteButAdoptsExternalOne() throws {
         let store = RepoOverlayStore()
         let root = repoRoot.path

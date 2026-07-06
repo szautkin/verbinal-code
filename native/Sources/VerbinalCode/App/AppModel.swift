@@ -974,6 +974,11 @@ final class AppModel: ObservableObject {
             // way, and blaming the folder sends the user down the wrong path.
             a.messageText = "Git isn’t available"
             a.informativeText = "Verbinal Code reads repositories with Apple’s git, which needs the Xcode Command Line Tools. Install them by running “xcode-select --install” in Terminal, then open the repository again."
+        } else if FileManager.default.fileExists(atPath: (root as NSString).appendingPathComponent(".git")) {
+            // It IS a git repo — it just has no tracked files (fresh `git init`, or everything is gitignored).
+            // Blaming the folder ("not a git repository") would be misleading.
+            a.messageText = "Nothing to show yet"
+            a.informativeText = "“\((root as NSString).lastPathComponent)” is a git repository, but it has no tracked files yet — commit some files (or check your .gitignore), then open it again."
         } else {
             a.messageText = "Couldn’t open that folder"
             a.informativeText = "“\((root as NSString).lastPathComponent)” doesn’t look like a readable git repository — git reported no files. Open the repository’s root folder (the one containing .git)."

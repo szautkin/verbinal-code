@@ -49,6 +49,12 @@ struct SceneOverlay: Codable, Equatable {
     var baseCaptions: [String: String] = [:]
     var version: Int = 1
 
+    /// The overlay schema version THIS build fully understands and writes. Bump it whenever a new
+    /// persisted key is added. The committable-copy writer refuses to overwrite an on-disk overlay whose
+    /// `version` exceeds this — so an OLDER build can't re-commit a lossy file (unknown keys dropped on
+    /// decode) over a newer teammate's `.verbinal-code/overlay.json` and silently lose their fields.
+    static let schemaVersion = 1
+
     static let `default` = SceneOverlay()
 
     init() {}

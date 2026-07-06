@@ -114,15 +114,34 @@ final class RepoOverlayStore: @unchecked Sendable {
         loadShardIfExternallyChanged(SceneOverlay.self, root: root, file: Self.fileName)
     }
 
+    /// Peek ONLY the on-disk overlay's schema version (cheap) to decide whether writing over it would
+    /// discard a newer build's fields.
+    private struct VersionPeek: Decodable { var version: Int? }
+    private func onDiskOverlaySchemaIsNewer(root: String) -> Bool {
+        guard let data = try? Data(contentsOf: Self.url(root: root, file: Self.fileName)),
+              data.count <= Self.maxShardBytes,
+              let peek = try? JSONDecoder().decode(VersionPeek.self, from: data),
+              let v = peek.version else { return false }
+        return v > SceneOverlay.schemaVersion
+    }
+
     /// Write `overlay` into the repo, synchronously (enable-toggle + quit-flush paths). Creates
-    /// `.verbinal-code/`; atomic write; skips the disk write when the bytes wouldn't change.
+    /// `.verbinal-code/`; atomic write; skips the disk write when the bytes wouldn't change — AND refuses
+    /// to overwrite a file written by a NEWER schema (this build would drop keys it can't decode, clobbering
+    /// a teammate's committed fields; the private app-container copy still keeps the user's local edits).
     @discardableResult
-    func save(_ o: SceneOverlay, root: String) -> Bool { saveShard(o, root: root, file: Self.fileName) }
+    func save(_ o: SceneOverlay, root: String) -> Bool {
+        if onDiskOverlaySchemaIsNewer(root: root) { return false }
+        return saveShard(o, root: root, file: Self.fileName)
+    }
 
     /// The debounced-editor-save path: encode + write off the main actor, serialised so writes never
     /// interleave (same pattern as `ProjectStore.saveOverlayAsync`).
     func saveAsync(_ o: SceneOverlay, root: String) {
-        q.async { [weak self] in _ = self?.saveShardOnQueue(o, root: root, file: Self.fileName) }
+        q.async { [weak self] in
+            guard let self, !self.onDiskOverlaySchemaIsNewer(root: root) else { return }
+            _ = self.saveShardOnQueue(o, root: root, file: Self.fileName)
+        }
     }
 
     // MARK: marks shard (sprays + per-file colour/shape) — same lifecycle, second file

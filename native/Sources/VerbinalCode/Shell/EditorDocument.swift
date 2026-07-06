@@ -20,25 +20,37 @@ final class EditorDocument: ObservableObject {
     private(set) var text = ""                         // mirrors the NSTextView string
     private var diskText = ""                           // last-known on-disk content (post-format)
     private var url: URL?
+    private(set) var isOversize = false                // loaded as a too-large placeholder → never savable
 
     enum SaveOutcome: Equatable { case saved, noChange, noFile, externalConflict, failed(String) }
 
     // MARK: load / close
 
+    /// Files at or above this size aren't opened for editing — the load is synchronous on the main actor,
+    /// so pulling a multi-MB (e.g. minified/generated/lockfile) blob in would beachball the UI. The board
+    /// still shows the file; the Code panel shows a short placeholder instead.
+    static let maxEditableBytes = 2_000_000
+
     func load(path: String, root: String) {
         let url = URL(fileURLWithPath: root + "/" + path)
-        let loaded = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         self.path = path
         self.url = url
-        text = loaded
-        diskText = loaded
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        isOversize = size >= Self.maxEditableBytes
+        if isOversize {
+            let kb = size / 1024
+            text = "// This file is too large to open in the editor (\(kb) KB, limit \(Self.maxEditableBytes / 1024) KB).\n// Open it in your regular editor instead."
+        } else {
+            text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        }
+        diskText = text
         isDirty = false
         diagnostics = []
         bufferVersion += 1
     }
 
     func close() {
-        path = nil; url = nil; text = ""; diskText = ""; isDirty = false; diagnostics = []
+        path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; diagnostics = []
         bufferVersion += 1
     }
 
@@ -60,6 +72,7 @@ final class EditorDocument: ObservableObject {
 
     func save() -> SaveOutcome {
         guard let url else { return .noFile }
+        if isOversize { return .noChange }   // the buffer is a placeholder, not the file — never write it back
         if !isDirty { return .noChange }
         // Don't overwrite a file that changed on disk since we loaded it.
         if let onDisk = try? String(contentsOf: url, encoding: .utf8), onDisk != diskText {
