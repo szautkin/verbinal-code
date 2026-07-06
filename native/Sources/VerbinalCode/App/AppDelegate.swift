@@ -319,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The standard About panel, fed explicitly (a bare SPM binary has no bundle plist to read):
-    /// name, version, the family icon, and the legal notices — GPL-3 + the AS-IS/no-liability terms.
+    /// name, version, the family icon, and the legal notices — MPL-2.0 + the AS-IS/no-liability terms.
     @MainActor @objc private func showAbout() {
         let credits = NSMutableAttributedString()
         credits.append(NSAttributedString(

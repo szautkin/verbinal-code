@@ -7,12 +7,12 @@ enum AppInfo {
     static let name = "Verbinal Code"
     static let version = "0.1.0"
     static let copyright = "© 2026 Serhii Zautkin"
-    static let licenseLine = "Free software under the GNU GPL v3 — see the LICENSE file."
-    /// GPL-3.0 §15–16 in one breath: the AS-IS disclaimer + no-liability terms surfaced to the user.
+    static let licenseLine = "Open source under the Mozilla Public License 2.0 — see the LICENSE file."
+    /// MPL-2.0 §6–7 in one breath: the AS-IS disclaimer + no-liability terms surfaced to the user.
     static let asIsNotice = """
         Provided “AS IS”, without warranty of any kind, expressed or implied. In no event shall the \
         authors be liable for any claim, damages or other liability arising from the use of this \
-        software (GPL-3.0 §15–16). No telemetry; no network connections; your repositories stay yours.
+        software (MPL-2.0 §6–7). No telemetry; no network connections; your repositories stay yours.
         """
     /// Third-party attribution (Apache-2.0 §4d NOTICE reproduction). Full text: THIRD-PARTY.md.
     static let acknowledgements = "Includes swift-syntax © Apple Inc. and the Swift project authors, "

@@ -1,6 +1,6 @@
 # Verbinal Code — native macOS
 
-> Status: **Shipping-quality, pre-submission** · pure **Swift + Metal** · macOS 14+ · GPL-3.0
+> Status: **Shipping-quality, pre-submission** · pure **Swift + Metal** · macOS 14+ · MPL-2.0
 > (This README describes the code as it IS. The original planning docs live beside it —
 > `01-architecture.md` … `06-pure-swift-parsers.md` — and in `../arc-dec/`; treat those as history.)
 
@@ -52,4 +52,4 @@ bridge). Pre-submission checklist: `../dev_info/appstore-readiness.md`.
 
 ## License
 
-GPL-3.0 (see `../LICENSE`); provided AS IS, no warranty (`../TERMS.md`). No telemetry, no network.
+MPL-2.0 (see `../LICENSE`); provided AS IS, no warranty (`../TERMS.md`). No telemetry, no network.
