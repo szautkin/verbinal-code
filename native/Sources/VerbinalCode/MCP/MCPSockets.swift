@@ -165,6 +165,10 @@ public final class SocketServer: @unchecked Sendable {
                 if Darwin.bind(fd, sptr, len) != 0 { let err = errno; Darwin.close(fd); throw MCPTransportError.io(err, "bind(): \(posixMessage(err))") }
             }
         }
+        // Owner-only (0600): a unix socket's file permissions gate who may connect. In the sandboxed
+        // App Group container this is already private, but on the unsandboxed dev path it otherwise
+        // inherits the umask — chmod closes any same-machine other-user connect.
+        _ = Darwin.chmod(socketPath, 0o600)
         if Darwin.listen(fd, 4) != 0 { let err = errno; Darwin.close(fd); throw MCPTransportError.io(err, "listen(): \(posixMessage(err))") }
         stateLock.lock(); listenFD = fd; stateLock.unlock()
         queue.async { [weak self] in self?.acceptLoop(fd: fd) }

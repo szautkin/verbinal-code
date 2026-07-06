@@ -298,6 +298,13 @@ enum VerbinalTools {
     private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
     private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
     private static func boolp(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
-    private static func int(_ v: Any?) -> Int? { (v as? Int) ?? (v as? Double).map(Int.init) ?? (v as? String).flatMap { Int($0) } }
+    // Coerce a JSON arg to Int WITHOUT trapping: `Int.init(Double)` crashes on NaN/inf/out-of-Int-range
+    // (e.g. an agent passing `limit: 1e300`), so route Doubles through the failable `Int(exactly:)`.
+    private static func int(_ v: Any?) -> Int? {
+        if let i = v as? Int { return i }
+        if let d = v as? Double { return d.isFinite ? Int(exactly: d.rounded()) : nil }
+        if let s = v as? String { return Int(s) }
+        return nil
+    }
     private static func dbl(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) ?? (v as? String).flatMap { Double($0) } }
 }

@@ -1187,6 +1187,7 @@ final class AppModel: ObservableObject {
         guard confirmDiscardEditorForSessionChange() else { return }
         stopWatching()
         analysisTask?.cancel()
+        releaseRepoScope()   // stop accessing the security-scoped folder — an explicit close must not leak the grant
         history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
         repo = nil
         tree = []

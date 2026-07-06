@@ -63,14 +63,19 @@ final class RepoOverlayStore: @unchecked Sendable {
 
     // MARK: generic shard plumbing (overlay + marks share it; the echo guard is per root+file)
 
+    /// A hand-editable / repo-committed shard is untrusted input: cap it so a malicious or corrupt
+    /// `.verbinal-code/*.json` can't OOM the app on load (decode-bomb / giant file).
+    private static let maxShardBytes = 8_000_000
+
     private func loadShard<T: Decodable>(_ type: T.Type, root: String, file: String) -> T? {
         guard let data = try? Data(contentsOf: Self.url(root: root, file: file)),
+              data.count <= Self.maxShardBytes,
               let v = try? JSONDecoder().decode(T.self, from: data) else { return nil }
         lock.lock(); lastSeen[root + "|" + file] = data; lock.unlock()
         return v
     }
     private func loadShardIfExternallyChanged<T: Decodable>(_ type: T.Type, root: String, file: String) -> T? {
-        guard let data = try? Data(contentsOf: Self.url(root: root, file: file)) else { return nil }
+        guard let data = try? Data(contentsOf: Self.url(root: root, file: file)), data.count <= Self.maxShardBytes else { return nil }
         lock.lock(); let same = (lastSeen[root + "|" + file] == data); lock.unlock()
         if same { return nil }
         guard let v = try? JSONDecoder().decode(T.self, from: data) else { return nil }

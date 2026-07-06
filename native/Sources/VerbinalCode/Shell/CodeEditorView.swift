@@ -173,6 +173,9 @@ struct CodeEditorView: NSViewRepresentable {
             diagnostics = []
             ruler?.diagnostics = []
             lastCenteredRange = nil
+            highlightGen += 1                          // invalidate any in-flight highlight from the PRIOR buffer
+            textView?.undoManager?.removeAllActions()  // undo must NOT span buffers: replaying file A's ranges
+                                                       // against a shorter file B is an NSRangeException / corruption
             applyAll()
             updateCurrentLine()
             runHighlight()

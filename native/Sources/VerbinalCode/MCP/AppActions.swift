@@ -73,7 +73,7 @@ struct AppActions {
         d["server"] = MCPServerIdentity.dict()
         return json(d)
     }
-    func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(limit).map { $0.path })) }
+    func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(max(0, limit)).map { $0.path })) }   // prefix() traps on a negative count
     func listFunctions(_ file: String?) -> String {
         if let file {
             noteReading("file:" + file)
@@ -105,9 +105,12 @@ struct AppActions {
         noteReading("file:" + path)
         guard let root = m.repo?.root else { return "no repo loaded" }
         guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
-        guard let data = try? Data(contentsOf: url), data.count < 400_000,
-              let content = String(data: data, encoding: .utf8) else {
-            return "could not read \(path) (missing, larger than ~400 KB, or not UTF-8)"
+        // Stat the size BEFORE reading — `Data(contentsOf:)` would otherwise pull a multi-GB file fully
+        // into RAM before the cap rejected it (an agent-triggerable OOM).
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        guard size < 400_000 else { return "could not read \(path) (larger than ~400 KB)" }
+        guard let data = try? Data(contentsOf: url), let content = String(data: data, encoding: .utf8) else {
+            return "could not read \(path) (missing or not UTF-8)"
         }
         if start == nil && end == nil { return content }
         let lines = content.components(separatedBy: "\n")
@@ -605,11 +608,16 @@ struct AppActions {
             // Saving to disk is a WRITE driven by a prompt-injectable agent, so confine it to the open
             // repo (the same boundary as apply_edit) — otherwise capture_scene is an arbitrary-write
             // primitive (e.g. clobbering ~/.zshrc). The PNG is still returned inline regardless.
-            if let root = m.repo?.root, let url = AppActions.confinedURL(root: root, path: path) {
+            // capture_scene is registered UNGATED (an imageTool, not behind VERBINAL_MCP_ALLOW_EDIT), so a
+            // read-only agent could reach this write. Requiring a .png target means it can only ever create/
+            // overwrite image files — it can't clobber source or dotfiles with PNG bytes (defense in depth
+            // over the repo-confinement, which alone still allowed overwriting any file INSIDE the repo).
+            if let root = m.repo?.root, path.lowercased().hasSuffix(".png"),
+               let url = AppActions.confinedURL(root: root, path: path) {
                 do { try png.write(to: url, options: .atomic); note += " Saved to \(url.path)." }
                 catch { note += " Could not save to \(url.path): \(error.localizedDescription)." }
             } else {
-                note += " (Not saved: the path must be relative to and inside the open repository.)"
+                note += " (Not saved: the path must be a .png file inside the open repository.)"
             }
         }
         if tooLargeInline {
@@ -734,10 +742,20 @@ struct AppActions {
     func setSlabGeometry(_ id: String, _ x: Double?, _ z: Double?, _ radius: Double?) -> String {
         guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "no slab \(id)" }
         let cur = m.slabZonesForBuild[id]?.center ?? .zero
-        if x != nil || z != nil { m.setSlabCenter(id, x: Float(x ?? Double(cur.x)), z: Float(z ?? Double(cur.y))) }
-        if let radius { m.setSlabRadius(id, Float(radius)) }
-        let nx = Int((x ?? Double(cur.x)).rounded()), nz = Int((z ?? Double(cur.y)).rounded())
-        return "slab \(id): centre=(\(nx),\(nz)) radius=\(radius.map { String(Int($0.rounded())) } ?? "unchanged")"
+        // Sanitize agent numbers: drop NaN/inf and clamp to sane board bounds — otherwise Float(inf)
+        // NaNs the layout and Int(hugeDouble.rounded()) traps building the confirmation string.
+        func san(_ d: Double?, _ fallback: Double, _ lo: Double, _ hi: Double) -> Double {
+            guard let d, d.isFinite else { return fallback }
+            return min(max(d, lo), hi)
+        }
+        let nx = san(x, Double(cur.x), -100_000, 100_000)
+        let nz = san(z, Double(cur.y), -100_000, 100_000)
+        if x != nil || z != nil { m.setSlabCenter(id, x: Float(nx), z: Float(nz)) }
+        var rMsg = "unchanged"
+        if radius != nil {
+            let r = san(radius, 1, 0, 100_000); m.setSlabRadius(id, Float(r)); rMsg = String(Int(r.rounded()))
+        }
+        return "slab \(id): centre=(\(Int(nx.rounded())),\(Int(nz.rounded()))) radius=\(rMsg)"
     }
     func deleteSlab(_ id: String) -> String { m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases" }
     func assignToSlab(_ id: String, _ files: [String]) -> String {
