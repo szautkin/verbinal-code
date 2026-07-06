@@ -35,7 +35,9 @@ struct RepoTreePanel: View {
             } else {
                 ScrollViewReader { proxy in
                     List(selection: Binding(get: { model.selectedPath },
-                                            set: { model.selectedPath = $0 })) {
+                                            // Fan out like a board click / MCP select_file: glow the box + focus
+                                            // links, not just open the editor (was: model.selectedPath = $0 only).
+                                            set: { if let p = $0 { model.selectFile(p) } else { model.clearSelection() } })) {
                         OutlineGroup(model.tree, children: \.children) { node in
                             row(node).tag(node.id)
                         }

@@ -295,8 +295,8 @@ struct AppActions {
         }
         return "no function with id \(id)"
     }
-    func selectFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.selectedFocusID = path; m.selection = ["file:\(path)"]; noteReading("file:\(path)"); return "selected \(path)" }
-    func clearSelection() -> String { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = nil; m.selection = []; return "cleared" }
+    func selectFile(_ path: String) -> String { m.selectFile(path); noteReading("file:\(path)"); return "selected \(path)" }   // same fan-out as a Files-tree click
+    func clearSelection() -> String { m.clearSelection(); return "cleared" }   // same method the Selection panel's Clear button uses
     /// Select many elements at once by canonical NodeID (multi-glow) — the agent's marquee.
     func selectNodes(_ ids: [String]) -> String { m.selection = Set(ids); return "selected \(ids.count) node(s)" }
     func openFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.rightTab = .code; return "opened \(path)" }
@@ -550,6 +550,7 @@ struct AppActions {
         guard let p = m.projectStore.projects.first(where: { $0.id == id }) else {
             return "no such project: \(id) (use list_projects for ids)"
         }
+        if m.document.isDirty { _ = m.document.save() }   // switching repos must not silently orphan unsaved editor edits
         m.load(root: p.repoRoot)
         return "opening project \(p.name) — \(p.repoRoot)"
     }
@@ -585,8 +586,27 @@ struct AppActions {
         let p = (path as NSString).expandingTildeInPath
         guard !p.isEmpty else { return "no path" }
         let root = RepoLoader.gitToplevel(of: p) ?? p
+        if m.document.isDirty { _ = m.document.save() }   // don't drop unsaved editor edits when switching repos
         m.load(root: root)
         return "loading \(root)"
+    }
+    /// Fit the camera to the current selection (or ease home when empty) — the F key / toolbar scope button.
+    func frameSelection() -> String { m.frameSelectionOrHome(); return m.selection.isEmpty ? "framed home" : "framed \(m.selection.count) selected element(s)" }
+    /// Close the repository back to the empty state (File ▸ Close Repository), saving any dirty buffer first.
+    func closeRepository() -> String { m.closeRepositoryForAgent(); return "closed the repository" }
+    /// Show/hide the right-hand inspector panel (the toolbar's inspector toggle).
+    func setInspectorVisible(_ on: Bool) -> String { m.inspectorVisible = on; return "inspector \(on ? "shown" : "hidden")" }
+    /// Islands-only-bundles declutter (View ▸ Overlays ▸ "Islands: Bundles Only"). NOTE: while ON in
+    /// archipelago mode this force-hides individual call-arcs, overriding set_link_visibility(calls).
+    func setBundlesOnly(_ on: Bool) -> String { m.setDeclutterBaseLinks(on); return "island links: \(on ? "bundles only" : "individual arcs shown")" }
+    /// The editor's diagnostics for the currently-open file (the gutter squiggles / status badge).
+    func listDiagnostics() -> String {
+        json(m.document.diagnostics.map { ["line": $0.line, "severity": $0.severity == .error ? "error" : "warning", "message": $0.message] })
+    }
+    /// Scroll the editor to its first diagnostic — the status badge's "click to jump".
+    func revealDiagnostic() -> String {
+        guard !m.document.diagnostics.isEmpty else { return "no diagnostics in the open file" }
+        m.document.revealFirstDiagnostic(); return "revealed the first diagnostic"
     }
 
     // MARK: capture (rich result: a PNG image block + a text note)

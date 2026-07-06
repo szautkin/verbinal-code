@@ -47,6 +47,9 @@ final class MCPToolsTests: XCTestCase {
             "set_plate_shape", "move_plate", "reset_plates", "focus_plate", "rotate_plate",
             // projects (metarepo)
             "list_projects", "get_current_project", "open_project",
+            // UI↔MCP parity additions (2026-07-06 audit)
+            "frame_selection", "list_diagnostics", "reveal_diagnostic",
+            "set_inspector_visible", "close_repository", "set_bundles_only",
         ]
         XCTAssertTrue(expected.isSubset(of: names), "missing tools: \(expected.subtracting(names).sorted())")
     }

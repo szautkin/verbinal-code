@@ -21,7 +21,7 @@ struct SelectionPanel: View {
                     .menuStyle(.borderlessButton).fixedSize()
                     .help("Move the selected files onto any island — a slab or a default island — or undo their overrides")
                     Button("Group") { _ = model.createGroupFromSelection(name: "Group \(model.overlay.groups.count + 1)") }
-                    Button("Clear") { model.selection = [] }
+                    Button("Clear") { model.clearSelection() }   // clears selection AND focus, matching MCP clear_selection
                 }
             }
             .controlSize(.small).padding(10)

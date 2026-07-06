@@ -1153,6 +1153,26 @@ final class AppModel: ObservableObject {
     /// Fly back through the camera history — B, the toolbar's Back button, Navigate ▸ Back.
     func navigateBack() { _ = boardCamera?.goBack(now: CACurrentMediaTime()) }
 
+    /// Select a file and fan out to EVERY surface — editor path, board glow, focus, selection set — so a
+    /// Files-tree click and the MCP `select_file` tool behave identically (they both route here). Without
+    /// this the tree click set only `selectedPath`, opening the editor but never glowing the board box.
+    func selectFile(_ path: String) {
+        selectedFunction = nil
+        selectedPath = path
+        selectedFocusID = path
+        selection = ["file:\(path)"]
+    }
+
+    /// Clear selection AND focus (function/path/focusID) together — the one method behind both the
+    /// Selection panel's Clear button and the MCP `clear_selection` tool (they previously diverged: the
+    /// button cleared only the selection set, stranding the focused item and its Notes).
+    func clearSelection() {
+        selectedFunction = nil
+        selectedPath = nil
+        selectedFocusID = nil
+        selection = []
+    }
+
     /// Whether the right-hand inspector panel is shown (the IDE toolbar's inspector toggle). Persisted.
     @Persisted("VerbinalInspectorVisible") var inspectorVisible: Bool = true
 
@@ -1190,6 +1210,17 @@ final class AppModel: ObservableObject {
     /// its authored state persist untouched — this only clears the SESSION.
     func closeRepository() {
         guard confirmDiscardEditorForSessionChange() else { return }
+        closeRepositoryTeardown()
+    }
+
+    /// Agent-safe close (MCP `close_repository`): no modal (an agent can't answer a Save/Discard prompt),
+    /// so auto-SAVE any dirty editor buffer first, then tear down — never silently lose the human's edits.
+    func closeRepositoryForAgent() {
+        if document.isDirty { _ = document.save() }
+        closeRepositoryTeardown()
+    }
+
+    private func closeRepositoryTeardown() {
         stopWatching()
         analysisTask?.cancel()
         releaseRepoScope()   // stop accessing the security-scoped folder — an explicit close must not leak the grant
