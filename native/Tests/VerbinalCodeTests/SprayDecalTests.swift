@@ -47,6 +47,16 @@ final class SprayDecalTests: XCTestCase {
         XCTAssertEqual(sprayRGBclamped(999), sprayRGB.last)
     }
 
+    /// The palette NAMES (the SwiftUI-swatch + MCP-lookup SSOT) must stay index-aligned with the RGB
+    /// SSOT — this parity assert is the guard that lets appending a colour touch only ONE place instead
+    /// of three drift-prone arrays. Also pins the two indices persisted state + the MCP docs depend on.
+    func testSprayNamesStayAlignedWithRGB() {
+        XCTAssertEqual(sprayNames.count, sprayRGB.count, "every palette colour needs exactly one name (and vice-versa)")
+        XCTAssertEqual(sprayNames[0], "red")
+        XCTAssertEqual(sprayNames[6], "white")
+        XCTAssertEqual(Set(sprayNames).count, sprayNames.count, "names are unique so the MCP name→index lookup is unambiguous")
+    }
+
     func testLongLabelTextureGenerates() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
         let cache = SprayTextureCache(device: device)

@@ -757,6 +757,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
         let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
         targets.ensure(size: size)
+        // Recompute aspect from THIS drawable every frame (not just on drawableSizeWillChange): a headless
+        // snapshot / Export (renderFrameForTest) overwrites the shared `aspect` and never restores it, which
+        // otherwise stretches the live board until the next manual window resize.
+        aspect = size.height > 0 ? Float(size.width / size.height) : 1
         let now = CACurrentMediaTime()
         frameTime = Float(now - sceneSetTime)
         camera.advanceAnimations(now: now)   // camera flight / eased zoom / flick coast

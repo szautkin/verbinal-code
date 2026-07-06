@@ -1004,6 +1004,10 @@ final class AppModel: ObservableObject {
     private var marksSaveWork: DispatchWorkItem?
     /// Debounced dual-write of marks.json (mirrors the overlay's schedule — spray typing / colour drags
     /// never write per keystroke). No-op unless repo storage is on.
+    /// Debounce for the two committable-copy writers (marks + overlay). Named once so the marks and overlay
+    /// schedules can't silently drift apart (a comment used to be the only thing keeping them equal).
+    static let overlaySaveDebounce: TimeInterval = 0.4
+
     func scheduleRepoMarksSave() {
         guard repoStorageEnabled, repo != nil else { return }
         marksSaveWork?.cancel()
@@ -1015,7 +1019,7 @@ final class AppModel: ObservableObject {
             self.projectStore.repoStore.saveMarksAsync(self.currentRepoMarks, root: root)
         }
         marksSaveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.overlaySaveDebounce, execute: work)
     }
     /// Adopt in-repo marks (fresh load or a pulled change): sprays wholesale (pruned to live files), and
     /// the legend's file/dir overrides replaced by the repo's — FUNCTION overrides stay local.
@@ -1287,7 +1291,7 @@ final class AppModel: ObservableObject {
             self.projectStore.saveOverlayAsync(self.overlay)   // snapshot on main; encode+write off-main
         }
         overlaySaveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.overlaySaveDebounce, execute: work)
     }
     /// Force any pending overlay/marks write to disk now (synchronously) — call on quit so a just-made
     /// edit isn't lost.

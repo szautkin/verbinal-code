@@ -11,6 +11,12 @@ final class RenderTargets {
     let device: MTLDevice
     private(set) var size = CGSize.zero
 
+    /// Storage for TRANSIENT MSAA/depth attachments (written + resolved within a single pass, never read
+    /// back). `.memoryless` keeps them in tile RAM on Apple-Silicon TBDR GPUs — but it FAILS to allocate on
+    /// non-TBDR (Intel/AMD) Macs, where `makeTexture` returns nil and the renderer's guard then early-returns
+    /// every frame → a permanently black board. Fall back to `.private` (real VRAM) off Apple GPUs.
+    private lazy var transientStorage: MTLStorageMode = device.supportsFamily(.apple2) ? .memoryless : .private
+
     // Main pass: 4× MSAA HDR color (memoryless tile RAM) resolved into a sampleable 1× HDR texture.
     private(set) var hdrColorMS: MTLTexture?
     private(set) var hdrColor: MTLTexture?
@@ -50,7 +56,7 @@ final class RenderTargets {
         rms.textureType = .type2DMultisample
         rms.sampleCount = RenderConfig.sampleCount
         rms.usage = [.renderTarget]
-        rms.storageMode = .memoryless
+        rms.storageMode = transientStorage
         reflectionMS = device.makeTexture(descriptor: rms)
         let rr = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
                                                           width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
@@ -62,7 +68,7 @@ final class RenderTargets {
         rd.textureType = .type2DMultisample
         rd.sampleCount = RenderConfig.sampleCount
         rd.usage = [.renderTarget]
-        rd.storageMode = .memoryless
+        rd.storageMode = transientStorage
         reflectionDepthMS = device.makeTexture(descriptor: rd)
     }
 
@@ -78,7 +84,7 @@ final class RenderTargets {
         ms.textureType = .type2DMultisample
         ms.sampleCount = RenderConfig.sampleCount
         ms.usage = [.renderTarget]
-        ms.storageMode = .memoryless
+        ms.storageMode = transientStorage
         hdrColorMS = device.makeTexture(descriptor: ms)
 
         // Resolved 1× HDR — sampled by SSAO/bloom/composite.
@@ -101,7 +107,7 @@ final class RenderTargets {
         d.textureType = .type2DMultisample
         d.sampleCount = RenderConfig.sampleCount
         d.usage = [.renderTarget]
-        d.storageMode = .memoryless
+        d.storageMode = transientStorage
         depthMS = device.makeTexture(descriptor: d)
 
         // Single-sample scene depth (the SSAO prepass writes this; the SSAO pass samples it).

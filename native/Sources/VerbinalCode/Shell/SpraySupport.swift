@@ -26,6 +26,15 @@ let sprayRGB: [SIMD3<Float>] = [
     SIMD3<Float>(0.62, 0.66, 0.72),   // slate
 ]
 
+/// Palette NAMES — the single source of truth for both the SwiftUI swatch labels and the MCP
+/// `set_spray` / `mark_files` colour lookup. Lowercase (the persisted/agent convention); the panel
+/// capitalises for display, the MCP handler matches `.lowercased()`. Index-aligned with `sprayRGB`
+/// (a count-parity test guards it), so appending a colour only ever touches ONE place.
+let sprayNames: [String] = [
+    "red", "orange", "yellow", "green", "cyan", "pink",
+    "white", "blue", "purple", "teal", "brown", "slate",
+]
+
 /// The shared swatch grid for the card sections (MARK / SPRAY): fixed cells, seven per row, so twelve
 /// colours read as a tidy two-row block instead of one cramped strip.
 let swatchGridColumns = Array(repeating: GridItem(.fixed(20), spacing: 7, alignment: .center), count: 7)

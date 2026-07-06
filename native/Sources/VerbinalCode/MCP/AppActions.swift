@@ -266,10 +266,7 @@ struct AppActions {
         guard !did.isEmpty else { return "nothing to change — pass spray, color and/or shape" }
         return "\(use.count) file(s): " + did.joined(separator: ", ")
     }
-    private func sprayIndex(named: String) -> Int? {
-        ["red", "orange", "yellow", "green", "cyan", "pink", "white",
-         "blue", "purple", "teal", "brown", "slate"].firstIndex(of: named.lowercased())
-    }
+    private func sprayIndex(named: String) -> Int? { sprayNames.firstIndex(of: named.lowercased()) }   // SSOT beside sprayRGB
     func reanalyze() -> String { m.reanalyze(); return "re-analyzing the repo from source (ignoring the cached snapshot)" }
     func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
     func cameraFrame(_ id: String) -> String {
