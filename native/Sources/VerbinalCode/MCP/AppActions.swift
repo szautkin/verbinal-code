@@ -743,6 +743,25 @@ struct AppActions {
                      "next": "call again with apply=true"])
     }
 
+    /// ⌥⌘M, agent form (edit-gated): extract lines into a new function; preview names the dataflow.
+    func extractFunction(_ path: String, _ start: Int, _ end: Int, name: String, apply: Bool) -> String {
+        guard start >= 1, end >= start else { return "start/end must be 1-based with end ≥ start" }
+        if apply { return m.extractFunction(path: path, lines: start...end, newName: name) }
+        // Preview = run the plan without writing (same guards the model applies).
+        guard Language.detect(path: path) == .python else { return "extract function is Python-only for now" }
+        guard let fn = m.functionsByFile[path]?.first(where: { $0.startLine < start && end <= $0.endLine })
+        else { return "the selection isn't inside a single function's body" }
+        guard let text = m.refactorText(of: path) else { return "cannot read \(path)" }
+        switch ExtractFunction.plan(newName: name, fileText: text,
+                                    fn: (fn.name, fn.startLine, fn.endLine), selection: start...end) {
+        case .failure(let why): return "extract would fail: \(why.message)"
+        case .success(let plan):
+            return json(["status": "preview", "from": fn.name, "newFunction": plan.newName,
+                         "params": plan.params, "returns": plan.returns,
+                         "newDefLine": plan.newDefLine, "next": "call again with apply=true"])
+        }
+    }
+
     /// The File ▸ Auto-Save toggle, agent form.
     func setAutosave(_ on: Bool) -> String {
         m.autosaveCodeEdits = on

@@ -1425,6 +1425,36 @@ final class AppModel: ObservableObject {
         return .init(files: files, totalHits: plan.totalOccurrences, truncated: false)
     }
 
+    // MARK: extract function — dataflow-driven, Python (bindings slice #2)
+
+    /// Extract `lines` (inside a single Python function of `path`) into a new function named
+    /// `newName`, placed directly above the enclosing one; the selection becomes the call. Inputs/
+    /// returns come from PyBindings dataflow. Applies buffer-aware and reveals the new definition.
+    @discardableResult
+    func extractFunction(path: String, lines: ClosedRange<Int>, newName: String) -> String {
+        guard repo != nil else { return "no repo open" }
+        guard Language.detect(path: path) == .python else {
+            return "extract function is Python-only for now (the dataflow scanner is per-language)"
+        }
+        guard let fn = functionsByFile[path]?.first(where: {
+            $0.startLine < lines.lowerBound && lines.upperBound <= $0.endLine
+        }) else { return "the selection isn't inside a single function's body — select body lines of one function" }
+        guard let text = refactorText(of: path) else { return "cannot read \(path)" }
+        switch ExtractFunction.plan(newName: newName, fileText: text,
+                                    fn: (fn.name, fn.startLine, fn.endLine), selection: lines) {
+        case .failure(let why):
+            flashInfo("Extract: \(why.message).")
+            return "extract failed: \(why.message)"
+        case .success(let plan):
+            guard refactorWrite(path, plan.newFileText) else { return "extract failed: could not write \(path)" }
+            revealInCode(path: path, line: plan.newDefLine, match: newName)
+            let sig = "\(newName)(\(plan.params.joined(separator: ", ")))"
+                + (plan.returns.isEmpty ? "" : " → \(plan.returns.joined(separator: ", "))")
+            flashInfo("Extracted \(sig) out of \(fn.name)().")
+            return "extracted \(sig) from \(fn.name)() in \(path)"
+        }
+    }
+
     // MARK: move function (file → file) — the CodeWorld-native refactor
 
     /// Move `name`'s definition block from its file into `toPath` (created if new; `afterLine` 0 =

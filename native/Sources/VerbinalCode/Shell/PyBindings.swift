@@ -24,23 +24,7 @@ enum PyBindings {
             }
         }
 
-        // Parameters: the def line's parenthesized list (may span lines; scan until the ':').
-        if let open = body.firstIndex(of: "(") {
-            var depth = 0
-            var end = open
-            for idx in body.indices[open...] {
-                let c = body[idx]
-                if c == "(" { depth += 1 }
-                else if c == ")" { depth -= 1; if depth == 0 { end = idx; break } }
-            }
-            let params = body[body.index(after: open)..<end].split(separator: ",")
-            for p in params {
-                var head = p.trimmingCharacters(in: .whitespaces)
-                head = head.trimmingCharacters(in: CharacterSet(charactersIn: "*"))   // *args / **kwargs
-                let bare = head.prefix { $0.isLetter || $0.isNumber || $0 == "_" }    // strip `: type` / `= default`
-                if bare == name { return true }
-            }
-        }
+        if parameterNames(inFunction: body).contains(name) { return true }
 
         for raw in lines.dropFirst() {   // the def line itself was handled above
             let t = raw.trimmingCharacters(in: .whitespaces)
@@ -94,6 +78,123 @@ enum PyBindings {
             search = after
         }
         return false
+    }
+
+    /// The def line's parameter names (annotations/defaults/*args/**kw stripped) — the first
+    /// parenthesized list of the function block (which may span lines).
+    static func parameterNames(inFunction body: String) -> [String] {
+        guard let open = body.firstIndex(of: "(") else { return [] }
+        var depth = 0
+        var end = open
+        for idx in body.indices[open...] {
+            let c = body[idx]
+            if c == "(" { depth += 1 }
+            else if c == ")" { depth -= 1; if depth == 0 { end = idx; break } }
+        }
+        return body[body.index(after: open)..<end].split(separator: ",").compactMap { p in
+            var head = p.trimmingCharacters(in: .whitespaces)
+            head = head.trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+            let bare = head.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+            return bare.isEmpty ? nil : String(bare)
+        }
+    }
+
+    // MARK: dataflow primitives (bindings slice #2 — extract-function's brain)
+
+    static let keywords: Set<String> = [
+        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+        "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+        "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise",
+        "return", "try", "while", "with", "yield",
+    ]
+
+    /// Names THIS LINE binds (plain/tuple/annotated/augmented assignment targets, for/with-as/
+    /// except-as targets, nested def/class names). The per-line half of `isLocal`.
+    static func bindingTargets(ofLine raw: String) -> [String] {
+        let t = raw.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty || t.hasPrefix("#") { return [] }
+        var out: [String] = []
+        if t.hasPrefix("def "), let open = t.firstIndex(of: "(") {
+            out.append(String(t.dropFirst(4).prefix(upTo: open).prefix { $0.isLetter || $0.isNumber || $0 == "_" }))
+        } else if t.hasPrefix("class ") {
+            out.append(String(t.dropFirst(6).prefix { $0.isLetter || $0.isNumber || $0 == "_" }))
+        } else if t.hasPrefix("for "), let inRange = t.range(of: " in ") {
+            out += identifiers(in: String(t[t.index(t.startIndex, offsetBy: 4)..<inRange.lowerBound]))
+        } else if t.hasPrefix("with ") || t.hasPrefix("except ") {
+            var search = t[...]
+            while let asRange = search.range(of: " as ") {
+                let after = search[asRange.upperBound...]
+                let bound = after.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+                if !bound.isEmpty { out.append(String(bound)) }
+                search = after
+            }
+        } else if let eq = topLevelAssign(t) {
+            let lhs = String(t.prefix(upTo: t.index(t.startIndex, offsetBy: eq)))
+            out += identifiers(in: lhs, skippingAttributes: true, bareOnly: true)   // self.total = … binds nothing
+        }
+        return out.filter { !$0.isEmpty && !keywords.contains($0) }
+    }
+
+    /// Names THIS LINE reads — every identifier except a PLAIN assignment's bare left-hand targets
+    /// (an augmented `x += …` reads x too, so its LHS counts). Attribute tails (`obj.attr` → attr)
+    /// are skipped; the receiver (`obj`) is a read.
+    static func readNames(ofLine raw: String) -> [String] {
+        let t = raw.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty || t.hasPrefix("#") { return [] }
+        var lhsTargets: Set<String> = []
+        var rhs = t
+        if let eq = topLevelAssign(t) {
+            let isAugmented = eq > 0 && "+-*/%&|^@".contains(Character(UnicodeScalar(( t as NSString).character(at: eq - 1)) ?? " "))
+            let lhs = String(t.prefix(upTo: t.index(t.startIndex, offsetBy: eq)))
+            rhs = String(t.suffix(from: t.index(t.startIndex, offsetBy: eq + 1)))
+            if !isAugmented { lhsTargets = Set(identifiers(in: lhs, skippingAttributes: true)) }
+            else { rhs = t }   // aug-assign: the whole line reads (x += y reads x AND y)
+        }
+        let source = lhsTargets.isEmpty ? t : rhs
+        return identifiers(in: source, skippingAttributes: true)
+            .filter { !keywords.contains($0) && !lhsTargets.contains($0) }
+    }
+
+    /// The offset of the first TOP-LEVEL assignment '=' (not ==/!=/<=/>=), or nil.
+    private static func topLevelAssign(_ line: String) -> Int? {
+        for kw in ["if ", "elif ", "while ", "return ", "yield ", "assert ", "lambda "] where line.hasPrefix(kw) { return nil }
+        let ns = line as NSString
+        var i = 0
+        while i < ns.length {
+            let c = ns.character(at: i)
+            if c == 0x3D {
+                let prev: unichar = i > 0 ? ns.character(at: i - 1) : 0
+                let next: unichar = i + 1 < ns.length ? ns.character(at: i + 1) : 0
+                if prev == 0x3D || next == 0x3D || prev == 0x21 || prev == 0x3C || prev == 0x3E { i += 1 }
+                else { return i }
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    /// Bare identifiers in `text`, in order (dupes kept). `skippingAttributes` drops `.tail` words
+    /// (the receiver still reports); `bareOnly` additionally drops identifiers FOLLOWED by `.`/`[`/`(`
+    /// — an assignment target must stand alone (`self.total = …` / `d[k] = …` bind no local).
+    static func identifiers(in text: String, skippingAttributes: Bool = false,
+                            bareOnly: Bool = false) -> [String] {
+        let ns = text as NSString
+        var out: [String] = []
+        var i = 0
+        func isStart(_ c: unichar) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
+        func isWord(_ c: unichar) -> Bool { isStart(c) || (c >= 48 && c <= 57) }
+        while i < ns.length {
+            guard isStart(ns.character(at: i)) else { i += 1; continue }
+            let start = i
+            while i < ns.length, isWord(ns.character(at: i)) { i += 1 }
+            if skippingAttributes, start > 0, ns.character(at: start - 1) == 0x2E { continue }
+            if bareOnly, i < ns.length {
+                let next = ns.character(at: i)
+                if next == 0x2E || next == 0x5B || next == 0x28 { continue }   // . [ (
+            }
+            out.append(ns.substring(with: NSRange(location: start, length: i - start)))
+        }
+        return out
     }
 
     private static func wholeWord(_ name: String, in text: String, notAfterDot: Bool) -> Bool {

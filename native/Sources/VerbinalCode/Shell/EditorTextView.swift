@@ -246,6 +246,26 @@ final class EditorTextView: NSTextView {
         AppModel.shared.findCallers(named: name, from: AppModel.shared.document.path)
     }
 
+    /// ⌥⌘M: extract the selected lines into a new function (Python; dataflow decides params/returns).
+    @objc func extractFunction(_ sender: Any?) {
+        let sel = selectedRange()
+        guard sel.length > 0, let path = AppModel.shared.document.path else { NSSound.beep(); return }
+        let startLine = IndentEngine.lineCol(text: string, caret: sel.location).line
+        let endLine = IndentEngine.lineCol(text: string, caret: max(sel.location, NSMaxRange(sel) - 1)).line
+        let alert = NSAlert()
+        alert.messageText = "Extract Function"
+        alert.informativeText = "Lines \(startLine)–\(endLine) become a new function above this one; parameters and returns come from dataflow."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.placeholderString = "new function name"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Extract")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        _ = AppModel.shared.extractFunction(path: path, lines: startLine...endLine,
+                                            newName: field.stringValue.trimmingCharacters(in: .whitespaces))
+    }
+
     /// ⇧F6: rename the identifier at the caret — same-file applies immediately (one undoable buffer
     /// replacement); cross-file previews in the Search tab with an Apply bar.
     @objc func renameSymbol(_ sender: Any?) {
@@ -345,6 +365,9 @@ final class EditorTextView: NSTextView {
         }
         if item.action == #selector(renameSymbol(_:)) {
             return identifierAtCaret != nil && isEditable
+        }
+        if item.action == #selector(extractFunction(_:)) {
+            return selectedRange().length > 0 && isEditable && editorLanguage == .python
         }
         return super.validateUserInterfaceItem(item)
     }
