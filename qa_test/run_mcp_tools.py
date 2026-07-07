@@ -368,12 +368,29 @@ class QA:
         # NOTE: delete qa_scratch.txt from the repo manually after the run.
 
     def cleanup(self):
+        # Restore FROM THE BASELINE captured at connect — never hardcode: this used to force `set_bases
+        # off` (disabling the flagship archipelago on the host app!) and never restored the backdrop, so
+        # a coverage run left the world in deep space with the dark background + glow it had toggled.
         print("\n[cleanup] restoring baseline")
         b = self.ctx.get("baseline", {})
+        layout = b.get("layout", {})
+        look = b.get("appearance", {})
         for tool, args in [
-            ("clear_selection", {}), ("set_plates", {"on": False}), ("set_galaxy", {"on": False}),
-            ("set_bases", {"on": False}), ("reset_plates", {}), ("reset_layout", {}), ("reset_legend", {}),
-            ("reset_lights", {}), ("set_link_visibility", {"kind": "all", "on": True}), ("hide_info", {}),
+            ("clear_selection", {}),
+            ("set_plates", {"on": layout.get("plates", False)}),
+            ("set_galaxy", {"on": layout.get("galaxy", False)}),
+            ("set_bases", {"on": layout.get("bases", True)}),   # archipelago is the shipped default
+            ("reset_plates", {}), ("reset_layout", {}), ("reset_legend", {}),
+            ("reset_lights", {}),
+            ("set_background", {"style": look.get("background", "studio")}),
+            ("set_material", {"finish": look.get("material", "matte")}),
+            ("set_lighting", {"mode": look.get("lighting", "headlight")}),
+            ("set_light_param", {"param": "glow", "value": look.get("glow", 0.5)}),
+            ("set_link_visibility", {"kind": "all", "visible": True}),
+            ("set_tier_visibility", {"tier": "underground", "visible": True}),
+            ("set_noise_display", {"mode": "real"}),
+            ("set_bundles_only", {"on": False}),
+            ("hide_info", {}),
             ("set_move_mode", {"on": False}), ("set_rotate_mode", {"on": False}), ("set_edit_mode", {"on": False}),
             ("set_paradigm_hue", {"on": False}), ("return_to_live", {}),
             ("set_view_mode", {"mode": b.get("viewMode", "function")}),
@@ -385,6 +402,14 @@ class QA:
         ok, skipped, _ = self.b.call("list_skipped")
         for d in (skipped.get("excluded", []) if isinstance(skipped, dict) else []):
             self.b.call("set_dir_excluded", {"dir": d, "excluded": False})
+        # Verify, not hope: the post-cleanup layout+appearance must MATCH the baseline (this check is
+        # what would have caught the bases/background leak the first time).
+        ok, after, _ = self.b.call("get_current_view")
+        if isinstance(after, dict):
+            drift = []
+            if after.get("layout") != b.get("layout"): drift.append(f"layout {b.get('layout')} -> {after.get('layout')}")
+            if after.get("appearance") != b.get("appearance"): drift.append(f"appearance {b.get('appearance')} -> {after.get('appearance')}")
+            self.rec("cleanup restores baseline", "PASS" if not drift else "FAIL", "; ".join(drift) or "layout+appearance match")
         print("  done")
 
     def summary(self):

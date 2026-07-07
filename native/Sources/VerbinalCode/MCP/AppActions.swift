@@ -69,6 +69,12 @@ struct AppActions {
             d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic,
                            "target": ["x": Double(c.target.x), "y": Double(c.target.y), "z": Double(c.target.z)]]
         }
+        // Layout + appearance state, so an agent can CAPTURE-AND-RESTORE faithfully (the QA harness's
+        // cleanup used to hardcode `bases: off` and never restore the backdrop — a run left the flagship
+        // archipelago disabled and the world in deep space on the host app).
+        d["layout"] = ["bases": m.basesMode, "plates": m.platesEnabled, "galaxy": m.galaxyMode]
+        d["appearance"] = ["background": m.backgroundStyle.rawValue, "material": m.materialFinish.rawValue,
+                           "lighting": m.lightMode.rawValue, "glow": Double(m.glowLevel)]
         // Which instance + build answered this. The liveness probe in a hang investigation calls
         // get_current_view, so the reached instance is always identifiable: a stale/wedged/duplicate
         // instance (the recurring "hang" cause) is now visible as a wrong build/buildStamp or a pid that
