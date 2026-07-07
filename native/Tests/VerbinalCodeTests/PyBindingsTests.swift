@@ -61,6 +61,78 @@ final class PyBindingsTests: XCTestCase {
         XCTAssertFalse(PyBindings.isLocal("state", inFunction: "def g():\n    nonlocal state\n    state = 2\n"))
     }
 
+    // MARK: classes + type inference (slice #3 — typed completion)
+
+    private let classFile = """
+    class Job:
+        def run(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    class Report:
+        def render(self):
+            pass
+
+    def free():
+        j = Job()
+        j.run()
+    """
+
+    func testClassTable() {
+        let classes = PyBindings.classes(in: classFile)
+        XCTAssertEqual(classes.map(\.name), ["Job", "Report"])
+        XCTAssertEqual(classes[0].methods, ["run", "cancel"])
+        XCTAssertEqual(classes[0].lines, 1...6, "the class block ends where the indentation does")
+        XCTAssertEqual(classes[1].methods, ["render"])
+    }
+
+    func testInferredType() {
+        let known: Set<String> = ["Job", "Report"]
+        XCTAssertEqual(PyBindings.inferredType(of: "j", inFunction: "def f():\n    j = Job()\n", knownClasses: known), "Job")
+        XCTAssertEqual(PyBindings.inferredType(of: "r", inFunction: "def f():\n    r: Report = make()\n",
+                                               knownClasses: known), "Report", "annotation form")
+        XCTAssertEqual(PyBindings.inferredType(of: "j",
+                        inFunction: "def f():\n    j = Job()\n    j = Report()\n", knownClasses: known),
+                       "Report", "the LAST binding wins")
+        XCTAssertNil(PyBindings.inferredType(of: "x", inFunction: "def f():\n    x = helper()\n", knownClasses: known),
+                     "an unknown constructor infers nothing — no guessing")
+        XCTAssertNil(PyBindings.inferredType(of: "j", inFunction: "def f():\n    if j == Job:\n        pass\n",
+                                             knownClasses: known), "a comparison's == never binds a type")
+    }
+
+    /// The delegate end-to-end: after `j.` inside free(), the inferred Job's methods lead the list.
+    func testTypedCompletionThroughTheDelegate() {
+        let m = AppModel.shared
+        let savedFns = m.functionsByFile
+        defer { m.functionsByFile = savedFns }
+        m.functionsByFile = ["t.py": [FunctionSymbol(name: "free", filePath: "t.py", startLine: 12, endLine: 14,
+                                                     kind: .impure, isAsync: false, isExported: false)]]
+        let doc = EditorDocument()
+        let coord = CodeEditorView.Coordinator(document: doc)
+        coord.language = .python
+        // Fake the open file context the coordinator reads.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("typed-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? classFile.write(to: dir.appendingPathComponent("t.py"), atomically: true, encoding: .utf8)
+        doc.load(path: "t.py", root: dir.path)
+
+        let storage = NSTextStorage(string: classFile)
+        let lm = NSLayoutManager(); storage.addLayoutManager(lm)
+        let tc = NSTextContainer(); lm.addTextContainer(tc)
+        let tv = NSTextView(frame: .zero, textContainer: tc)
+
+        // Caret typing `j.r` on line 16 — charRange covers the `r` after the dot.
+        let ns = classFile as NSString
+        let dotLine = ns.range(of: "j.run()")
+        let partial = NSRange(location: dotLine.location + 2, length: 1)   // the "r"
+        let out = coord.textView(tv, completions: [], forPartialWordRange: partial, indexOfSelectedItem: nil)
+        XCTAssertEqual(out.first, "run", "the TYPED method of the inferred Job leads")
+        XCTAssertFalse(out.contains("render"), "Report's methods don't leak into a Job receiver")
+    }
+
     // MARK: the rename it unlocks — scope-safe, applies only inside the enclosing function
 
     func testScopedRenameTouchesOnlyTheEnclosingFunction() throws {

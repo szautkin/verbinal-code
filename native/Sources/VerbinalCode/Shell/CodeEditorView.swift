@@ -162,10 +162,11 @@ struct CodeEditorView: NSViewRepresentable {
             ruler?.needsDisplay = true
         }
 
-        /// ⌃Space / F5 completions: after a `.` the MEMBER vocabulary (words the buffer accesses on
-        /// things) ranks first — the honest step toward type-awareness until the analyzer resolves
-        /// bindings; otherwise this buffer's identifiers by frequency. The analyzer's repo-wide
-        /// FUNCTION names follow either way — the cross-file half a bare NSTextView can't know.
+        /// ⌃Space / F5 completions, best knowledge first: after a `.`, TYPED methods when the
+        /// receiver's class is inferable (bindings slice #3 — `self.` inside a class, or a variable
+        /// whose last binding is `x = ClassName(...)` / `x: ClassName`), then the observed member
+        /// vocabulary, then everything; otherwise buffer identifiers by frequency. The analyzer's
+        /// repo-wide FUNCTION names follow either way.
         func textView(_ textView: NSTextView, completions words: [String],
                       forPartialWordRange charRange: NSRange,
                       indexOfSelectedItem index: UnsafeMutablePointer<Int>?) -> [String] {
@@ -174,10 +175,16 @@ struct CodeEditorView: NSViewRepresentable {
             guard r.length > 0 else { return [] }
             let prefix = ns.substring(with: r)
             let memberContext = r.location > 0 && ns.character(at: r.location - 1) == 0x2E   // '.'
-            var out = memberContext
-                ? IndentEngine.memberCandidates(in: textView.string, prefix: prefix, excluding: r)
-                : IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
-            if memberContext, out.isEmpty {   // nothing seen after a dot yet → fall back to everything
+            var out: [String] = []
+            if memberContext {
+                out = typedMethodCandidates(in: textView.string, dotAt: r.location - 1, prefix: prefix)
+                let observed = IndentEngine.memberCandidates(in: textView.string, prefix: prefix, excluding: r)
+                var seen = Set(out)
+                for w in observed where !seen.contains(w) { seen.insert(w); out.append(w) }
+                if out.isEmpty {   // nothing typed OR observed after a dot yet → everything
+                    out = IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
+                }
+            } else {
                 out = IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
             }
             var seen = Set(out)
@@ -187,6 +194,31 @@ struct CodeEditorView: NSViewRepresentable {
                 seen.insert(name); out.append(name)
             }
             return Array(out.prefix(50))
+        }
+
+        /// The typed half: methods of the receiver's class, when the receiver left of `dotAt`
+        /// resolves — `self.` to the enclosing class, a variable to its constructor/annotation type.
+        /// Python-only (the class table is a PyBindings scan); [] means "no type knowledge".
+        private func typedMethodCandidates(in text: String, dotAt: Int, prefix: String) -> [String] {
+            guard language == .python,
+                  let (recv, _) = IndentEngine.identifierAt(text: text, caret: dotAt) else { return [] }
+            let classes = PyBindings.classes(in: text)
+            guard !classes.isEmpty else { return [] }
+            let caretLine = IndentEngine.lineCol(text: text, caret: dotAt).line
+            var methods: [String] = []
+            if recv == "self" {
+                methods = classes.first(where: { $0.lines.contains(caretLine) })?.methods ?? []
+            } else if let path = document.path,
+                      let fn = AppModel.shared.functionsByFile[path]?
+                          .first(where: { $0.startLine <= caretLine && caretLine <= $0.endLine }),
+                      let bodyRange = IndentEngine.rangeOfLines(fn.startLine...max(fn.startLine, fn.endLine), in: text) {
+                let body = (text as NSString).substring(with: bodyRange)
+                if let ty = PyBindings.inferredType(of: recv, inFunction: body,
+                                                    knownClasses: Set(classes.map(\.name))) {
+                    methods = classes.first(where: { $0.name == ty })?.methods ?? []
+                }
+            }
+            return methods.filter { $0.hasPrefix(prefix) && $0 != prefix }
         }
 
         /// String/comment token spans (sorted by the caller when needed) — shared with the view's

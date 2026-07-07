@@ -197,6 +197,68 @@ enum PyBindings {
         return out
     }
 
+    // MARK: classes + receiver-type inference (bindings slice #3 — typed completion's brain)
+
+    struct PyClass: Equatable {
+        let name: String
+        let lines: ClosedRange<Int>   // 1-based: the `class` line through its last member line
+        let methods: [String]         // def names, file order
+    }
+
+    /// The file's class table by line scan: a `class Name…:` line owns everything indented deeper,
+    /// and its `def`s are the methods.
+    static func classes(in text: String) -> [PyClass] {
+        let lines = text.components(separatedBy: "\n")
+        var out: [PyClass] = []
+        var i = 0
+        while i < lines.count {
+            let raw = lines[i]
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix("class ") else { i += 1; continue }
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }.count
+            let name = String(t.dropFirst(6).prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+            var methods: [String] = []
+            var last = i
+            var j = i + 1
+            while j < lines.count {
+                let l = lines[j]
+                let lt = l.trimmingCharacters(in: .whitespaces)
+                if lt.isEmpty { j += 1; continue }
+                guard l.prefix(while: { $0 == " " || $0 == "\t" }).count > indent else { break }
+                if lt.hasPrefix("def ") {
+                    methods.append(String(lt.dropFirst(4).prefix { $0.isLetter || $0.isNumber || $0 == "_" }))
+                }
+                last = j
+                j += 1
+            }
+            out.append(PyClass(name: name, lines: (i + 1)...(last + 1), methods: methods))
+            i = j
+        }
+        return out
+    }
+
+    /// The TYPE of `recv` inside a function body, when honestly inferable: the LAST
+    /// `recv = ClassName(...)` constructor call or `recv: ClassName` annotation whose class the file
+    /// knows. nil ⇒ unknown (completion falls back to the observed member vocabulary).
+    static func inferredType(of recv: String, inFunction body: String,
+                             knownClasses: Set<String>) -> String? {
+        var found: String?
+        for raw in body.components(separatedBy: "\n") {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix(recv) else { continue }
+            let after = t.dropFirst(recv.count).drop { $0 == " " }
+            if after.first == ":" {   // annotation: recv: ClassName [= …]
+                let ty = after.dropFirst().drop { $0 == " " }.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+                if knownClasses.contains(String(ty)) { found = String(ty) }
+            } else if after.first == "=", after.dropFirst().first != "=" {   // recv = ClassName(…)
+                let rhs = after.dropFirst().drop { $0 == " " }
+                let ty = rhs.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+                if rhs.dropFirst(ty.count).first == "(", knownClasses.contains(String(ty)) { found = String(ty) }
+            }
+        }
+        return found
+    }
+
     private static func wholeWord(_ name: String, in text: String, notAfterDot: Bool) -> Bool {
         let ns = text as NSString
         var at = 0
