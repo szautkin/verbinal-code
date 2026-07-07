@@ -84,6 +84,7 @@ struct PackageLabel {
     let text: String
     var rotation: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)   // the plate's tumble (stored quat) → label stays rigid on its package
     var faceUp: Bool = false   // false = package label under the board (reads from below); true = slab name caption floating ON its island (reads from above)
+    var muted: Bool = false    // faceUp only: auto-base name (dim slate) vs user-authored name (bright) — a NAMED-by-me island still reads as "mine"
 }
 
 // A custom slab's free-zone footprint (RTS-style): the island renders at THIS centre + radius regardless of
@@ -113,6 +114,7 @@ struct BoardBuildRequest {
     var plateShapes: [String: PlateShape] = [:]          // per-module shape override (one plate ≠ the rest)
     var plateColors: [String: SIMD3<Float>] = [:]        // per-key slab tint override (user slabs); else the hashed district colour
     var plateCaptions: [String: String] = [:]            // per-key on-board NAME (user slabs + renamed bases) → sprayed big on the island floor
+    var plateAutoCaptions: [String: String] = [:]        // per-key DEFAULT island name (un-renamed auto-bases) → painted muted, so the map is readable on first load
     var plateSubcaptions: [String: String] = [:]         // per-key floor CAPTION — a smaller second line sprayed UNDER the name
     var slabZones: [String: SlabZone] = [:]              // free-zone GEOMETRY per slab key: the footprint is THIS (centre+radius), not the file bbox — so an empty slab still renders + files pack inside
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):

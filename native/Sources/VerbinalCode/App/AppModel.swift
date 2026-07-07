@@ -553,6 +553,17 @@ final class AppModel: ObservableObject {
         for s in overlay.slabs where s.enabled { m[s.id] = s.name }   // every enabled slab renders a zone now → caption it even when empty
         return m
     }
+    /// DEFAULT island names for the floor: every auto-base that the user hasn't renamed, keyed by base id.
+    /// Painted MUTED (vs the bright user captions above) so the archipelago is readable on first load —
+    /// eight anonymous islands can't say "this is your repo" — while a named island still reads as "mine".
+    var plateAutoCaptionsForBuild: [String: String] {
+        guard basesMode else { return [:] }
+        var m: [String: String] = [:]
+        for b in basePartition.bases where (overlay.baseNames[b.id]?.isEmpty ?? true) && !b.name.isEmpty {
+            m[b.id] = b.name
+        }
+        return m
+    }
     /// Island floor CAPTIONS — the smaller second line sprayed UNDER the name (any island, slabs included).
     var plateSubcaptionsForBuild: [String: String] {
         guard basesMode else { return [:] }

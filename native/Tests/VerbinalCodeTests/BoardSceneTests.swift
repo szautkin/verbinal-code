@@ -316,4 +316,41 @@ final class BoardSceneTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(c.x), 12.01); XCTAssertLessThanOrEqual(abs(c.y), 12.01)
         }
     }
+
+    // Every island shows a name on first load: an un-renamed auto-base paints its clustering name MUTED
+    // (smaller, fainter — readable map, not "mine"); a user-authored caption wins over the auto name and
+    // stays bright + full-size. Eight anonymous islands can't say "this is your repo".
+    func testAutoBaseCaptionsEmitMutedAndUserNamesWin() {
+        let repo = RepoModel(root: "/tmp/x", files: [   // equal LOC → equal plates, so the half-size
+            FileEntry(path: "src/a.swift", loc: 50, bytes: 500),   // comparison below is island-size-neutral
+            FileEntry(path: "docs/b.md", loc: 50, bytes: 500),
+        ])
+        var r = BoardBuildRequest(repo: repo, functionsByFile: [:], importsByFile: [:],
+                                  callEdges: [], externalRefs: [], mode: .file)
+        r.platesActive = true
+        r.baseOf = ["src/a.swift": "base:src", "docs/b.md": "base:docs"]
+        r.plateAutoCaptions = ["base:src": "src", "base:docs": "docs"]
+        r.plateCaptions = ["base:src": "engine room"]   // the user renamed src
+
+        let board = BoardScene.build(r)
+        let labels = board.packageLabels.filter { $0.faceUp }
+        let bySrc = labels.first { $0.text == "engine room" }
+        let byDocs = labels.first { $0.text == "docs" }
+        XCTAssertNotNil(bySrc, "the renamed island paints the USER name")
+        XCTAssertNotNil(byDocs, "the un-renamed island paints its auto name")
+        XCTAssertEqual(bySrc?.muted, false, "a user-authored name is bright")
+        XCTAssertEqual(byDocs?.muted, true, "an auto name is muted")
+        XCTAssertFalse(labels.contains { $0.text == "src" }, "no duplicate auto caption under a user name")
+        if let b = bySrc, let d = byDocs {
+            XCTAssertLessThan(d.half, b.half, "the muted atlas label is smaller than a user caption")
+        }
+        // The atlas label sits on the sea BESIDE its island (south of the plate), never under the glyph
+        // carpet; the user caption stays painted ON the plate.
+        if let d = byDocs, let plate = board.plateBounds["base:docs"] {
+            XCTAssertGreaterThan(d.center.z, plate.z + plate.d, "auto label prints south of the island edge")
+        } else { XCTFail("docs plate bounds missing") }
+        if let b = bySrc, let plate = board.plateBounds["base:src"] {
+            XCTAssertTrue(b.center.z > plate.z && b.center.z < plate.z + plate.d, "user caption stays on the plate")
+        } else { XCTFail("src plate bounds missing") }
+    }
 }

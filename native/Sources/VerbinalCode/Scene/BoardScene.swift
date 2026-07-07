@@ -360,6 +360,7 @@ enum BoardScene {
                            moduleElevation: layout.moduleElevation, focusedModule: r.focusedModule, shapeOf: layout.shapeOf,
                            plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                            plateColors: r.plateColors, plateCaptions: r.plateCaptions,
+                           plateAutoCaptions: r.plateAutoCaptions,
                            plateSubcaptions: r.plateSubcaptions,
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
@@ -875,6 +876,7 @@ enum BoardScene {
                                        moduleElevation: [String: Float], focusedModule: String?,
                                        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String,
                                        plateColors: [String: SIMD3<Float>], plateCaptions: [String: String],
+                                       plateAutoCaptions: [String: String],
                                        plateSubcaptions: [String: String],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
@@ -933,6 +935,15 @@ enum BoardScene {
                 // not a 3-D billboard) — sized to fill most of the octagon, a hair above the top face.
                 packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, rect.centerZ),
                                                   half: side, text: caption, faceUp: true))
+            } else if let auto = plateAutoCaptions[mod] {
+                // An UN-NAMED auto-base gets its clustering name as an ATLAS LABEL — printed on the "sea"
+                // just south of the island, never under the glyph carpet (a floor caption centered on the
+                // plate hides beneath the boxes). Muted light ink (vs the bright user floor caption above)
+                // keeps the named-by-me distinction while the archipelago is readable on first load.
+                let half = side * 0.5
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04,
+                                                                       rect.z + rect.d + half * 0.55),
+                                                  half: half, text: auto, faceUp: true, muted: true))
             }
             if let sub = plateSubcaptions[mod] {
                 // The CAPTION — a smaller second line sprayed UNDER the name (offset toward the island's

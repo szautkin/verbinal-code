@@ -75,6 +75,36 @@ final class SprayDecalTests: XCTestCase {
         XCTAssertNotEqual(pixels(a), pixels(c), "different color → different pixels")
     }
 
+    // MARK: island-name captions (etched map lettering — a separate painter from the rattle-can spray)
+
+    // Captions must fit real directory names (the spray's 5-char clip broke "patterns"/"deploying"),
+    // stay deterministic (cache key → stable pixels), and render muted ≠ bright (the auto-vs-mine cue).
+    func testCaptionPaintIsDeterministicAndStyled() {
+        guard let a = SprayTextureCache.renderCaptionImage(text: "patterns", muted: true),
+              let b = SprayTextureCache.renderCaptionImage(text: "patterns", muted: true),
+              let bright = SprayTextureCache.renderCaptionImage(text: "patterns", muted: false) else {
+            return XCTFail("caption image should render")
+        }
+        XCTAssertEqual(pixels(a), pixels(b), "same text+style → identical pixels")
+        XCTAssertNotEqual(pixels(a), pixels(bright), "muted (auto-base) ink ≠ bright (user-named) ink")
+    }
+
+    func testCaptionHandlesLongAndEdgeNames() {
+        XCTAssertNotNil(SprayTextureCache.renderCaptionImage(text: "message_operations", muted: true),
+                        "a long directory name renders (clipped to 16, not the spray's 5)")
+        XCTAssertNotNil(SprayTextureCache.renderCaptionImage(text: "·root", muted: true), "the cross-cutting ·root base renders")
+        XCTAssertNil(SprayTextureCache.renderCaptionImage(text: "   ", muted: true), "whitespace-only → no decal")
+    }
+
+    func testCaptionTextureCachesPerStyle() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let cache = SprayTextureCache(device: device)
+        let t = cache.captionTexture(text: "src", muted: true)
+        XCTAssertNotNil(t)
+        XCTAssertTrue(cache.captionTexture(text: "src", muted: true) === t, "same name+style hits the cache")
+        XCTAssertFalse(cache.captionTexture(text: "src", muted: false) === t, "bright is its own cache entry")
+    }
+
     private func pixels(_ img: CGImage) -> [UInt8] {
         let w = img.width, h = img.height
         var buf = [UInt8](repeating: 0, count: w * h * 4)

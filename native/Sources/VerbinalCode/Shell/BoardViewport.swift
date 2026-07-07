@@ -685,6 +685,7 @@ struct BoardViewport: NSViewRepresentable {
             elevations: AppModel.shared.memberFileElevations(),
             plateShape: AppModel.shared.plateShape, plateShapes: AppModel.shared.plateShapes,
             plateColors: AppModel.shared.slabColorsForBuild, plateCaptions: AppModel.shared.plateCaptionsForBuild,
+            plateAutoCaptions: AppModel.shared.plateAutoCaptionsForBuild,
             plateSubcaptions: AppModel.shared.plateSubcaptionsForBuild,
             slabZones: AppModel.shared.slabZonesForBuild, baseOf: AppModel.shared.baseKeyByFile,
             baseLinks: AppModel.shared.baseLinksForBuild, collapsedBases: AppModel.shared.collapsedBasesForBuild,
@@ -746,15 +747,17 @@ struct BoardViewport: NSViewRepresentable {
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
         // Slab name captions ride in the same array (faceUp) so they reuse the text-texture cache + decal pass.
         coord.packageDecals = board.packageLabels.compactMap { label in
-            guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
             if label.faceUp {
-                // A slab's NAME sprayed FLAT on its island floor (graffiti decal, NOT a 3-D billboard): +side
-                // reads upright from above (like a spray tag, so it's not mirrored), rotated with the plate
-                // tumble so it stays painted on the surface as the island moves/tilts.
+                // An island's NAME painted FLAT on its floor (etched map lettering, NOT a 3-D billboard):
+                // +side reads upright from above (so it's not mirrored), rotated with the plate tumble so
+                // it stays painted on the surface as the island moves/tilts. Muted = auto-base default
+                // name; bright = user-authored (a named island still reads as "mine").
+                guard let tex = coord.textureCache?.captionTexture(text: label.text, muted: label.muted) else { return nil }
                 return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
                                               * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
                                        texture: tex)
             }
+            guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
             // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
             // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
             // radius, so all labels read the same). Negative X reads upright from below the board.

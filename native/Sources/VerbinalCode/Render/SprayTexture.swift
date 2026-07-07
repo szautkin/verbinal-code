@@ -32,6 +32,18 @@ final class SprayTextureCache {
         return tex
     }
 
+    /// An island NAME painted on the floor — clean etched map lettering, NOT the rattle-can spray
+    /// (graffiti stays a *user tag on a box*; a map label has to read like part of the terrain).
+    /// `muted` = the auto-base default name (fainter ink); bright = a user-authored name.
+    func captionTexture(text: String, muted: Bool) -> MTLTexture? {
+        let key = "cap|\(muted ? "m" : "b")|\(text)" as NSString
+        if let t = cache.object(forKey: key) { return t }
+        guard let cg = Self.renderCaptionImage(text: text, muted: muted),
+              let tex = try? loader.newTexture(cgImage: cg, options: [.SRGB: false]) else { return nil }
+        cache.setObject(tex, forKey: key)
+        return tex
+    }
+
     // MARK: paint
 
     private static let dim = 512
@@ -128,6 +140,64 @@ final class SprayTextureCache {
         }
 
         return ctx.makeImage()
+    }
+
+    /// Paint an island-name caption: heavy tracked uppercase, dark ink over a faint light halo so it
+    /// stays legible on ANY plate tint (light auto-islands and vivid user slabs alike). Longer names fit
+    /// (16 chars vs the spray's 5) by measuring and scaling to the canvas. Deterministic — same text in,
+    /// same pixels out (tests hash it). Internal (not private) so tests can verify at the pixel level.
+    static func renderCaptionImage(text: String, muted: Bool) -> CGImage? {
+        let S = dim
+        let display = String(text.uppercased().prefix(16)).trimmingCharacters(in: .whitespaces)
+        guard !display.isEmpty else { return nil }
+
+        let rgbSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: nil, width: S, height: S, bitsPerComponent: 8,
+                                  bytesPerRow: S * 4, space: rgbSpace,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.clear(CGRect(x: 0, y: 0, width: S, height: S))
+
+        // Measure at a reference size, then scale to fill the canvas width (capped so 1–2 char names
+        // don't balloon). Tracking spreads the letters into a surveyed, stenciled-on-the-ground look.
+        let kern: CGFloat = 14
+        let ref = NSFont.systemFont(ofSize: 100, weight: .heavy)
+        let refWidth = NSAttributedString(string: display, attributes: [.font: ref, .kern: kern]).size().width
+        let fontSize = min(190, 100 * (CGFloat(S) - 60) / max(refWidth, 1))
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .heavy)
+
+        // Two ink schemes for two homes: BRIGHT (a user-authored name, painted ON its light plate) is
+        // dark ink + light halo; MUTED (an auto-base atlas label, printed on the sea BESIDE the island)
+        // is light ink + dark halo so it reads over the void in every backdrop (studio and deep space).
+        let ink: NSColor = muted ? NSColor(srgbRed: 0.86, green: 0.90, blue: 0.96, alpha: 0.78)
+                                 : NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 0.88)
+        let halo: NSColor = muted ? NSColor(srgbRed: 0.05, green: 0.07, blue: 0.11, alpha: 0.35)
+                                  : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.32)
+        // Halo first (4 cardinal offsets), then the ink — a poor-man's outline that survives both a
+        // near-white auto plate and a saturated user slab without a per-pixel blur pass.
+        for (dx, dy) in [(3, 0), (-3, 0), (0, 3), (0, -3)] {
+            drawCaption(display, into: ctx, color: halo, font: font, kern: kern, S: S,
+                        offset: CGSize(width: dx, height: dy))
+        }
+        drawCaption(display, into: ctx, color: ink, font: font, kern: kern, S: S, offset: .zero)
+        return ctx.makeImage()
+    }
+
+    private static func drawCaption(_ s: String, into ctx: CGContext, color: NSColor,
+                                    font: NSFont, kern: CGFloat, S: Int, offset: CGSize) {
+        let para = NSMutableParagraphStyle(); para.alignment = .center
+        let astr = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color,
+                                                              .kern: kern, .paragraphStyle: para])
+        let bounds = astr.size()
+        ctx.saveGState()
+        let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ns
+        let rect = CGRect(x: (CGFloat(S) - bounds.width) / 2 + offset.width,
+                          y: (CGFloat(S) - bounds.height) / 2 + offset.height,
+                          width: bounds.width, height: bounds.height)
+        astr.draw(in: rect)
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
     }
 
     /// Draw `s` centered, with a graffiti slant, into the given context.
