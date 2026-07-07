@@ -67,6 +67,23 @@ struct BoardViewport: NSViewRepresentable {
             let ctx = try MetalContext(device: device, colorPixelFormat: hdr, depthPixelFormat: depth)
             let renderer = try Renderer(context: ctx, camera: camera)
             AppModel.shared.boardRenderProxy = renderer   // MCP capture_scene/camera_frame + File ▸ Export
+            // Atlas-label flip: cartographic island names reorient 180° when the camera crosses to the far
+            // side of the world, so they never read upside-down (user captions + sprays are PAINT and stay
+            // put). Hysteresis (±0.05 on the side-on cosine) so orbiting along the boundary can't flap; a
+            // live plate drag owns the decal set, so the flip waits for the next tick after it ends.
+            renderer.onFrameTick = { [weak coord = context.coordinator] in
+                guard let coord, let cam = coord.camera, !coord.platePreviewActive,
+                      !coord.packageLabelSource.isEmpty else { return }
+                let side = cos(cam.azimuth - Self.atlasReadAzimuth)
+                let want = coord.labelsFlipped ? (side < 0.05) : (side < -0.05)
+                guard want != coord.labelsFlipped else { return }
+                coord.labelsFlipped = want
+                coord.packageDecals = Self.packageDecals(from: coord.packageLabelSource,
+                                                         cache: coord.textureCache, flipped: want)
+                let all = coord.packageDecals + coord.sprayDecals
+                coord.decalPass?.setDecals(all)
+                coord.currentDecals = all
+            }
             let baseplate = try BaseplatePass(device: device, colorFormat: hdr, depthFormat: depth)
             let regions = try RegionLinePass(device: device, colorFormat: hdr, depthFormat: depth)
             let edges = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth, softGlow: true)   // links = energy beams
@@ -636,6 +653,42 @@ struct BoardViewport: NSViewRepresentable {
         return (mn - pad, mx + pad)
     }
 
+    /// The camera azimuth the atlas labels are authored to read from (the load framing's compass).
+    static let atlasReadAzimuth: Float = 0.7
+
+    /// Package/caption labels → decals. `flipped` yaws the ATLAS labels (muted faceUp — the cartographic
+    /// island names on the sea) 180° in place so they never read upside-down from the far side of the
+    /// world; user floor captions and sprays are PAINT on their surfaces and never reorient, and the
+    /// underside package labels already read from below.
+    static func packageDecals(from labels: [PackageLabel], cache: SprayTextureCache?,
+                              flipped: Bool) -> [DecalPass.Decal] {
+        labels.compactMap { label in
+            if label.faceUp {
+                // An island's NAME painted FLAT on its floor (etched map lettering, NOT a 3-D billboard):
+                // +side reads upright from above (so it's not mirrored), rotated with the plate tumble so
+                // it stays painted on the surface as the island moves/tilts. Muted = auto-base default
+                // name; bright = user-authored (a named island still reads as "mine").
+                guard let tex = cache?.captionTexture(text: label.text, muted: label.muted) else { return nil }
+                let flip = (flipped && label.muted)
+                    ? rotationMatrix(simd_quatf(angle: .pi, axis: SIMD3<Float>(0, 1, 0)))
+                    : matrix_identity_float4x4
+                return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
+                                              * flip * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
+                                       texture: tex)
+            }
+            guard let tex = cache?.texture(text: label.text, colorIndex: 6) else { return nil }
+            // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
+            // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
+            // radius, so all labels read the same). Negative X reads upright from below the board.
+            let side = Glossary.packageLabelSize * AppModel.shared.labelScale   // user font-size setting
+            // The plate's tumble is baked into the label's orientation (rotationMatrix) so it stays RIGID on
+            // its package face — not keeping a world-fixed heading while the package spins under it.
+            return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
+                                          * scaleMatrix(SIMD3<Float>(-side, 1, side)),
+                                   texture: tex)
+        }
+    }
+
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
     // current board's file faces, with textures from the cache.
     private func rebuildDecals(_ coord: Coordinator) {
@@ -643,15 +696,17 @@ struct BoardViewport: NSViewRepresentable {
         if coord.appliedSpraysSig == sig { return }
         coord.appliedSpraysSig = sig
 
-        var decals = coord.packageDecals   // default package labels + the user's sprays
+        var sprayDecals: [DecalPass.Decal] = []   // kept separate: the atlas-label flip recomposes package + spray
         for (path, tag) in sprays {
             guard let face = coord.fileFaces[path],
                   let tex = coord.textureCache?.texture(text: tag.text, colorIndex: tag.colorIndex) else { continue }
             let side = max(min(face.halfX, face.halfZ) * 2 * Glossary.sprayDecalScale, 0.08)
             let model = translationMatrix(face.center) * rotationMatrix(simd_quatf(stored: face.rotation))
                       * translationMatrix(SIMD3<Float>(0, Glossary.decalLift, 0)) * scaleMatrix(SIMD3<Float>(side, 1, side))
-            decals.append(DecalPass.Decal(model: model, texture: tex))
+            sprayDecals.append(DecalPass.Decal(model: model, texture: tex))
         }
+        coord.sprayDecals = sprayDecals
+        let decals = coord.packageDecals + sprayDecals
         coord.decalPass?.setDecals(decals)
         coord.currentDecals = decals   // cached so a live plate drag can rubber-band the captions
     }
@@ -760,28 +815,9 @@ struct BoardViewport: NSViewRepresentable {
         if AppModel.shared.minimapIslands != isles { AppModel.shared.minimapIslands = isles }
         // Default package-name decals (white) painted under each resistor — rebuilt with the scene.
         // Slab name captions ride in the same array (faceUp) so they reuse the text-texture cache + decal pass.
-        coord.packageDecals = board.packageLabels.compactMap { label in
-            if label.faceUp {
-                // An island's NAME painted FLAT on its floor (etched map lettering, NOT a 3-D billboard):
-                // +side reads upright from above (so it's not mirrored), rotated with the plate tumble so
-                // it stays painted on the surface as the island moves/tilts. Muted = auto-base default
-                // name; bright = user-authored (a named island still reads as "mine").
-                guard let tex = coord.textureCache?.captionTexture(text: label.text, muted: label.muted) else { return nil }
-                return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
-                                              * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
-                                       texture: tex)
-            }
-            guard let tex = coord.textureCache?.texture(text: label.text, colorIndex: 6) else { return nil }
-            // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
-            // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
-            // radius, so all labels read the same). Negative X reads upright from below the board.
-            let side = Glossary.packageLabelSize * AppModel.shared.labelScale   // user font-size setting
-            // The plate's tumble is baked into the label's orientation (rotationMatrix) so it stays RIGID on
-            // its package face — not keeping a world-fixed heading while the package spins under it.
-            return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
-                                          * scaleMatrix(SIMD3<Float>(-side, 1, side)),
-                                   texture: tex)
-        }
+        coord.packageLabelSource = board.packageLabels   // kept so the atlas-label flip can re-derive decals
+        coord.packageDecals = Self.packageDecals(from: board.packageLabels, cache: coord.textureCache,
+                                                 flipped: coord.labelsFlipped)
         coord.appliedSpraysSig = nil   // re-pin decals against the rebuilt faces
         coord.segmentsByKind = board.segmentsByKind   // edgePass is fed by rebuildVisibleLinks (declutter)
         if let dev = coord.device {
@@ -862,6 +898,9 @@ struct BoardViewport: NSViewRepresentable {
         var textureCache: SprayTextureCache?
         var fileFaces: [String: FileFace] = [:]
         var packageDecals: [DecalPass.Decal] = []
+        var sprayDecals: [DecalPass.Decal] = []       // composed after packageDecals; the flip recombines both
+        var packageLabelSource: [PackageLabel] = []   // the applied board's labels — the flip re-derives decals from these
+        var labelsFlipped = false                     // atlas labels currently yawed 180° (camera on the far side)
         var appliedRepoRoot: String?   // frame the camera once per repo, not per version bump
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?

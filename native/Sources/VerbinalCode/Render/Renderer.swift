@@ -57,6 +57,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var mirrorUniformBuffers: [MTLBuffer] = []   // same uniforms but viewProj reflected about y=0
     private var frameIndex = 0
     private var aspect: Float = 1
+    /// Per-frame upkeep that depends on the CAMERA but lives outside the renderer (the atlas-label flip
+    /// in BoardViewport). Called once per draw AND per offscreen snapshot, after animations advance.
+    var onFrameTick: (() -> Void)?
 
     // HDR pipeline: offscreen targets + the tonemap/composite pass (A2) + SSAO (A4).
     let targets: RenderTargets
@@ -766,6 +769,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         frameTime = Float(now - sceneSetTime)
         camera.advanceAnimations(now: now)   // camera flight / eased zoom / flick coast
         advanceMorph(now: now)               // rebuild morph — matched picks glide to their new spots
+        onFrameTick?()                       // camera-dependent scene upkeep (the atlas-label flip) — cheap no-op most frames
         // Framerate-independent per-frame dt (clamped: a hitch or a backgrounded window must not teleport eases).
         let dt = Float(min(max(now - (lastDrawTime ?? now - 1.0 / 60.0), 0), 0.1))
         lastDrawTime = now
@@ -1010,6 +1014,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let now = CACurrentMediaTime()
         camera.advanceAnimations(now: now)
         advanceMorph(now: now)
+        onFrameTick?()   // same upkeep the live draw does (atlas-label flip) — a capture is a frame too
         renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
         // (The next on-screen draw re-ensures the view-sized targets, so capturing at a different size
         // costs one reallocation on the following frame — imperceptible for an explicit capture.)
