@@ -289,14 +289,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(ClosureMenuItem("Files View", checked: m.viewMode == .file) { if AppModel.shared.viewMode != .file { AppModel.shared.toggleViewMode() } })
             menu.addItem(ClosureMenuItem("Functions View", checked: m.viewMode == .function) { if AppModel.shared.viewMode != .function { AppModel.shared.toggleViewMode() } })
             menu.addItem(.separator())
-            menu.addItem(ClosureMenuItem("Isolated Islands (Archipelago)", checked: m.basesMode) { AppModel.shared.setBasesMode(!AppModel.shared.basesMode) })
-            menu.addItem(ClosureMenuItem("Spatial Plates", checked: m.platesEnabled) { AppModel.shared.setPlatesEnabled(!AppModel.shared.platesEnabled) })
-            menu.addItem(ClosureMenuItem("Volatility Galaxy", checked: m.galaxyMode) { AppModel.shared.setGalaxyMode(!AppModel.shared.galaxyMode) })
-            menu.addItem(ClosureMenuItem("3D View", checked: m.is3D) { AppModel.shared.setThreeD(!AppModel.shared.is3D) })
+            for t in [BoardToggle.islands, .plates, .galaxy, .threeD] { menu.addItem(t.menuItem(m)) }
             menu.addItem(.separator())
-            menu.addItem(ClosureMenuItem("Paradigm Hue", checked: m.paradigmHue) { AppModel.shared.setParadigmHue(!AppModel.shared.paradigmHue) })
-            menu.addItem(ClosureMenuItem("Little Developers ✨", checked: m.showPeople) { AppModel.shared.setShowPeople(!AppModel.shared.showPeople) })
-            menu.addItem(ClosureMenuItem("Watch Repo for Changes", checked: m.watchEnabled) { AppModel.shared.setWatchEnabled(!AppModel.shared.watchEnabled) })
+            for t in [BoardToggle.paradigmHue, .people, .watch] { menu.addItem(t.menuItem(m)) }
             menu.addItem(.separator())
             menu.addItem(ClosureMenuItem("Show Inspector", checked: m.inspectorVisible) { AppModel.shared.inspectorVisible.toggle() })
         }

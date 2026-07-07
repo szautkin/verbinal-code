@@ -224,9 +224,9 @@ private struct ViewOptionsMenu: View {
     var body: some View {
         Menu {
             Menu("Layout") {
-                Toggle("Isolated Islands (Archipelago)", isOn: Binding(get: { model.basesMode }, set: { model.setBasesMode($0) }))
-                Toggle("Spatial Plates (Separate Modules)", isOn: Binding(get: { model.platesEnabled }, set: { model.setPlatesEnabled($0) }))
-                Toggle("Volatility Galaxy (Rings)", isOn: Binding(get: { model.galaxyMode }, set: { model.setGalaxyMode($0) }))
+                BoardToggle.islands.toggleRow(model)
+                BoardToggle.plates.toggleRow(model)
+                BoardToggle.galaxy.toggleRow(model)
                 Picker("Default Plate Shape", selection: Binding(get: { model.plateShape }, set: { model.setPlateShape($0) })) {
                     Text("Rectangle").tag(PlateShape.rect)
                     Text("Circle").tag(PlateShape.circle)
@@ -259,9 +259,9 @@ private struct ViewOptionsMenu: View {
                     Toggle("External I/O", isOn: linkBinding(.external))
                     Toggle("Islands: Bundles Only", isOn: Binding(get: { model.declutterBaseLinks }, set: { model.setDeclutterBaseLinks($0) }))
                 }
-                Toggle("Paradigm Hue", isOn: Binding(get: { model.paradigmHue }, set: { model.setParadigmHue($0) }))
-                Toggle("Little Developers ✨", isOn: Binding(get: { model.showPeople }, set: { model.setShowPeople($0) }))
-                Toggle("3D View (Off = Top-Down)", isOn: Binding(get: { model.is3D }, set: { model.setThreeD($0) }))
+                BoardToggle.paradigmHue.toggleRow(model)
+                BoardToggle.people.toggleRow(model)
+                BoardToggle.threeD.toggleRow(model)
             }
             Menu("Appearance") {
                 Picker("Background", selection: Binding(get: { model.backgroundStyle }, set: { model.setBackgroundStyle($0) })) {
@@ -275,7 +275,7 @@ private struct ViewOptionsMenu: View {
                 }.pickerStyle(.menu)
             }
             Menu("Data") {
-                Toggle("Watch Repo for Changes", isOn: Binding(get: { model.watchEnabled }, set: { model.setWatchEnabled($0) }))
+                BoardToggle.watch.toggleRow(model)
                 Picker("Lock/Generated Files", selection: Binding(get: { model.noiseDisplay }, set: { model.setNoiseDisplay($0) })) {
                     Text("Shrink").tag(NoiseDisplay.shrunk)
                     Text("Real Size").tag(NoiseDisplay.real)

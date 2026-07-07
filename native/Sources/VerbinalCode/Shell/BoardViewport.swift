@@ -588,8 +588,8 @@ struct BoardViewport: NSViewRepresentable {
         if platesActive, !(m.overlay.plateOffsets.isEmpty && m.overlay.plateRotations.isEmpty) {
             menu.addItem(ClosureMenuItem("Reset plate moves + spins") { m.resetPlateOffsets() })
         }
-        menu.addItem(ClosureMenuItem("Plates", checked: m.platesEnabled) { m.setPlatesEnabled(!m.platesEnabled) })
-        menu.addItem(ClosureMenuItem("Galaxy", checked: m.galaxyMode) { m.setGalaxyMode(!m.galaxyMode) })
+        menu.addItem(BoardToggle.plates.menuItem(m, short: true))
+        menu.addItem(BoardToggle.galaxy.menuItem(m, short: true))
         return menu.items.isEmpty ? nil : menu
     }
 
