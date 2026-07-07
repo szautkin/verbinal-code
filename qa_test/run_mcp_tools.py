@@ -265,6 +265,41 @@ class QA:
         self.b.call("set_dir_excluded", {"dir": DIR, "excluded": False})
         self.b.call("set_bases", {"on": False})
 
+    def phase6b_slabs(self):
+        # The slabs surface was a coverage HOLE — exactly where the "no libraries/heavens on slabs" +
+        # phantom-island bugs lived. Create → style → re-home BY NAME (the resolver) → phantom target
+        # must ERROR (and destroy nothing) → undo → delete. Self-cleaning: the slab never outlives the run.
+        print("\n[Phase 6b] slabs / island resolver")
+        self.b.call("set_bases", {"on": True})
+        FILE = self.ctx.get("FILE")
+        ok, out, _ = self.b.call("create_slab", {"name": "QA Slab"})
+        sid = None
+        if ok and isinstance(out, str) and "created " in out:
+            for w in out.split():
+                if w.startswith("slab:"):
+                    sid = w.rstrip("—,.;"); break
+        self.rec("create_slab", "PASS" if sid else "FAIL", str(out)[:90])
+        if sid:
+            self.t("update_slab", {"id": sid, "name": "QA Slab"})
+            self.t("assign_to_slab", {"id": sid, "files": [FILE]}, skip_if=not FILE, skip_note="no file")
+            self.t("unassign_from_slab", {"id": sid, "files": [FILE]}, skip_if=not FILE, skip_note="no file")
+            # Re-home BY NAME (unique) — the friendly form agents reach for first.
+            ok2, moved, _ = self.b.call("move_to_island", {"island": "QA Slab", "files": [FILE] if FILE else []})
+            self.rec("move_to_island(by name)", "PASS" if ok2 and str(moved).startswith("moved") and sid in str(moved) else "FAIL", str(moved)[:90])
+            # A PHANTOM island must error — and must NOT touch the real slab's membership.
+            okp, phantom, _ = self.b.call("move_to_island", {"island": "slab:no-such-island", "files": [FILE] if FILE else []})
+            _, slabs, _ = self.b.call("list_slabs")
+            members = next((s.get("manualMembers") for s in (slabs if isinstance(slabs, list) else []) if s.get("id") == sid), None)
+            self.rec("move_to_island(phantom→error)",
+                     "PASS" if (not okp or str(phantom).startswith("unknown island")) and members == 1 else "FAIL",
+                     f"reply={str(phantom)[:60]} members={members}")
+            self.t("send_to_auto_base", {"files": [FILE]}, skip_if=not FILE, skip_note="no file")
+            self.t("delete_slab", {"id": sid})
+            _, after, _ = self.b.call("list_slabs")
+            leftover = [s for s in (after if isinstance(after, list) else []) if s.get("id") == sid]
+            self.rec("slab cleanup", "PASS" if not leftover else "FAIL", "deleted" if not leftover else "still present")
+        self.b.call("set_bases", {"on": False})
+
     def phase7_groups(self):
         print("\n[Phase 7] groups")
         DIR, FUNC = self.ctx.get("DIR"), self.ctx.get("FUNC")
@@ -456,6 +491,7 @@ def main():
         qa.phase4_camera()
         qa.phase5_layout()
         qa.phase6_bases()
+        qa.phase6b_slabs()
         qa.phase7_groups()
         qa.phase8_legend()
         qa.phase9_notes_spray_history_diag()

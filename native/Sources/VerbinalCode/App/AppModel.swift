@@ -1452,6 +1452,10 @@ final class AppModel: ObservableObject {
     /// Place files onto a slab by hand — also drops them from every OTHER slab's manual members so a file is
     /// on exactly one slab. Manual placement wins over rules (see `effectivePartition` pass 1).
     func assignToSlab(_ id: String, _ fileIDs: Set<String>) {
+        // Defense in depth: an unknown slab id must be a NO-OP. Without this guard the loop below matched
+        // nothing and its else-branch stripped `fileIDs` from every REAL slab — a typo'd id (pre-resolver
+        // MCP move_to_island) silently destroyed authored membership.
+        guard overlay.slabs.contains(where: { $0.id == id }) else { return }
         for i in overlay.slabs.indices {
             if overlay.slabs[i].id == id { overlay.slabs[i].members.formUnion(fileIDs); overlay.slabs[i].excluded.subtract(fileIDs) }
             else { overlay.slabs[i].members.subtract(fileIDs) }

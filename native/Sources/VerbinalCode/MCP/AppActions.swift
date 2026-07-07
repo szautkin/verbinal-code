@@ -839,20 +839,48 @@ struct AppActions {
         return n > 0 ? "sent \(n) file(s) back to auto-base" : "no island overrides on those files"
     }
 
+    /// Resolve an island reference an agent might reasonably pass: an EXACT id (slab:UUID / base:path),
+    /// or a unique NAME — bare ("engine", "docs") or prefix-shaped ("slab:engine"). Returns the canonical
+    /// key, or a human error naming the failure. Shared by move_to_island / focus_base / set_island_style
+    /// so every island tool speaks the same dialect. (Regression: move_to_island took ANY string — a
+    /// phantom "slab:engine" reported "moved 26 file(s)" while assignToSlab matched no slab and instead
+    /// STRIPPED those files from every real slab. A typo silently destroyed authored membership.)
+    enum IslandResolution { case key(String), error(String) }
+    func resolveIslandKey(_ q: String) -> IslandResolution {
+        if m.overlay.slabs.contains(where: { $0.id == q }) { return .key(q) }
+        if m.basePartition.bases.contains(where: { $0.id == q }) { return .key(q) }
+        let name = q.hasPrefix("slab:") ? String(q.dropFirst(5))
+                 : q.hasPrefix("base:") ? String(q.dropFirst(5)) : q
+        let hits = m.overlay.slabs.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map(\.id)
+                 + m.basePartition.bases.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map(\.id)
+        switch hits.count {
+        case 1:  return .key(hits[0])
+        case 0:  return .error("unknown island \(q) — see list_bases / list_slabs")
+        default: return .error("island name “\(name)” is ambiguous (\(hits.joined(separator: ", "))) — pass the id")
+        }
+    }
+
     func moveToIsland(_ island: String, _ files: [String]) -> String {
         guard !island.isEmpty else { return "missing island" }
+        let key: String
+        switch resolveIslandKey(island) {
+        case .key(let k): key = k
+        case .error(let why): return why
+        }
         let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
         guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
-        m.moveFilesToIsland(island, use)
-        return "moved \(use.count) file(s) onto \(island)"
+        m.moveFilesToIsland(key, use)
+        return "moved \(use.count) file(s) onto \(m.islandDisplayName(key)) (\(key))"
     }
     /// Style ANY island (a default base OR a user slab): tint, display NAME (sprayed big on the floor),
     /// and/or a CAPTION (the smaller line under the name). Empty string clears each back to automatic.
-    func setIslandStyle(_ id: String, color: String?, name: String?, caption: String?) -> String {
-        let isBase = m.basePartition.bases.contains { $0.id == id }
-        let isSlab = m.overlay.slabs.contains { $0.id == id }
-        guard isBase || isSlab else { return "unknown island \(id) — see list_bases / list_slabs" }
+    func setIslandStyle(_ ref: String, color: String?, name: String?, caption: String?) -> String {
+        let id: String
+        switch resolveIslandKey(ref) {   // id or unique name — same dialect as move_to_island / focus_base
+        case .key(let k): id = k
+        case .error(let why): return why
+        }
         var did: [String] = []
         if let color { m.setIslandColor(id, color); did.append(color.isEmpty ? "color cleared" : "color \(color)") }
         if let name { m.setIslandName(id, name); did.append(name.isEmpty ? "name restored" : "renamed “\(name)”") }
@@ -944,13 +972,19 @@ struct AppActions {
     }
     /// Focus a base island (the Bases-panel tap): pop it, frame the camera on it, and select its files.
     /// `id` is a base id from list_bases. Only meaningful in the bases/archipelago layout.
-    func focusBase(_ id: String) -> String {
-        // Accept ANY island key — an auto BASE or a user SLAB — mirroring the GUI's island click (selectPicked
-        // .base handles both). A base's files come from the clustering; a slab's from the EFFECTIVE partition.
+    func focusBase(_ ref: String) -> String {
+        // Accept ANY island reference — an auto BASE or a user SLAB, by id or unique name (the shared
+        // resolver) — mirroring the GUI's island click (selectPicked .base handles both). A base's files
+        // come from the clustering; a slab's from the EFFECTIVE partition.
+        let id: String
+        switch resolveIslandKey(ref) {
+        case .key(let k): id = k
+        case .error(let why): return why
+        }
         let files: [String], name: String
         if let base = m.basePartition.bases.first(where: { $0.id == id }) {
             files = base.files; name = base.name
-        } else if id.isSlabKey, let slab = m.overlay.slabs.first(where: { $0.id == id }) {
+        } else if let slab = m.overlay.slabs.first(where: { $0.id == id }) {
             files = m.effectivePartition.keyByFile.compactMap { $0.value == id ? $0.key : nil }
             name = slab.name
         } else {

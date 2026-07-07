@@ -386,7 +386,9 @@ enum BoardScene {
             if r.platesActive {
                 emitPackagesPerPlate(importsByFile: r.importsByFile, fileCenter: s.fileCenter,
                                      plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
-                                     depth: layout.depth, legend: r.legend, addInstance: s.addInstance, addPick: s.addPick,
+                                     depth: layout.depth, legend: r.legend,
+                                     plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
+                                     addInstance: s.addInstance, addPick: s.addPick,
                                      segments: &s.segments, linksByFile: &s.linksBySelectable, packageLabels: &s.packageLabels)
             } else {
                 emitPackages(importsByFile: r.importsByFile, fileCenter: s.fileCenter, depth: layout.depth, board: layout.board, legend: r.legend,
@@ -410,6 +412,7 @@ enum BoardScene {
         // ── Surface call-flow: cross-file arcs by default; per-function links for selection ──
         emitCallFlow(callEdges: r.callEdges, mode: r.mode, platesActive: r.platesActive,
                      filePos: s.filePos, positions: s.positions,
+                     plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                      segments: &s.segments, linksBySelectable: &s.linksBySelectable)
 
         // ── Inter-base bundles: fat island→island ribbons over the gaps (archipelago mode). The hub, which
@@ -782,6 +785,7 @@ enum BoardScene {
                                              plateBounds: [String: Rect],
                                              moduleElevation: [String: Float],
                                              depth: Float, legend: BoardLegend,
+                                             plateKeyOf: (String) -> String,
                                              addInstance: (ShapeClass, GPUInstance) -> Int,
                                              addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                              segments: inout [LineSeg],
@@ -789,10 +793,13 @@ enum BoardScene {
                                              packageLabels: inout [PackageLabel]) {
         // Underground = THIRD-PARTY / foundational-library dependencies ONLY (a per-plate basement of the
         // libraries that module pulls in). The project's OWN modules/files/constants are not buried here.
+        // Grouped by plateKeyOf — the SAME key the plates use — so the archipelago (base:…) and slab
+        // (slab:…) islands each get their basement; grouping by top-level module made every plateBounds
+        // lookup miss in the island layouts and the whole underground tier silently vanished there.
         var external: [String: Bool] = [:]
-        var byModule: [String: [String: [String]]] = [:]   // importing module → package → its importing files
+        var byModule: [String: [String: [String]]] = [:]   // importing plate → package → its importing files
         for (file, imps) in importsByFile {
-            let mod = ParadigmClassifier.module(of: file)
+            let mod = plateKeyOf(file)
             for imp in imps where imp.isExternal {
                 external[imp.module] = true
                 byModule[mod, default: [:]][imp.module, default: []].append(file)
@@ -1131,7 +1138,11 @@ enum BoardScene {
     /// Extracted from `build()` as a self-contained phase (golden-test-locked).
     private static func emitCallFlow(callEdges: [CallEdge], mode: ViewMode, platesActive: Bool,
                                      filePos: [String: SIMD3<Float>], positions: [String: SIMD3<Float>],
+                                     plateKeyOf: (String) -> String,
                                      segments: inout [LineSeg], linksBySelectable: inout [String: [LineSeg]]) {
+        // Intra- vs cross-PLATE routing keys by plateKeyOf (the plates' own keys): with island layouts,
+        // two files re-homed onto the SAME slab were "cross-module" by top-level dir and got a floor-routed
+        // detour (and same-dir files split across islands got a direct arc clipping through the gap).
         let floorY: Float = 0.25
         func flowArc(_ a: SIMD3<Float>, _ b: SIMD3<Float>, modA: String, modB: String,
                      from: SIMD3<Float>, to: SIMD3<Float>) -> [LineSeg] {
@@ -1147,7 +1158,7 @@ enum BoardScene {
                 if fa == fb { continue }
                 guard seen.insert(fa + "→" + fb).inserted,
                       let a = filePos[fa], let b = filePos[fb] else { continue }
-                let segs = flowArc(a, b, modA: ParadigmClassifier.module(of: fa), modB: ParadigmClassifier.module(of: fb),
+                let segs = flowArc(a, b, modA: plateKeyOf(fa), modB: plateKeyOf(fb),
                                    from: Glossary.flowFrom, to: Glossary.flowTo)
                 segments.append(contentsOf: segs)
                 linksBySelectable[fa, default: []].append(contentsOf: segs)
@@ -1165,8 +1176,8 @@ enum BoardScene {
                 guard let a = positions[e.fromID], let b = positions[e.toID] else { continue }
                 let fa = String(e.fromID.prefix(while: { $0 != "#" }))
                 let fb = String(e.toID.prefix(while: { $0 != "#" }))
-                let mA = ParadigmClassifier.module(of: fa)
-                let mB = ParadigmClassifier.module(of: fb)
+                let mA = plateKeyOf(fa)
+                let mB = plateKeyOf(fb)
                 if selBudget > 0 {
                     selBudget -= 1
                     let sel = flowArc(a, b, modA: mA, modB: mB, from: Glossary.selFrom, to: Glossary.selTo)

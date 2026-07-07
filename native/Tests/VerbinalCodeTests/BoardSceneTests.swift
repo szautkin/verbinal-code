@@ -380,6 +380,41 @@ final class BoardSceneTests: XCTestCase {
         } else { XCTFail("missing plate bounds or beacon pick") }
     }
 
+    // The LIBRARIES exist in island layouts too: the per-plate basement groups by the same plate key
+    // the plates use (base:… AND slab:…), so a slab island gets the resistors + risers of the packages
+    // its files import. (Regression: grouping by top-level module made every plateBounds lookup miss in
+    // bases/slabs mode — the whole underground tier silently vanished there; "no libraries when we
+    // switch to slabs".)
+    func testUndergroundBasementExistsUnderSlabIslands() {
+        let f = fixture()   // a.swift imports Foundation
+        var r = BoardBuildRequest(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                  callEdges: f.edges, externalRefs: f.refs, mode: .function)
+        r.platesActive = true
+        r.baseOf = ["a.swift": "slab:zone", "b.swift": "slab:zone"]
+        let board = BoardScene.build(r)
+        XCTAssertEqual(board.instancesByClass[.cylinder]?.count ?? 0, 4,
+                       "the Foundation resistor (4 bands) hangs in the slab island's basement")
+        XCTAssertTrue(board.picks.contains { if case .package("Foundation", _, _) = $0.target { return true }; return false },
+                      "…and is pickable")
+        XCTAssertFalse((board.linksBySelectable["pkg:Foundation"] ?? []).isEmpty,
+                       "the import riser connects the file to ITS island's basement")
+    }
+
+    // Call-flow routing keys by ISLAND, not top-level dir: two files re-homed onto the SAME slab get the
+    // direct lifted arc (12 segs); split across two islands they get the floor-routed detour (14 segs).
+    func testCallFlowRoutingKeysByIsland() {
+        let f = fixture()
+        var r = BoardBuildRequest(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                  callEdges: f.edges, externalRefs: [], mode: .file)
+        r.platesActive = true
+        r.baseOf = ["a.swift": "slab:one", "b.swift": "slab:one"]
+        XCTAssertEqual(BoardScene.build(r).linksBySelectable["a.swift"]?.count, 12,
+                       "same island → the direct lifted arc")
+        r.baseOf = ["a.swift": "slab:one", "b.swift": "slab:two"]
+        XCTAssertEqual(BoardScene.build(r).linksBySelectable["a.swift"]?.count, 14,
+                       "different islands → the floor-routed crossing")
+    }
+
     // Content primacy: the clustering-flagged HUB plate carries a whisper of emissive (well under the
     // 0.15 focus pop) and a slightly brighter tint; a NON-CODE (dimmed) island's plate desaturates —
     // its RGB channels pull toward each other — versus the same district color un-dimmed.

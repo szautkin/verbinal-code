@@ -134,11 +134,14 @@ final class MCPActionsCoverageTests: XCTestCase {
 
     /// moveToIsland with no explicit files AND an empty selection → "no files …". Edge: the
     /// "fall back to selection, but there is none" path is untested.
-    func testMoveToIslandNoFilesNoSelection() {
+    func testMoveToIslandNoFilesNoSelection() throws {
         let m = freshModel(); let a = AppActions(model: m)
         seedRepo(m)
         m.selection = []
-        let reply = a.moveToIsland("base:src/alpha", [])
+        // A LIVE island (the resolver now validates the target before the file check, so a made-up
+        // key would error as "unknown island" instead of reaching the no-files path).
+        let island = try XCTUnwrap(m.effectivePartition.keyByFile.values.first)
+        let reply = a.moveToIsland(island, [])
         XCTAssertEqual(reply, "no files — pass `files`, or select some first")
     }
 
@@ -168,10 +171,53 @@ final class MCPActionsCoverageTests: XCTestCase {
                                    "there is a second base (base:alpha) to move it to")
 
         let reply = a.moveToIsland(target, ["file:" + file])
-        XCTAssertEqual(reply, "moved 1 file(s) onto \(target)")
+        XCTAssertTrue(reply.hasPrefix("moved 1 file(s) onto") && reply.contains(target),
+                      "confirms the move and names the canonical key: \(reply)")
         XCTAssertEqual(m.overlay.basePins[file], target, "a per-file base pin was recorded")
         XCTAssertEqual(m.effectivePartition.keyByFile[file], target,
                        "the file's effective island flipped to the pinned base")
+    }
+
+    /// A PHANTOM island id must ERROR and change NOTHING. (Regression, user-reported class: move_to_island
+    /// accepted any string — "slab:engine" with a UUID-keyed slab named engine reported "moved 26 file(s)"
+    /// while assignToSlab matched no slab and instead STRIPPED those files from every real slab.)
+    func testMoveToIslandPhantomIdErrorsAndDestroysNothing() {
+        let m = freshModel(); let a = AppActions(model: m)
+        let files = seedRepo(m)
+        let id = m.createSlab(name: "engine", members: ["file:" + files[0]])
+        XCTAssertEqual(m.overlay.slabs.first?.members, ["file:" + files[0]])
+
+        let reply = a.moveToIsland("slab:phantom", ["file:" + files[1]])
+        XCTAssertTrue(reply.hasPrefix("unknown island"), "a phantom id fails loudly: \(reply)")
+        XCTAssertEqual(m.overlay.slabs.first(where: { $0.id == id })?.members, ["file:" + files[0]],
+                       "the real slab's authored membership is untouched")
+        XCTAssertNil(m.overlay.basePins[files[1]], "no pin was written for the failed move")
+    }
+
+    /// Friendly resolution: a slab can be addressed by its unique NAME — bare ("engine") or prefix-shaped
+    /// ("slab:engine") — resolving to the canonical UUID id; ambiguity demands the id.
+    func testMoveToIslandResolvesSlabByName() {
+        let m = freshModel(); let a = AppActions(model: m)
+        let files = seedRepo(m)
+        let id = m.createSlab(name: "engine")
+
+        XCTAssertTrue(a.moveToIsland("slab:engine", ["file:" + files[0]]).hasPrefix("moved 1 file(s) onto engine"))
+        XCTAssertTrue(a.moveToIsland("engine", ["file:" + files[1]]).hasPrefix("moved 1 file(s) onto engine"))
+        XCTAssertEqual(m.overlay.slabs.first(where: { $0.id == id })?.members,
+                       ["file:" + files[0], "file:" + files[1]], "both name forms landed on the real slab")
+
+        _ = m.createSlab(name: "engine")   // a second slab with the same name → the name is ambiguous
+        XCTAssertTrue(a.moveToIsland("engine", ["file:" + files[2]]).contains("ambiguous"),
+                      "an ambiguous name demands the id instead of guessing")
+    }
+
+    /// focus_base speaks the same dialect (shared resolver): an island by NAME focuses it.
+    func testFocusBaseResolvesByName() {
+        let m = freshModel(); let a = AppActions(model: m)
+        let files = seedRepo(m)
+        _ = m.createSlab(name: "engine", members: ["file:" + files[0]])
+        XCTAssertTrue(a.focusBase("engine").hasPrefix("focused engine"), "slab by bare name")
+        XCTAssertTrue(a.focusBase("base:nowhere").hasPrefix("unknown island"), "unknown still fails loudly")
     }
 
     /// moveToIsland onto a SLAB target makes the moved file a manual member of that slab (not a base pin).
@@ -184,7 +230,8 @@ final class MCPActionsCoverageTests: XCTestCase {
             .replacingOccurrences(of: "created slab ", with: "").components(separatedBy: " ").first ?? ""
 
         let reply = a.moveToIsland(id, ["src/alpha/a.ts"])
-        XCTAssertEqual(reply, "moved 1 file(s) onto \(id)")
+        XCTAssertTrue(reply.hasPrefix("moved 1 file(s) onto") && reply.contains(id),
+                      "confirms with the display name + canonical id: \(reply)")
         XCTAssertEqual(m.overlay.slabs.first { $0.id == id }?.members, ["file:src/alpha/a.ts"],
                        "a slab target records a manual member, not a base pin")
         XCTAssertNil(m.overlay.basePins["src/alpha/a.ts"], "...and no base pin")
@@ -200,7 +247,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         m.selection = ["file:src/alpha/a.ts", "file:src/alpha/b.ts"]
 
         let reply = a.moveToIsland(id, [])               // no explicit files → use the selection
-        XCTAssertEqual(reply, "moved 2 file(s) onto \(id)")
+        XCTAssertTrue(reply.hasPrefix("moved 2 file(s) onto") && reply.contains(id), reply)
         XCTAssertEqual(m.overlay.slabs.first { $0.id == id }?.members,
                        ["file:src/alpha/a.ts", "file:src/alpha/b.ts"])
     }
