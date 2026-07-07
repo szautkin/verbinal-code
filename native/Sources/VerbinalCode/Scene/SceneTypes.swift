@@ -124,6 +124,8 @@ struct BoardBuildRequest {
                                                          // plate keys, weight) → island-to-island ribbons. Empty ⇒ none.
     var collapsedBases: Set<String> = []                 // LOD: base ids whose member glyphs are HIDDEN — the island
                                                          // shows only its bare octagon slab + links (overview level).
+    var hubBases: Set<String> = []                       // clustering-flagged hubs → quiet visual primacy (the code heart)
+    var dimmedBases: Set<String> = []                    // non-code islands (docs/static) → desaturated supporting terrain
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var mode: ViewMode

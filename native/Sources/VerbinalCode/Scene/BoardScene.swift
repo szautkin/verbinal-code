@@ -362,6 +362,7 @@ enum BoardScene {
                            plateColors: r.plateColors, plateCaptions: r.plateCaptions,
                            plateAutoCaptions: r.plateAutoCaptions,
                            plateSubcaptions: r.plateSubcaptions,
+                           hubBases: r.hubBases, dimmedBases: r.dimmedBases,
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
@@ -878,6 +879,7 @@ enum BoardScene {
                                        plateColors: [String: SIMD3<Float>], plateCaptions: [String: String],
                                        plateAutoCaptions: [String: String],
                                        plateSubcaptions: [String: String],
+                                       hubBases: Set<String> = [], dimmedBases: Set<String> = [],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow], packageLabels: inout [PackageLabel]) {
@@ -893,7 +895,17 @@ enum BoardScene {
             // A USER-coloured slab keeps its colour VIVID (barely lifted) so it stands out from the muted
             // auto-base islands — the whole point of a user slab is "I can spot it".
             let userColored = plateColors[mod] != nil
-            let tint = slabPlateTint(slabColor(mod), focused: focused, userColored: userColored)
+            // Content primacy (auto plates only — a user colour is sacred): a NON-CODE island (docs,
+            // static content) desaturates toward its own grey so behavior-bearing terrain stays the
+            // star; the clustering-flagged HUB gets a small lift + a whisper of emissive below.
+            var district = slabColor(mod)
+            if !userColored, dimmedBases.contains(mod) {
+                let luma = SIMD3<Float>(repeating: district.x * 0.299 + district.y * 0.587 + district.z * 0.114)
+                district = mix(district, luma, t: 0.6) * 0.94
+            }
+            var tint = slabPlateTint(district, focused: focused, userColored: userColored)
+            let isHub = !userColored && hubBases.contains(mod)
+            if isHub, !focused { tint *= 1.08 }
             let cls = shapeOf(mod).shapeClass
             // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
             // — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate falls back.
@@ -911,6 +923,7 @@ enum BoardScene {
             var slabInst = GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
                                        roughness: 0.85, metalness: 0)
             if focused { slabInst.emissive = 0.15 }   // a SUBTLE glow marks the selected plate — focus already reads from the dimmed neighbours + brighter tint + recenter; a strong emissive over a wide plate blooms to a white blob in HDR (esp. a dense/vivid island)
+            else if isHub { slabInst.emissive = 0.05 }   // the hub's whisper — well below the focus pop, never blooms
             let local = addInstance(cls, slabInst)
             // The slab's pick target: in the bases/archipelago layout the plate key IS a base id, so picking
             // the bare island resolves to the WHOLE base (→ its info card + focus); otherwise fall back to a
@@ -923,7 +936,7 @@ enum BoardScene {
             // A faint light-pool / contact shadow hugging the plate UNDERSIDE (now elev − thickness), tinted by
             // its district — a subtle anchor in the void. Must track the plate down, or the shadow disc bands the
             // octagon's sides at mid-height instead of grounding it (the plate-overlay rubber-band invariant).
-            let gc = slabColor(mod) * (focused ? 0.30 : 0.18)
+            let gc = district * (focused ? 0.30 : isHub ? 0.24 : 0.18)   // dimmed islands pool dimmer; the hub anchors a touch warmer
             plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - scale.y - 0.15, rect.centerZ, scale.x * 0.42),
                                         color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
             // The slab's NAME, lying flat over its island so you can tell which island is which slab. Only user
@@ -940,7 +953,7 @@ enum BoardScene {
                 // just south of the island, never under the glyph carpet (a floor caption centered on the
                 // plate hides beneath the boxes). Muted light ink (vs the bright user floor caption above)
                 // keeps the named-by-me distinction while the archipelago is readable on first load.
-                let half = side * 0.5
+                let half = side * (isHub ? 0.58 : 0.5)   // the hub's name prints a touch larger
                 packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04,
                                                                        rect.z + rect.d + half * 0.55),
                                                   half: half, text: auto, faceUp: true, muted: true))

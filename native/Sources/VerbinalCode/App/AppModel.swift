@@ -562,6 +562,26 @@ final class AppModel: ObservableObject {
         for s in overlay.slabs where s.enabled { m[s.id] = s.name }   // every enabled slab renders a zone now → caption it even when empty
         return m
     }
+    /// Clustering-flagged HUB islands — the code heart gets quiet visual primacy (slightly lifted plate +
+    /// a whisper of emissive), so `src` never reads as just one of eight equal octagons.
+    var hubBasesForBuild: Set<String> {
+        guard basesMode else { return [] }
+        return Set(basePartition.bases.filter(\.isHub).map(\.id))
+    }
+    /// NON-CODE islands (docs, static content): less than 20% of the base's LOC lives in files with any
+    /// extracted function. Their plates desaturate toward grey so behavior-bearing terrain stays the star —
+    /// tests/examples ARE code and keep full color. (Before analysis lands this dims everything briefly;
+    /// the world "waking up" in color when functions arrive is the honest render of what we know.)
+    var dimmedBasesForBuild: Set<String> {
+        guard basesMode else { return [] }
+        let locByFile = Dictionary((repo?.files ?? []).map { ($0.path, $0.loc) }, uniquingKeysWith: { a, _ in a })
+        var out = Set<String>()
+        for b in basePartition.bases {
+            let codeLOC = b.files.reduce(0) { $0 + ((functionsByFile[$1]?.isEmpty == false) ? (locByFile[$1] ?? 0) : 0) }
+            if Float(codeLOC) < 0.2 * Float(max(b.loc, 1)) { out.insert(b.id) }
+        }
+        return out
+    }
     /// DEFAULT island names for the floor: every auto-base that the user hasn't renamed, keyed by base id.
     /// Painted MUTED (vs the bright user captions above) so the archipelago is readable on first load —
     /// eight anonymous islands can't say "this is your repo" — while a named island still reads as "mine".

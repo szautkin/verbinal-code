@@ -688,6 +688,7 @@ struct BoardViewport: NSViewRepresentable {
             plateSubcaptions: AppModel.shared.plateSubcaptionsForBuild,
             slabZones: AppModel.shared.slabZonesForBuild, baseOf: AppModel.shared.baseKeyByFile,
             baseLinks: AppModel.shared.baseLinksForBuild, collapsedBases: AppModel.shared.collapsedBasesForBuild,
+            hubBases: AppModel.shared.hubBasesForBuild, dimmedBases: AppModel.shared.dimmedBasesForBuild,
             focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
             rotations: AppModel.shared.plateRotations, mode: viewMode)
         coord.buildingVersion = v

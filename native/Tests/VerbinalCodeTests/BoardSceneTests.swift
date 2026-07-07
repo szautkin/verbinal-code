@@ -353,4 +353,42 @@ final class BoardSceneTests: XCTestCase {
             XCTAssertTrue(b.center.z > plate.z && b.center.z < plate.z + plate.d, "user caption stays on the plate")
         } else { XCTFail("src plate bounds missing") }
     }
+
+    // Content primacy: the clustering-flagged HUB plate carries a whisper of emissive (well under the
+    // 0.15 focus pop) and a slightly brighter tint; a NON-CODE (dimmed) island's plate desaturates —
+    // its RGB channels pull toward each other — versus the same district color un-dimmed.
+    func testHubAndDimmedIslandPlateTreatment() {
+        let repo = RepoModel(root: "/tmp/x", files: [
+            FileEntry(path: "src/a.swift", loc: 50, bytes: 500),
+            FileEntry(path: "docs/b.md", loc: 50, bytes: 500),
+        ])
+        var r = BoardBuildRequest(repo: repo, functionsByFile: [:], importsByFile: [:],
+                                  callEdges: [], externalRefs: [], mode: .file)
+        r.platesActive = true
+        r.baseOf = ["src/a.swift": "base:src", "docs/b.md": "base:docs"]
+
+        func plates(_ req: BoardBuildRequest) -> [GPUInstance] {
+            BoardScene.build(req).instancesByClass[.octagon] ?? []
+        }
+        let plain = plates(r)
+        XCTAssertEqual(plain.count, 2)
+        XCTAssertTrue(plain.allSatisfy { $0.emissive == 0 }, "no hub flag → no plate emissive")
+
+        var hubReq = r; hubReq.hubBases = ["base:src"]
+        let hubPlates = plates(hubReq)
+        XCTAssertEqual(hubPlates.filter { $0.emissive > 0 }.count, 1, "exactly the hub plate glows")
+        let hubGlow = hubPlates.first { $0.emissive > 0 }!
+        XCTAssertLessThan(hubGlow.emissive, 0.15, "the hub whisper stays under the focus pop")
+
+        var dimReq = r; dimReq.dimmedBases = ["base:docs"]
+        func spread(_ c: SIMD4<Float>) -> Float { max(c.x, max(c.y, c.z)) - min(c.x, min(c.y, c.z)) }
+        // Match plates across builds by their model transform (same layout inputs → same positions).
+        for (a, b) in zip(plain.sorted { $0.model.columns.3.x < $1.model.columns.3.x },
+                          plates(dimReq).sorted { $0.model.columns.3.x < $1.model.columns.3.x }) {
+            if a.color != b.color {   // the changed plate is the dimmed one
+                XCTAssertLessThan(spread(b.color), spread(a.color), "dimmed plate is less saturated")
+            }
+        }
+        XCTAssertNotEqual(plain.map(\.color), plates(dimReq).map(\.color), "dimming visibly changes one plate")
+    }
 }
