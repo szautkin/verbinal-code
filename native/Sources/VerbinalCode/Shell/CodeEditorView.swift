@@ -4,8 +4,9 @@ import ParserKit
 
 /// The editable Code panel: an `NSTextView` (monospaced, non-wrapping, native undo) with a
 /// line-number gutter, wired to the shared `EditorDocument`. It applies syntax highlighting +
-/// error squiggles from `ParserKit` (debounced + off-main) and keeps the function-"spotlight"
-/// (dim the file, light the selected function, scroll to center) layered over the colors.
+/// error squiggles from `ParserKit` (debounced + off-main) and marks the selected function with a
+/// gentle background tint + scroll-to-center (full syntax colors everywhere — the editor is for
+/// reading, nothing is dimmed away).
 struct CodeEditorView: NSViewRepresentable {
     @ObservedObject var document: EditorDocument
     var highlight: ClosedRange<Int>?     // selected-function line range to spotlight

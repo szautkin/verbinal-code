@@ -57,14 +57,22 @@ final class ExtractFunctionTests: XCTestCase {
         XCTAssertEqual(plan.params.first, "self", "reading self makes the extraction a method")
         XCTAssertTrue(plan.newFileText.contains("self.log_count()"), "…called through self")
 
-        func failure(_ r: Result<ExtractFunction.Plan, ExtractFunction.Failure>) -> ExtractFunction.Failure? {
-            if case .failure(let f) = r { return f }; return nil
-        }
-        XCTAssertEqual(failure(ExtractFunction.plan(newName: "x y", fileText: file, fn: ("compute", 1, 7),
+        XCTAssertEqual(unwrapFailure(ExtractFunction.plan(newName: "x y", fileText: file, fn: ("compute", 1, 7),
                                                     selection: 4...5)), .invalidName("x y"))
-        XCTAssertEqual(failure(ExtractFunction.plan(newName: "ok", fileText: file, fn: ("compute", 1, 7),
+        XCTAssertEqual(unwrapFailure(ExtractFunction.plan(newName: "ok", fileText: file, fn: ("compute", 1, 7),
                                                     selection: 6...7)), .containsReturn,
                        "a selection containing `return` refuses rather than changing control flow")
+    }
+
+    /// A selection at the very END of the function: nothing reads after it → NO returns, a bare
+    /// call line (`emit(msg)`, not `x = emit(msg)`).
+    func testExtractAtEndOfFunctionHasNoReturns() throws {
+        let f = "def report(n):\n    msg = str(n)\n    print(msg)\n"
+        let plan = try ExtractFunction.plan(newName: "emit", fileText: f,
+                                            fn: ("report", 1, 3), selection: 3...3).get()
+        XCTAssertEqual(plan.returns, [])
+        XCTAssertEqual(plan.params, ["msg"])
+        XCTAssertTrue(plan.newFileText.contains("    emit(msg)"), "bare call — no assignment")
     }
 
     /// Loop-carried variables: a while-loop's CONDITION reads the counter its body updates — the
@@ -101,10 +109,7 @@ final class ExtractFunctionTests: XCTestCase {
         XCTAssertTrue(plan.newFileText.contains("@app.route(\"/x\")\ndef handler(req):"),
                       "the decorator still hugs its function")
 
-        func failure(_ r: Result<ExtractFunction.Plan, ExtractFunction.Failure>) -> ExtractFunction.Failure? {
-            if case .failure(let f) = r { return f }; return nil
-        }
-        XCTAssertEqual(failure(ExtractFunction.plan(newName: "ok",
+        XCTAssertEqual(unwrapFailure(ExtractFunction.plan(newName: "ok",
                         fileText: "def f(e):\n    if e: return None\n    go()\n",
                         fn: ("f", 1, 3), selection: 2...2)), .containsReturn,
                        "a one-line `if e: return` changes control flow too")
@@ -112,7 +117,7 @@ final class ExtractFunctionTests: XCTestCase {
                         fileText: "def g(x):\n    return_code = calc(x)\n    print(return_code)\n",
                         fn: ("g", 1, 3), selection: 2...2).get()
         XCTAssertEqual(named.returns, ["return_code"], "return_code is a NAME, not a `return`")
-        XCTAssertEqual(failure(ExtractFunction.plan(newName: "st", fileText: "short = 1\n",
+        XCTAssertEqual(unwrapFailure(ExtractFunction.plan(newName: "st", fileText: "short = 1\n",
                         fn: ("gone", 1, 9), selection: 2...3)), .staleAnalysis,
                        "stale analyzer ranges refuse instead of extracting the wrong lines")
     }

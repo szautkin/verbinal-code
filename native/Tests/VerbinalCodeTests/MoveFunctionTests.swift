@@ -56,14 +56,22 @@ final class MoveFunctionTests: XCTestCase {
         XCTAssertTrue(top.newTargetText.hasSuffix("\nx = 1\n"), "…with a blank line before what follows")
     }
 
+    /// The only untested Position branch: a MID-FILE afterLine landing — blank-line seams on both
+    /// sides and an exact targetInsertLine (revealInCode navigates to it).
+    func testPlanAfterLineMidFile() throws {
+        let plan = try MoveFunction.plan(name: "mover", lines: 8...10,
+                                         sourcePath: "a.py", sourceText: source + "\n",
+                                         targetPath: "b.py", targetText: "x = 1\ny = 2\n",
+                                         at: .afterLine(1)).get()
+        XCTAssertEqual(plan.newTargetText, "x = 1\n\ndef mover(x):\n    y = x + 1\n    return y\n\ny = 2\n")
+        XCTAssertEqual(plan.targetInsertLine, 3)
+    }
+
     func testPlanFailures() {
-        func failure(_ r: Result<MoveFunction.Plan, MoveFunction.Failure>) -> MoveFunction.Failure? {
-            if case .failure(let f) = r { return f }; return nil
-        }
-        XCTAssertEqual(failure(MoveFunction.plan(name: "f", lines: 1...2, sourcePath: "a.py",
+        XCTAssertEqual(unwrapFailure(MoveFunction.plan(name: "f", lines: 1...2, sourcePath: "a.py",
                                                  sourceText: "x\n", targetPath: "a.py",
                                                  targetText: "x\n", at: .end)), .samePath)
-        XCTAssertEqual(failure(MoveFunction.plan(name: "f", lines: 99...101, sourcePath: "a.py",
+        XCTAssertEqual(unwrapFailure(MoveFunction.plan(name: "f", lines: 99...101, sourcePath: "a.py",
                                                  sourceText: "one\ntwo\n", targetPath: "b.py",
                                                  targetText: "", at: .end)), .badRange,
                        "a stale line range (analysis drift) refuses rather than moving the wrong lines")
@@ -72,22 +80,14 @@ final class MoveFunctionTests: XCTestCase {
     // MARK: model orchestration (buffer-aware, new-file capable)
 
     private func repoModel(_ files: [String: String]) throws -> (AppModel, String) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("movefn-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (name, contents) in files {
-            try contents.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
-        }
-        let m = AppModel(defaults: ephemeralDefaults("movefn"))
-        m.repo = RepoModel(root: dir.path, files: files.keys.sorted().map { FileEntry(path: $0, loc: 9, bytes: 90) })
-        return (m, dir.path)
+        try makeRepoModel(files, defaultsKey: "movefn")
     }
 
     func testMoveFunctionAcrossDiskFilesAndIntoNewSubdir() throws {
         let src = "def work(a):\n    return a\n\ndef stay():\n    pass\n"
         let (m, root) = try repoModel(["src.py": src])
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let work = FunctionSymbol(name: "work", filePath: "src.py", startLine: 1, endLine: 2,
-                                  kind: .impure, isAsync: false, isExported: false)
+        let work = fnSymbol("work", path: "src.py", lines: 1...2)
         m.functionsByFile = ["src.py": [work]]
 
         let reply = m.moveFunction(named: "work", to: "pkg/util.py")
@@ -103,8 +103,7 @@ final class MoveFunctionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: root) }
         m.document.load(path: "open.py", root: root)
         m.document.markEdited("# fresh comment\ndef gone(): pass\n")   // dirty buffer: fn now on line 2
-        let gone = FunctionSymbol(name: "gone", filePath: "open.py", startLine: 2, endLine: 2,
-                                  kind: .impure, isAsync: false, isExported: false)
+        let gone = fnSymbol("gone", path: "open.py", lines: 2...2)
         m.functionsByFile = ["open.py": [gone]]
 
         let reply = m.moveFunction(named: "gone", to: "t.py")
@@ -118,10 +117,7 @@ final class MoveFunctionTests: XCTestCase {
     /// function; an indented method refuses instead of landing as an IndentationError.
     func testStaleRangesDecoratorsAndMethodRefusal() throws {
         // Stale: the claimed first line no longer holds the function's name.
-        func failure(_ r: Result<MoveFunction.Plan, MoveFunction.Failure>) -> MoveFunction.Failure? {
-            if case .failure(let f) = r { return f }; return nil
-        }
-        XCTAssertEqual(failure(MoveFunction.plan(name: "mover", lines: 2...3, sourcePath: "a.py",
+        XCTAssertEqual(unwrapFailure(MoveFunction.plan(name: "mover", lines: 2...3, sourcePath: "a.py",
                                                  sourceText: "x = 1\ny = 2\nz = 3\n",
                                                  targetPath: "b.py", targetText: "", at: .end)), .badRange)
         // Decorators: the @route line moves with its function and leaves no orphan behind.
@@ -135,8 +131,7 @@ final class MoveFunctionTests: XCTestCase {
         // Methods (indented defs) refuse at the model level.
         let (m, root) = try repoModel(["c.py": "class Job:\n    def run(self):\n        pass\n"])
         defer { try? FileManager.default.removeItem(atPath: root) }
-        m.functionsByFile = ["c.py": [FunctionSymbol(name: "run", filePath: "c.py", startLine: 2, endLine: 3,
-                                                     kind: .impure, isAsync: false, isExported: false)]]
+        m.functionsByFile = ["c.py": [fnSymbol("run", path: "c.py", lines: 2...3)]]
         XCTAssertTrue(m.moveFunction(named: "run", to: "d.py").contains("is a method"), "refuses honestly")
     }
 
@@ -145,11 +140,10 @@ final class MoveFunctionTests: XCTestCase {
     func testMoveFunctionRefusesEscapingTarget() throws {
         let (m, root) = try repoModel(["src.py": "def work(a):\n    return a\n"])
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let work = FunctionSymbol(name: "work", filePath: "src.py", startLine: 1, endLine: 2,
-                                  kind: .impure, isAsync: false, isExported: false)
+        let work = fnSymbol("work", path: "src.py", lines: 1...2)
         m.functionsByFile = ["src.py": [work]]
         XCTAssertEqual(m.moveFunction(named: "work", to: "../evil.py"),
-                       "path escapes the repository: ../evil.py")
+                       "move failed: path escapes the repository: ../evil.py")
         XCTAssertFalse(FileManager.default.fileExists(atPath: (root as NSString).deletingLastPathComponent + "/evil.py"))
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/src.py"), encoding: .utf8),
                        "def work(a):\n    return a\n", "the source is untouched")
@@ -158,15 +152,14 @@ final class MoveFunctionTests: XCTestCase {
     func testMCPMoveFunctionPreviewsThenApplies() throws {
         let (m, root) = try repoModel(["a.py": "def hop():\n    pass\n", "b.py": ""])
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let hop = FunctionSymbol(name: "hop", filePath: "a.py", startLine: 1, endLine: 2,
-                                 kind: .impure, isAsync: false, isExported: false)
+        let hop = fnSymbol("hop", path: "a.py", lines: 1...2)
         m.functionsByFile = ["a.py": [hop]]
         let a = AppActions(model: m)
 
         let preview = try XCTUnwrap(try JSONSerialization.jsonObject(
             with: Data(a.moveFunction("hop", from: nil, to: "b.py", afterLine: nil, apply: false).utf8)) as? [String: Any])
         XCTAssertEqual(preview["status"] as? String, "preview")
-        XCTAssertEqual(preview["from"] as? String, "a.py")
+        XCTAssertEqual(preview["sourcePath"] as? String, "a.py")
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/a.py"), encoding: .utf8),
                        "def hop():\n    pass\n", "preview changes nothing")
 
@@ -175,6 +168,6 @@ final class MoveFunctionTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8),
                        "def hop():\n    pass\n")
         XCTAssertEqual(a.moveFunction("nope", from: nil, to: "b.py", afterLine: nil, apply: true),
-                       "no definition of nope — see find_definitions")
+                       "move failed: no definition of nope in the analyzed repo — see find_definitions")
     }
 }

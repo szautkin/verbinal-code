@@ -1450,25 +1450,40 @@ final class AppModel: ObservableObject {
 
     // MARK: extract function — dataflow-driven, Python (bindings slice #2)
 
+    /// One message shape for every refactor guard failure — the plan seams return it so the MCP
+    /// previews and the apply paths CANNOT drift apart (they used to re-implement each other's
+    /// guards with diverging wordings).
+    struct RefactorProblem: Error { let message: String }
+
+    /// The shared guard-and-plan seam BOTH extract paths ride (apply and MCP preview).
+    func extractFunctionPlan(path: String, lines: ClosedRange<Int>,
+                             newName: String) -> Result<(fn: FunctionSymbol, plan: ExtractFunction.Plan), RefactorProblem> {
+        guard repo != nil else { return .failure(.init(message: "no repo open")) }
+        guard Language.detect(path: path) == .python else {
+            return .failure(.init(message: "extract function is Python-only for now (the dataflow scanner is per-language)"))
+        }
+        guard let fn = functionsByFile[path]?
+            .filter({ $0.startLine < lines.lowerBound && lines.upperBound <= $0.endLine })
+            .max(by: { $0.startLine < $1.startLine })   // the INNERMOST containing function
+        else { return .failure(.init(message: "the selection isn't inside a single function's body — select body lines of one function")) }
+        guard let text = refactorText(of: path) else { return .failure(.init(message: "cannot read \(path)")) }
+        switch ExtractFunction.plan(newName: newName, fileText: text,
+                                    fn: (fn.name, fn.startLine, fn.endLine), selection: lines) {
+        case .failure(let why):  return .failure(.init(message: why.message))
+        case .success(let plan): return .success((fn, plan))
+        }
+    }
+
     /// Extract `lines` (inside a single Python function of `path`) into a new function named
     /// `newName`, placed directly above the enclosing one; the selection becomes the call. Inputs/
     /// returns come from PyBindings dataflow. Applies buffer-aware and reveals the new definition.
     @discardableResult
     func extractFunction(path: String, lines: ClosedRange<Int>, newName: String) -> String {
-        guard repo != nil else { return "no repo open" }
-        guard Language.detect(path: path) == .python else {
-            return "extract function is Python-only for now (the dataflow scanner is per-language)"
-        }
-        guard let fn = functionsByFile[path]?.first(where: {
-            $0.startLine < lines.lowerBound && lines.upperBound <= $0.endLine
-        }) else { return "the selection isn't inside a single function's body — select body lines of one function" }
-        guard let text = refactorText(of: path) else { return "cannot read \(path)" }
-        switch ExtractFunction.plan(newName: newName, fileText: text,
-                                    fn: (fn.name, fn.startLine, fn.endLine), selection: lines) {
+        switch extractFunctionPlan(path: path, lines: lines, newName: newName) {
         case .failure(let why):
             flashInfo("Extract: \(why.message).")
             return "extract failed: \(why.message)"
-        case .success(let plan):
+        case .success(let (fn, plan)):
             guard refactorWrite(path, plan.newFileText) else { return "extract failed: could not write \(path)" }
             revealInCode(path: path, line: plan.newDefLine, match: newName)
             let sig = "\(newName)(\(plan.params.joined(separator: ", ")))"
@@ -1480,47 +1495,59 @@ final class AppModel: ObservableObject {
 
     // MARK: move function (file → file) — the CodeWorld-native refactor
 
-    /// Move `name`'s definition block from its file into `toPath` (created if new; `afterLine` 0 =
-    /// top, nil = end). Buffer-aware like rename: open files transform in their buffers, others on
-    /// disk; the watcher re-analyzes so the function's glyph re-homes on the board.
-    @discardableResult
-    func moveFunction(named name: String, from: String? = nil, to toPath: String,
-                      afterLine: Int? = nil, nearLine: Int? = nil) -> String {
-        guard let root = repo?.root else { return "no repo open" }
+    /// The shared guard-and-plan seam BOTH move paths ride (apply and MCP preview) — a preview that
+    /// skipped these guards used to happy-preview moves that would fail on apply.
+    func moveFunctionPlan(named name: String, from: String? = nil, to toPath: String,
+                          afterLine: Int? = nil,
+                          nearLine: Int? = nil) -> Result<(fn: FunctionSymbol, plan: MoveFunction.Plan), RefactorProblem> {
+        guard let root = repo?.root else { return .failure(.init(message: "no repo open")) }
         guard RepoPaths.confined(root: root, path: toPath) != nil else {
-            return "path escapes the repository: \(toPath)"
+            return .failure(.init(message: "path escapes the repository: \(toPath)"))
         }
         let defs = definitions(named: name)
         let inFile = from.map { f in defs.filter { $0.filePath == f } } ?? defs
         // Same-named defs in one file (two classes' __init__): the CLICK LINE disambiguates.
-        let fn0 = nearLine.flatMap { l in inFile.first(where: { $0.startLine <= l && l <= $0.endLine }) }
-            ?? inFile.first
-        guard let fn = fn0 else {
-            return "no definition of \(name)\(from.map { " in \($0)" } ?? "") — see find_definitions"
+        guard let fn = nearLine.flatMap({ l in inFile.first(where: { $0.startLine <= l && l <= $0.endLine }) })
+                ?? inFile.first else {
+            return .failure(.init(message: "no definition of \(name)\(from.map { " in \($0)" } ?? "") in the analyzed repo — see find_definitions"))
         }
-        guard let sourceText = refactorText(of: fn.filePath) else { return "cannot read \(fn.filePath)" }
+        guard let sourceText = refactorText(of: fn.filePath) else {
+            return .failure(.init(message: "cannot read \(fn.filePath)"))
+        }
         // An INDENTED def is a method (or nested fn) — moved verbatim to module level it would be an
         // IndentationError. Refuse honestly rather than emit broken code.
         let srcLines = sourceText.components(separatedBy: "\n")
         let firstLine = fn.startLine >= 1 && fn.startLine <= srcLines.count ? srcLines[fn.startLine - 1] : ""
         if firstLine.first == " " || firstLine.first == "\t" {
-            return "move failed: \(name) is a method/nested function (indented) — move its whole class, or dedent it first"
+            return .failure(.init(message: "\(name) is a method/nested function (indented) — move its whole class, or dedent it first"))
         }
         let targetText = refactorText(of: toPath) ?? ""   // absent → a new file is born with the function
         let position: MoveFunction.Position = afterLine.map { .afterLine($0) } ?? .end
         switch MoveFunction.plan(name: name, lines: fn.startLine...max(fn.startLine, fn.endLine),
                                  sourcePath: fn.filePath, sourceText: sourceText,
                                  targetPath: toPath, targetText: targetText, at: position) {
+        case .failure(let why):  return .failure(.init(message: why.message))
+        case .success(let plan): return .success((fn, plan))
+        }
+    }
+
+    /// Move `name`'s definition block from its file into `toPath` (created if new; `afterLine` 0 =
+    /// top, nil = end). Buffer-aware like rename: open files transform in their buffers, others on
+    /// disk; the watcher re-analyzes so the function's glyph re-homes on the board.
+    @discardableResult
+    func moveFunction(named name: String, from: String? = nil, to toPath: String,
+                      afterLine: Int? = nil, nearLine: Int? = nil) -> String {
+        switch moveFunctionPlan(named: name, from: from, to: toPath, afterLine: afterLine, nearLine: nearLine) {
         case .failure(let why):
             flashInfo("Move \(name): \(why.message).")
             return "move failed: \(why.message)"
-        case .success(let plan):
+        case .success(let (_, plan)):
             var failed: [String] = []
             for (path, newText) in [(plan.sourcePath, plan.newSourceText), (plan.targetPath, plan.newTargetText)]
             where !refactorWrite(path, newText) {   // the one blessed writer: confined, buffer-aware
                 failed.append(path)
             }
-            var summary = "moved \(name): \(plan.sourcePath) → \(plan.targetPath) at line \(plan.targetInsertLine)"
+            var summary = "moved \(plan.functionName): \(plan.sourcePath) → \(plan.targetPath) at line \(plan.targetInsertLine)"
             if !failed.isEmpty { summary += " — FAILED to write: \(failed.joined(separator: ", "))" }
             flashInfo(summary.prefix(1).uppercased() + summary.dropFirst()
                       + ". Imports/references are yours to reconcile.")
@@ -1556,22 +1583,29 @@ final class AppModel: ObservableObject {
     }
 
     /// Everything that CALLS `name` (via the analyzed call graph), listed in the Search tab.
-    func findCallers(named name: String, from path: String?) {
+    /// The call graph's inbound edges for `name` — the ONE walk ⌃⌘K and the find_callers tool share
+    /// (same-file-preferred target pick included). nil ⇒ no definition to trace.
+    func callers(of name: String, from path: String?) -> (target: FunctionSymbol, callers: [FunctionSymbol])? {
         let defs = definitions(named: name)
-        guard let target = defs.first(where: { $0.filePath == path }) ?? defs.first else {
-            flashInfo("No definition of “\(name)” found to trace callers.")
-            return
-        }
+        guard let target = defs.first(where: { $0.filePath == path }) ?? defs.first else { return nil }
         var byID: [String: FunctionSymbol] = [:]
         for fns in functionsByFile.values { for f in fns { byID[f.id] = f } }
         let callers = Set(callEdges.filter { $0.toID == target.id }.map(\.fromID))
             .compactMap { byID[$0] }
             .sorted { ($0.filePath, $0.startLine) < ($1.filePath, $1.startLine) }
-        guard !callers.isEmpty else {
+        return (target, callers)
+    }
+
+    func findCallers(named name: String, from path: String?) {
+        guard let r = callers(of: name, from: path) else {
+            flashInfo("No definition of “\(name)” found to trace callers.")
+            return
+        }
+        guard !r.callers.isEmpty else {
             flashInfo("No callers of “\(name)” in the call graph.")
             return
         }
-        showSearchResults(Self.symbolHits(callers), label: "Callers of \(name) (\(callers.count))")
+        showSearchResults(Self.symbolHits(r.callers), label: "Callers of \(name) (\(r.callers.count))")
     }
 
     /// Function symbols → the Search tab's result shape (grouped by file, one row per symbol).

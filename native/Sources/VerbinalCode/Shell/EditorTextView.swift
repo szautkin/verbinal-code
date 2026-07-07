@@ -3,8 +3,9 @@ import ParserKit
 
 /// The Code panel's text view: a thin NSTextView subclass that routes the typing features through
 /// the pure `IndentEngine` — auto-indent on Return, file-inferred Tab / ⇧Tab block shift, ⌘/ comment
-/// toggle, and the line operations — each applied as ONE undoable change. All decisions live in the
-/// engine (unit-tested); this class only owns the NSTextView plumbing.
+/// toggle, and the line operations — each applied as ONE undoable change. Text-math decisions live
+/// in the engine (unit-tested); this class owns the NSTextView plumbing plus the multi-caret
+/// session state (which is selection choreography, not text math — covered by EditorTextViewTests).
 final class EditorTextView: NSTextView {
     /// Set by the editor host on file switch — drives comment prefixes + Python-aware indent.
     var editorLanguage: Language = .plain
@@ -258,47 +259,52 @@ final class EditorTextView: NSTextView {
         AppModel.shared.findCallers(named: name, from: AppModel.shared.document.path)
     }
 
+    /// THE modal text prompt every editor command shares (extract/rename/move/go-to-line) — one
+    /// NSAlert surface instead of four copy-pasted ones. nil = cancelled; the result is trimmed.
+    private static func promptForText(title: String, info: String = "", initial: String = "",
+                                      placeholder: String = "", okTitle: String,
+                                      width: CGFloat = 220) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = info
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: width, height: 24))
+        field.stringValue = initial
+        field.placeholderString = placeholder
+        alert.accessoryView = field
+        alert.addButton(withTitle: okTitle)
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return field.stringValue.trimmingCharacters(in: .whitespaces)
+    }
+
     /// ⌥⌘M: extract the selected lines into a new function (Python; dataflow decides params/returns).
     @objc func extractFunction(_ sender: Any?) {
         let sel = selectedRange()
         guard sel.length > 0, let path = AppModel.shared.document.path else { NSSound.beep(); return }
         let startLine = IndentEngine.lineCol(text: string, caret: sel.location).line
         let endLine = IndentEngine.lineCol(text: string, caret: max(sel.location, NSMaxRange(sel) - 1)).line
-        let alert = NSAlert()
-        alert.messageText = "Extract Function"
-        alert.informativeText = "Lines \(startLine)–\(endLine) become a new function above this one; parameters and returns come from dataflow."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        field.placeholderString = "new function name"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Extract")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        _ = AppModel.shared.extractFunction(path: path, lines: startLine...endLine,
-                                            newName: field.stringValue.trimmingCharacters(in: .whitespaces))
+        guard let name = Self.promptForText(
+            title: "Extract Function",
+            info: "Lines \(startLine)–\(endLine) become a new function above this one; parameters and returns come from dataflow.",
+            placeholder: "new function name", okTitle: "Extract") else { return }
+        _ = AppModel.shared.extractFunction(path: path, lines: startLine...endLine, newName: name)
     }
 
     /// ⇧F6: rename the identifier at the caret — same-file applies immediately (one undoable buffer
     /// replacement); cross-file previews in the Search tab with an Apply bar.
     @objc func renameSymbol(_ sender: Any?) {
         guard let (name, _) = identifierAtCaret else { NSSound.beep(); return }
-        let alert = NSAlert()
-        alert.messageText = "Rename “\(name)”"
-        alert.informativeText = "Every whole-word use outside strings and comments, across the repo."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        field.stringValue = name
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let to = Self.promptForText(
+            title: "Rename “\(name)”",
+            info: "Every whole-word use outside strings and comments, across the repo.",
+            initial: name, okTitle: "Rename") else { return }
         // The caret's file+line lets the model try the SEMANTIC scope first (a Python local/param
         // renames only inside its function).
         let context = AppModel.shared.document.path.map {
             (path: $0, line: IndentEngine.lineCol(text: string, caret: selectedRange().location).line)
         }
-        _ = AppModel.shared.renameSymbol(name, to: field.stringValue.trimmingCharacters(in: .whitespaces),
-                                         context: context)
+        _ = AppModel.shared.renameSymbol(name, to: to, context: context)
     }
 
     /// Right-click: prepend definition/caller jumps for the identifier UNDER THE CLICK (not the
@@ -332,32 +338,19 @@ final class EditorTextView: NSTextView {
     /// The Move-to-File prompt: a target path (new files allowed — directories are created).
     /// `nearLine` (the click line) disambiguates same-named defs — two classes' `__init__`s.
     private static func promptMoveFunction(name: String, from: String, nearLine: Int) {
-        let alert = NSAlert()
-        alert.messageText = "Move “\(name)” to file"
-        alert.informativeText = "The function's block moves to the END of the target (created if new). Imports and references stay yours to reconcile."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.placeholderString = "repo-relative path, e.g. src/utils.py"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Move")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let to = field.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !to.isEmpty else { return }
+        guard let to = promptForText(
+            title: "Move “\(name)” to file",
+            info: "The function's block moves to the END of the target (created if new). Imports and references stay yours to reconcile.",
+            placeholder: "repo-relative path, e.g. src/utils.py", okTitle: "Move", width: 300),
+            !to.isEmpty else { return }
         _ = AppModel.shared.moveFunction(named: name, from: from, to: to, nearLine: nearLine)
     }
 
     /// Go to Line… (⌘L): a small modal prompt, then select + scroll that line to center.
     @objc func goToLine(_ sender: Any?) {
-        let alert = NSAlert()
-        alert.messageText = "Go to Line"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
-        field.placeholderString = "line number"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Go")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn, let n = Int(field.stringValue), n > 0 else { return }
+        guard let entered = Self.promptForText(title: "Go to Line", placeholder: "line number",
+                                               okTitle: "Go", width: 120),
+              let n = Int(entered), n > 0 else { return }
         guard let range = IndentEngine.rangeOfLines(n...n, in: string) else { return }   // clamps past-EOF to the last line
         setSelectedRange(NSRange(location: range.location, length: 0))
         scrollRangeToVisible(range)

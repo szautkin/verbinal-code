@@ -323,7 +323,8 @@ struct AppActions {
             m.revealInCode(path: path, line: line, match: match)
             return "opened \(path) at line \(line)\(match.map { ", selecting “\($0)”" } ?? "")"
         }
-        m.selectedPath = path; m.selectedFunction = nil; m.rightTab = .code
+        m.selectFile(path)   // the SAME fan-out select_file and the line branch get (board glow included)
+        m.rightTab = .code
         return "opened \(path)"
     }
     func setViewMode(_ mode: String) -> String {
@@ -646,20 +647,14 @@ struct AppActions {
                                                 "endLine": $0.endLine, "id": $0.id] }])
     }
 
-    /// The ⌃⌘K data as a query: everything the call graph shows calling `name`.
+    /// The ⌃⌘K data as a query — the SAME call-graph walk the editor uses (AppModel.callers).
     func findCallersOf(_ name: String, from path: String?) -> String {
-        let defs = m.definitions(named: name)
-        guard let target = defs.first(where: { $0.filePath == path }) ?? defs.first else {
-            return "no definition of \(name) found to trace callers"
+        guard let r = m.callers(of: name, from: path) else {
+            return "no definition of \(name) in the analyzed repo — see find_definitions"
         }
-        var byID: [String: FunctionSymbol] = [:]
-        for fns in m.functionsByFile.values { for f in fns { byID[f.id] = f } }
-        let callers = Set(m.callEdges.filter { $0.toID == target.id }.map(\.fromID))
-            .compactMap { byID[$0] }
-            .sorted { ($0.filePath, $0.startLine) < ($1.filePath, $1.startLine) }
-        guard !callers.isEmpty else { return "no callers of \(name) in the call graph" }
-        return json(["name": name, "target": ["path": target.filePath, "line": target.startLine],
-                     "callers": callers.map { ["name": $0.name, "path": $0.filePath, "line": $0.startLine, "id": $0.id] }])
+        guard !r.callers.isEmpty else { return "no callers of \(name) in the call graph" }
+        return json(["name": name, "target": ["path": r.target.filePath, "line": r.target.startLine],
+                     "callers": r.callers.map { ["name": $0.name, "path": $0.filePath, "line": $0.startLine, "id": $0.id] }])
     }
 
     /// ⇧F6, agent form (edit-gated). apply=false PREVIEWS — the plan comes back as JSON and the app
@@ -671,9 +666,12 @@ struct AppActions {
             guard let path, let line else { return nil }
             return (path, line)
         }()
+        // Half a context is silently no context — warn instead of quietly widening the rename.
+        let contextWarning = (path == nil) != (line == nil)
+            ? "note: scope-safe context needs BOTH path and line — the half you sent was ignored. " : ""
         // dryRun is the inverse of apply: an agent's preview must NEVER write — not even the
         // scope-safe or same-file fast paths a ⇧F6 user gets applied immediately.
-        let note = m.renameSymbol(name, to: to, force: apply, context: context, dryRun: !apply)
+        let note = contextWarning + m.renameSymbol(name, to: to, force: apply, context: context, dryRun: !apply)
         if !apply, let plan = m.pendingRename {
             return json(["status": "preview", "note": note, "total": plan.totalOccurrences,
                          "files": plan.files.map { ["path": $0.path, "occurrences": $0.occurrences.count] },
@@ -718,34 +716,33 @@ struct AppActions {
         return "applied \(op) to lines \(start)–\(end) of \(path)\(isOpen ? " (open buffer)" : "")"
     }
 
-    /// Move a function's block to another file (edit-gated). apply=false previews the landing.
+    /// Move a function's block to another file (edit-gated). apply=false previews by running the
+    /// REAL plan through the model's own guard seam — a move that would fail says so now, not on apply.
     func moveFunction(_ name: String, from: String?, to: String, afterLine: Int?, apply: Bool) -> String {
+        guard !name.isEmpty else { return "missing function name — pass `function` (or its alias `name`)" }
         guard !apply else { return m.moveFunction(named: name, from: from, to: to, afterLine: afterLine) }
-        let defs = m.definitions(named: name)
-        guard let fn = defs.first(where: { $0.filePath == from }) ?? (from == nil ? defs.first : nil) else {
-            return "no definition of \(name)\(from.map { " in \($0)" } ?? "") — see find_definitions"
+        switch m.moveFunctionPlan(named: name, from: from, to: to, afterLine: afterLine) {
+        case .failure(let why): return "move would fail: \(why.message)"
+        case .success(let (fn, plan)):
+            return json(["status": "preview",
+                         "function": plan.functionName, "sourcePath": fn.filePath,
+                         "startLine": fn.startLine, "endLine": fn.endLine,
+                         "targetPath": plan.targetPath, "targetInsertLine": plan.targetInsertLine,
+                         "note": "textual move — imports/references are yours to reconcile; the analyzer re-runs after",
+                         "next": "call again with apply=true"])
         }
-        return json(["status": "preview",
-                     "function": name, "from": fn.filePath, "lines": "\(fn.startLine)–\(fn.endLine)",
-                     "to": to, "at": afterLine.map { "after line \($0)" } ?? "end of file",
-                     "note": "textual move — imports/references are yours to reconcile; the analyzer re-runs after",
-                     "next": "call again with apply=true"])
     }
 
-    /// ⌥⌘M, agent form (edit-gated): extract lines into a new function; preview names the dataflow.
+    /// ⌥⌘M, agent form (edit-gated): extract lines into a new function; the preview rides the SAME
+    /// model guard seam as apply, so the two can never disagree.
     func extractFunction(_ path: String, _ start: Int, _ end: Int, name: String, apply: Bool) -> String {
+        guard !name.isEmpty else { return "missing new-function name — pass `name` (or its alias `new_name`)" }
         guard start >= 1, end >= start else { return "start/end must be 1-based with end ≥ start" }
         if apply { return m.extractFunction(path: path, lines: start...end, newName: name) }
-        // Preview = run the plan without writing (same guards the model applies).
-        guard Language.detect(path: path) == .python else { return "extract function is Python-only for now" }
-        guard let fn = m.functionsByFile[path]?.first(where: { $0.startLine < start && end <= $0.endLine })
-        else { return "the selection isn't inside a single function's body" }
-        guard let text = m.refactorText(of: path) else { return "cannot read \(path)" }
-        switch ExtractFunction.plan(newName: name, fileText: text,
-                                    fn: (fn.name, fn.startLine, fn.endLine), selection: start...end) {
+        switch m.extractFunctionPlan(path: path, lines: start...end, newName: name) {
         case .failure(let why): return "extract would fail: \(why.message)"
-        case .success(let plan):
-            return json(["status": "preview", "from": fn.name, "newFunction": plan.newName,
+        case .success(let (fn, plan)):
+            return json(["status": "preview", "enclosingFunction": fn.name, "newFunction": plan.newName,
                          "params": plan.params, "returns": plan.returns,
                          "newDefLine": plan.newDefLine, "next": "call again with apply=true"])
         }
@@ -1189,7 +1186,15 @@ struct AppActions {
         if m.document.path == path { m.document.reloadFromDisk() }
         return "wrote \(content.utf8.count) bytes to \(path)"
     }
-    func saveFile() -> String { "\(m.document.save())" }
+    func saveFile() -> String {
+        switch m.document.save() {   // prose, not raw enum cases — agents need the "what now"
+        case .saved:            return "saved"
+        case .noChange:         return "nothing to save (no changes, or the buffer is a placeholder)"
+        case .noFile:           return "no file is open in the editor"
+        case .externalConflict: return "not saved — the file changed on disk since it was loaded; re-open it first"
+        case .failed(let why):  return "save failed: \(why)"
+        }
+    }
 
     // MARK: parsing helpers
     private func shapeFromName(_ name: String) -> ShapeClass? {

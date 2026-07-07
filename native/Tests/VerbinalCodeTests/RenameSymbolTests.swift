@@ -30,13 +30,10 @@ final class RenameSymbolTests: XCTestCase {
     }
 
     func testPlanFailures() {
-        func failure(_ r: Result<RenameSymbol.Plan, RenameSymbol.Failure>) -> RenameSymbol.Failure? {
-            if case .failure(let f) = r { return f }; return nil
-        }
-        XCTAssertEqual(failure(RenameSymbol.plan(name: "a", to: "2x", paths: []) { _ in nil }),
+        XCTAssertEqual(unwrapFailure(RenameSymbol.plan(name: "a", to: "2x", paths: []) { _ in nil }),
                        .invalidIdentifier("2x"))
-        XCTAssertEqual(failure(RenameSymbol.plan(name: "a", to: "a", paths: []) { _ in nil }), .sameName)
-        XCTAssertEqual(failure(RenameSymbol.plan(name: "zz", to: "yy", paths: ["a.py"]) { _ in "none here\n" }),
+        XCTAssertEqual(unwrapFailure(RenameSymbol.plan(name: "a", to: "a", paths: []) { _ in nil }), .sameName)
+        XCTAssertEqual(unwrapFailure(RenameSymbol.plan(name: "zz", to: "yy", paths: ["a.py"]) { _ in "none here\n" }),
                        .nothingFound)
     }
 
@@ -48,14 +45,7 @@ final class RenameSymbolTests: XCTestCase {
     // MARK: model orchestration
 
     private func repoModel(_ files: [String: String]) throws -> (AppModel, String) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rename-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (name, contents) in files {
-            try contents.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
-        }
-        let m = AppModel(defaults: ephemeralDefaults("rename"))
-        m.repo = RepoModel(root: dir.path, files: files.keys.sorted().map { FileEntry(path: $0, loc: 5, bytes: 50) })
-        return (m, dir.path)
+        try makeRepoModel(files, defaultsKey: "rename")
     }
 
     func testSameFileRenameAppliesImmediatelyToTheBuffer() throws {
@@ -123,8 +113,7 @@ final class RenameSymbolTests: XCTestCase {
     func testMCPPreviewNeverWritesOnFastPaths() throws {
         let (m, root) = try repoModel(["m.py": "limit = 10\n\ndef first(limit):\n    return limit + 1\n"])
         defer { try? FileManager.default.removeItem(atPath: root) }
-        m.functionsByFile = ["m.py": [FunctionSymbol(name: "first", filePath: "m.py", startLine: 3, endLine: 4,
-                                                     kind: .impure, isAsync: false, isExported: false)]]
+        m.functionsByFile = ["m.py": [fnSymbol("first", path: "m.py", lines: 3...4)]]
         let a = AppActions(model: m)
         let scoped = a.renameSymbol("limit", to: "cap", apply: false, path: "m.py", line: 4)
         XCTAssertTrue(scoped.contains("scope-safe"), scoped)
@@ -143,6 +132,25 @@ final class RenameSymbolTests: XCTestCase {
         _ = a.renameSymbol("limit", to: "cap", apply: true, path: "m.py", line: 4)
         XCTAssertTrue(try String(contentsOf: URL(fileURLWithPath: root + "/m.py"), encoding: .utf8)
             .contains("def first(cap):"), "apply=true performs the scoped rename")
+    }
+
+    /// edit_lines on the open CLEAN buffer with autosave OFF edits the buffer (dirty), not disk —
+    /// the buffer/disk/dirty triangle an agent must be able to reason about via save_file.
+    func testEditLinesOnOpenCleanBufferRespectsAutosaveOff() throws {
+        let (m, root) = try repoModel(["f.py": "one\ntwo\nthree\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let a = AppActions(model: m)
+        _ = a.setAutosave(false)
+        m.document.load(path: "f.py", root: root)
+        XCTAssertTrue(a.editLines("f.py", "delete", 1, nil).hasSuffix("(open buffer)"))
+        XCTAssertTrue(m.document.isDirty)
+        XCTAssertEqual(m.document.text, "two\nthree\n")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
+                       "one\ntwo\nthree\n", "disk untouched until save when autosave is off")
+        XCTAssertEqual(a.saveFile(), "saved", "…and save_file persists it in prose, not a raw enum")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
+                       "two\nthree\n")
+        XCTAssertTrue(a.saveFile().hasPrefix("nothing to save"), "clean → the no-change prose")
     }
 
     func testEditLinesRefusesPastEOFAndBackwardsRanges() throws {

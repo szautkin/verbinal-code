@@ -175,6 +175,31 @@ final class EditorTextViewTests: XCTestCase {
         XCTAssertEqual(tv.string, "  ", "all three occurrences deleted in one change")
     }
 
+    /// ⌃⌘G caps at 1000 sites — a minified one-liner must not freeze the view in selections.
+    func testSelectAllOccurrencesCaps() {
+        let tv = makeView(String(repeating: "ab ", count: 1500))
+        tv.setSelectedRange(NSRange(location: 0, length: 2))
+        tv.selectAllOccurrences(nil)
+        XCTAssertEqual(tv.selectedRanges.count, 1000, "capped")
+    }
+
+    /// Multi-caret WINS over pair-delete: two carets inside empty pairs backspace one char per site
+    /// (reordering these branches would rewrite only the primary caret's pair and desync the rest).
+    func testMultiCaretBeatsPairedBackspace() {
+        let tv = makeView("() ()")
+        tv.selectedRanges = [NSValue(range: NSRange(location: 1, length: 0)),
+                             NSValue(range: NSRange(location: 4, length: 0))]
+        if tv.selectedRanges.count == 2 {   // zero-length extras survive only when AppKit keeps them
+            tv.deleteBackward(nil)
+            XCTAssertEqual(tv.string, ") )", "one char per site — no pair magic in multi mode")
+        } else {
+            // AppKit collapsed the extra insertion point (its documented limitation) — single-caret
+            // pair-delete applies instead; both outcomes are pinned so a behavior flip is loud.
+            tv.deleteBackward(nil)
+            XCTAssertEqual(tv.string, " ()", "single caret → pair-delete removed both halves")
+        }
+    }
+
     /// Smart pairs stand down in multi-caret mode: a `(` types plainly at every site (no pair spam).
     func testMultiCaretSkipsSmartPairs() {
         let tv = makeView("fooX barX")

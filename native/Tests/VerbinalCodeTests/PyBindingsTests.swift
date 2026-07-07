@@ -135,8 +135,7 @@ final class PyBindingsTests: XCTestCase {
         let m = AppModel.shared
         let savedFns = m.functionsByFile
         defer { m.functionsByFile = savedFns }
-        m.functionsByFile = ["t.py": [FunctionSymbol(name: "free", filePath: "t.py", startLine: 12, endLine: 14,
-                                                     kind: .impure, isAsync: false, isExported: false)]]
+        m.functionsByFile = ["t.py": [fnSymbol("free", path: "t.py", lines: 12...14)]]
         let doc = EditorDocument()
         let coord = CodeEditorView.Coordinator(document: doc)
         coord.language = .python
@@ -181,10 +180,8 @@ final class PyBindingsTests: XCTestCase {
         let m = AppModel(defaults: ephemeralDefaults("pyscope"))
         m.repo = RepoModel(root: dir.path, files: [FileEntry(path: "m.py", loc: 8, bytes: 90)])
         m.functionsByFile = ["m.py": [
-            FunctionSymbol(name: "first", filePath: "m.py", startLine: 3, endLine: 4,
-                           kind: .impure, isAsync: false, isExported: false),
-            FunctionSymbol(name: "second", filePath: "m.py", startLine: 6, endLine: 7,
-                           kind: .impure, isAsync: false, isExported: false),
+            fnSymbol("first", path: "m.py", lines: 3...4),
+            fnSymbol("second", path: "m.py", lines: 6...7),
         ]]
 
         // Caret on line 4 (inside `first`, where `limit` is a PARAMETER) → scope-safe local rename.
