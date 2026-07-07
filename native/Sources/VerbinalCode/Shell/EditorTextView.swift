@@ -260,7 +260,13 @@ final class EditorTextView: NSTextView {
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        _ = AppModel.shared.renameSymbol(name, to: field.stringValue.trimmingCharacters(in: .whitespaces))
+        // The caret's file+line lets the model try the SEMANTIC scope first (a Python local/param
+        // renames only inside its function).
+        let context = AppModel.shared.document.path.map {
+            (path: $0, line: IndentEngine.lineCol(text: string, caret: selectedRange().location).line)
+        }
+        _ = AppModel.shared.renameSymbol(name, to: field.stringValue.trimmingCharacters(in: .whitespaces),
+                                         context: context)
     }
 
     /// Right-click: prepend definition/caller jumps for the identifier UNDER THE CLICK (not the

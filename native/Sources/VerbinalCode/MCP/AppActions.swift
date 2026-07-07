@@ -669,9 +669,15 @@ struct AppActions {
     }
 
     /// ⇧F6, agent form (edit-gated). apply=false PREVIEWS — the plan comes back as JSON and the app
-    /// shows the same Search-tab preview a human sees (either side may then apply).
-    func renameSymbol(_ name: String, to: String, apply: Bool) -> String {
-        let note = m.renameSymbol(name, to: to, force: apply)
+    /// shows the same Search-tab preview a human sees (either side may then apply). With path+line,
+    /// a Python local/param renames scope-safely inside its function only (bindings slice #1).
+    func renameSymbol(_ name: String, to: String, apply: Bool,
+                      path: String? = nil, line: Int? = nil) -> String {
+        let context: (path: String, line: Int)? = {
+            guard let path, let line else { return nil }
+            return (path, line)
+        }()
+        let note = m.renameSymbol(name, to: to, force: apply, context: context)
         if !apply, let plan = m.pendingRename {
             return json(["status": "preview", "note": note, "total": plan.totalOccurrences,
                          "files": plan.files.map { ["path": $0.path, "occurrences": $0.occurrences.count] },

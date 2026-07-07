@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import simd
+import ParserKit   // Language.detect + tokenization for the semantically-scoped rename
 
 /// A tiny version-keyed memo: holds one cached value tagged with the version it was computed at, and
 /// recomputes only when the version moves. Collapses the hand-rolled `(version, x)?` caches AppModel kept
@@ -1296,16 +1297,37 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var pendingRename: RenameSymbol.Plan?
 
+    /// The buffer-aware file reader every refactor shares: the open file's (possibly unsaved) text,
+    /// disk for the rest.
+    func refactorText(of path: String) -> String? {
+        guard let root = repo?.root else { return nil }
+        return path == document.path ? document.text
+            : (try? String(contentsOf: URL(fileURLWithPath: root + "/" + path), encoding: .utf8))
+    }
+    /// …and the matching writer: the open buffer transforms in place, others write atomically
+    /// (directories created for brand-new files).
+    @discardableResult
+    func refactorWrite(_ path: String, _ newText: String) -> Bool {
+        guard let root = repo?.root else { return false }
+        if path == document.path { document.replaceEntireText(newText); return true }
+        let url = URL(fileURLWithPath: root + "/" + path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        return (try? Data(newText.utf8).write(to: url, options: .atomic)) != nil
+    }
+
     /// Rename `name` → `to` across the repo. Same-file-only hits apply IMMEDIATELY (one buffer
     /// replacement); cross-file plans PREVIEW in the Search tab and wait for Apply — unless `force`
     /// (the MCP tool's apply=true). Returns the user/agent-facing outcome.
     @discardableResult
-    func renameSymbol(_ name: String, to: String, force: Bool = false) -> String {
+    func renameSymbol(_ name: String, to: String, force: Bool = false,
+                      context: (path: String, line: Int)? = nil) -> String {
         guard let repo else { return "no repo open" }
+        // Bindings slice #1: a Python local/param renames ONLY inside its enclosing function.
+        if let scoped = semanticallyScopedRename(name, to: to, context: context) { return scoped }
         let openPath = document.path
         let result = RenameSymbol.plan(name: name, to: to, paths: repo.files.map(\.path)) { path in
-            path == openPath ? document.text
-                             : try? String(contentsOf: URL(fileURLWithPath: repo.root + "/" + path), encoding: .utf8)
+            self.refactorText(of: path)
         }
         switch result {
         case .failure(let why):
@@ -1321,6 +1343,33 @@ final class AppModel: ObservableObject {
                               label: "Rename \(name) → \(to) · \(plan.totalOccurrences) in \(plan.files.count) file(s)")
             return "preview shown — \(plan.totalOccurrences) occurrence(s) in \(plan.files.count) file(s); apply to proceed"
         }
+    }
+
+    /// Bindings slice #1: when the caret sits inside a Python function and `name` is BOUND LOCALLY
+    /// there (parameter / assignment / for/with/except target — and not global/nonlocal), the rename
+    /// is scope-safe: it touches ONLY that function's occurrences and applies immediately. nil ⇒ not
+    /// applicable; fall through to the textual repo-wide flow.
+    private func semanticallyScopedRename(_ name: String, to: String,
+                                          context: (path: String, line: Int)?) -> String? {
+        guard let ctx = context, Language.detect(path: ctx.path) == .python,
+              RenameSymbol.isValidIdentifier(to), RenameSymbol.isValidIdentifier(name), name != to,
+              let fn = functionsByFile[ctx.path]?
+                  .first(where: { $0.startLine <= ctx.line && ctx.line <= $0.endLine }),
+              let text = refactorText(of: ctx.path),
+              let body = IndentEngine.rangeOfLines(fn.startLine...max(fn.startLine, fn.endLine), in: text),
+              PyBindings.isLocal(name, inFunction: (text as NSString).substring(with: body))
+        else { return nil }
+        let tokens = ParserKit.highlight(text: text, language: .python).tokens
+        let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
+        let occ = IndentEngine.occurrences(of: name, in: text, excluded: excluded, cap: 10_000)
+            .filter { NSLocationInRange($0.location, body) }
+        guard !occ.isEmpty else { return nil }
+        guard refactorWrite(ctx.path, RenameSymbol.apply(occ, to: to, in: text)) else {
+            return "rename failed: could not write \(ctx.path)"
+        }
+        let summary = "renamed local \(name) → \(to) inside \(fn.name)() — \(occ.count) occurrence(s), scope-safe (Python bindings)"
+        flashInfo("Renamed local \(name) → \(to) inside \(fn.name)() — scope-safe.")
+        return summary
     }
 
     /// Confirm the previewed rename (the Search tab's Apply bar).
