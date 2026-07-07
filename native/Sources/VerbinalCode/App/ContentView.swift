@@ -157,6 +157,8 @@ struct ContentView: View {
                 }
             }
             .frame(minWidth: 480, minHeight: 400)
+            .layoutPriority(1)   // spare width goes to the BOARD: without this the HStack grew the right
+                                 // panel to its 560 max and opened the 3-D world as a portrait porthole
             .animation(.easeInOut(duration: 0.2), value: editTarget)
             .onChange(of: model.shapeEditMode) { _, on in if !on { editTarget = nil } }   // toolbar Edit off → close the editor popover
             .animation(.easeInOut(duration: 0.25), value: model.buildProgress)

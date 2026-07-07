@@ -44,7 +44,8 @@ struct RightPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 260, idealWidth: 340, maxWidth: 560)
+        .frame(minWidth: 340, idealWidth: 340, maxWidth: 560)   // min == ideal: the split OPENS at 340 (the
+        // board has layoutPriority, which pushes a flexible panel to its floor) and the user drags wider
         // (Single-click on the board selects without switching tabs; a double-click opens Code via
         // openInCode, and MCP select_function switches explicitly — so no auto-switch here.)
     }

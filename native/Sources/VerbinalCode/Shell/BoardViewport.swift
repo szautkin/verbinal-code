@@ -50,6 +50,7 @@ struct BoardViewport: NSViewRepresentable {
         let camera = Camera()
         AppModel.shared.boardCamera = camera   // MCP camera tools drive this
         let view = BoardMTKView(frame: .zero, device: device, camera: camera)
+        AppModel.shared.boardView = view       // aspect SSOT for the load fit + capture defaults
         // The MTKView drawable is now only the COMPOSITE target: single-sample sRGB, no depth. All MSAA
         // + depth + HDR live on the renderer's offscreen targets (the scene renders there, then a
         // fullscreen tonemap pass writes the drawable). Every scene/overlay pipeline therefore targets
@@ -621,20 +622,18 @@ struct BoardViewport: NSViewRepresentable {
         return e + 2.5
     }
 
-    /// The content's XZ bounding box as (centre, half-extent) — the load-time framing target. Unlike
-    /// `sceneHalfExtent` (max |coord| from the ORIGIN, which sizes the ground table), this centres on the
-    /// content itself: an off-centre archipelago (e.g. a slab parked far out) frames tight instead of
-    /// orbiting empty water at a distance that covers its lopsided reach from origin.
-    static func sceneBounds(_ board: BuiltBoard) -> (center: SIMD2<Float>, halfExtent: Float) {
-        guard !board.picks.isEmpty else { return (.zero, 13) }
-        var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
-        var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude
-        for p in board.picks {
-            mnX = min(mnX, p.mn.x); mxX = max(mxX, p.mx.x)
-            mnZ = min(mnZ, p.mn.z); mxZ = max(mxZ, p.mx.z)
-        }
-        return (SIMD2<Float>((mnX + mxX) / 2, (mnZ + mxZ) / 2),
-                max(max(mxX - mnX, mxZ - mnZ) / 2 + 2.5, 13))
+    /// The content's full 3-D bounding box (over the pick AABBs) — the load-time framing target. Centres
+    /// on the content itself (an off-centre archipelago frames tight instead of orbiting empty water) and
+    /// keeps Y so the frustum fit sees the sky beacons — but EXCLUDES the underground (picks entirely
+    /// below the surface): the package basement hangs hidden beneath the plates, and letting its depth
+    /// drive the fit zoomed the flask first view out ~2× to frame geometry nobody can see from above.
+    static func sceneBox(_ board: BuiltBoard) -> (min: SIMD3<Float>, max: SIMD3<Float>) {
+        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        for p in board.picks where p.mx.y > -0.2 { mn = simd_min(mn, p.mn); mx = simd_max(mx, p.mx) }
+        guard mn.x <= mx.x else { return (SIMD3<Float>(-13, 0, -13), SIMD3<Float>(13, 3, 13)) }
+        let pad = SIMD3<Float>(2.5, 0, 2.5)   // a small ground apron; Y is already exact
+        return (mn - pad, mx + pad)
     }
 
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
@@ -802,12 +801,18 @@ struct BoardViewport: NSViewRepresentable {
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
             coord.appliedRepoRoot = r.root
-            let bounds = Self.sceneBounds(board)
-            cam.target = SIMD3<Float>(bounds.center.x, 1.5, bounds.center.y)   // the CONTENT's centre, between underground and sky
-            cam.distance = Camera.frameDistance(forExtent: bounds.halfExtent)   // fit the WHOLE repo
-            cam.targetDistance = cam.distance       // sync eased-zoom target, else advanceAnimations would chase back to the old distance on load
-            cam.elevation = 0.5
+            let box = Self.sceneBox(board)
+            cam.target = SIMD3<Float>((box.min.x + box.max.x) / 2, 1.5, (box.min.z + box.max.z) / 2)   // the CONTENT's centre, between underground and sky
+            cam.elevation = 0.5                     // pose BEFORE the fit — fitDistance reads azimuth/elevation
             cam.azimuth = 0.7
+            // A CORNER-EXACT frustum fit of the whole surface world at the viewport's REAL aspect — the
+            // affine frameDistance curve cropped the near island of a spread archipelago on first load
+            // (F2 in dev_info/first-run-experience-plan.md). The aspect comes from the view's bounds, not
+            // the renderer's cached value (stale in a not-yet-drawn window, overwritten by captures).
+            let vs = AppModel.shared.boardView?.bounds.size
+            let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
+            cam.distance = cam.fitDistance(boxMin: box.min, boxMax: box.max, target: cam.target, aspect: aspect)
+            cam.targetDistance = cam.distance       // sync eased-zoom target, else advanceAnimations would chase back to the old distance on load
             cam.saveHome()                          // F snaps back here
         }
     }

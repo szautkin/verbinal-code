@@ -17,7 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let content = NSHostingView(rootView: ContentView())
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+            // Generous first canvas (fits a 1440×900 laptop with margin): the 3-D board is the product —
+            // at 1100×720 minus the right panel it opened as a ~760pt squarish porthole. Autosaved frame
+            // (below) still wins for anyone who has resized.
+            contentRect: NSRect(x: 0, y: 0, width: 1320, height: 850),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false

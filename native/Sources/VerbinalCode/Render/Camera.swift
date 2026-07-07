@@ -321,9 +321,46 @@ final class Camera {
     /// isn't cut off. AFFINE, not proportional: the +12 covers the sky/underground strata, whose height does
     /// NOT grow with extent — a pure ×2.6 slope (the old curve) over-framed a wide archipelago into a speck.
     /// Floored so the strata still show on tiny repos; capped so a huge repo stays sane.
-    /// (Tuned for the default orbit angle + roughly-landscape aspect; the user can zoom from here.)
+    /// (A rough placement helper for tests/benchmarks; the LOAD framing uses the exact `fitDistance(box:…)`.)
     static func frameDistance(forExtent extent: Float) -> Float {
         min(maxDistance, max(18, extent * 1.7 + 12))
+    }
+
+    /// The EXACT orbit distance that puts every corner of a world AABB inside the view frustum from orbit
+    /// target `t` at THIS camera's azimuth/elevation/fov/projection — a real fit, not a slope heuristic
+    /// (the affine curve was tuned for "roughly-landscape" and cropped the near island of a spread
+    /// archipelago on first load). `margin` < 1 keeps a breathing border (0.90 ≈ a 5% frame inset per side).
+    /// Pure math on the pose (doesn't move the camera); floored/capped like every other framing.
+    func fitDistance(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, target t: SIMD3<Float>,
+                     aspect: Float, margin: Float = 0.90) -> Float {
+        // View basis from the pose (matches `eye`/`view()`): forward looks from eye toward the target.
+        let ce = cos(elevation), se = sin(elevation)
+        let ca = cos(azimuth), sa = sin(azimuth)
+        let back = SIMD3<Float>(ce * sa, se, ce * ca)              // target → eye
+        let fwd = -back
+        let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), back))
+        let up = simd_cross(back, right)
+        let a = max(aspect, 0.0001)
+        var d: Float = 0
+        for cx in [boxMin.x, boxMax.x] {
+            for cy in [boxMin.y, boxMax.y] {
+                for cz in [boxMin.z, boxMax.z] {
+                    let v = SIMD3<Float>(cx, cy, cz) - t
+                    let qx = simd_dot(v, right), qy = simd_dot(v, up), qz = simd_dot(v, fwd)
+                    if isOrthographic {
+                        // projection(): half-height = distance/2, half-width = half-height × aspect.
+                        d = max(d, 2 * abs(qy) / margin)
+                        d = max(d, 2 * abs(qx) / (margin * a))
+                    } else {
+                        // Corner depth from the eye is (distance + qz); it must subtend ≤ the half-angles.
+                        let ty = tan(fov / 2) * margin, tx = ty * a
+                        d = max(d, abs(qx) / tx - qz)
+                        d = max(d, abs(qy) / ty - qz)
+                    }
+                }
+            }
+        }
+        return min(Self.maxDistance, max(18, d))
     }
 
     /// Orbit distance that FRAMES a selection whose bounding box has `halfExtent` (largest half-dimension) —

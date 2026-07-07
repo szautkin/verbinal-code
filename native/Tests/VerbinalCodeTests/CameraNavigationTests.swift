@@ -124,6 +124,65 @@ final class CameraNavigationTests: XCTestCase {
         XCTAssertEqual(Camera.frameDistance(forExtent: 100_000), Camera.maxDistance, accuracy: 1e-3, "huge repo capped")
     }
 
+    // MARK: the load-time frustum fit — corner-exact, both projections
+
+    /// Every AABB corner must land inside the fitted frame (|ndc| ≤ margin, with slack for fp error) —
+    /// AND some corner must land NEAR the frame edge (the fit is tight, not just safe). Containment alone
+    /// let a 2× over-frame pass silently; tightness is what makes this the first-load contract: the affine
+    /// curve failed containment for a spread archipelago (the near island rendered cut off on flask).
+    private func assertCornersFit(_ c: Camera, box: (min: SIMD3<Float>, max: SIMD3<Float>),
+                                  aspect: Float, margin: Float, _ label: String) {
+        c.sceneRadius = 400   // clip range wide open — this test is about x/y framing, not depth
+        let vp = c.viewProjection(aspect: aspect)
+        var maxNDC: Float = 0
+        for cx in [box.min.x, box.max.x] {
+            for cy in [box.min.y, box.max.y] {
+                for cz in [box.min.z, box.max.z] {
+                    let h = vp * SIMD4<Float>(cx, cy, cz, 1)
+                    XCTAssertGreaterThan(h.w, 0, "\(label): corner behind the eye")
+                    XCTAssertLessThanOrEqual(abs(h.x / h.w), margin + 0.02, "\(label): corner x escapes the frame")
+                    XCTAssertLessThanOrEqual(abs(h.y / h.w), margin + 0.02, "\(label): corner y escapes the frame")
+                    maxNDC = max(maxNDC, abs(h.x / h.w), abs(h.y / h.w))
+                }
+            }
+        }
+        XCTAssertGreaterThan(maxNDC, margin - 0.12, "\(label): no corner near the edge — the fit over-framed")
+    }
+
+    func testFitDistanceFramesEveryCornerPerspective() {
+        // A wide, off-centre archipelago with sky beacons (y up to 13) and an underground shelf (y −4) —
+        // the flask-shaped case, exaggerated. Default load pose (az 0.7, el 0.5), landscape-ish aspect.
+        let c = Camera(); c.isOrthographic = false
+        c.azimuth = 0.7; c.elevation = 0.5
+        let box = (min: SIMD3<Float>(-40, -4, -22), max: SIMD3<Float>(55, 13, 48))
+        c.target = SIMD3<Float>((box.min.x + box.max.x) / 2, 1.5, (box.min.z + box.max.z) / 2)
+        let aspect: Float = 1.45
+        c.distance = c.fitDistance(boxMin: box.min, boxMax: box.max, target: c.target, aspect: aspect)
+        c.targetDistance = c.distance
+        assertCornersFit(c, box: box, aspect: aspect, margin: 0.90, "perspective")
+    }
+
+    func testFitDistanceFramesEveryCornerOrtho() {
+        let c = Camera(); c.isOrthographic = true
+        c.azimuth = 0; c.elevation = .pi / 2 - 0.05   // the top-down drafting view
+        let box = (min: SIMD3<Float>(-30, 0, -18), max: SIMD3<Float>(26, 6, 35))
+        c.target = SIMD3<Float>((box.min.x + box.max.x) / 2, 1.5, (box.min.z + box.max.z) / 2)
+        let aspect: Float = 1.6
+        c.distance = c.fitDistance(boxMin: box.min, boxMax: box.max, target: c.target, aspect: aspect)
+        assertCornersFit(c, box: box, aspect: aspect, margin: 0.90, "ortho")
+    }
+
+    func testFitDistanceFloorsAndCaps() {
+        let c = Camera(); c.isOrthographic = false
+        c.azimuth = 0.7; c.elevation = 0.5
+        XCTAssertEqual(c.fitDistance(boxMin: SIMD3<Float>(-0.5, 0, -0.5), boxMax: SIMD3<Float>(0.5, 1, 0.5),
+                                     target: SIMD3<Float>(0, 0.5, 0), aspect: 1.5),
+                       18, "a tiny world still frames from the strata-visible floor")
+        XCTAssertEqual(c.fitDistance(boxMin: SIMD3<Float>(repeating: -5000), boxMax: SIMD3<Float>(repeating: 5000),
+                                     target: .zero, aspect: 1.5),
+                       Camera.maxDistance, "a huge world is capped at the zoom-out clamp")
+    }
+
     func testPanIsReversibleInTheViewBasis() {
         let c = Camera(); c.target = .zero
         XCTAssertEqual(c.target, .zero)

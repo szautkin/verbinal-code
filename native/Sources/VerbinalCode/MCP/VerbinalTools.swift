@@ -168,7 +168,7 @@ enum VerbinalTools {
 
     @MainActor private static func capture(_ actions: AppActions) -> [VerbinalTool] {
         [
-            imageTool("capture_scene", "Render the current 3D board (current camera pose, selection, and legend) to a PNG and return it inline as an image. Optionally also saves the PNG to disk. NOTE: the board rebuilds OFF the main thread, so after an edit that changes the scene (assign/rule/move/layout) allow ~1s for it to settle before capturing, or the snapshot may show the pre-edit board. (Colour/resize update instantly.)", obj(["width": num("pixels, 16–4096 (default 1600)"), "height": num("pixels, 16–4096 (default 1100)"), "path": str("optional repo-relative path to also save the PNG inside the open repo")])) { a in actions.captureScene(int(a["width"]) ?? 1600, int(a["height"]) ?? 1100, a["path"] as? String) },
+            imageTool("capture_scene", "Render the current 3D board (current camera pose, selection, and legend) to a PNG and return it inline as an image. Optionally also saves the PNG to disk. NOTE: the board rebuilds OFF the main thread, so after an edit that changes the scene (assign/rule/move/layout) allow ~1s for it to settle before capturing, or the snapshot may show the pre-edit board. (Colour/resize update instantly.)", obj(["width": num("pixels, 16–4096 (default 1600)"), "height": num("pixels, 16–4096 (default: follows the live viewport's aspect at the given/default width — the capture shows the same frustum the user sees)"), "path": str("optional repo-relative path to also save the PNG inside the open repo")])) { a in actions.captureScene(int(a["width"]), int(a["height"]), a["path"] as? String) },
         ]
     }
 

@@ -64,7 +64,10 @@ struct AppActions {
             let azDeg = Double(c.azimuth) * 180 / .pi
             let elDeg = Double(c.elevation) * 180 / .pi
             let dist = Double(c.distance)
-            d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic]
+            // `target` (the orbit centre) included so an agent can OBSERVE a glide/frame it requested —
+            // without it camera_frame looked like a silent no-op (azimuth/distance don't change on a glide).
+            d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic,
+                           "target": ["x": Double(c.target.x), "y": Double(c.target.y), "z": Double(c.target.z)]]
         }
         // Which instance + build answered this. The liveness probe in a hang investigation calls
         // get_current_view, so the reached instance is always identifiable: a stale/wedged/duplicate
@@ -606,7 +609,17 @@ struct AppActions {
     }
 
     // MARK: capture (rich result: a PNG image block + a text note)
-    func captureScene(_ width: Int, _ height: Int, _ path: String?) -> (content: [[String: Any]], isError: Bool) {
+    func captureScene(_ width: Int?, _ height: Int?, _ path: String?) -> (content: [[String: Any]], isError: Bool) {
+        // Omitted dimensions FOLLOW THE LIVE VIEWPORT's aspect: the home/fit framing is computed for the
+        // window the user actually has, so a fixed 1600×1100 default showed a different (wider/narrower)
+        // frustum than the app — an agent judging composition from captures was judging a view no user
+        // sees. Width defaults to 1600; a single given dimension pins that side and derives the other.
+        let vs = m.boardView?.bounds.size
+        let viewAspect: Double = (vs.map { $0.height > 1 ? Double($0.width / $0.height) : 1600.0 / 1100.0 }) ?? (1600.0 / 1100.0)
+        var width = width ?? 0, height = height ?? 0
+        if width <= 0 && height <= 0 { width = 1600 }
+        if width <= 0 { width = Int((Double(height) * viewAspect).rounded()) }
+        if height <= 0 { height = Int((Double(width) / viewAspect).rounded()) }
         // Clamp to the documented 16–4096 bound BEFORE rendering — not just in the note. Rendering at the raw
         // size let a negative dimension reach Metal and an oversized one (e.g. 9000×9000) produce a PNG larger
         // than the transport's frame limit, which drops the frame mid-stream and kills the agent's connection.

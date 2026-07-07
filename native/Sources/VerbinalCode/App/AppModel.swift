@@ -296,6 +296,10 @@ final class AppModel: ObservableObject {
         }
     }
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
+    weak var boardView: NSView?            // the live board viewport — its bounds are the SSOT for aspect
+                                           // (the renderer's cached aspect is stale in an undrawn window and
+                                           // overwritten by every off-size capture), read by the load-time
+                                           // frustum fit and capture_scene's default dimensions
     @Published var minimapIslands: [MinimapIsland] = []   // current island footprints (set per applied build) — feeds the RTS minimap
     @Published var mcpInfo: String?        // info banner — persistent (MCP show_info) until hideInfo / the X, or auto-cleared by flashInfo
     private var mcpInfoClearWork: DispatchWorkItem?
