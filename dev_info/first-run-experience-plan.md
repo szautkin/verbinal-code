@@ -61,17 +61,20 @@ src focus fills the shot), express (TEST-Manhattan vs LIB hub reads instantly), 
 files — legible, DOCS muted, DJANGO hub colorful), 601 native + 82 ParserKit tests green,
 0 warnings, MCP coverage 106/106.
 
-**Found, deferred (candidates for the next pass):**
-- Sky channels never render in bases mode: `emitSkyChannels` per-plate anchors look up
-  `plateBounds[module]` with top-level-module keys while archipelago plates key by base id —
-  every anchor misses, beams/beacons silently vanish. (Latent before this pass; surfaced by the
-  fit-framing investigation.)
-- The coverage harness's "restore baseline" leaks persisted toggles (a run leaves bases OFF +
-  dark background behind on the host app).
-- Composition: the whole-world fit leaves sky headroom (content biases low); a vertical-centering
-  refinement of the fit would balance it.
-- Atlas labels read upside-down from the opposite azimuth (map convention; revisit only if it
-  grates). Dock-icon drops need the signed .app's CFBundleDocumentTypes.
+**Deferred items — ALL DELIVERED same day (5 more commits):**
+- D1 ✅ Sky channels render in the archipelago: anchors group by `plateKeyOf` (the plates' own
+  keys) — per-island beacons + local beam fans; the three-strata thesis is whole in the flagship
+  layout. Plates/galaxy golden-locked unchanged.
+- D2 ✅ Harness cleanup restores the TRUE baseline (`get_current_view` now reports
+  layout {bases/plates/galaxy} + appearance {background/material/lighting/glow}) and VERIFIES
+  post-cleanup state matches as its own 107th check.
+- D3 ✅ `Camera.fitPose` balances the projected verticals (bisected up-shift + one re-fit) — all
+  three framing paths use it; symmetry asserted |hi+lo| < 0.06 NDC.
+- D4 ✅ Atlas labels yaw 180° when the camera crosses to the far side (Renderer.onFrameTick, fires
+  per draw AND per snapshot; hysteresis; drag-safe; user captions/sprays are paint and never move).
+- D5 ✅ Dock-drop plumbing: `application(_:open:)` route + `Packaging/Info.plist.template`
+  (public.folder Viewer/Alternate) + readiness checklist updated.
+Final: 605 native + 82 ParserKit green, 0 warnings, harness 107/107 with restore verified.
 
 ## Verification loop
 
