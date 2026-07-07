@@ -220,10 +220,12 @@ class QA:
         self.t("set_galaxy", {"on": True}); self.b.call("set_galaxy", {"on": False})
         for m in ("set_move_mode", "set_rotate_mode", "set_edit_mode"):
             self.t(m, {"on": True}); self.b.call(m, {"on": False})
-        self.t("set_link_visibility", {"kind": "calls", "on": False})
-        self.b.call("set_link_visibility", {"kind": "all", "on": True})
-        self.t("set_tier_visibility", {"tier": "underground", "on": False})
-        self.b.call("set_tier_visibility", {"tier": "underground", "on": True})
+        # These two take `visible`, not `on` — the server now REJECTS unknown keys (-32602) instead of
+        # silently dropping them, which is how this harness bug hid: the old "PASS" never toggled anything.
+        self.t("set_link_visibility", {"kind": "calls", "visible": False})
+        self.b.call("set_link_visibility", {"kind": "all", "visible": True})
+        self.t("set_tier_visibility", {"tier": "underground", "visible": False})
+        self.b.call("set_tier_visibility", {"tier": "underground", "visible": True})
         self.t("set_watch", {"on": not self.ctx.get("baseline", {}).get("watching", True)})
         self.b.call("set_watch", {"on": self.ctx.get("baseline", {}).get("watching", True)})
         self.t("reanalyze")
@@ -233,13 +235,20 @@ class QA:
         print("\n[Phase 6] bases / archipelago")
         DIR = self.ctx.get("DIR")
         self.t("set_bases", {"on": True})
-        ok, bases, _ = self.b.call("list_bases")
+        # Phase 5 ends with an ASYNC reanalyze; two immediate list_bases calls can straddle the fresh
+        # analysis landing (a timing race, not nondeterminism). Poll until two consecutive reads agree.
+        bases, b2 = None, None
+        for _ in range(12):
+            _, bases, _ = self.b.call("list_bases")
+            _, b2, _ = self.b.call("list_bases")
+            if b2 == bases:
+                break
+            time.sleep(0.5)
         blist = bases.get("bases", []) if isinstance(bases, dict) else []
         self.ctx["BASE"] = blist[0]["id"] if blist else None
         self.rec("list_bases", "PASS" if isinstance(bases, dict) and "bases" in bases else "FAIL",
                  f"{len(blist)} bases")
-        _, b2, _ = self.b.call("list_bases")
-        self.rec("list_bases(2x)", "PASS" if b2 == bases else "FAIL", "deterministic")
+        self.rec("list_bases(2x)", "PASS" if b2 == bases else "FAIL", "deterministic (settled)")
         self.t("cluster_into_bases")
         # island re-home + its undo (restores the pin, so no overlay state leaks past the run)
         FILE = self.ctx.get("FILE")

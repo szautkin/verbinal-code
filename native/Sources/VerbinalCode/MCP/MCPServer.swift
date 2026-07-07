@@ -260,18 +260,25 @@ final class MCPServer {
         return nil
     }
 
-    /// Validates each PRESENT argument against its declared JSON-Schema type, returning a message for the
-    /// first mismatch (→ -32602) or nil. Deliberately as lenient as the tools' own coercion (a numeric
-    /// string counts as a number; an explicit null is treated as absent), so a correct call is never
-    /// rejected — only a genuinely cross-typed arg (e.g. an array where a string is expected, which the
-    /// tools would otherwise silently drop to a sentinel). Missing required args are enforced separately by
-    /// `missingRequired`; this only type-checks the args that ARE present.
+    /// Validates each PRESENT argument against the schema, returning a message for the first problem
+    /// (→ -32602) or nil. Two checks:
+    ///   • UNKNOWN KEY → rejected, naming the valid params. A misnamed arg on an all-optional tool used
+    ///     to be silently DROPPED — `camera_orbit {"azimuthDeg": 15}` returned "ok" and did nothing, so
+    ///     the calling agent believed it had acted. With 122 tools, silent no-ops poison agent loops;
+    ///     failing loudly here fixes every tool at once.
+    ///   • TYPE mismatch → rejected, as lenient as the tools' own coercion (a numeric string counts as a
+    ///     number; an explicit null is treated as absent), so a correct call is never rejected.
+    /// Missing required args are enforced separately by `missingRequired`.
     static func invalidArgument(_ args: [String: Any], schema: [String: Any]) -> String? {
-        guard let props = schema["properties"] as? [String: Any] else { return nil }
-        for (key, value) in args {
+        let props = schema["properties"] as? [String: Any] ?? [:]
+        for (key, value) in args.sorted(by: { $0.key < $1.key }) {
+            guard let spec = props[key] as? [String: Any] else {
+                let valid = props.keys.sorted().joined(separator: ", ")
+                return valid.isEmpty ? "unknown argument `\(key)` — this tool takes no arguments"
+                                     : "unknown argument `\(key)` — valid: \(valid)"
+            }
             if value is NSNull { continue }                                  // explicit null == omitted
-            guard let spec = props[key] as? [String: Any],
-                  let type = spec["type"] as? String else { continue }       // unknown/extra key: ignore
+            guard let type = spec["type"] as? String else { continue }
             if !argTypeMatches(value, type) { return "`\(key)` expects \(type)" }
         }
         return nil

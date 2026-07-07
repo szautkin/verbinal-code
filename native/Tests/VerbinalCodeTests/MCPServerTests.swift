@@ -42,6 +42,40 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue((content?.first?["text"] as? String)?.hasPrefix("Verbinal Code — a native macOS app.") ?? false, "describe_app returns the CodeWorld overview, not just any string mentioning Verbinal")
     }
 
+    /// A misnamed argument must FAIL LOUDLY, never silently no-op: `camera_orbit {"azimuthDeg": 15}`
+    /// used to return "ok" while doing nothing — the calling agent believed it had acted. The -32602
+    /// names the valid params so the agent can self-correct in one round-trip.
+    func testUnknownArgumentKeyIsRejectedWithValidList() {
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
+        let call: [String: Any] = ["jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                                   "params": ["name": "camera_orbit", "arguments": ["azimuthDeg": 15]]]
+        let err = (parse(server.handle(rpc(call)))?["error"] as? [String: Any])
+        XCTAssertEqual(err?["code"] as? Int, -32602)
+        let msg = err?["message"] as? String ?? ""
+        XCTAssertTrue(msg.contains("unknown argument `azimuthDeg`"), "names the bad key: \(msg)")
+        XCTAssertTrue(msg.contains("azimuth") && msg.contains("elevation"), "lists the valid params: \(msg)")
+    }
+
+    /// And a recognizable-but-empty motion call says "nothing to do" instead of pretending to act.
+    func testCameraOrbitWithNoMotionSaysSo() {
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
+        let call: [String: Any] = ["jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                                   "params": ["name": "camera_orbit", "arguments": [String: Any]()]]
+        let content = (parse(server.handle(rpc(call)))?["result"] as? [String: Any])?["content"] as? [[String: Any]]
+        XCTAssertEqual(content?.first?["text"] as? String, "nothing to do — pass azimuth and/or elevation (degrees)")
+    }
+
+    /// focus_base takes `id` as an alias for `base` — the one tool whose param name differed from every
+    /// sibling was a reliable agent stumble.
+    func testFocusBaseAcceptsIdAlias() {
+        let server = MCPServer(tools: VerbinalTools.all(model: .shared))
+        let call: [String: Any] = ["jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                   "params": ["name": "focus_base", "arguments": ["id": "base:nonexistent"]]]
+        let content = (parse(server.handle(rpc(call)))?["result"] as? [String: Any])?["content"] as? [[String: Any]]
+        let text = content?.first?["text"] as? String ?? ""
+        XCTAssertTrue(text.hasPrefix("unknown island"), "the alias reaches the action (a schema reject would be -32602): \(text)")
+    }
+
     func testUnknownMethodAndTool() {
         let server = MCPServer(tools: [])
         let bogus = parse(server.handle(rpc(["jsonrpc": "2.0", "id": 4, "method": "bogus"])))
