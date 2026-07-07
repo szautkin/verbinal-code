@@ -1,9 +1,11 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Repo-viewer shell: the 3D visualizer is the main area; the tree/code tabs are the right
 // panel. The board's smallest unit is the function; hovering shows a function (or file) card.
 struct ContentView: View {
     @ObservedObject private var model = AppModel.shared
+    @State private var dropTargeted = false            // a Finder folder is hovering over the window
     @State private var hoveredTarget: HoverTarget?     // the SHOWN card (anchored to its shape)
     @State private var hoverPoint: CGPoint = .zero
     @State private var showWork: DispatchWorkItem?     // pending dwell-to-show
@@ -166,6 +168,30 @@ struct ContentView: View {
             if model.inspectorVisible { RightPanel(model: model) }
         }
         .frame(minWidth: 960, minHeight: 600)
+        // Drop a repo folder anywhere on the window to open it — the native first move a Mac user tries
+        // before hunting for a menu. (The Dock icon can't take drops as a bare SwiftPM binary — no
+        // Info.plist document types — so the window is the drop surface.)
+        .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
+            guard let p = providers.first else { return false }
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                if let url { DispatchQueue.main.async { model.openDroppedFolder(url) } }
+            }
+            return true
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.cyan.opacity(0.85), lineWidth: 3)
+                    .background(Color.cyan.opacity(0.06))
+                    .overlay(
+                        Label("Drop to open in CodeWorld", systemImage: "cube.transparent")
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(.black.opacity(0.65), in: Capsule())
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     // MARK: RTS HUD — selection count + active tool mode, stacked top-centre below the MCP badge. Cyan = the
@@ -503,6 +529,32 @@ struct ContentView: View {
             .controlSize(.large)
             .buttonStyle(.borderedProminent)
             .keyboardShortcut("o", modifiers: .command)
+            Text("…or drop a repository folder anywhere in this window.")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.tertiary)
+            // Coming back is one click: the last few projects, newest first (same source as File ▸
+            // Open Recent — but a stranger's second launch shouldn't require finding a menu).
+            let recents = model.recentProjects.prefix(4)
+            if !recents.isEmpty {
+                Divider().frame(width: 320)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(recents) { p in
+                        Button { model.openRepoFromUI(root: p.repoRoot) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                                Text(p.name).font(.system(size: 12, weight: .medium, design: .monospaced))
+                                Text((p.repoRoot as NSString).abbreviatingWithTildeInPath)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                            .padding(.vertical, 3).padding(.horizontal, 6)
+                            .frame(maxWidth: 360, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
         .padding(28)
         .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))

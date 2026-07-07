@@ -305,4 +305,18 @@ final class AppModelCoverageTests: XCTestCase {
         XCTAssertTrue(m.collapsedBases.isEmpty, "collapse-all(false) clears the set")
         XCTAssertEqual(m.sceneVersion, sv + 1, "collapse-all(false) bumps sceneVersion by exactly one")
     }
+
+    // MARK: 8. dropped-folder open (the Finder-drag path)
+
+    /// Dropping a non-repo folder explains itself (info flash) and leaves the open repo untouched —
+    /// it must never tear down the session or silently bounce.
+    func testOpenDroppedFolderRejectsNonRepo() throws {
+        let m = makeModel()
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("not-a-repo-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        m.openDroppedFolder(tmp)
+        XCTAssertTrue(m.mcpInfo?.contains("Not a git repository") ?? false, "the drop explains why nothing opened")
+        XCTAssertEqual(m.repo?.root, "/r", "the open repo is untouched")
+    }
 }

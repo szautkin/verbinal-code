@@ -1225,6 +1225,16 @@ final class AppModel: ObservableObject {
         projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }
     }
 
+    /// Open a folder DROPPED on the window (Finder drag → CodeWorld): resolve it to its git toplevel and
+    /// route through the guarded UI open. A non-repo drop explains itself instead of silently bouncing.
+    func openDroppedFolder(_ url: URL) {
+        if let top = RepoLoader.gitToplevel(of: url.path) {
+            openRepoFromUI(root: top)
+        } else {
+            flashInfo("Not a git repository: \(url.lastPathComponent) — drop a folder inside a git repo.")
+        }
+    }
+
     /// Guard for anything that tears down the editing session (Close Repository, UI repo switches):
     /// if the Code panel holds unsaved edits, offer Save / Discard / Cancel. Returns false on Cancel
     /// (or a failed save) — the caller must abort. Without this, a reflexive ⌘W silently wiped edits.
