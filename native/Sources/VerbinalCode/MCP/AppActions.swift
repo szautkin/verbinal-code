@@ -1,6 +1,7 @@
 import Foundation
 import simd
 import QuartzCore   // CACurrentMediaTime — the same clock Camera.advanceAnimations eases against
+import ParserKit    // Language.detect — edit_lines comments/indents with the file's own language
 
 /// Thin main-actor facade the MCP tools call — the single seam between the wire protocol and the app's
 /// state (AppModel / Camera / Renderer / EditorDocument). Also the unit-test surface for the tools.
@@ -69,6 +70,13 @@ struct AppActions {
             d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic,
                            "target": ["x": Double(c.target.x), "y": Double(c.target.y), "z": Double(c.target.z)]]
         }
+        // The Code panel's header, agent-readable: what's open, dirty?, where's the caret, how many
+        // diagnostics, is auto-save on — the same facts the human sees at a glance.
+        var ed: [String: Any] = ["path": m.document.path ?? "", "dirty": m.document.isDirty,
+                                 "diagnostics": m.document.diagnostics.count,
+                                 "autosave": m.document.autosaveEnabled]
+        if let c = m.document.caret { ed["caretLine"] = c.line; ed["caretCol"] = c.col }
+        d["editor"] = ed
         // Layout + appearance state, so an agent can CAPTURE-AND-RESTORE faithfully (the QA harness's
         // cleanup used to hardcode `bases: off` and never restore the backdrop — a run left the flagship
         // archipelago disabled and the world in deep space on the host app).
@@ -316,7 +324,14 @@ struct AppActions {
     func clearSelection() -> String { m.clearSelection(); return "cleared" }   // same method the Selection panel's Clear button uses
     /// Select many elements at once by canonical NodeID (multi-glow) — the agent's marquee.
     func selectNodes(_ ids: [String]) -> String { m.selection = Set(ids); return "selected \(ids.count) node(s)" }
-    func openFile(_ path: String) -> String { m.selectedPath = path; m.selectedFunction = nil; m.rightTab = .code; return "opened \(path)" }
+    func openFile(_ path: String, line: Int? = nil, match: String? = nil) -> String {
+        if let line {   // land like a search hit / definition jump — scroll + select once the buffer is in
+            m.revealInCode(path: path, line: line, match: match)
+            return "opened \(path) at line \(line)\(match.map { ", selecting “\($0)”" } ?? "")"
+        }
+        m.selectedPath = path; m.selectedFunction = nil; m.rightTab = .code
+        return "opened \(path)"
+    }
     func setViewMode(_ mode: String) -> String {
         if (mode == "function") != (m.viewMode == .function) { m.toggleViewMode() }
         return "viewMode=\(m.viewMode == .function ? "function" : "file")"
@@ -624,6 +639,94 @@ struct AppActions {
     func revealDiagnostic() -> String {
         guard !m.document.diagnostics.isEmpty else { return "no diagnostics in the open file" }
         m.document.revealFirstDiagnostic(); return "revealed the first diagnostic"
+    }
+
+    // MARK: definitions / callers / rename / structured line edits (the editor's brain, agent form)
+
+    /// The ⌃⌘J data as a query (agents navigate explicitly with open_file {line} when they want to).
+    func findDefinitions(_ name: String) -> String {
+        let defs = m.definitions(named: name)
+        guard !defs.isEmpty else { return "no definition of \(name) in the analyzed repo" }
+        return json(["name": name,
+                     "definitions": defs.map { ["path": $0.filePath, "line": $0.startLine,
+                                                "endLine": $0.endLine, "id": $0.id] }])
+    }
+
+    /// The ⌃⌘K data as a query: everything the call graph shows calling `name`.
+    func findCallersOf(_ name: String, from path: String?) -> String {
+        let defs = m.definitions(named: name)
+        guard let target = defs.first(where: { $0.filePath == path }) ?? defs.first else {
+            return "no definition of \(name) found to trace callers"
+        }
+        var byID: [String: FunctionSymbol] = [:]
+        for fns in m.functionsByFile.values { for f in fns { byID[f.id] = f } }
+        let callers = Set(m.callEdges.filter { $0.toID == target.id }.map(\.fromID))
+            .compactMap { byID[$0] }
+            .sorted { ($0.filePath, $0.startLine) < ($1.filePath, $1.startLine) }
+        guard !callers.isEmpty else { return "no callers of \(name) in the call graph" }
+        return json(["name": name, "target": ["path": target.filePath, "line": target.startLine],
+                     "callers": callers.map { ["name": $0.name, "path": $0.filePath, "line": $0.startLine, "id": $0.id] }])
+    }
+
+    /// ⇧F6, agent form (edit-gated). apply=false PREVIEWS — the plan comes back as JSON and the app
+    /// shows the same Search-tab preview a human sees (either side may then apply).
+    func renameSymbol(_ name: String, to: String, apply: Bool) -> String {
+        let note = m.renameSymbol(name, to: to, force: apply)
+        if !apply, let plan = m.pendingRename {
+            return json(["status": "preview", "note": note, "total": plan.totalOccurrences,
+                         "files": plan.files.map { ["path": $0.path, "occurrences": $0.occurrences.count] },
+                         "next": "rename_symbol again with apply=true, or Apply in the app's Search tab"])
+        }
+        return note
+    }
+
+    /// The Edit menu's structured line operations (edit-gated) — the SAME IndentEngine the keys use,
+    /// on the open buffer when `path` is the open file (dirty-safe), else on disk.
+    func editLines(_ path: String, _ op: String, _ start: Int, _ endIn: Int?) -> String {
+        guard let root = m.repo?.root else { return "no repo loaded" }
+        guard start >= 1 else { return "start must be ≥ 1" }
+        let end = max(start, endIn ?? start)
+        let isOpen = m.document.path == path
+        let text: String
+        if isOpen {
+            text = m.document.text
+        } else {
+            guard let url = AppActions.confinedURL(root: root, path: path),
+                  let t = try? String(contentsOf: url, encoding: .utf8) else { return "cannot read \(path)" }
+            text = t
+        }
+        guard let sel = IndentEngine.rangeOfLines(start...end, in: text) else { return "the file is empty" }
+        let lang = Language.detect(path: path)
+        let edit: IndentEngine.Edit?
+        switch op {
+        case "toggle_comment": edit = IndentEngine.toggleComment(text: text, selection: sel, language: lang)
+        case "indent":         edit = IndentEngine.shift(text: text, selection: sel, outdent: false)
+        case "outdent":        edit = IndentEngine.shift(text: text, selection: sel, outdent: true)
+        case "move_up":        edit = IndentEngine.moveLines(text: text, selection: sel, up: true)
+        case "move_down":      edit = IndentEngine.moveLines(text: text, selection: sel, up: false)
+        case "duplicate":      edit = IndentEngine.duplicateLines(text: text, selection: sel)
+        case "delete":         edit = IndentEngine.deleteLines(text: text, selection: sel)
+        default: return "unknown op \(op) — toggle_comment | indent | outdent | move_up | move_down | duplicate | delete"
+        }
+        guard let e = edit else {
+            return "nothing to do — \(op) isn't applicable there (no line comments for this language, or at the buffer edge)"
+        }
+        let ns = NSMutableString(string: text)
+        ns.replaceCharacters(in: e.range, with: e.replacement)
+        let newText = ns as String
+        if isOpen {
+            m.document.replaceEntireText(newText)
+        } else {
+            guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
+            do { try Data(newText.utf8).write(to: url, options: .atomic) } catch { return "write failed: \(error.localizedDescription)" }
+        }
+        return "applied \(op) to lines \(start)–\(end) of \(path)\(isOpen ? " (open buffer)" : "")"
+    }
+
+    /// The File ▸ Auto-Save toggle, agent form.
+    func setAutosave(_ on: Bool) -> String {
+        m.autosaveCodeEdits = on
+        return "auto-save code edits \(on ? "ON — idle raw writes" : "OFF — ⌘S/save_file only")"
     }
 
     // MARK: project-wide text search

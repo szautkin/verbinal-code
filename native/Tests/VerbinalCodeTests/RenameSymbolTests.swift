@@ -88,6 +88,44 @@ final class RenameSymbolTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8), "labor()\nlabor()\n")
     }
 
+    // MARK: the MCP surface (edit-gated) — same AppModel funnel as ⇧F6
+
+    func testRenameToolPreviewsThenApplies() throws {
+        let (m, root) = try repoModel(["a.py": "work()\n", "b.py": "work()\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let a = AppActions(model: m)
+        let preview = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: Data(a.renameSymbol("work", to: "labor", apply: false).utf8)) as? [String: Any])
+        XCTAssertEqual(preview["status"] as? String, "preview")
+        XCTAssertEqual(preview["total"] as? Int, 2)
+        XCTAssertNotNil(m.pendingRename, "the app shows the SAME preview a ⇧F6 user gets")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/a.py"), encoding: .utf8), "work()\n")
+
+        let applied = a.renameSymbol("work", to: "labor", apply: true)
+        XCTAssertTrue(applied.hasPrefix("renamed work → labor"), applied)
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8), "labor()\n")
+    }
+
+    func testEditLinesRidesTheSameEngineAsTheKeys() throws {
+        let (m, root) = try repoModel(["f.py": "one\ntwo\nthree\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let a = AppActions(model: m)
+        XCTAssertEqual(a.editLines("f.py", "toggle_comment", 1, 2), "applied toggle_comment to lines 1–2 of f.py")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
+                       "# one\n# two\nthree\n")
+        XCTAssertEqual(a.editLines("f.py", "duplicate", 3, nil), "applied duplicate to lines 3–3 of f.py")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
+                       "# one\n# two\nthree\nthree\n")
+        XCTAssertTrue(a.editLines("f.py", "bogus", 1, nil).hasPrefix("unknown op"))
+        XCTAssertTrue(a.editLines("../evil.py", "delete", 1, nil).contains("cannot read"), "confined to the repo")
+
+        // The OPEN buffer variant transforms in place (dirty-safe), not via disk.
+        m.document.load(path: "f.py", root: root)
+        m.document.markEdited("# one\n# two\nthree\nthree\nUNSAVED\n")   // dirty buffer differs from disk
+        XCTAssertEqual(a.editLines("f.py", "delete", 5, nil), "applied delete to lines 5–5 of f.py (open buffer)")
+        XCTAssertTrue(m.document.text.hasSuffix("three\nthree\n"), "the dirty buffer was edited, not clobbered")
+    }
+
     func testCancelPendingRenameChangesNothing() throws {
         let (m, root) = try repoModel(["a.py": "work()\n", "b.py": "work()\n"])
         defer { try? FileManager.default.removeItem(atPath: root) }

@@ -160,6 +160,42 @@ final class ProjectSearchTests: XCTestCase {
 
     // MARK: the MCP surface
 
+    /// open_file {line, match} lands exactly like a search-hit click (same revealInCode funnel).
+    func testOpenFileWithLineRevealsLikeASearchHit() throws {
+        let root = try repoDir(["m.py": "a\nb needle\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let m = AppModel(defaults: ephemeralDefaults("openfile-line"))
+        m.repo = RepoModel(root: root, files: [FileEntry(path: "m.py", loc: 2, bytes: 12)])
+        let reply = AppActions(model: m).openFile("m.py", line: 2, match: "needle")
+        XCTAssertEqual(reply, "opened m.py at line 2, selecting “needle”")
+        XCTAssertEqual(m.rightTab, .code)
+        XCTAssertEqual(m.document.revealTarget, .init(line: 2, match: "needle"))
+    }
+
+    /// find_definitions / find_callers: the ⌃⌘J/⌃⌘K data as JSON queries.
+    func testDefinitionAndCallerTools() throws {
+        let m = seededModel()
+        let a = AppActions(model: m)
+        let defs = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: Data(a.findDefinitions("run").utf8)) as? [String: Any])
+        XCTAssertEqual((defs["definitions"] as? [[String: Any]])?.count, 2)
+        let callers = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: Data(a.findCallersOf("run", from: "a.py").utf8)) as? [String: Any])
+        XCTAssertEqual((callers["callers"] as? [[String: Any]])?.count, 2, "helper + other call a.py's run")
+        XCTAssertEqual(a.findDefinitions("nope"), "no definition of nope in the analyzed repo")
+    }
+
+    /// set_autosave funnels to the SAME persisted pref the File menu toggles (and the document mirror).
+    func testSetAutosaveParity() {
+        let m = AppModel(defaults: ephemeralDefaults("autosave-mcp"))
+        let a = AppActions(model: m)
+        XCTAssertTrue(a.setAutosave(false).contains("OFF"))
+        XCTAssertFalse(m.autosaveCodeEdits)
+        XCTAssertFalse(m.document.autosaveEnabled, "the document mirror follows, exactly like the menu path")
+        _ = a.setAutosave(true)
+        XCTAssertTrue(m.document.autosaveEnabled)
+    }
+
     func testSearchTextToolReturnsHitsJSON() throws {
         let root = try repoDir(["x.py": "alpha\nBETA\n", "y.py": "beta beta\n"])
         defer { try? FileManager.default.removeItem(atPath: root) }
