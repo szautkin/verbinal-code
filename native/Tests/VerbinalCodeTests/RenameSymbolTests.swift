@@ -88,6 +88,75 @@ final class RenameSymbolTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8), "labor()\nlabor()\n")
     }
 
+    // MARK: safety net — stale plans, repo switches, previews that must not write
+
+    /// Editing a planned file between preview and Apply must ABORT the rename, not silently revert
+    /// the edit by writing the plan-time snapshot.
+    func testStalePlanAbortsInsteadOfReverting() throws {
+        let (m, root) = try repoModel(["a.py": "work()\n", "b.py": "work()\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        _ = m.renameSymbol("work", to: "labor")
+        XCTAssertNotNil(m.pendingRename)
+        try "work()\nfresh_edit()\n".write(to: URL(fileURLWithPath: root + "/b.py"),
+                                           atomically: true, encoding: .utf8)   // drift!
+        let reply = m.applyPendingRename()
+        XCTAssertTrue(reply.hasPrefix("rename aborted: files changed since the preview"), reply)
+        XCTAssertNil(m.pendingRename)
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/a.py"), encoding: .utf8),
+                       "work()\n", "NOTHING was written — including the un-drifted file")
+        XCTAssertTrue(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8)
+            .contains("fresh_edit"), "the drifted edit survives")
+    }
+
+    /// A pending preview must not survive a repo switch — Apply in repo B would write repo A's text.
+    func testRepoSwitchClearsPendingRename() throws {
+        let (m, root) = try repoModel(["a.py": "work()\n", "b.py": "work()\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        _ = m.renameSymbol("work", to: "labor")
+        XCTAssertNotNil(m.pendingRename)
+        m.setRepo(RepoModel(root: root, files: [FileEntry(path: "a.py", loc: 1, bytes: 10)]))
+        XCTAssertNil(m.pendingRename, "setRepo tears the preview down")
+    }
+
+    /// The MCP preview (apply=false) must not write EVEN on the fast paths ⇧F6 applies immediately:
+    /// the scope-safe local and the same-file-only rename both park as pendingRename instead.
+    func testMCPPreviewNeverWritesOnFastPaths() throws {
+        let (m, root) = try repoModel(["m.py": "limit = 10\n\ndef first(limit):\n    return limit + 1\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        m.functionsByFile = ["m.py": [FunctionSymbol(name: "first", filePath: "m.py", startLine: 3, endLine: 4,
+                                                     kind: .impure, isAsync: false, isExported: false)]]
+        let a = AppActions(model: m)
+        let scoped = a.renameSymbol("limit", to: "cap", apply: false, path: "m.py", line: 4)
+        XCTAssertTrue(scoped.contains("scope-safe"), scoped)
+        XCTAssertNotNil(m.pendingRename, "scoped preview parks a plan instead of writing")
+        XCTAssertEqual(m.pendingRename?.files.first?.occurrences.count, 2, "…scoped to the function")
+        XCTAssertTrue(try String(contentsOf: URL(fileURLWithPath: root + "/m.py"), encoding: .utf8)
+            .hasPrefix("limit = 10"), "disk untouched")
+
+        m.cancelPendingRename()
+        let sameFile = a.renameSymbol("limit", to: "cap", apply: false, path: nil, line: nil)
+        XCTAssertTrue(sameFile.hasPrefix("{"), "same-file-only preview returns the JSON envelope: \(sameFile)")
+        XCTAssertNotNil(m.pendingRename)
+        XCTAssertTrue(try String(contentsOf: URL(fileURLWithPath: root + "/m.py"), encoding: .utf8)
+            .hasPrefix("limit = 10"), "still untouched")
+
+        _ = a.renameSymbol("limit", to: "cap", apply: true, path: "m.py", line: 4)
+        XCTAssertTrue(try String(contentsOf: URL(fileURLWithPath: root + "/m.py"), encoding: .utf8)
+            .contains("def first(cap):"), "apply=true performs the scoped rename")
+    }
+
+    func testEditLinesRefusesPastEOFAndBackwardsRanges() throws {
+        let (m, root) = try repoModel(["f.py": "one\ntwo\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let a = AppActions(model: m)
+        XCTAssertEqual(a.editLines("f.py", "delete", 9999, nil),
+                       "start 9999 is past the end of the file (3 line(s))",
+                       "a destructive op must not clamp onto the last line")
+        XCTAssertEqual(a.editLines("f.py", "delete", 2, 1), "start/end must be 1-based with end ≥ start")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
+                       "one\ntwo\n", "nothing was touched")
+    }
+
     // MARK: the MCP surface (edit-gated) — same AppModel funnel as ⇧F6
 
     func testRenameToolPreviewsThenApplies() throws {

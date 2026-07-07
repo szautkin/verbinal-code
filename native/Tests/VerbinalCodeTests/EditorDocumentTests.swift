@@ -64,6 +64,29 @@ final class EditorDocumentTests: XCTestCase {
         XCTAssertEqual(doc.save(), .noChange)     // nothing left to save
     }
 
+    /// A file that EXISTS but isn't UTF-8 must load as a NEVER-SAVABLE placeholder — the old
+    /// `?? ""` fallback put an empty buffer over a real file, one keystroke + autosave away from
+    /// clobbering it (total data loss on Latin-1/legacy sources).
+    func testNonUTF8FileIsPlaceholderAndNeverWritten() throws {
+        let f = tempFile("placeholder")
+        let latin1 = Data([0x63, 0x61, 0x66, 0xE9, 0x0A])   // "café\n" in Latin-1 — invalid UTF-8
+        try latin1.write(to: f.url)
+        let doc = EditorDocument()
+        doc.load(path: f.path, root: f.root)
+        XCTAssertTrue(doc.isUnreadable)
+        XCTAssertTrue(doc.isPlaceholder)
+        XCTAssertTrue(doc.text.contains("isn't valid UTF-8"))
+        XCTAssertFalse(doc.isDirty)
+
+        doc.markEdited(doc.text + "typed")   // the worst case: user types into the placeholder
+        doc.autosaveNow()
+        XCTAssertEqual(doc.save(), .noChange, "explicit save refuses a placeholder")
+        XCTAssertEqual(try Data(contentsOf: f.url), latin1, "the original bytes are untouched")
+
+        doc.replaceEntireText("refactor output")   // refactors must refuse too
+        XCTAssertTrue(doc.text.contains("isn't valid UTF-8"), "replaceEntireText no-ops on a placeholder")
+    }
+
     // MARK: - auto-save (idle raw writes; ⌘S stays the format-and-save)
 
     /// Auto-save writes the RAW buffer (no formatter — normalizing mid-thought would eat the trailing

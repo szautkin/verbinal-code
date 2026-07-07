@@ -114,6 +114,21 @@ final class MoveFunctionTests: XCTestCase {
             .hasSuffix("def gone(): pass\n"))
     }
 
+    /// The target path is CONFINED to the repo — `to: "../../evil.py"` from the (edit-gated but
+    /// prompt-injectable) MCP tool must refuse, not create files outside the repository.
+    func testMoveFunctionRefusesEscapingTarget() throws {
+        let (m, root) = try repoModel(["src.py": "def work(a):\n    return a\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let work = FunctionSymbol(name: "work", filePath: "src.py", startLine: 1, endLine: 2,
+                                  kind: .impure, isAsync: false, isExported: false)
+        m.functionsByFile = ["src.py": [work]]
+        XCTAssertEqual(m.moveFunction(named: "work", to: "../evil.py"),
+                       "path escapes the repository: ../evil.py")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: (root as NSString).deletingLastPathComponent + "/evil.py"))
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/src.py"), encoding: .utf8),
+                       "def work(a):\n    return a\n", "the source is untouched")
+    }
+
     func testMCPMoveFunctionPreviewsThenApplies() throws {
         let (m, root) = try repoModel(["a.py": "def hop():\n    pass\n", "b.py": ""])
         defer { try? FileManager.default.removeItem(atPath: root) }

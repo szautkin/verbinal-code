@@ -12,6 +12,23 @@ enum RenameSymbol {
         let path: String
         let occurrences: [NSRange]   // in the ORIGINAL text, ascending
         let newText: String
+        let sourceStamp: Int         // stamp(planTimeText) — apply verifies nothing changed since
+    }
+
+    /// A same-process fingerprint of a file's plan-time text (Hasher is seeded per process, which is
+    /// exactly the lifetime a pendingRename can have). Apply refuses when the stamp drifted.
+    static func stamp(_ text: String) -> Int {
+        var h = Hasher()
+        h.combine(text)
+        return h.finalize()
+    }
+
+    /// The one token-protected occurrence scan both rename paths share: whole-word matches of `name`
+    /// outside string/comment tokens (per the file's own language).
+    static func protectedOccurrences(of name: String, in text: String, path: String) -> [NSRange] {
+        let tokens = ParserKit.highlight(text: text, language: Language.detect(path: path)).tokens
+        let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
+        return IndentEngine.occurrences(of: name, in: text, excluded: excluded, cap: 10_000)
     }
     struct Plan: Equatable {
         let name: String
@@ -49,11 +66,10 @@ enum RenameSymbol {
         var files: [FilePlan] = []
         for path in paths.sorted() {
             guard let text = textFor(path), text.contains(name) else { continue }
-            let tokens = ParserKit.highlight(text: text, language: Language.detect(path: path)).tokens
-            let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
-            let occ = IndentEngine.occurrences(of: name, in: text, excluded: excluded, cap: 10_000)
+            let occ = protectedOccurrences(of: name, in: text, path: path)
             guard !occ.isEmpty else { continue }
-            files.append(FilePlan(path: path, occurrences: occ, newText: apply(occ, to: to, in: text)))
+            files.append(FilePlan(path: path, occurrences: occ, newText: apply(occ, to: to, in: text),
+                                  sourceStamp: stamp(text)))
         }
         return files.isEmpty ? .failure(.nothingFound) : .success(Plan(name: name, to: to, files: files))
     }

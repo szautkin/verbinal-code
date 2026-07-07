@@ -108,13 +108,7 @@ struct AppActions {
     /// is an arbitrary-read primitive (`.env`, `~/.ssh/id_*`, `/etc/passwd`) on an unsandboxed build.
     /// `static` (pure — needs no model, just root + path) and internal (not private) so the security
     /// boundary is unit-tested directly.
-    static func confinedURL(root: String, path: String) -> URL? {
-        if path.hasPrefix("/") || path.split(separator: "/").contains("..") { return nil }
-        let rootURL = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath()
-        let target = rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-        let rootSlash = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
-        return (target.path == rootURL.path || target.path.hasPrefix(rootSlash)) ? target : nil
-    }
+    static func confinedURL(root: String, path: String) -> URL? { RepoPaths.confined(root: root, path: path) }
 
     /// Read a loaded-repo file's source (optionally a 1-based inclusive line range). Bounded so a huge
     /// file can't flood the wire.
@@ -677,7 +671,9 @@ struct AppActions {
             guard let path, let line else { return nil }
             return (path, line)
         }()
-        let note = m.renameSymbol(name, to: to, force: apply, context: context)
+        // dryRun is the inverse of apply: an agent's preview must NEVER write — not even the
+        // scope-safe or same-file fast paths a ⇧F6 user gets applied immediately.
+        let note = m.renameSymbol(name, to: to, force: apply, context: context, dryRun: !apply)
         if !apply, let plan = m.pendingRename {
             return json(["status": "preview", "note": note, "total": plan.totalOccurrences,
                          "files": plan.files.map { ["path": $0.path, "occurrences": $0.occurrences.count] },
@@ -689,19 +685,17 @@ struct AppActions {
     /// The Edit menu's structured line operations (edit-gated) — the SAME IndentEngine the keys use,
     /// on the open buffer when `path` is the open file (dirty-safe), else on disk.
     func editLines(_ path: String, _ op: String, _ start: Int, _ endIn: Int?) -> String {
-        guard let root = m.repo?.root else { return "no repo loaded" }
+        guard m.repo?.root != nil else { return "no repo loaded" }
         guard start >= 1 else { return "start must be ≥ 1" }
-        let end = max(start, endIn ?? start)
-        let isOpen = m.document.path == path
-        let text: String
-        if isOpen {
-            text = m.document.text
-        } else {
-            guard let url = AppActions.confinedURL(root: root, path: path),
-                  let t = try? String(contentsOf: url, encoding: .utf8) else { return "cannot read \(path)" }
-            text = t
-        }
-        guard let sel = IndentEngine.rangeOfLines(start...end, in: text) else { return "the file is empty" }
+        let end = endIn ?? start
+        guard end >= start else { return "start/end must be 1-based with end ≥ start" }
+        guard let text = m.refactorText(of: path) else { return "cannot read \(path)" }
+        // rangeOfLines clamps past-EOF (right for Go-to-Line, WRONG for a mutation): refuse instead
+        // of silently hitting the last line with a destructive op.
+        let lineCount = IndentEngine.lineCol(text: text, caret: (text as NSString).length).line
+        guard start <= lineCount else { return "start \(start) is past the end of the file (\(lineCount) line(s))" }
+        let isOpen = m.document.path == path && !m.document.isPlaceholder
+        guard let sel = IndentEngine.rangeOfLines(start...min(end, lineCount), in: text) else { return "the file is empty" }
         let lang = Language.detect(path: path)
         let edit: IndentEngine.Edit?
         switch op {
@@ -720,12 +714,7 @@ struct AppActions {
         let ns = NSMutableString(string: text)
         ns.replaceCharacters(in: e.range, with: e.replacement)
         let newText = ns as String
-        if isOpen {
-            m.document.replaceEntireText(newText)
-        } else {
-            guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
-            do { try Data(newText.utf8).write(to: url, options: .atomic) } catch { return "write failed: \(error.localizedDescription)" }
-        }
+        guard m.refactorWrite(path, newText) else { return "write failed: \(path)" }
         return "applied \(op) to lines \(start)–\(end) of \(path)\(isOpen ? " (open buffer)" : "")"
     }
 

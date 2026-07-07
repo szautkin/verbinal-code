@@ -1298,33 +1298,38 @@ final class AppModel: ObservableObject {
     @Published private(set) var pendingRename: RenameSymbol.Plan?
 
     /// The buffer-aware file reader every refactor shares: the open file's (possibly unsaved) text,
-    /// disk for the rest.
+    /// disk for the rest. Paths are CONFINED to the repo, and a placeholder buffer (oversize /
+    /// non-UTF-8) is never mistaken for content — disk is read instead.
     func refactorText(of path: String) -> String? {
-        guard let root = repo?.root else { return nil }
-        return path == document.path ? document.text
-            : (try? String(contentsOf: URL(fileURLWithPath: root + "/" + path), encoding: .utf8))
+        guard let root = repo?.root, let url = RepoPaths.confined(root: root, path: path) else { return nil }
+        if path == document.path, !document.isPlaceholder { return document.text }
+        return try? String(contentsOf: url, encoding: .utf8)
     }
-    /// …and the matching writer: the open buffer transforms in place, others write atomically
-    /// (directories created for brand-new files).
+    /// …and the matching writer — the ONE blessed refactor write path: the open buffer transforms in
+    /// place, others write atomically (directories created for brand-new files), everything CONFINED
+    /// to the repo (an MCP/prompt path can't escape it).
     @discardableResult
     func refactorWrite(_ path: String, _ newText: String) -> Bool {
-        guard let root = repo?.root else { return false }
-        if path == document.path { document.replaceEntireText(newText); return true }
-        let url = URL(fileURLWithPath: root + "/" + path)
+        guard let root = repo?.root, let url = RepoPaths.confined(root: root, path: path) else { return false }
+        if path == document.path, !document.isPlaceholder {
+            document.replaceEntireText(newText)
+            return true
+        }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         return (try? Data(newText.utf8).write(to: url, options: .atomic)) != nil
     }
 
-    /// Rename `name` → `to` across the repo. Same-file-only hits apply IMMEDIATELY (one buffer
-    /// replacement); cross-file plans PREVIEW in the Search tab and wait for Apply — unless `force`
-    /// (the MCP tool's apply=true). Returns the user/agent-facing outcome.
+    /// Rename `name` → `to` across the repo. ⇧F6 semantics (`dryRun: false`): same-file-only hits
+    /// and scope-safe locals apply IMMEDIATELY (the user consented in the dialog); cross-file plans
+    /// PREVIEW in the Search tab — unless `force`. MCP-preview semantics (`dryRun: true`): NOTHING
+    /// writes — every flavor becomes a pendingRename the Apply bar (or apply=true) confirms.
     @discardableResult
     func renameSymbol(_ name: String, to: String, force: Bool = false,
-                      context: (path: String, line: Int)? = nil) -> String {
+                      context: (path: String, line: Int)? = nil, dryRun: Bool = false) -> String {
         guard let repo else { return "no repo open" }
         // Bindings slice #1: a Python local/param renames ONLY inside its enclosing function.
-        if let scoped = semanticallyScopedRename(name, to: to, context: context) { return scoped }
+        if let scoped = semanticallyScopedRename(name, to: to, context: context, dryRun: dryRun) { return scoped }
         let openPath = document.path
         let result = RenameSymbol.plan(name: name, to: to, paths: repo.files.map(\.path)) { path in
             self.refactorText(of: path)
@@ -1332,17 +1337,24 @@ final class AppModel: ObservableObject {
         switch result {
         case .failure(let why):
             flashInfo("Rename: \(why.message).")
-            return "rename failed: \(why.message)"
+            return "rename \(dryRun ? "would fail" : "failed"): \(why.message)"
         case .success(let plan):
             let localOnly = plan.files.count == 1 && plan.files[0].path == openPath
-            if localOnly || force {
+            if (localOnly || force) && !dryRun {
                 return applyRename(plan)
             }
-            pendingRename = plan
-            showSearchResults(renamePreviewHits(plan, root: repo.root),
-                              label: "Rename \(name) → \(to) · \(plan.totalOccurrences) in \(plan.files.count) file(s)")
-            return "preview shown — \(plan.totalOccurrences) occurrence(s) in \(plan.files.count) file(s); apply to proceed"
+            return previewRename(plan)
         }
+    }
+
+    /// Park a plan as the pendingRename and surface it in the Search tab.
+    private func previewRename(_ plan: RenameSymbol.Plan) -> String {
+        pendingRename = plan
+        if let root = repo?.root {
+            showSearchResults(renamePreviewHits(plan, root: root),
+                              label: "Rename \(plan.name) → \(plan.to) · \(plan.totalOccurrences) in \(plan.files.count) file(s)")
+        }
+        return "preview shown — \(plan.totalOccurrences) occurrence(s) in \(plan.files.count) file(s); apply to proceed"
     }
 
     /// Bindings slice #1: when the caret sits inside a Python function and `name` is BOUND LOCALLY
@@ -1350,21 +1362,27 @@ final class AppModel: ObservableObject {
     /// is scope-safe: it touches ONLY that function's occurrences and applies immediately. nil ⇒ not
     /// applicable; fall through to the textual repo-wide flow.
     private func semanticallyScopedRename(_ name: String, to: String,
-                                          context: (path: String, line: Int)?) -> String? {
+                                          context: (path: String, line: Int)?, dryRun: Bool) -> String? {
         guard let ctx = context, Language.detect(path: ctx.path) == .python,
               RenameSymbol.isValidIdentifier(to), RenameSymbol.isValidIdentifier(name), name != to,
               let fn = functionsByFile[ctx.path]?
-                  .first(where: { $0.startLine <= ctx.line && ctx.line <= $0.endLine }),
+                  .filter({ $0.startLine <= ctx.line && ctx.line <= $0.endLine })
+                  .max(by: { $0.startLine < $1.startLine }),   // the INNERMOST enclosing function
               let text = refactorText(of: ctx.path),
               let body = IndentEngine.rangeOfLines(fn.startLine...max(fn.startLine, fn.endLine), in: text),
               PyBindings.isLocal(name, inFunction: (text as NSString).substring(with: body))
         else { return nil }
-        let tokens = ParserKit.highlight(text: text, language: .python).tokens
-        let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
-        let occ = IndentEngine.occurrences(of: name, in: text, excluded: excluded, cap: 10_000)
+        let occ = RenameSymbol.protectedOccurrences(of: name, in: text, path: ctx.path)
             .filter { NSLocationInRange($0.location, body) }
         guard !occ.isEmpty else { return nil }
-        guard refactorWrite(ctx.path, RenameSymbol.apply(occ, to: to, in: text)) else {
+        let file = RenameSymbol.FilePlan(path: ctx.path, occurrences: occ,
+                                         newText: RenameSymbol.apply(occ, to: to, in: text),
+                                         sourceStamp: RenameSymbol.stamp(text))
+        if dryRun {   // an agent's preview must not write, no matter how safe the scope is
+            let note = previewRename(RenameSymbol.Plan(name: name, to: to, files: [file]))
+            return note + " — scope-safe (local to \(fn.name)())"
+        }
+        guard refactorWrite(ctx.path, file.newText) else {
             return "rename failed: could not write \(ctx.path)"
         }
         let summary = "renamed local \(name) → \(to) inside \(fn.name)() — \(occ.count) occurrence(s), scope-safe (Python bindings)"
@@ -1385,15 +1403,20 @@ final class AppModel: ObservableObject {
     }
 
     private func applyRename(_ plan: RenameSymbol.Plan) -> String {
-        guard let root = repo?.root else { return "no repo open" }
-        var failed: [String] = []
+        guard repo != nil else { return "no repo open" }
+        // The plan's newText is a FULL-FILE snapshot from plan time. If anything changed since —
+        // typing between preview and Apply, an agent edit, a git checkout — writing it would
+        // silently REVERT those changes. Verify every file first; abort wholesale on drift.
         for f in plan.files {
-            if f.path == document.path {
-                document.replaceEntireText(f.newText)   // the open buffer transforms in place (dirty-aware)
-            } else if (try? Data(f.newText.utf8).write(to: URL(fileURLWithPath: root + "/" + f.path),
-                                                       options: .atomic)) == nil {
-                failed.append(f.path)
+            guard let current = refactorText(of: f.path), RenameSymbol.stamp(current) == f.sourceStamp else {
+                pendingRename = nil
+                flashInfo("Rename aborted: \(f.path) changed since the preview — run it again.")
+                return "rename aborted: files changed since the preview (\(f.path)) — plan it again"
             }
+        }
+        var failed: [String] = []
+        for f in plan.files where !refactorWrite(f.path, f.newText) {
+            failed.append(f.path)
         }
         pendingRename = nil
         if searchLabel?.hasPrefix("Rename ") == true { searchLabel = nil; searchResults = .empty }
@@ -1464,16 +1487,15 @@ final class AppModel: ObservableObject {
     func moveFunction(named name: String, from: String? = nil, to toPath: String,
                       afterLine: Int? = nil) -> String {
         guard let root = repo?.root else { return "no repo open" }
+        guard RepoPaths.confined(root: root, path: toPath) != nil else {
+            return "path escapes the repository: \(toPath)"
+        }
         let defs = definitions(named: name)
         guard let fn = defs.first(where: { $0.filePath == from }) ?? (from == nil ? defs.first : nil) else {
             return "no definition of \(name)\(from.map { " in \($0)" } ?? "") — see find_definitions"
         }
-        func textOf(_ path: String) -> String? {
-            path == document.path ? document.text
-                : (try? String(contentsOf: URL(fileURLWithPath: root + "/" + path), encoding: .utf8))
-        }
-        guard let sourceText = textOf(fn.filePath) else { return "cannot read \(fn.filePath)" }
-        let targetText = textOf(toPath) ?? ""   // absent → a new file is born with the function
+        guard let sourceText = refactorText(of: fn.filePath) else { return "cannot read \(fn.filePath)" }
+        let targetText = refactorText(of: toPath) ?? ""   // absent → a new file is born with the function
         let position: MoveFunction.Position = afterLine.map { .afterLine($0) } ?? .end
         switch MoveFunction.plan(name: name, lines: fn.startLine...max(fn.startLine, fn.endLine),
                                  sourcePath: fn.filePath, sourceText: sourceText,
@@ -1483,15 +1505,9 @@ final class AppModel: ObservableObject {
             return "move failed: \(why.message)"
         case .success(let plan):
             var failed: [String] = []
-            for (path, newText) in [(plan.sourcePath, plan.newSourceText), (plan.targetPath, plan.newTargetText)] {
-                if path == document.path {
-                    document.replaceEntireText(newText)
-                } else {
-                    let url = URL(fileURLWithPath: root + "/" + path)
-                    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                             withIntermediateDirectories: true)   // a brand-new home may need its street built
-                    if (try? Data(newText.utf8).write(to: url, options: .atomic)) == nil { failed.append(path) }
-                }
+            for (path, newText) in [(plan.sourcePath, plan.newSourceText), (plan.targetPath, plan.newTargetText)]
+            where !refactorWrite(path, newText) {   // the one blessed writer: confined, buffer-aware
+                failed.append(path)
             }
             var summary = "moved \(name): \(plan.sourcePath) → \(plan.targetPath) at line \(plan.targetInsertLine)"
             if !failed.isEmpty { summary += " — FAILED to write: \(failed.joined(separator: ", "))" }
@@ -1614,6 +1630,7 @@ final class AppModel: ObservableObject {
     private func closeRepositoryTeardown() {
         stopWatching()
         analysisTask?.cancel()
+        cancelPendingRename()   // a preview from THIS repo must never be applicable in the next one
         releaseRepoScope()   // stop accessing the security-scoped folder — an explicit close must not leak the grant
         history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
         repo = nil
@@ -2308,6 +2325,7 @@ final class AppModel: ObservableObject {
     /// `internal` (not private) so HistoryController.viewRepoAtCommit can reconstruct the board through it.
     func setRepo(_ r: RepoModel, contentRoot: String? = nil, watch: Bool = true) {
         self.contentRoot = contentRoot
+        cancelPendingRename()   // a stale preview must not survive into a different repo/commit view
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         repo = r

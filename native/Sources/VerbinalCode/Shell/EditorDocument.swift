@@ -29,6 +29,9 @@ final class EditorDocument: ObservableObject {
     private var diskText = ""                           // last-known on-disk content (post-format)
     private var url: URL?
     private(set) var isOversize = false                // loaded as a too-large placeholder → never savable
+    private(set) var isUnreadable = false              // exists on disk but isn't UTF-8 → never savable
+    /// The buffer is a stand-in message, not the file's content — nothing may ever write it back.
+    var isPlaceholder: Bool { isOversize || isUnreadable }
 
     /// Auto-save: after `autosaveDelay` of typing idle, write the RAW buffer to disk. Raw on purpose —
     /// running SourceFormatter here would eat the trailing space you just typed mid-thought; normalize
@@ -55,11 +58,19 @@ final class EditorDocument: ObservableObject {
         self.url = url
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         isOversize = size >= Self.maxEditableBytes
+        isUnreadable = false
         if isOversize {
             let kb = size / 1024
             text = "// This file is too large to open in the editor (\(kb) KB, limit \(Self.maxEditableBytes / 1024) KB).\n// Open it in your regular editor instead."
+        } else if let decoded = try? String(contentsOf: url, encoding: .utf8) {
+            text = decoded
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            // Exists but won't decode (Latin-1, mixed encodings…). The old `?? ""` here was a data-loss
+            // trap: an EMPTY buffer over a real file, one keystroke + autosave away from clobbering it.
+            isUnreadable = true
+            text = "// This file isn't valid UTF-8, so the editor won't open it (or ever write over it).\n// Open it in an encoding-aware editor instead."
         } else {
-            text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            text = ""   // not on disk yet — a legitimately empty start
         }
         diskText = text
         isDirty = false
@@ -69,7 +80,7 @@ final class EditorDocument: ObservableObject {
 
     func close() {
         autosaveWork?.cancel()
-        path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; diagnostics = []
+        path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; isUnreadable = false; diagnostics = []
         caret = nil
         bufferVersion += 1
     }
@@ -90,8 +101,8 @@ final class EditorDocument: ObservableObject {
 
     /// The idle-timer save: raw buffer, atomic, conflict-silent. Internal so tests can fire it directly.
     func autosaveNow() {
-        guard autosaveEnabled, isDirty, let url, !isOversize else { return }
-        if let onDisk = try? String(contentsOf: url, encoding: .utf8), onDisk != diskText { return }
+        guard autosaveEnabled, isDirty, let url, !isPlaceholder else { return }
+        if hasExternalChange() { return }   // includes "disk no longer decodes" — never write blind
         guard (try? Data(text.utf8).write(to: url, options: .atomic)) != nil else { return }
         diskText = text
         isDirty = false
@@ -121,12 +132,10 @@ final class EditorDocument: ObservableObject {
     func save() -> SaveOutcome {
         autosaveWork?.cancel()   // the explicit save supersedes any pending idle-save
         guard let url else { return .noFile }
-        if isOversize { return .noChange }   // the buffer is a placeholder, not the file — never write it back
+        if isPlaceholder { return .noChange }   // the buffer is a stand-in, not the file — never write it back
         if !isDirty { return .noChange }
-        // Don't overwrite a file that changed on disk since we loaded it.
-        if let onDisk = try? String(contentsOf: url, encoding: .utf8), onDisk != diskText {
-            return .externalConflict
-        }
+        // Don't overwrite a file that changed on disk since we loaded it (or stopped decoding).
+        if hasExternalChange() { return .externalConflict }
         let formatted = SourceFormatter.normalize(text)
         do {
             try Data(formatted.utf8).write(to: url, options: .atomic)
@@ -141,9 +150,14 @@ final class EditorDocument: ObservableObject {
         return .saved
     }
 
-    /// True if the open file changed on disk vs. what we last loaded/saved.
+    /// True if the open file changed on disk vs. what we last loaded/saved. A file that EXISTS but
+    /// no longer decodes as UTF-8 counts as changed — every write guard must treat "can't verify"
+    /// as "don't write", never as "all clear".
     func hasExternalChange() -> Bool {
-        guard let url, let onDisk = try? String(contentsOf: url, encoding: .utf8) else { return false }
+        guard let url else { return false }
+        guard let onDisk = try? String(contentsOf: url, encoding: .utf8) else {
+            return FileManager.default.fileExists(atPath: url.path)
+        }
         return onDisk != diskText
     }
 
@@ -151,6 +165,7 @@ final class EditorDocument: ObservableObject {
     /// bufferVersion (same-file, so the caret keeps its clamped place); dirty is re-measured against
     /// disk. Distinct from markEdited (typing) — this is an external transformation of the buffer.
     func replaceEntireText(_ new: String) {
+        guard !isPlaceholder else { return }   // refactors must never "transform" a stand-in message
         text = new
         isDirty = (new != diskText)
         bufferVersion += 1
