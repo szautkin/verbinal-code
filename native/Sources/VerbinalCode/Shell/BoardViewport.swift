@@ -717,15 +717,14 @@ struct BoardViewport: NSViewRepresentable {
             if let f = AppModel.shared.activePlateModule, let c = board.plateCenters[f] {
                 if fit, let cam = coord.camera, let rect = board.plateBounds[f] {
                     // The island-commit beat (MCP focus_base): fly target AND distance so the island fills
-                    // the shot. Envelope = the plate footprint + glyph headroom, fitted at the current view
-                    // angle and the real viewport aspect (same fit as the load framing).
+                    // the shot. Envelope = the plate footprint + glyph headroom, fitted vertically-balanced
+                    // at the current view angle and the real viewport aspect (same fit as the load framing).
                     let vs = AppModel.shared.boardView?.bounds.size
                     let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
                     let mn = SIMD3<Float>(rect.x, c.y - 0.5, rect.z)
                     let mx = SIMD3<Float>(rect.x + rect.w, c.y + 6, rect.z + rect.d)
-                    cam.flyTo(target: c,
-                              distance: cam.fitDistance(boxMin: mn, boxMax: mx, target: c, aspect: aspect, floor: 10),
-                              duration: 0.55, now: nowT)
+                    let pose = cam.fitPose(boxMin: mn, boxMax: mx, around: c, aspect: aspect, floor: 10)
+                    cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.55, now: nowT)
                 } else {
                     coord.camera?.glideTarget(to: c, now: nowT)
                 }
@@ -818,16 +817,19 @@ struct BoardViewport: NSViewRepresentable {
         if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
             coord.appliedRepoRoot = r.root
             let box = Self.sceneBox(board)
-            cam.target = SIMD3<Float>((box.min.x + box.max.x) / 2, 1.5, (box.min.z + box.max.z) / 2)   // the CONTENT's centre, between underground and sky
-            cam.elevation = 0.5                     // pose BEFORE the fit — fitDistance reads azimuth/elevation
+            cam.elevation = 0.5                     // pose BEFORE the fit — the fit reads azimuth/elevation
             cam.azimuth = 0.7
-            // A CORNER-EXACT frustum fit of the whole surface world at the viewport's REAL aspect — the
-            // affine frameDistance curve cropped the near island of a spread archipelago on first load
-            // (F2 in dev_info/first-run-experience-plan.md). The aspect comes from the view's bounds, not
-            // the renderer's cached value (stale in a not-yet-drawn window, overwritten by captures).
+            // A CORNER-EXACT, vertically-BALANCED frustum fit of the whole surface world at the viewport's
+            // REAL aspect — the affine frameDistance curve cropped the near island of a spread archipelago
+            // on first load (F2 in dev_info/first-run-experience-plan.md), and the raw midpoint fit left a
+            // band of empty sky (D3). The aspect comes from the view's bounds, not the renderer's cached
+            // value (stale in a not-yet-drawn window, overwritten by captures).
             let vs = AppModel.shared.boardView?.bounds.size
             let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
-            cam.distance = cam.fitDistance(boxMin: box.min, boxMax: box.max, target: cam.target, aspect: aspect)
+            let centre = SIMD3<Float>((box.min.x + box.max.x) / 2, 1.5, (box.min.z + box.max.z) / 2)
+            let pose = cam.fitPose(boxMin: box.min, boxMax: box.max, around: centre, aspect: aspect)
+            cam.target = pose.target
+            cam.distance = pose.distance
             cam.targetDistance = cam.distance       // sync eased-zoom target, else advanceAnimations would chase back to the old distance on load
             cam.saveHome()                          // F snaps back here
         }

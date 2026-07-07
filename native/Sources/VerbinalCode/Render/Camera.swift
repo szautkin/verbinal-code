@@ -365,6 +365,53 @@ final class Camera {
         return min(Self.maxDistance, max(floor, d))
     }
 
+    /// The full framing POSE: the corner-exact distance PLUS an orbit target shifted along camera-up so
+    /// the content's projected verticals BALANCE. The raw fit orbits the AABB's midpoint — but at a low
+    /// camera elevation the near edge subtends more screen than the far edge, so the content sat low with
+    /// a band of empty sky above it. Balancing solves for the up-shift where the topmost and bottommost
+    /// projected corners land symmetrically, then re-fits the distance once (the freed vertical slack can
+    /// buy a tighter frame). Same floors/caps/margin as `fitDistance`.
+    func fitPose(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, around t: SIMD3<Float>,
+                 aspect: Float, margin: Float = 0.90, floor: Float = 18) -> (target: SIMD3<Float>, distance: Float) {
+        let ce = cos(elevation), se = sin(elevation)
+        let ca = cos(azimuth), sa = sin(azimuth)
+        let back = SIMD3<Float>(ce * sa, se, ce * ca)
+        let fwd = -back
+        let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), back))
+        let up = simd_cross(back, right)
+        let corners: [SIMD3<Float>] = [boxMin.x, boxMax.x].flatMap { x in
+            [boxMin.y, boxMax.y].flatMap { y in [boxMin.z, boxMax.z].map { SIMD3<Float>(x, y, $0) } }
+        }
+        /// Signed NDC-y extremes of the corners for a pose (target shifted by `delta` along up, distance d).
+        func yExtremes(_ delta: Float, _ d: Float) -> (lo: Float, hi: Float) {
+            var lo = Float.greatestFiniteMagnitude, hi = -Float.greatestFiniteMagnitude
+            for c in corners {
+                let v = c - t
+                let qy = simd_dot(v, up) - delta
+                let w = isOrthographic ? d * 0.5 : (d + simd_dot(v, fwd)) * tan(fov / 2)
+                let n = qy / max(w, 0.001)
+                lo = min(lo, n); hi = max(hi, n)
+            }
+            return (lo, hi)
+        }
+        var target = t
+        var d = fitDistance(boxMin: boxMin, boxMax: boxMax, target: t, aspect: aspect, margin: margin, floor: floor)
+        for _ in 0..<2 {   // balance → re-fit; twice is visually converged
+            // Bisection on the up-shift: hi+lo is monotonically decreasing in delta.
+            var a = -(boxMax.y - boxMin.y) - max(boxMax.x - boxMin.x, boxMax.z - boxMin.z)
+            var b = -a
+            for _ in 0..<24 {
+                let mid = (a + b) / 2
+                let e = yExtremes(mid, d)
+                if e.hi + e.lo > 0 { a = mid } else { b = mid }
+            }
+            let delta = (a + b) / 2
+            target = t + delta * up
+            d = fitDistance(boxMin: boxMin, boxMax: boxMax, target: target, aspect: aspect, margin: margin, floor: floor)
+        }
+        return (target, d)
+    }
+
     /// Orbit distance that FRAMES a selection whose bounding box has `halfExtent` (largest half-dimension) —
     /// the F-key fly-to fit. Same slope family as `frameDistance`, but floored LOW (6) so framing a single
     /// file actually flies in close instead of stopping at the whole-repo floor.

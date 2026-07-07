@@ -172,6 +172,33 @@ final class CameraNavigationTests: XCTestCase {
         assertCornersFit(c, box: box, aspect: aspect, margin: 0.90, "ortho")
     }
 
+    /// `fitPose` (the production framing) balances the projected verticals: the topmost and bottommost
+    /// corners land symmetrically instead of the content sitting low under a band of empty sky — while
+    /// still containing every corner and staying tight.
+    func testFitPoseBalancesVerticalsAndStillFits() {
+        let c = Camera(); c.isOrthographic = false
+        c.azimuth = 0.7; c.elevation = 0.5
+        let box = (min: SIMD3<Float>(-40, -4, -22), max: SIMD3<Float>(55, 13, 48))
+        let centre = SIMD3<Float>((box.min.x + box.max.x) / 2, 1.5, (box.min.z + box.max.z) / 2)
+        let aspect: Float = 1.45
+        let pose = c.fitPose(boxMin: box.min, boxMax: box.max, around: centre, aspect: aspect)
+        c.target = pose.target; c.distance = pose.distance; c.targetDistance = pose.distance
+        assertCornersFit(c, box: box, aspect: aspect, margin: 0.90, "fitPose")
+        // Balance: the extreme projected y's are symmetric to within a few percent of the frame.
+        c.sceneRadius = 400
+        let vp = c.viewProjection(aspect: aspect)
+        var lo = Float.greatestFiniteMagnitude, hi = -Float.greatestFiniteMagnitude
+        for cx in [box.min.x, box.max.x] {
+            for cy in [box.min.y, box.max.y] {
+                for cz in [box.min.z, box.max.z] {
+                    let h = vp * SIMD4<Float>(cx, cy, cz, 1)
+                    lo = min(lo, h.y / h.w); hi = max(hi, h.y / h.w)
+                }
+            }
+        }
+        XCTAssertLessThan(abs(hi + lo), 0.06, "top and bottom extremes are symmetric (was ~a third of a frame of sky)")
+    }
+
     func testFitDistanceFloorsAndCaps() {
         let c = Camera(); c.isOrthographic = false
         c.azimuth = 0.7; c.elevation = 0.5

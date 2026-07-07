@@ -287,10 +287,9 @@ struct AppActions {
             let vs = m.boardView?.bounds.size
             let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
             let pad = SIMD3<Float>(repeating: 0.6)   // breathing room around a tight single-glyph box
-            cam.flyTo(target: center,
-                      distance: cam.fitDistance(boxMin: box.mn - pad, boxMax: box.mx + pad, target: center,
-                                                aspect: aspect, floor: 6),
-                      duration: 0.5, now: now)
+            let pose = cam.fitPose(boxMin: box.mn - pad, boxMax: box.mx + pad, around: center,
+                                   aspect: aspect, floor: 6)
+            cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.5, now: now)
         }
         return "framed \(id) — flying to fit it in view"
     }
