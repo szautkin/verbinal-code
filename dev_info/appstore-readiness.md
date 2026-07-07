@@ -46,7 +46,10 @@ the same day; what remains is account/packaging work and on-device verification.
    `CFBundleDocumentTypes` claiming `public.folder` as Viewer/Alternate so a repo folder can be
    dropped on the **Dock icon** — `AppDelegate.application(_:open:)` already routes it). NO
    usage-description strings are needed (no camera/mic/AppleEvents).
-4. **On a signed sandboxed build, verify end-to-end**: open repo → git listing works (child git inherits
+4. **On a signed sandboxed build, verify end-to-end** (NOTE 2026-07-07: every earlier "sandboxed
+   local test" was unsandboxed — the missing CFBundleExecutable made codesign sign around the plist,
+   so entitlements never attached; fixed + self-checked in make-app.sh, but the items below need a
+   RETEST on the now-actually-sandboxed build): open repo → git listing works (child git inherits
    the parent's scope — the one design bet needing device proof), overlay/marks write, FSEvents fire,
    relaunch reopens the last repo, `VerbinalCode mcp` launched by an MCP client reaches the App Group
    socket, export panel works, Claude-config grant flow works.

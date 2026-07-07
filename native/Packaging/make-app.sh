@@ -31,17 +31,38 @@ cp "$BIN" "$APP/Contents/MacOS/VerbinalCode"
 cp Info.plist.template "$APP/Contents/Info.plist"
 cp VerbinalCode.icns "$APP/Contents/Resources/VerbinalCode.icns"
 cp PrivacyInfo.xcprivacy "$APP/Contents/Resources/PrivacyInfo.xcprivacy"
+# Toolchain stamps App Store Connect's ingest validation expects on upload.
+PLIST="$APP/Contents/Info.plist"
+SDKV="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo 14.0)"
+/usr/libexec/PlistBuddy -c "Add :DTPlatformName string macosx" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :DTSDKName string macosx${SDKV}" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :BuildMachineOSBuild string $(sw_vers -buildVersion)" "$PLIST" 2>/dev/null || true
 if [[ -n "${PROFILE:-}" ]]; then
   cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
 fi
 
 echo "▸ signing…"
 IDENTITY="${IDENTITY:--}"   # "-" = ad-hoc (sandbox still enforced — the honest local test build)
-codesign --force --options runtime \
+codesign --force \
   --entitlements "$NATIVE/VerbinalCode.entitlements" \
   --sign "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
-echo "  signed with: $IDENTITY"
+
+# TRUST NOTHING: prove the bundle is LAUNCHABLE and the signature wrapped the real executable with
+# the sandbox entitlement attached to the BINARY. (A missing CFBundleExecutable once produced an
+# app that "verified" fine but could not launch and was never sandboxed.)
+# NOTE: capture-then-match, never `| grep -q` — with pipefail, grep -q's early exit SIGPIPEs
+# codesign and fails the pipeline even on a match.
+EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+[[ -x "$APP/Contents/MacOS/$EXEC_NAME" ]] \
+  || { echo "✗ CFBundleExecutable '$EXEC_NAME' is not an executable in Contents/MacOS — the app cannot launch" >&2; exit 1; }
+SIGN_INFO="$(codesign -dvv "$APP" 2>&1)"
+[[ "$SIGN_INFO" == *"Executable="*"Contents/MacOS/$EXEC_NAME"* ]] \
+  || { echo "✗ signature did not wrap Contents/MacOS/$EXEC_NAME" >&2; exit 1; }
+ENTITLEMENTS="$(codesign -d --entitlements :- "$APP/Contents/MacOS/$EXEC_NAME" 2>/dev/null || true)"
+[[ "$ENTITLEMENTS" == *"app-sandbox"* ]] \
+  || { echo "✗ app-sandbox entitlement NOT attached to the binary" >&2; exit 1; }
+echo "  signed with: $IDENTITY (launchable; sandbox entitlement verified on the binary)"
 
 if $MAS; then
   [[ "$IDENTITY" != "-" ]] || { echo "--mas needs IDENTITY (Apple Distribution cert)" >&2; exit 1; }

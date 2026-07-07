@@ -18,6 +18,14 @@
 <dict>
     <key>CFBundleIdentifier</key>
     <string>com.codebg.VerbinalCode</string>
+    <key>CFBundleExecutable</key>
+    <string>VerbinalCode</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
     <key>CFBundleName</key>
     <string>Verbinal Code</string>
     <key>CFBundleDisplayName</key>
@@ -40,6 +48,8 @@
     <false/>
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
+    <key>CFBundleIconFile</key>
+    <string>VerbinalCode</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

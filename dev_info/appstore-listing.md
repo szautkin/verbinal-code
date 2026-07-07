@@ -54,7 +54,8 @@ Primary: **Developer Tools**. Secondary: none.
 
 > Verbinal Code is a local-only developer tool. Notes for review:
 >
-> 1. **No network.** The app contains no networking code. The "MCP" feature is a local
+> 1. **No network.** The app itself makes no network connections (no networking code at all; the
+>    single browser hand-off is an NSWorkspace link the user clicks). The "MCP" feature is a local
 >    inter-process interface over a unix socket inside the app's App Group container, used by
 >    developer tools on the same Mac (e.g. AI coding assistants). Nothing is transmitted off-device.
 > 2. **File access** is exclusively via the user-selected folder (NSOpenPanel / drag-and-drop /
@@ -64,6 +65,12 @@ Primary: **Developer Tools**. Secondary: none.
 > 3. **git is optional.** When Apple's command-line git is present the app uses it (read-only
 >    commands) for exact repository semantics and the History timeline; without it, the app opens
 >    folders via a filesystem walk. No git binaries are bundled.
+> 3b. **Optional assistant registration (user-initiated only).** If the user explicitly chooses
+>    "Connect to Claude Desktop", the app asks for that app's config folder via the standard open
+>    panel (powerbox) and merges ONE entry into `claude_desktop_config.json` (a `.bak` backup is
+>    kept; every other key is preserved; the write is atomic). The entry points at this app's own
+>    signed binary in `mcp` mode — no code is downloaded or installed. Nothing is written anywhere
+>    without the user's explicit folder grant.
 > 4. To test: launch, click "Open Folder…", select any source-code folder (e.g. a sample project),
 >    and the 3D board assembles. Right-panel tabs show the editor, search, and history.
 
