@@ -258,6 +258,15 @@ final class IndentEngineTests: XCTestCase {
                                                          excluding: NSRange(location: 0, length: 0)), [])
     }
 
+    /// Non-ASCII identifier characters are WORD characters: renaming `run` must never touch the
+    /// different identifiers `runé` / `run数` (the old ASCII-only boundary corrupted them).
+    func testOccurrencesRespectUnicodeIdentifiers() {
+        let text = "run() runé = 1\nrun数 += run\n"
+        let occ = IndentEngine.occurrences(of: "run", in: text)
+        XCTAssertEqual(occ.map(\.location), [0, (text as NSString).range(of: "run\n").location],
+                       "only the two bare `run`s match — runé and run数 are other identifiers")
+    }
+
     func testMemberCandidatesOnlySeeAfterDotWords() {
         let text = "job.run()\nself.runner()\nrun = 1\njob.run()\nx.ru"
         let out = IndentEngine.memberCandidates(in: text, prefix: "ru",

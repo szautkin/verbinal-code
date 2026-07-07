@@ -26,14 +26,21 @@ enum PyBindings {
 
         if parameterNames(inFunction: body).contains(name) { return true }
 
+        var skipDeeperThan: Int?   // inside a NESTED def, bindings belong to the nested scope, not ours
         for raw in lines.dropFirst() {   // the def line itself was handled above
             let t = raw.trimmingCharacters(in: .whitespaces)
             if t.isEmpty || t.hasPrefix("#") { continue }
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }.count
+            if let bar = skipDeeperThan {
+                if indent > bar { continue }
+                skipDeeperThan = nil
+            }
             if bindsViaAssignment(t, name) { return true }
             if bindsViaFor(t, name) { return true }
             if bindsViaAs(t, name) { return true }
             if t.hasPrefix("def \(name)(") || t == "class \(name)" || t.hasPrefix("class \(name)(")
                 || t.hasPrefix("class \(name):") { return true }
+            if t.hasPrefix("def ") { skipDeeperThan = indent }   // the nested def NAME binds here; its body doesn't
         }
         return false
     }
@@ -41,22 +48,8 @@ enum PyBindings {
     /// `name` appears as a bare word LEFT of a top-level assignment `=` (incl. `+=` etc. and
     /// annotated `x: int = …`), and not as an attribute (`self.name = …` binds nothing local).
     private static func bindsViaAssignment(_ line: String, _ name: String) -> Bool {
-        for kw in ["if ", "elif ", "while ", "return ", "yield ", "assert ", "lambda "] where line.hasPrefix(kw) { return false }
-        let ns = line as NSString
-        var eq = -1
-        var i = 0
-        while i < ns.length {   // first '=' that isn't ==, !=, <=, >= (aug-assign's x= tail is fine)
-            let c = ns.character(at: i)
-            if c == 0x3D {   // '='
-                let prev: unichar = i > 0 ? ns.character(at: i - 1) : 0
-                let next: unichar = i + 1 < ns.length ? ns.character(at: i + 1) : 0
-                if prev != 0x21, prev != 0x3C, prev != 0x3E, next != 0x3D, prev != 0x3D { eq = i; break }
-                if prev == 0x3D || next == 0x3D { i += 1 }   // skip the second '=' of a comparison
-            }
-            i += 1
-        }
-        guard eq > 0 else { return false }
-        let lhs = ns.substring(to: eq)
+        guard let eq = topLevelAssign(line) else { return false }
+        let lhs = (line as NSString).substring(to: eq)
         return wholeWord(name, in: lhs, notAfterDot: true)
     }
 
@@ -129,7 +122,7 @@ enum PyBindings {
                 search = after
             }
         } else if let eq = topLevelAssign(t) {
-            let lhs = String(t.prefix(upTo: t.index(t.startIndex, offsetBy: eq)))
+            let lhs = (t as NSString).substring(to: eq)   // UTF-16 offset → NSString split, always
             out += identifiers(in: lhs, skippingAttributes: true, bareOnly: true)   // self.total = … binds nothing
         }
         return out.filter { !$0.isEmpty && !keywords.contains($0) }
@@ -144,29 +137,45 @@ enum PyBindings {
         var lhsTargets: Set<String> = []
         var rhs = t
         if let eq = topLevelAssign(t) {
-            let isAugmented = eq > 0 && "+-*/%&|^@".contains(Character(UnicodeScalar(( t as NSString).character(at: eq - 1)) ?? " "))
-            let lhs = String(t.prefix(upTo: t.index(t.startIndex, offsetBy: eq)))
-            rhs = String(t.suffix(from: t.index(t.startIndex, offsetBy: eq + 1)))
-            if !isAugmented { lhsTargets = Set(identifiers(in: lhs, skippingAttributes: true)) }
-            else { rhs = t }   // aug-assign: the whole line reads (x += y reads x AND y)
+            let ns = t as NSString   // topLevelAssign returns UTF-16 offsets — split in NSString space
+            let prev: unichar = eq > 0 ? ns.character(at: eq - 1) : 0
+            let isAugmented = "+-*/%&|^@".utf16.contains(prev)
+            if isAugmented {
+                rhs = t              // aug-assign: the whole line reads (x += y reads x AND y)
+            } else {
+                lhsTargets = Set(identifiers(in: ns.substring(to: eq), skippingAttributes: true))
+                rhs = ns.substring(from: eq + 1)
+            }
         }
         let source = lhsTargets.isEmpty ? t : rhs
         return identifiers(in: source, skippingAttributes: true)
             .filter { !keywords.contains($0) && !lhsTargets.contains($0) }
     }
 
-    /// The offset of the first TOP-LEVEL assignment '=' (not ==/!=/<=/>=), or nil.
+    /// The UTF-16 offset of the first TOP-LEVEL assignment '=' — depth 0 only (a kwarg's `x=1`
+    /// inside `foo(x=1)` binds NOTHING), never ==/!=/<=/>=, and never past a `#` comment (an
+    /// `# x = old` trailer isn't code). Returned offsets are NSString offsets; split with NSString.
     private static func topLevelAssign(_ line: String) -> Int? {
         for kw in ["if ", "elif ", "while ", "return ", "yield ", "assert ", "lambda "] where line.hasPrefix(kw) { return nil }
         let ns = line as NSString
+        var depth = 0
         var i = 0
         while i < ns.length {
             let c = ns.character(at: i)
-            if c == 0x3D {
+            switch c {
+            case 0x23:                                     // '#' — everything after is commentary
+                return nil
+            case 0x28, 0x5B, 0x7B:                         // ( [ {
+                depth += 1
+            case 0x29, 0x5D, 0x7D:                         // ) ] }
+                depth -= 1
+            case 0x3D where depth == 0:                    // '='
                 let prev: unichar = i > 0 ? ns.character(at: i - 1) : 0
                 let next: unichar = i + 1 < ns.length ? ns.character(at: i + 1) : 0
                 if prev == 0x3D || next == 0x3D || prev == 0x21 || prev == 0x3C || prev == 0x3E { i += 1 }
                 else { return i }
+            default:
+                break
             }
             i += 1
         }
@@ -205,34 +214,36 @@ enum PyBindings {
         let methods: [String]         // def names, file order
     }
 
-    /// The file's class table by line scan: a `class Name…:` line owns everything indented deeper,
-    /// and its `def`s are the methods.
+    /// The file's class table by line scan: a `class Name…:` line owns everything indented deeper.
+    /// Methods are the `def`s at the class's FIRST member indent only — a nested class's methods
+    /// belong to the nested class (which gets its own entry), never to the outer one (they used to
+    /// leak into the outer completion vocabulary).
     static func classes(in text: String) -> [PyClass] {
         let lines = text.components(separatedBy: "\n")
         var out: [PyClass] = []
-        var i = 0
-        while i < lines.count {
-            let raw = lines[i]
+        for (i, raw) in lines.enumerated() {
             let t = raw.trimmingCharacters(in: .whitespaces)
-            guard t.hasPrefix("class ") else { i += 1; continue }
+            guard t.hasPrefix("class ") else { continue }
             let indent = raw.prefix { $0 == " " || $0 == "\t" }.count
             let name = String(t.dropFirst(6).prefix { $0.isLetter || $0.isNumber || $0 == "_" })
             var methods: [String] = []
+            var memberIndent: Int?
             var last = i
             var j = i + 1
             while j < lines.count {
                 let l = lines[j]
                 let lt = l.trimmingCharacters(in: .whitespaces)
                 if lt.isEmpty { j += 1; continue }
-                guard l.prefix(while: { $0 == " " || $0 == "\t" }).count > indent else { break }
-                if lt.hasPrefix("def ") {
+                let li = l.prefix { $0 == " " || $0 == "\t" }.count
+                guard li > indent else { break }
+                if memberIndent == nil { memberIndent = li }
+                if lt.hasPrefix("def "), li == memberIndent {
                     methods.append(String(lt.dropFirst(4).prefix { $0.isLetter || $0.isNumber || $0 == "_" }))
                 }
                 last = j
                 j += 1
             }
             out.append(PyClass(name: name, lines: (i + 1)...(last + 1), methods: methods))
-            i = j
         }
         return out
     }

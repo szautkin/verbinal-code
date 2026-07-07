@@ -255,8 +255,15 @@ enum IndentEngine {
         let ns = text as NSString
         guard !name.isEmpty, ns.length > 0 else { return [] }
         let sorted = excluded.sorted { $0.location < $1.location }
+        // Word characters include NON-ASCII letters/digits: `runé` and `run数` are legal identifiers
+        // in Python 3/JS/Swift, and treating é as a boundary would rename their `run` prefix into a
+        // DIFFERENT identifier. Unpaired surrogates count as word chars too — refusing a boundary
+        // (under-matching) is the safe direction for a rename.
         func isWord(_ c: unichar) -> Bool {
-            (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+            if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 { return true }
+            guard c > 127 else { return false }
+            guard let scalar = Unicode.Scalar(c) else { return true }   // surrogate half → assume word
+            return CharacterSet.alphanumerics.contains(scalar) || CharacterSet.nonBaseCharacters.contains(scalar)
         }
         var out: [NSRange] = []
         var at = 0

@@ -1485,16 +1485,27 @@ final class AppModel: ObservableObject {
     /// disk; the watcher re-analyzes so the function's glyph re-homes on the board.
     @discardableResult
     func moveFunction(named name: String, from: String? = nil, to toPath: String,
-                      afterLine: Int? = nil) -> String {
+                      afterLine: Int? = nil, nearLine: Int? = nil) -> String {
         guard let root = repo?.root else { return "no repo open" }
         guard RepoPaths.confined(root: root, path: toPath) != nil else {
             return "path escapes the repository: \(toPath)"
         }
         let defs = definitions(named: name)
-        guard let fn = defs.first(where: { $0.filePath == from }) ?? (from == nil ? defs.first : nil) else {
+        let inFile = from.map { f in defs.filter { $0.filePath == f } } ?? defs
+        // Same-named defs in one file (two classes' __init__): the CLICK LINE disambiguates.
+        let fn0 = nearLine.flatMap { l in inFile.first(where: { $0.startLine <= l && l <= $0.endLine }) }
+            ?? inFile.first
+        guard let fn = fn0 else {
             return "no definition of \(name)\(from.map { " in \($0)" } ?? "") — see find_definitions"
         }
         guard let sourceText = refactorText(of: fn.filePath) else { return "cannot read \(fn.filePath)" }
+        // An INDENTED def is a method (or nested fn) — moved verbatim to module level it would be an
+        // IndentationError. Refuse honestly rather than emit broken code.
+        let srcLines = sourceText.components(separatedBy: "\n")
+        let firstLine = fn.startLine >= 1 && fn.startLine <= srcLines.count ? srcLines[fn.startLine - 1] : ""
+        if firstLine.first == " " || firstLine.first == "\t" {
+            return "move failed: \(name) is a method/nested function (indented) — move its whole class, or dedent it first"
+        }
         let targetText = refactorText(of: toPath) ?? ""   // absent → a new file is born with the function
         let position: MoveFunction.Position = afterLine.map { .afterLine($0) } ?? .end
         switch MoveFunction.plan(name: name, lines: fn.startLine...max(fn.startLine, fn.endLine),

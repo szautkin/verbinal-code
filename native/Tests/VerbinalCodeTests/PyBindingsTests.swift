@@ -54,6 +54,22 @@ final class PyBindingsTests: XCTestCase {
         XCTAssertFalse(PyBindings.isLocal("enumerate", inFunction: fn))
     }
 
+    /// The dangerous direction the review found: a kwarg (`foo(x=1)`), a comment (`# x = old`), or a
+    /// nested def's assignment must NOT mark x local — a "scope-safe" rename built on that lie would
+    /// rewrite an API kwarg and an in-function global read while leaving the module global untouched.
+    func testKwargsCommentsAndNestedDefsAreNotLocalBindings() {
+        XCTAssertFalse(PyBindings.isLocal("mode", inFunction: "def f():\n    configure(mode=1)\n    return mode\n"),
+                       "a kwarg binds nothing — mode stays a global read")
+        XCTAssertFalse(PyBindings.isLocal("result", inFunction: "def f():\n    process()  # result = cached\n"),
+                       "a trailing comment isn't code")
+        XCTAssertEqual(PyBindings.bindingTargets(ofLine: "    process()  # result = cached"), [])
+        XCTAssertEqual(PyBindings.bindingTargets(ofLine: "    configure(mode=1)"), [])
+        XCTAssertFalse(PyBindings.isLocal("x", inFunction: "def outer():\n    return x\n    def inner():\n        x = 1\n"),
+                       "a NESTED def's binding belongs to the nested scope")
+        XCTAssertTrue(PyBindings.isLocal("x", inFunction: "def f(cfg):\n    x = make(mode=1)\n"),
+                      "…but a real depth-0 assignment still binds")
+    }
+
     func testGlobalAndNonlocalOptOut() {
         let fn = "def f():\n    global counter\n    counter = 1\n"
         XCTAssertFalse(PyBindings.isLocal("counter", inFunction: fn),
@@ -86,6 +102,18 @@ final class PyBindingsTests: XCTestCase {
         XCTAssertEqual(classes[0].methods, ["run", "cancel"])
         XCTAssertEqual(classes[0].lines, 1...6, "the class block ends where the indentation does")
         XCTAssertEqual(classes[1].methods, ["render"])
+    }
+
+    /// Nested classes get their OWN entry and their methods never leak into the outer class's
+    /// completion vocabulary (they used to — an Outer receiver offered Inner's methods).
+    func testNestedClassesDoNotLeakMethods() {
+        let nested = "class Outer:\n    class Inner:\n        def im(self):\n            pass\n    def om(self):\n        pass"
+        let cs = PyBindings.classes(in: nested)
+        XCTAssertEqual(cs.map(\.name), ["Outer", "Inner"])
+        XCTAssertEqual(cs[0].methods, ["om"], "Inner's im stays out of Outer")
+        XCTAssertEqual(cs[1].methods, ["im"])
+        let tail = PyBindings.classes(in: "x = 1\nclass Tail:\n    def m(self):\n        pass")   // no trailing \n
+        XCTAssertEqual(tail.first?.lines, 2...4, "an EOF-terminated class spans to the true last line")
     }
 
     func testInferredType() {

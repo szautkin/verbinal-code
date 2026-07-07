@@ -15,14 +15,20 @@ enum ExtractFunction {
         let newDefLine: Int      // 1-based, in the rewritten file
     }
     enum Failure: Error, Equatable {
-        case invalidName(String), emptySelection, containsReturn
+        case invalidName(String), emptySelection, containsReturn, staleAnalysis
         var message: String {
             switch self {
             case .invalidName(let s): return "“\(s)” is not a valid function name"
             case .emptySelection:     return "select one or more body lines inside a single function"
             case .containsReturn:     return "the selection contains return/yield — extracting it would change control flow"
+            case .staleAnalysis:      return "the analyzer's line info no longer matches the file — save/re-analyze and retry"
             }
         }
+    }
+
+    /// Whole-word containment — `return_code = f()` must NOT read as a `return`.
+    private static func containsWord(_ word: String, in line: String) -> Bool {
+        !IndentEngine.occurrences(of: word, in: line, excluded: [], cap: 1).isEmpty
     }
 
     static func plan(newName: String, fileText: String,
@@ -34,15 +40,19 @@ enum ExtractFunction {
         }
         let allLines = fileText.components(separatedBy: "\n")
         func line(_ n: Int) -> String { n >= 1 && n <= allLines.count ? allLines[n - 1] : "" }
+        // Analysis can lag the live buffer (autosave idle, watcher latency): planning against stale
+        // line numbers would extract from mid-function. The def line must still be where claimed.
+        guard fn.endLine <= allLines.count, containsWord(fn.name, in: line(fn.startLine)) else {
+            return .failure(.staleAnalysis)
+        }
         let selLines = (selection.lowerBound...selection.upperBound).map(line)
         let meaningful = selLines.filter {
             let t = $0.trimmingCharacters(in: .whitespaces)
             return !t.isEmpty && !t.hasPrefix("#")
         }
         guard !meaningful.isEmpty else { return .failure(.emptySelection) }
-        for l in meaningful {
-            let t = l.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("return") || t.hasPrefix("yield") { return .failure(.containsReturn) }
+        for l in meaningful where containsWord("return", in: l) || containsWord("yield", in: l) {
+            return .failure(.containsReturn)   // anywhere on the line — `if err: return` counts too
         }
 
         // ── Dataflow ──
@@ -64,13 +74,14 @@ enum ExtractFunction {
             if let bindAt = firstBind[name], bindAt < readAt { continue } // rebound first → self-contained
             inputs.append(name)
         }
-        var readAfter = Set<String>()
-        if selection.upperBound < fn.endLine {
-            for n in (selection.upperBound + 1)...fn.endLine {
-                readAfter.formUnion(PyBindings.readNames(ofLine: line(n)))
-            }
+        // A bound name read ANYWHERE outside the selection must be returned — including ABOVE it:
+        // a while-loop's condition reads the counter its body (the selection) updates, and dropping
+        // it from the returns would generate an infinite loop.
+        var readOutside = Set<String>()
+        for n in (fn.startLine + 1)...fn.endLine where !selection.contains(n) {
+            readOutside.formUnion(PyBindings.readNames(ofLine: line(n)))
         }
-        let returns = firstBind.keys.filter { readAfter.contains($0) }
+        let returns = firstBind.keys.filter { readOutside.contains($0) }
             .sorted { firstBind[$0]! != firstBind[$1]! ? firstBind[$0]! < firstBind[$1]! : $0 < $1 }
 
         // ── Construction ──
@@ -96,10 +107,16 @@ enum ExtractFunction {
         let callLine = callIndent + (returns.isEmpty ? invocation
                                                      : "\(returns.joined(separator: ", ")) = \(invocation)")
 
+        // Land ABOVE the enclosing function's decorators — inserting between `@route` and `def`
+        // would silently re-aim the decorator at the helper.
+        var insertLine = fn.startLine
+        while insertLine > 1, line(insertLine - 1).trimmingCharacters(in: .whitespaces).hasPrefix("@") {
+            insertLine -= 1
+        }
         var out = allLines
         out.replaceSubrange((selection.lowerBound - 1)...(selection.upperBound - 1), with: [callLine])
-        out.insert(contentsOf: newFn, at: fn.startLine - 1)
+        out.insert(contentsOf: newFn, at: insertLine - 1)
         return .success(Plan(newName: newName, params: defParams, returns: returns,
-                             newFileText: out.joined(separator: "\n"), newDefLine: fn.startLine))
+                             newFileText: out.joined(separator: "\n"), newDefLine: insertLine))
     }
 }

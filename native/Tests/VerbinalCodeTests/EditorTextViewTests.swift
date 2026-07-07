@@ -148,6 +148,24 @@ final class EditorTextViewTests: XCTestCase {
         XCTAssertEqual(tv.string, "let g = 1\ncall(g)\n", "backspace un-types one character everywhere")
     }
 
+    /// ⌃G from an IDENTIFIER is whole-word (runner is a different symbol) and, starting on the LAST
+    /// occurrence, wraps past already-selected matches until every site is reachable.
+    func testAddNextOccurrenceWholeWordAndWrap() {
+        let tv = makeView("run a\nrunner b\nrun c\nrun d\n")
+        let lastRun = (tv.string as NSString).range(of: "run d").location
+        tv.setSelectedRange(NSRange(location: lastRun + 1, length: 0))   // caret in the LAST run
+        tv.addNextOccurrence(nil)                                        // selects the word
+        tv.addNextOccurrence(nil)                                        // wraps to the FIRST
+        tv.addNextOccurrence(nil)                                        // then the middle one
+        let sels = tv.selectedRanges.map(\.rangeValue)
+        XCTAssertEqual(sels.count, 3)
+        XCTAssertFalse(sels.contains { (tv.string as NSString).substring(with: $0) != "run" })
+        XCTAssertFalse(sels.contains { NSLocationInRange((tv.string as NSString).range(of: "runner").location, $0) },
+                       "whole-word: runner never joins")
+        tv.addNextOccurrence(nil)   // all found → beep, no change
+        XCTAssertEqual(tv.selectedRanges.count, 3)
+    }
+
     func testMultiCaretSelectAllAndDelete() {
         let tv = makeView("hop hop hop")
         tv.setSelectedRange(NSRange(location: 0, length: 3))

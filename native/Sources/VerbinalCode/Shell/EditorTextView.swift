@@ -120,37 +120,14 @@ final class EditorTextView: NSTextView {
     // MARK: multi-caret — WebStorm's ⌃G / ⌃⌘G on NSTextView's native discontiguous selection.
     // Typing, Return, and backspace act on EVERY range as ONE undoable change; clicking collapses.
 
-    /// ⌃G: first press selects the identifier at the caret; each further press ADDS the next
-    /// occurrence of the selected text (wrapping once). Type to replace them all.
-    @objc func addNextOccurrence(_ sender: Any?) {
-        let ns = string as NSString
-        var ranges = selectedRanges.map(\.rangeValue)
-        guard let last = ranges.max(by: { NSMaxRange($0) < NSMaxRange($1) }) else { return }
-        if last.length == 0 {
-            guard let (_, r) = IndentEngine.identifierAt(text: string, caret: last.location) else { NSSound.beep(); return }
-            selectedRanges = [NSValue(range: r)]
-            return
+    /// Every match of the needle, capped at 1000 (a minified file must not freeze the view):
+    /// WHOLE-WORD when the needle is a bare identifier (⌃G on `run` must not grab `runner` — the
+    /// typing session would corrupt it), plain substring for explicit non-identifier selections.
+    private func matchRanges(of needle: String) -> [NSRange] {
+        if RenameSymbol.isValidIdentifier(needle) {
+            return IndentEngine.occurrences(of: needle, in: string, excluded: [], cap: 1000)
         }
-        let needle = ns.substring(with: last)
-        var found = ns.range(of: needle, options: [],
-                             range: NSRange(location: NSMaxRange(last), length: ns.length - NSMaxRange(last)))
-        if found.location == NSNotFound {   // wrap once
-            found = ns.range(of: needle, options: [], range: NSRange(location: 0, length: last.location))
-        }
-        guard found.location != NSNotFound, !ranges.contains(found) else { NSSound.beep(); return }
-        ranges.append(found)
-        selectedRanges = ranges.sorted { $0.location < $1.location }.map { NSValue(range: $0) }
-        scrollRangeToVisible(found)
-    }
-
-    /// ⌃⌘G: select EVERY occurrence of the selection (or the identifier at the caret) at once.
-    @objc func selectAllOccurrences(_ sender: Any?) {
         let ns = string as NSString
-        let sel = selectedRange()
-        let needle: String
-        if sel.length > 0 { needle = ns.substring(with: sel) }
-        else if let (name, _) = IndentEngine.identifierAt(text: string, caret: sel.location) { needle = name }
-        else { NSSound.beep(); return }
         var out: [NSRange] = []
         var at = 0
         while at < ns.length, out.count < 1000 {
@@ -159,6 +136,37 @@ final class EditorTextView: NSTextView {
             out.append(r)
             at = NSMaxRange(r)
         }
+        return out
+    }
+
+    /// ⌃G: first press selects the identifier at the caret; each further press ADDS the next
+    /// occurrence, wrapping and SKIPPING already-selected matches (starting on the last occurrence
+    /// must still reach all the others). Type to replace them all.
+    @objc func addNextOccurrence(_ sender: Any?) {
+        var ranges = selectedRanges.map(\.rangeValue)
+        guard let last = ranges.max(by: { NSMaxRange($0) < NSMaxRange($1) }) else { return }
+        if last.length == 0 {
+            guard let (_, r) = IndentEngine.identifierAt(text: string, caret: last.location) else { NSSound.beep(); return }
+            selectedRanges = [NSValue(range: r)]
+            return
+        }
+        let all = matchRanges(of: (string as NSString).substring(with: last))
+        let selected = Set(ranges)
+        guard let found = all.first(where: { $0.location >= NSMaxRange(last) && !selected.contains($0) })
+                ?? all.first(where: { !selected.contains($0) }) else { NSSound.beep(); return }
+        ranges.append(found)
+        selectedRanges = ranges.sorted { $0.location < $1.location }.map { NSValue(range: $0) }
+        scrollRangeToVisible(found)
+    }
+
+    /// ⌃⌘G: select EVERY occurrence of the selection (or the identifier at the caret) at once.
+    @objc func selectAllOccurrences(_ sender: Any?) {
+        let sel = selectedRange()
+        let needle: String
+        if sel.length > 0 { needle = (string as NSString).substring(with: sel) }
+        else if let (name, _) = IndentEngine.identifierAt(text: string, caret: sel.location) { needle = name }
+        else { NSSound.beep(); return }
+        let out = matchRanges(of: needle)
         guard out.count > 1 else { NSSound.beep(); return }
         selectedRanges = out.map { NSValue(range: $0) }
     }
@@ -174,7 +182,11 @@ final class EditorTextView: NSTextView {
     /// keep each replacement SELECTED (the visible multi-site anchor for continued typing).
     private func multiReplace(_ ranges: [NSRange], with s: String) {
         var seen = Set<NSRange>()
-        let sorted = ranges.filter { seen.insert($0).inserted }.sorted { $0.location < $1.location }
+        var sorted: [NSRange] = []
+        for r in ranges.filter({ seen.insert($0).inserted }).sorted(by: { $0.location < $1.location }) {
+            if let prev = sorted.last, NSMaxRange(prev) > r.location { continue }   // overlap → drop (back-to-front replace would corrupt)
+            sorted.append(r)
+        }
         guard !sorted.isEmpty,
               shouldChangeText(inRanges: sorted.map { NSValue(range: $0) },
                                replacementStrings: Array(repeating: s, count: sorted.count)),
@@ -306,8 +318,9 @@ final class EditorTextView: NSTextView {
             var extra = 2
             // A function DEFINED in this file can emigrate — the CodeWorld refactor, from the text side.
             if let path, AppModel.shared.functionsByFile[path]?.contains(where: { $0.name == name }) == true {
+                let clickLine = IndentEngine.lineCol(text: string, caret: idx).line
                 menu.insertItem(ClosureMenuItem("Move “\(name)” to File…") {
-                    Self.promptMoveFunction(name: name, from: path)
+                    Self.promptMoveFunction(name: name, from: path, nearLine: clickLine)
                 }, at: 2)
                 extra = 3
             }
@@ -317,7 +330,8 @@ final class EditorTextView: NSTextView {
     }
 
     /// The Move-to-File prompt: a target path (new files allowed — directories are created).
-    private static func promptMoveFunction(name: String, from: String) {
+    /// `nearLine` (the click line) disambiguates same-named defs — two classes' `__init__`s.
+    private static func promptMoveFunction(name: String, from: String, nearLine: Int) {
         let alert = NSAlert()
         alert.messageText = "Move “\(name)” to file"
         alert.informativeText = "The function's block moves to the END of the target (created if new). Imports and references stay yours to reconcile."
@@ -330,7 +344,7 @@ final class EditorTextView: NSTextView {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let to = field.stringValue.trimmingCharacters(in: .whitespaces)
         guard !to.isEmpty else { return }
-        _ = AppModel.shared.moveFunction(named: name, from: from, to: to)
+        _ = AppModel.shared.moveFunction(named: name, from: from, to: to, nearLine: nearLine)
     }
 
     /// Go to Line… (⌘L): a small modal prompt, then select + scroll that line to center.

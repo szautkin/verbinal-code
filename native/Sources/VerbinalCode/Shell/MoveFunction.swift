@@ -34,6 +34,20 @@ enum MoveFunction {
                      targetPath: String, targetText: String,
                      at position: Position) -> Result<Plan, Failure> {
         guard sourcePath != targetPath else { return .failure(.samePath) }
+        let sourceLines = sourceText.components(separatedBy: "\n")
+        // Analysis can lag the live buffer: a shifted range would excise a NEIGHBOR's lines. The
+        // claimed first line must still hold the function's own name, and the range must fit.
+        guard lines.upperBound <= sourceLines.count,
+              !IndentEngine.occurrences(of: name, in: sourceLines[lines.lowerBound - 1],
+                                        excluded: [], cap: 1).isEmpty
+        else { return .failure(.badRange) }
+        // Decorators travel WITH the function — leaving `@route` behind re-aims it at whatever
+        // follows (or leaves a SyntaxError at EOF).
+        var first = lines.lowerBound
+        while first > 1, sourceLines[first - 2].trimmingCharacters(in: .whitespaces).hasPrefix("@") {
+            first -= 1
+        }
+        let lines = first...lines.upperBound
         guard let block = IndentEngine.rangeOfLines(lines, in: sourceText),
               IndentEngine.lineCol(text: sourceText, caret: block.location).line == lines.lowerBound
         else { return .failure(.badRange) }

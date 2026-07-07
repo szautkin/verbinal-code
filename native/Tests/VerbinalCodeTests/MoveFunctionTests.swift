@@ -114,6 +114,32 @@ final class MoveFunctionTests: XCTestCase {
             .hasSuffix("def gone(): pass\n"))
     }
 
+    /// Stale analyzer ranges (buffer edited since analysis) refuse; decorators travel WITH the
+    /// function; an indented method refuses instead of landing as an IndentationError.
+    func testStaleRangesDecoratorsAndMethodRefusal() throws {
+        // Stale: the claimed first line no longer holds the function's name.
+        func failure(_ r: Result<MoveFunction.Plan, MoveFunction.Failure>) -> MoveFunction.Failure? {
+            if case .failure(let f) = r { return f }; return nil
+        }
+        XCTAssertEqual(failure(MoveFunction.plan(name: "mover", lines: 2...3, sourcePath: "a.py",
+                                                 sourceText: "x = 1\ny = 2\nz = 3\n",
+                                                 targetPath: "b.py", targetText: "", at: .end)), .badRange)
+        // Decorators: the @route line moves with its function and leaves no orphan behind.
+        let src = "@app.route(\"/x\")\ndef handler():\n    pass\n\ndef stay():\n    pass\n"
+        let plan = try MoveFunction.plan(name: "handler", lines: 2...3, sourcePath: "a.py",
+                                         sourceText: src, targetPath: "b.py", targetText: "", at: .end).get()
+        XCTAssertTrue(plan.movedText.hasPrefix("@app.route(\"/x\")\ndef handler():"), "the decorator travels")
+        XCTAssertFalse(plan.newSourceText.contains("@app.route"), "no orphaned decorator in the source")
+        XCTAssertTrue(plan.newSourceText.hasPrefix("def stay():"), "clean top after the excision")
+
+        // Methods (indented defs) refuse at the model level.
+        let (m, root) = try repoModel(["c.py": "class Job:\n    def run(self):\n        pass\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        m.functionsByFile = ["c.py": [FunctionSymbol(name: "run", filePath: "c.py", startLine: 2, endLine: 3,
+                                                     kind: .impure, isAsync: false, isExported: false)]]
+        XCTAssertTrue(m.moveFunction(named: "run", to: "d.py").contains("is a method"), "refuses honestly")
+    }
+
     /// The target path is CONFINED to the repo — `to: "../../evil.py"` from the (edit-gated but
     /// prompt-injectable) MCP tool must refuse, not create files outside the repository.
     func testMoveFunctionRefusesEscapingTarget() throws {

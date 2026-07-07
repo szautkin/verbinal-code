@@ -67,6 +67,56 @@ final class ExtractFunctionTests: XCTestCase {
                        "a selection containing `return` refuses rather than changing control flow")
     }
 
+    /// Loop-carried variables: a while-loop's CONDITION reads the counter its body updates — the
+    /// counter must be returned even though no line AFTER the selection reads it, or the generated
+    /// call would leave the loop infinite.
+    func testExtractLoopBodyReturnsLoopCarriedVariables() throws {
+        let loop = """
+        def count(n):
+            i = 0
+            total = 0
+            while i < n:
+                total += i
+                i = i + 1
+            report(total)
+        """
+        let plan = try ExtractFunction.plan(newName: "step", fileText: loop + "\n",
+                                            fn: ("count", 1, 7), selection: 5...6).get()
+        XCTAssertTrue(plan.returns.contains("i"), "the while condition reads i — it must come back: \(plan.returns)")
+        XCTAssertTrue(plan.returns.contains("total"))
+    }
+
+    /// Decorators stay glued to their function: extraction inserts ABOVE `@decorator`, never between
+    /// it and the def; and one-line compound returns (`if err: return None`) refuse whole-word.
+    func testDecoratorsAndCompoundReturns() throws {
+        let decorated = """
+        @app.route("/x")
+        def handler(req):
+            a = req.parse()
+            send(a)
+        """
+        let plan = try ExtractFunction.plan(newName: "prep", fileText: decorated + "\n",
+                                            fn: ("handler", 2, 4), selection: 3...3).get()
+        XCTAssertTrue(plan.newFileText.hasPrefix("def prep("), "the helper lands ABOVE the decorator")
+        XCTAssertTrue(plan.newFileText.contains("@app.route(\"/x\")\ndef handler(req):"),
+                      "the decorator still hugs its function")
+
+        func failure(_ r: Result<ExtractFunction.Plan, ExtractFunction.Failure>) -> ExtractFunction.Failure? {
+            if case .failure(let f) = r { return f }; return nil
+        }
+        XCTAssertEqual(failure(ExtractFunction.plan(newName: "ok",
+                        fileText: "def f(e):\n    if e: return None\n    go()\n",
+                        fn: ("f", 1, 3), selection: 2...2)), .containsReturn,
+                       "a one-line `if e: return` changes control flow too")
+        let named = try ExtractFunction.plan(newName: "ok2",
+                        fileText: "def g(x):\n    return_code = calc(x)\n    print(return_code)\n",
+                        fn: ("g", 1, 3), selection: 2...2).get()
+        XCTAssertEqual(named.returns, ["return_code"], "return_code is a NAME, not a `return`")
+        XCTAssertEqual(failure(ExtractFunction.plan(newName: "st", fileText: "short = 1\n",
+                        fn: ("gone", 1, 9), selection: 2...3)), .staleAnalysis,
+                       "stale analyzer ranges refuse instead of extracting the wrong lines")
+    }
+
     // MARK: end to end through the model (+ the MCP preview)
 
     func testModelExtractAppliesAndReveals() throws {
