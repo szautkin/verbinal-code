@@ -17,6 +17,7 @@ struct RightPanel: View {
             Picker("", selection: $model.rightTab) {   // model-driven so MCP set_panel_tab can switch it
                 Label("Files", systemImage: "list.bullet.indent").tag(AppModel.RightTab.files)
                 Label("Code", systemImage: "doc.plaintext").tag(AppModel.RightTab.code)
+                Label("Search", systemImage: "magnifyingglass").tag(AppModel.RightTab.search)
                 Label("Legend", systemImage: "paintpalette").tag(AppModel.RightTab.legend)
                 Label("Selection", systemImage: "cube.transparent").tag(AppModel.RightTab.selection)
                 Label("Bases", systemImage: "hexagon").tag(AppModel.RightTab.bases)
@@ -35,6 +36,7 @@ struct RightPanel: View {
                 switch model.rightTab {
                 case .files:     RepoTreePanel(model: model)
                 case .code:      SourceView(model: model)
+                case .search:    SearchPanel(model: model)
                 case .legend:    LegendPanel(model: model)
                 case .selection: SelectionPanel(model: model)
                 case .bases:     BasesPanel(model: model)

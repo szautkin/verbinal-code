@@ -626,6 +626,29 @@ struct AppActions {
         m.document.revealFirstDiagnostic(); return "revealed the first diagnostic"
     }
 
+    // MARK: project-wide text search
+
+    /// Literal text search across the open repo — the agent's grep with the app's own caps (2 MB /
+    /// binary skip / one hit per line). Synchronous; `limit` is clamped small enough to stay snappy
+    /// even on a large repo.
+    func searchText(_ query: String, caseSensitive: Bool, limit: Int?) -> String {
+        guard let repo = m.repo else { return "no repo open" }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return "query too short — pass at least 2 characters" }
+        let cap = max(1, min(limit ?? 100, 500))
+        let result = ProjectSearch.run(root: repo.root, paths: repo.files.map(\.path),
+                                       query: q, caseSensitive: caseSensitive, maxHits: cap)
+        return json([
+            "query": q,
+            "totalHits": result.totalHits,
+            "truncated": result.truncated,
+            "files": result.files.map { f in
+                ["path": f.path,
+                 "hits": f.hits.map { ["line": $0.line, "column": $0.column, "text": $0.lineText] }]
+            },
+        ])
+    }
+
     // MARK: capture (rich result: a PNG image block + a text note)
     func captureScene(_ width: Int?, _ height: Int?, _ path: String?) -> (content: [[String: Any]], isError: Bool) {
         // Omitted dimensions FOLLOW THE LIVE VIEWPORT's aspect: the home/fit framing is computed for the

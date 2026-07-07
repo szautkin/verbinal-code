@@ -95,6 +95,7 @@ enum VerbinalTools {
             tool("list_files", "Repo-relative paths of the files on the board.", obj(["limit": num("max paths to return (default 200)")])) { a in actions.listFiles(int(a["limit"]) ?? 200) },
             tool("list_functions", "With `file`: that file's functions (id, name, start/end line). Without: a map of file → function count.", obj(["file": str("repo-relative file path (optional)")])) { a in actions.listFunctions(a["file"] as? String) },
             tool("read_file", "Return a file's source text (optionally a line range). Reads the loaded repo from disk; bounded to ~400 KB.", obj(["path": str("repo-relative file path"), "start": num("first line, 1-based (optional)"), "end": num("last line, inclusive (optional)")], required: ["path"])) { a in actions.readFile(a["path"] as? String ?? "", int(a["start"]), int(a["end"])) },
+            tool("search_text", "Project-wide LITERAL text search over the open repo (the Search tab's engine): files → hits with 1-based line/column + the line's text. One hit per line; skips >2 MB and binary files; stops at `limit` with truncated=true.", obj(["query": str("literal text, ≥2 chars (no regex)"), "case_sensitive": boolp("default false"), "limit": num("max hits, 1–500 (default 100)")], required: ["query"])) { a in actions.searchText(a["query"] as? String ?? "", caseSensitive: (a["case_sensitive"] as? Bool) ?? false, limit: int(a["limit"])) },
         ]
     }
 

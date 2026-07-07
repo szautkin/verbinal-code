@@ -291,7 +291,7 @@ final class AppModel: ObservableObject {
 
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
-    enum RightTab: String { case files, code, legend, selection, history, bases, slabs }
+    enum RightTab: String { case files, code, search, legend, selection, history, bases, slabs }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera? {        // set by BoardViewport; MCP camera tools drive it
         didSet {   // on (re)attach, apply the persisted 3D/top-down mode so `is3D` survives relaunch
@@ -1234,6 +1234,62 @@ final class AppModel: ObservableObject {
     /// Recent projects for the toolbar switcher + File ▸ Open Recent, newest first.
     var recentProjects: [ProjectMeta] {
         projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }
+    }
+
+    // MARK: project-wide text search (the Search tab / ⇧⌘F / search_text)
+
+    @Published var searchQuery = ""                                   // the panel's field (persists across tab switches)
+    @Published private(set) var searchResults: ProjectSearch.Result = .empty
+    @Published private(set) var searchBusy = false
+    @Published private(set) var searchLabel: String?                  // nil = text search; else a references header ("Callers of run")
+    @Published private(set) var searchFocusRequest = 0                // bump → the panel focuses its field
+    private var searchGeneration = 0
+
+    /// ⇧⌘F / Edit ▸ Find in Project…: show the Search tab with the field focused.
+    func openProjectSearch() { rightTab = .search; searchFocusRequest += 1 }
+
+    /// Run the project-wide text search off-main; stale results (superseded queries) are dropped.
+    func runProjectSearch(_ query: String) {
+        searchQuery = query
+        searchLabel = nil
+        searchGeneration += 1
+        let gen = searchGeneration
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 2, let repo else { searchResults = .empty; searchBusy = false; return }
+        searchBusy = true
+        let root = repo.root, paths = repo.files.map(\.path)
+        Task.detached(priority: .userInitiated) {
+            let result = ProjectSearch.run(root: root, paths: paths, query: trimmed,
+                                           isCancelled: { Task.isCancelled })
+            await MainActor.run { [weak self] in
+                guard let self, gen == self.searchGeneration else { return }
+                self.searchResults = result
+                self.searchBusy = false
+            }
+        }
+    }
+
+    /// Show a precomputed hit list (find-callers etc.) in the Search tab under a header label.
+    func showSearchResults(_ result: ProjectSearch.Result, label: String) {
+        searchGeneration += 1   // supersede any in-flight text search
+        searchLabel = label
+        searchResults = result
+        searchBusy = false
+        rightTab = .search
+    }
+
+    /// A search-hit click: open the file in Code and select the match on its line.
+    func openSearchHit(path: String, hit: ProjectSearch.Hit) {
+        revealInCode(path: path, line: hit.line, match: searchLabel == nil ? searchQuery : nil)
+    }
+
+    /// Open `path` in the Code tab and scroll to `line` once the buffer lands (`match` selects the
+    /// first occurrence ON that line — a search hit / a definition's name — else the caret parks at
+    /// the line start). The one landing strip for search, references, and definition jumps.
+    func revealInCode(path: String, line: Int, match: String? = nil) {
+        selectFile(path)                     // same fan-out as a Files-tree click (board glow included)
+        rightTab = .code
+        document.requestReveal(line: line, match: match)
     }
 
     /// Open a folder DROPPED on the window (Finder drag → CodeWorld): resolve it to its git toplevel and

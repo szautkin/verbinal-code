@@ -46,7 +46,7 @@ final class EditorDocument: ObservableObject {
     /// Files at or above this size aren't opened for editing — the load is synchronous on the main actor,
     /// so pulling a multi-MB (e.g. minified/generated/lockfile) blob in would beachball the UI. The board
     /// still shows the file; the Code panel shows a short placeholder instead.
-    static let maxEditableBytes = 2_000_000
+    nonisolated static let maxEditableBytes = 2_000_000   // nonisolated: ProjectSearch shares this bar off-main
 
     func load(path: String, root: String) {
         autosaveWork?.cancel()   // a pending idle-save from the previous file is moot (and would no-op)
@@ -99,8 +99,22 @@ final class EditorDocument: ObservableObject {
 
     func setDiagnostics(_ d: [Diagnostic]) { diagnostics = d }
 
+    /// What a bumped `revealRequest` should scroll to: a specific line (optionally selecting the
+    /// first `match` occurrence on it — a search hit / a definition's name), or nil → the first
+    /// diagnostic (the status badge's behavior).
+    struct RevealTarget: Equatable { let line: Int; let match: String? }
+    private(set) var revealTarget: RevealTarget?
+
     /// Ask the editor to scroll to (and select) the first diagnostic — wired to the status badge.
-    func revealFirstDiagnostic() { if !diagnostics.isEmpty { revealRequest += 1 } }
+    func revealFirstDiagnostic() { if !diagnostics.isEmpty { revealTarget = nil; revealRequest += 1 } }
+
+    /// Ask the editor to scroll to `line` (1-based; clamped past-EOF) once the buffer is in — set
+    /// BEFORE or AFTER `load`, the coordinator consumes it against the loaded text. Search hits and
+    /// jump-to-definition land here.
+    func requestReveal(line: Int, match: String? = nil) {
+        revealTarget = RevealTarget(line: line, match: match)
+        revealRequest += 1
+    }
 
     // MARK: save / external change
 

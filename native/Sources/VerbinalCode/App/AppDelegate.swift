@@ -219,6 +219,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let useSel = NSMenuItem(title: "Use Selection for Find", action: findSel, keyEquivalent: "e")
         useSel.tag = NSTextFinder.Action.setSearchString.rawValue
         editMenu.addItem(useSel)
+        // Project-wide search (the Search tab) — ⇧⌘F, the muscle-memory shortcut everywhere else.
+        let findAll = ClosureMenuItem("Find in Project…") { AppModel.shared.openProjectSearch() }
+        findAll.keyEquivalent = "f"
+        findAll.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(findAll)
 
         // Structure editing — routed through the responder chain to the Code panel's EditorTextView
         // (items validate/disable when the editor isn't focused or the language has no line comments).

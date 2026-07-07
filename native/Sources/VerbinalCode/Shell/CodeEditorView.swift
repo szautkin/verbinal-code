@@ -125,7 +125,7 @@ struct CodeEditorView: NSViewRepresentable {
         }
         if coord.appliedRevealRequest != document.revealRequest {
             coord.appliedRevealRequest = document.revealRequest
-            coord.revealFirstDiagnostic()
+            coord.revealRequested()
         }
     }
 
@@ -204,12 +204,26 @@ struct CodeEditorView: NSViewRepresentable {
         /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens.
         func refreshSpotlight() { applyAll() }
 
-        /// Scroll to + select the earliest diagnostic (badge "click to jump").
-        func revealFirstDiagnostic() {
-            guard let tv = textView, let scroll = scrollView,
-                  let d = diagnostics.min(by: { $0.range.location < $1.range.location }) else { return }
-            let r = IndentEngine.clamp(d.range, (tv.string as NSString).length)
-            tv.setSelectedRange(NSRange(location: r.location, length: 0))
+        /// Consume a bumped revealRequest: scroll to + select the document's reveal target — a line
+        /// (with an optional in-line match to select: a search hit / a definition's name), or, with
+        /// no target, the earliest diagnostic (the badge's "click to jump").
+        func revealRequested() {
+            guard let tv = textView, let scroll = scrollView else { return }
+            let ns = tv.string as NSString
+            let r: NSRange
+            if let t = document.revealTarget {
+                guard let lineRange = IndentEngine.rangeOfLines(t.line...t.line, in: tv.string) else { return }
+                if let m = t.match,
+                   case let found = ns.range(of: m, options: [.caseInsensitive], range: lineRange),
+                   found.location != NSNotFound {
+                    r = found
+                } else {
+                    r = NSRange(location: lineRange.location, length: 0)
+                }
+            } else if let d = diagnostics.min(by: { $0.range.location < $1.range.location }) {
+                r = NSRange(location: IndentEngine.clamp(d.range, ns.length).location, length: 0)
+            } else { return }
+            tv.setSelectedRange(r)
             Coordinator.center(range: r, tv: tv, scroll: scroll)
             tv.window?.makeFirstResponder(tv)
         }

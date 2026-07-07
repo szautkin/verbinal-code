@@ -158,6 +158,8 @@ class QA:
         self.t("list_files", {"limit": 5}, want=lambda p: isinstance(p, list))
         self.t("list_functions", {"file": FILE} if FILE else {}, want=lambda p: p is not None)
         self.t("read_file", {"path": FILE}, skip_if=not FILE, skip_note="no file")
+        self.t("search_text", {"query": "def", "limit": 5},
+               want=lambda p: isinstance(p, dict) and "totalHits" in p and "files" in p)
         self.t("get_structure", {"depth": 3}, want=lambda p: p is not None)
         self.t("get_node", {"id": "file:" + FILE}, skip_if=not FILE, skip_note="no file")
         self.t("find_nodes", {"kind": "function", "limit": 5}, want=lambda p: isinstance(p, dict) and "total" in p)
