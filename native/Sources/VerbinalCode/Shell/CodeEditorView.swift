@@ -93,6 +93,7 @@ struct CodeEditorView: NSViewRepresentable {
         (tv as? EditorTextView)?.editorLanguage = language
         coord.appliedBufferVersion = document.bufferVersion
         coord.appliedPath = document.path
+        (tv as? EditorTextView)?.excludedSpans = { [weak coord] in coord?.stringCommentSpans ?? [] }
         coord.onBufferReplaced()
         coord.pinViewport(hasSpotlight: highlight != nil)
         return scroll
@@ -155,9 +156,36 @@ struct CodeEditorView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
             document.markEdited(tv.string)
+            (tv as? EditorTextView)?.clearShrinkStack()   // an edit invalidates the ⌥↑ ladder's ranges
             highlightGen += 1               // invalidate any in-flight highlight
             scheduleHighlight()
             ruler?.needsDisplay = true
+        }
+
+        /// ⌃Space / F5 completions: this buffer's identifiers by frequency (the word being typed
+        /// excluded), then the analyzer's repo-wide FUNCTION names — the cross-file half a bare
+        /// NSTextView can't know.
+        func textView(_ textView: NSTextView, completions words: [String],
+                      forPartialWordRange charRange: NSRange,
+                      indexOfSelectedItem index: UnsafeMutablePointer<Int>?) -> [String] {
+            let ns = textView.string as NSString
+            let r = IndentEngine.clamp(charRange, ns.length)
+            guard r.length > 0 else { return [] }
+            let prefix = ns.substring(with: r)
+            var out = IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
+            var seen = Set(out)
+            let repoFns = AppModel.shared.functionsByFile.values.flatMap { $0 }.map(\.name)
+                .filter { $0.hasPrefix(prefix) && $0 != prefix }
+            for name in Set(repoFns).sorted() where !seen.contains(name) {
+                seen.insert(name); out.append(name)
+            }
+            return Array(out.prefix(50))
+        }
+
+        /// String/comment token spans (sorted by the caller when needed) — shared with the view's
+        /// structural commands so brackets inside literals never fool a scan.
+        var stringCommentSpans: [NSRange] {
+            tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) { updateSelectionDecorations() }
@@ -176,7 +204,19 @@ struct CodeEditorView: NSViewRepresentable {
             guard sel.length == 0 else { return }
             let line = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
             lm.addTemporaryAttribute(.backgroundColor, value: SyntaxTheme.currentLineBand, forCharacterRange: line)
-            let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
+            let excluded = stringCommentSpans
+            // Usage highlight: every whole-word occurrence of the identifier at the caret (IntelliJ's
+            // under-caret usages) — only when it actually recurs, so a one-off doesn't glow.
+            if let (name, _) = IndentEngine.identifierAt(text: tv.string, caret: sel.location),
+               name.utf16.count >= 2 {
+                let occ = IndentEngine.occurrences(of: name, in: tv.string, excluded: excluded)
+                if occ.count > 1 {
+                    for r in occ {
+                        lm.addTemporaryAttribute(.backgroundColor, value: SyntaxTheme.occurrenceBand,
+                                                 forCharacterRange: r)
+                    }
+                }
+            }
             if let (a, b) = IndentEngine.matchBracket(text: tv.string, caret: sel.location, excluded: excluded) {
                 for r in [a, b] {
                     lm.addTemporaryAttribute(.backgroundColor, value: SyntaxTheme.bracketMatch, forCharacterRange: r)

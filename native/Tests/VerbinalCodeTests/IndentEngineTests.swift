@@ -201,6 +201,63 @@ final class IndentEngineTests: XCTestCase {
         XCTAssertNil(IndentEngine.blockNewline(text: "{x}", caret: 2, language: .swift), "only BETWEEN the pair")
     }
 
+    // MARK: - occurrences (the under-caret usage highlight)
+
+    func testOccurrencesWholeWordAndExclusions() {
+        //          0         1         2
+        //          0123456789012345678901234567
+        let text = "run runner run \"run\" run_x"
+        let occ = IndentEngine.occurrences(of: "run", in: text,
+                                           excluded: [NSRange(location: 15, length: 5)])   // the "run" string
+        XCTAssertEqual(occ, [NSRange(location: 0, length: 3), NSRange(location: 11, length: 3)],
+                       "whole words only (not runner/run_x), string span skipped")
+        XCTAssertEqual(IndentEngine.occurrences(of: "zz", in: text), [])
+    }
+
+    // MARK: - expand selection (the ⌥↑ ladder)
+
+    func testExpandSelectionLadder() {
+        //          0123456789012345
+        let text = "f(a + (b*c))\ng()"
+        var sel = NSRange(location: 7, length: 0)                     // caret at b
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 7, length: 1), "1: the identifier")
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 7, length: 3), "2: inside the inner pair — b*c")
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 6, length: 5), "3: the inner pair — (b*c)")
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 2, length: 9), "4: inside the outer pair — a + (b*c)")
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 1, length: 11), "5: the outer pair")
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 0, length: 13), "6: the line block")
+        sel = IndentEngine.expandedSelection(text: text, current: sel)!
+        XCTAssertEqual(sel, NSRange(location: 0, length: 16), "7: the whole document")
+        XCTAssertNil(IndentEngine.expandedSelection(text: text, current: sel), "nowhere further to grow")
+    }
+
+    func testExpandSelectionIgnoresBracketsInStrings() {
+        //          0123456789012345
+        let text = "f(\"(\" + x)"
+        let sel = IndentEngine.expandedSelection(text: text,
+                                                 current: NSRange(location: 8, length: 1),   // x selected
+                                                 excluded: [NSRange(location: 2, length: 3)])!
+        XCTAssertEqual(sel, NSRange(location: 2, length: 7), "the string's paren can't fake an enclosure")
+    }
+
+    // MARK: - completion candidates (the local half of ⌃Space)
+
+    func testCompletionCandidatesFrequencyOrderedAndSelfExcluded() {
+        let text = "render renderer render renderTick re"
+        let out = IndentEngine.completionCandidates(in: text, prefix: "re",
+                                                    excluding: NSRange(location: 34, length: 2))   // the "re" being typed
+        XCTAssertEqual(out, ["render", "renderTick", "renderer"],
+                       "frequency first (render ×2), then name; the typed word itself never suggests")
+        XCTAssertEqual(IndentEngine.completionCandidates(in: text, prefix: "zz",
+                                                         excluding: NSRange(location: 0, length: 0)), [])
+    }
+
     // MARK: - lineCol (the header's Ln/Col readout)
 
     func testLineColBasics() {

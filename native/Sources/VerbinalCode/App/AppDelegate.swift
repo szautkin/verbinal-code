@@ -242,6 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         editorItem("Duplicate Line", #selector(EditorTextView.duplicateLine(_:)), "d")
         editorItem("Delete Line", #selector(EditorTextView.deleteLine(_:)), "k", [.control, .shift])
         editorItem("Go to Line…", #selector(EditorTextView.goToLine(_:)), "l")
+        editorItem("Expand Selection", #selector(EditorTextView.expandSelection(_:)), "\u{F700}", [.option])   // ⌥↑
+        editorItem("Shrink Selection", #selector(EditorTextView.shrinkSelection(_:)), "\u{F701}", [.option])   // ⌥↓
+        editorItem("Complete", #selector(NSTextView.complete(_:)), " ", [.control])                            // ⌃Space
         editMenu.addItem(.separator())
         // Navigation by the ANALYZER's graph — definition + callers of the identifier at the caret.
         editorItem("Jump to Definition", #selector(EditorTextView.jumpToDefinition(_:)), "j", [.command, .control])

@@ -10,6 +10,7 @@ enum SyntaxTheme {
     static let warningSquiggle = NSColor.systemOrange
     static let currentLineBand = NSColor.textColor.withAlphaComponent(0.06)          // caret's line
     static let bracketMatch = NSColor.controlAccentColor.withAlphaComponent(0.30)    // bracket + its mate
+    static let occurrenceBand = NSColor.systemYellow.withAlphaComponent(0.16)        // usages of the identifier at the caret
 
     static func color(_ kind: TokenKind) -> NSColor {
         switch kind {

@@ -103,6 +103,22 @@ final class EditorTextViewTests: XCTestCase {
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 11, length: 0), "caret at the indented body")
     }
 
+    /// ⌥↑ grows the selection structurally; ⌥↓ walks back down the same ladder; an edit clears it.
+    func testExpandShrinkSelectionRoundTrip() {
+        let tv = makeView("f(a + b)")
+        tv.setSelectedRange(NSRange(location: 2, length: 0))    // caret at a
+        tv.expandSelection(nil)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 1), "word")
+        tv.expandSelection(nil)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 5), "inside the pair")
+        tv.expandSelection(nil)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 1, length: 7), "the pair")
+        tv.shrinkSelection(nil)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 5), "⌥↓ steps back down")
+        tv.shrinkSelection(nil)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 1))
+    }
+
     /// An engine command during IME composition must be a no-op (never rewrite under marked text).
     func testCommandDuringMarkedTextIsNoOp() {
         let tv = makeView("let a = 1")

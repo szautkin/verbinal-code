@@ -8,6 +8,12 @@ import ParserKit
 final class EditorTextView: NSTextView {
     /// Set by the editor host on file switch — drives comment prefixes + Python-aware indent.
     var editorLanguage: Language = .plain
+    /// String/comment token spans from the highlight pipeline (set by the coordinator) — the bracket
+    /// walks in expand-selection must not be fooled by a paren inside a string literal.
+    var excludedSpans: () -> [NSRange] = { [] }
+    private var shrinkStack: [NSRange] = []   // ⌥↑ history that ⌥↓ walks back down
+    /// Edits invalidate the expand history (ranges no longer mean the same text).
+    func clearShrinkStack() { shrinkStack = [] }
 
     // MARK: key commands
 
@@ -85,6 +91,27 @@ final class EditorTextView: NSTextView {
     }
     @objc func duplicateLine(_ sender: Any?) { apply(IndentEngine.duplicateLines(text: string, selection: selectedRange())) }
     @objc func deleteLine(_ sender: Any?)    { apply(IndentEngine.deleteLines(text: string, selection: selectedRange())) }
+
+    /// ⌥↑: grow the selection structurally — identifier → inside the enclosing pair → the pair →
+    /// outward → line → whole file (IntelliJ's Extend Selection).
+    @objc func expandSelection(_ sender: Any?) {
+        let sel = selectedRange()
+        guard let bigger = IndentEngine.expandedSelection(text: string, current: sel,
+                                                          excluded: excludedSpans()) else { NSSound.beep(); return }
+        shrinkStack.append(sel)
+        setSelectedRange(bigger)
+        scrollRangeToVisible(bigger)
+    }
+
+    /// ⌥↓: step back down the ⌥↑ ladder (valid while the expanded selection is still in place).
+    @objc func shrinkSelection(_ sender: Any?) {
+        let sel = selectedRange()
+        guard let prev = shrinkStack.popLast(),
+              prev.location >= sel.location, NSMaxRange(prev) <= NSMaxRange(sel) else {
+            shrinkStack = []; NSSound.beep(); return
+        }
+        setSelectedRange(prev)
+    }
 
     /// The identifier at the caret (or nil) — shared by the definition/caller commands + their menus.
     private var identifierAtCaret: (name: String, range: NSRange)? {

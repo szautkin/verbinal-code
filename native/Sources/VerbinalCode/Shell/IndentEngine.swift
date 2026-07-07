@@ -245,6 +245,128 @@ enum IndentEngine {
                     selection: NSRange(location: caret + (body as NSString).length, length: 0))
     }
 
+    // MARK: navigation intelligence — occurrences, expand-selection, completion candidates
+
+    /// Whole-word occurrences of `name` outside `excluded` spans (string/comment tokens) — the
+    /// under-caret usage highlight. Library-scan hops; capped so a pathological file can't stall a
+    /// selection change.
+    static func occurrences(of name: String, in text: String, excluded: [NSRange] = [],
+                            cap: Int = 200) -> [NSRange] {
+        let ns = text as NSString
+        guard !name.isEmpty, ns.length > 0 else { return [] }
+        let sorted = excluded.sorted { $0.location < $1.location }
+        func isWord(_ c: unichar) -> Bool {
+            (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+        }
+        var out: [NSRange] = []
+        var at = 0
+        while at < ns.length, out.count < cap {
+            let r = ns.range(of: name, options: [], range: NSRange(location: at, length: ns.length - at))
+            guard r.location != NSNotFound else { break }
+            at = r.location + 1
+            if r.location > 0, isWord(ns.character(at: r.location - 1)) { continue }
+            if NSMaxRange(r) < ns.length, isWord(ns.character(at: NSMaxRange(r))) { continue }
+            if inExcluded(r.location, sorted) { continue }
+            out.append(r)
+            at = NSMaxRange(r)
+        }
+        return out
+    }
+
+    /// One step of IntelliJ's Extend Selection: the SMALLEST strictly-larger range among — the
+    /// identifier at the caret, each enclosing bracket pair's inside then the pair itself (walking
+    /// outward), the current line block, the whole document. nil when already at the whole document.
+    static func expandedSelection(text: String, current: NSRange, excluded: [NSRange] = []) -> NSRange? {
+        let ns = text as NSString
+        guard ns.length > 0 else { return nil }
+        let sel = clamp(current, ns.length)
+        func contains(_ outer: NSRange, _ inner: NSRange) -> Bool {
+            inner.location >= outer.location && NSMaxRange(inner) <= NSMaxRange(outer)
+        }
+        var candidates: [NSRange] = []
+        if sel.length == 0, let (_, r) = identifierAt(text: text, caret: sel.location) { candidates.append(r) }
+        // Enclosing pairs, walking outward (bounded levels).
+        var probe = sel
+        for _ in 0..<32 {
+            guard let (open, close) = enclosingPair(text: ns, around: probe, excluded: excluded) else { break }
+            candidates.append(NSRange(location: open + 1, length: close - open - 1))   // inside
+            let outer = NSRange(location: open, length: close - open + 1)              // with the pair
+            candidates.append(outer)
+            probe = outer
+        }
+        candidates.append(ns.lineRange(for: sel))
+        candidates.append(NSRange(location: 0, length: ns.length))
+        return candidates
+            .filter { contains($0, sel) && $0.length > sel.length }
+            .min { $0.length < $1.length }
+    }
+
+    /// Buffer identifiers starting with `prefix` (the word being completed itself excluded), ordered
+    /// by frequency then name — the LOCAL half of completion; the analyzer's repo-wide function names
+    /// join it at the delegate. Scanned on demand (⌃Space), not per keystroke.
+    static func completionCandidates(in text: String, prefix: String, excluding: NSRange,
+                                     cap: Int = 40) -> [String] {
+        guard !prefix.isEmpty else { return [] }
+        let ns = text as NSString
+        var counts: [String: Int] = [:]
+        var i = 0
+        func isWordStart(_ c: unichar) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
+        func isWord(_ c: unichar) -> Bool { isWordStart(c) || (c >= 48 && c <= 57) }
+        while i < ns.length {
+            guard isWordStart(ns.character(at: i)) else { i += 1; continue }
+            var j = i + 1
+            while j < ns.length, isWord(ns.character(at: j)) { j += 1 }
+            let r = NSRange(location: i, length: j - i)
+            i = j
+            if NSIntersectionRange(r, excluding).length > 0 || r == excluding { continue }
+            let word = ns.substring(with: r)
+            if word.hasPrefix(prefix), word != prefix { counts[word, default: 0] += 1 }
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .prefix(cap).map(\.key)
+    }
+
+    /// The nearest bracket pair strictly ENCLOSING `sel`: scan backward for an unmatched opener
+    /// (per-family depth, excluded spans skipped), then require its mate to close at/after the
+    /// selection's end. Bounded backward walk.
+    private static func enclosingPair(text ns: NSString, around sel: NSRange,
+                                      excluded: [NSRange]) -> (open: Int, close: Int)? {
+        let sorted = excluded.sorted { $0.location < $1.location }
+        var depth: [unichar: Int] = [:]          // per OPENER family
+        let openOf: [unichar: unichar] = [41: 40, 93: 91, 125: 123]
+        var i = sel.location - 1
+        var steps = 0
+        while i >= 0, steps < 200_000 {
+            defer { i -= 1; steps += 1 }
+            if inExcluded(i, sorted) { continue }
+            let c = ns.character(at: i)
+            if let opener = openOf[c] { depth[opener, default: 0] += 1; continue }
+            guard c == 40 || c == 91 || c == 123 else { continue }
+            if depth[c, default: 0] > 0 { depth[c]! -= 1; continue }
+            // An unmatched opener before the selection — enclosing iff its mate closes at/after the end.
+            let text = ns as String
+            if let (_, mate) = matchBracket(text: text, caret: i + 1, excluded: excluded),
+               mate.location >= NSMaxRange(sel), mate.location > i {
+                return (i, mate.location)
+            }
+            // Mate missing or inside the selection: not enclosing; keep walking out.
+        }
+        return nil
+    }
+
+    /// Binary search: is UTF-16 position `i` inside any of the location-sorted `ranges`?
+    private static func inExcluded(_ i: Int, _ ranges: [NSRange]) -> Bool {
+        var lo = 0, hi = ranges.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            let r = ranges[mid]
+            if i < r.location { hi = mid - 1 }
+            else if i >= NSMaxRange(r) { lo = mid + 1 }
+            else { return true }
+        }
+        return false
+    }
+
     // MARK: caret readout + bracket matching (display-only consumers — the status line + pair highlight)
 
     /// UTF-16 range covering 1-based `lines` (inclusive; line numbers clamp into the buffer, so a
@@ -324,17 +446,7 @@ enum IndentEngine {
         let opens: [unichar: unichar] = [40: 41, 91: 93, 123: 125]    // ( [ {  →  ) ] }
         let closes: [unichar: unichar] = [41: 40, 93: 91, 125: 123]   // ) ] }  →  ( [ {
         let sorted = excluded.sorted { $0.location < $1.location }
-        func isExcluded(_ i: Int) -> Bool {   // binary search — the scan visits up to `cap` positions
-            var lo = 0, hi = sorted.count - 1
-            while lo <= hi {
-                let mid = (lo + hi) / 2
-                let r = sorted[mid]
-                if i < r.location { hi = mid - 1 }
-                else if i >= NSMaxRange(r) { lo = mid + 1 }
-                else { return true }
-            }
-            return false
-        }
+        func isExcluded(_ i: Int) -> Bool { inExcluded(i, sorted) }   // shared binary search
 
         func mateOf(_ idx: Int) -> NSRange? {
             let ch = ns.character(at: idx)
