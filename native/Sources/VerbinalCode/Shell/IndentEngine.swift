@@ -161,6 +161,28 @@ enum IndentEngine {
 
     // MARK: caret readout + bracket matching (display-only consumers — the status line + pair highlight)
 
+    /// UTF-16 range covering 1-based `lines` (inclusive; line numbers clamp into the buffer, so a
+    /// range past EOF lands on the last line). Walks by lineRange hops — no per-line array (the old
+    /// spotlight path materialized EVERY line range of the file on each refresh). nil for an empty
+    /// buffer. Shared by the spotlight and ⌘L Go-to-Line, which each hand-rolled this walk before.
+    static func rangeOfLines(_ lines: ClosedRange<Int>, in text: String) -> NSRange? {
+        let ns = text as NSString
+        guard ns.length > 0 else { return nil }
+        var start = 0, line = 1
+        while line < lines.lowerBound {                     // walk to the CLAMPED first line
+            let next = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0)))
+            if next >= ns.length { break }                  // ran out of lines → the last one
+            start = next; line += 1
+        }
+        var range = ns.lineRange(for: NSRange(location: start, length: 0))
+        while line < lines.upperBound, NSMaxRange(range) < ns.length {   // extend to the CLAMPED last line
+            let next = ns.lineRange(for: NSRange(location: NSMaxRange(range), length: 0))
+            range = NSRange(location: range.location, length: NSMaxRange(next) - range.location)
+            line += 1
+        }
+        return range
+    }
+
     /// 1-based (line, column) of `caret`; column counts UTF-16 units from the line start. Scans by
     /// newline hops (each a fast library scan), so cost is O(caret) with no per-character Swift work
     /// — cheap enough for every selection change under the editor's 2 MB file cap.
@@ -257,7 +279,9 @@ enum IndentEngine {
     /// A line block that always ends in exactly one \n (the last line of a file may lack one).
     private static func normalizedLine(_ s: String) -> String { endsWithLF(s) ? s : s + "\n" }
 
-    private static func clamp(_ r: NSRange, _ len: Int) -> NSRange {
+    /// Clamp an NSRange into a buffer of `len` UTF-16 units. Internal on purpose: the editor
+    /// coordinator and EditorTextView sanitize ranges the same way — ONE impl, not three copies.
+    static func clamp(_ r: NSRange, _ len: Int) -> NSRange {
         let lo = max(0, min(r.location, len))
         let hi = max(lo, min(NSMaxRange(r), len))
         return NSRange(location: lo, length: hi - lo)

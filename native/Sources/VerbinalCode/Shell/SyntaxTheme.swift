@@ -8,6 +8,8 @@ enum SyntaxTheme {
     static let spotlightScrim = NSColor.controlAccentColor.withAlphaComponent(0.18)
     static let errorSquiggle = NSColor.systemRed
     static let warningSquiggle = NSColor.systemOrange
+    static let currentLineBand = NSColor.textColor.withAlphaComponent(0.06)          // caret's line
+    static let bracketMatch = NSColor.controlAccentColor.withAlphaComponent(0.30)    // bracket + its mate
 
     static func color(_ kind: TokenKind) -> NSColor {
         switch kind {

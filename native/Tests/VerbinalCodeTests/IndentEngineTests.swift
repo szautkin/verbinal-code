@@ -156,6 +156,21 @@ final class IndentEngineTests: XCTestCase {
         XCTAssertEqual(IndentEngine.lineCol(text: "", caret: 0).line, 1, "empty buffer is Ln 1, Col 1")
     }
 
+    // MARK: - rangeOfLines (spotlight + ⌘L share this walk)
+
+    func testRangeOfLines() {
+        let text = "aa\nbb\ncc\n"          // 3 lines, trailing newline
+        XCTAssertEqual(IndentEngine.rangeOfLines(1...1, in: text), NSRange(location: 0, length: 3))
+        XCTAssertEqual(IndentEngine.rangeOfLines(2...3, in: text), NSRange(location: 3, length: 6))
+        XCTAssertEqual(IndentEngine.rangeOfLines(2...99, in: text), NSRange(location: 3, length: 6),
+                       "the upper bound clamps to the last line")
+        XCTAssertEqual(IndentEngine.rangeOfLines(99...99, in: text), NSRange(location: 6, length: 3),
+                       "a start past EOF lands on the last line (⌘L's clamp)")
+        XCTAssertEqual(IndentEngine.rangeOfLines(1...1, in: "solo"), NSRange(location: 0, length: 4),
+                       "no trailing newline")
+        XCTAssertNil(IndentEngine.rangeOfLines(1...1, in: ""), "empty buffer → nil")
+    }
+
     // MARK: - matchBracket (the pair highlight)
 
     private func match(_ text: String, _ caret: Int, excluded: [NSRange] = []) -> (Int, Int)? {

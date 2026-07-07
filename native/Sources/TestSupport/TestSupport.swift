@@ -1,6 +1,7 @@
 import XCTest
 import Foundation
 import AppKit
+import SwiftUI
 
 // Shared test helpers factored out of the duplicated copies across the suite. Removing duplication
 // only — each helper reproduces the exact behaviour of the copies it replaces (the signatures are a
@@ -62,6 +63,59 @@ public enum TempDir {
         let dir = NSTemporaryDirectory() + prefix + UUID().uuidString
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         return dir
+    }
+}
+
+/// Host a SwiftUI view offscreen the way the app's dark chrome does and rasterize it — the shared
+/// scaffold behind every panel/hero snapshot test (it was copy-pasted 4× before). Two details are
+/// load-bearing and easy to forget: the window needs `darkAqua` (SwiftUI's `preferredColorScheme`
+/// alone leaves AppKit-vended colors light) and the view needs the opaque chrome backdrop (SwiftUI
+/// chrome is transparent, which rasterizes white-on-white).
+public enum SnapshotHost {
+    /// Render `view` at `size`. `readyWhen` (with `timeout`) spins the runloop until an async
+    /// pipeline lands (e.g. a detached highlight publishing diagnostics); `settle` is the final
+    /// layout/paint grace. nil when the host can't vend a backing bitmap (headless CI).
+    @MainActor
+    public static func render<V: View>(_ view: V, size: NSSize,
+                                       settle: TimeInterval = 0.4,
+                                       readyWhen: (() -> Bool)? = nil,
+                                       timeout: TimeInterval = 5) -> NSBitmapImageRep? {
+        let host = NSHostingView(rootView: view
+            .frame(width: size.width, height: size.height)
+            .background(Color(red: 0.11, green: 0.12, blue: 0.14))
+            .preferredColorScheme(.dark))
+        host.frame = NSRect(origin: .zero, size: size)
+        host.wantsLayer = true
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        if let readyWhen {
+            let deadline = Date(timeIntervalSinceNow: timeout)
+            while !readyWhen(), Date() < deadline {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: settle))
+        host.displayIfNeeded()
+        return EditorRender.offscreenRep(for: host)
+    }
+
+    /// Render + write a PNG for eyeballing (skipping silently when there's no bitmap or no PNG rep).
+    /// Returns the rep so callers can still assert on pixels.
+    @discardableResult @MainActor
+    public static func renderPNG<V: View>(_ view: V, size: NSSize, to path: String,
+                                          settle: TimeInterval = 0.4,
+                                          readyWhen: (() -> Bool)? = nil,
+                                          timeout: TimeInterval = 5) -> NSBitmapImageRep? {
+        guard let rep = render(view, size: size, settle: settle, readyWhen: readyWhen, timeout: timeout)
+        else { return nil }
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+            print("[snapshot] wrote \(path) px=\(rep.pixelsWide)x\(rep.pixelsHigh)")
+        }
+        return rep
     }
 }
 

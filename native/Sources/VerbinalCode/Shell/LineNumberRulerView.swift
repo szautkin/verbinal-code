@@ -40,7 +40,6 @@ final class LineNumberRulerView: NSRulerView {
         NSColor.textBackgroundColor.setFill()
         bounds.fill()
 
-        let ns = tv.string as NSString
         let inset = tv.textContainerInset.height
         let font = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
         let numberAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
@@ -53,11 +52,11 @@ final class LineNumberRulerView: NSRulerView {
         let glyphRange = lm.glyphRange(forBoundingRect: NSRect(x: 0, y: visible.minY - inset, width: tv.bounds.width,
                                                                height: visible.height + inset * 2), in: tc)
 
-        // 1-based line number of the first visible character (count newlines before it).
+        // 1-based line number of the first visible character. lineCol hops newline-to-newline with
+        // library scans — the old per-character loop here cost O(scroll offset) objc calls on EVERY
+        // gutter redraw, which is real jank scrolled deep into a large file.
         let firstChar = lm.characterIndexForGlyph(at: glyphRange.location)
-        var lineNo = 1
-        var i = 0
-        while i < firstChar { if ns.character(at: i) == 10 { lineNo += 1 }; i += 1 }
+        var lineNo = IndentEngine.lineCol(text: tv.string, caret: firstChar).line
 
         // Build the line→severity lookup ONCE (was an O(diagnostics) filter + a fresh Array per visible line).
         var diagLine: [Int: Bool] = [:]   // line → hasError (else warning)
@@ -72,7 +71,7 @@ final class LineNumberRulerView: NSRulerView {
                                    y: yInRuler + (fragRect.height - size.height) / 2),
                        withAttributes: numberAttrs)
             if let hasError = diagLine[lineNo] {
-                (hasError ? NSColor.systemRed : NSColor.systemOrange).setFill()
+                SyntaxTheme.diagnosticColor(hasError ? .error : .warning).setFill()   // one palette (SyntaxTheme), no drift
                 NSBezierPath(ovalIn: NSRect(x: 5, y: yInRuler + fragRect.height / 2 - 2.5,
                                             width: 5, height: 5)).fill()
             }

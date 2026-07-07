@@ -31,25 +31,8 @@ final class SelectionPanelSnapshotTests: XCTestCase {
         XCTAssertEqual(m.fileIsland("src/b.test.ts")?.overridden, true)
         XCTAssertEqual(m.fileIsland("lib/x.ts")?.overridden, true)
 
-        let size = NSSize(width: 340, height: 480)
-        let host = NSHostingView(rootView:
-            SelectionPanel(model: m)
-                .frame(width: size.width, height: size.height)
-                .background(Color(red: 0.11, green: 0.12, blue: 0.14))
-                .preferredColorScheme(.dark))
-        host.frame = NSRect(origin: .zero, size: size)
-        host.wantsLayer = true
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))   // let SwiftUI lay out + render
-        host.displayIfNeeded()
-
-        guard let rep = EditorRender.offscreenRep(for: host) else { throw XCTSkip("host cannot rasterize a bitmap") }
-        if let data = rep.representation(using: .png, properties: [:]) {
-            try data.write(to: URL(fileURLWithPath: "/tmp/verbinal-selection-panel.png"))
-            print("[selection-panel] wrote /tmp/verbinal-selection-panel.png px=\(rep.pixelsWide)x\(rep.pixelsHigh)")
-        }
+        guard SnapshotHost.renderPNG(SelectionPanel(model: m), size: NSSize(width: 340, height: 480),
+                                     to: "/tmp/verbinal-selection-panel.png") != nil
+        else { throw XCTSkip("host cannot rasterize a bitmap") }
     }
 }

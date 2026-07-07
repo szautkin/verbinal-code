@@ -66,13 +66,7 @@ final class EditorTextView: NSTextView {
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn, let n = Int(field.stringValue), n > 0 else { return }
-        let ns = string as NSString
-        var lineStart = 0, line = 1
-        while line < n, lineStart < ns.length {
-            lineStart = NSMaxRange(ns.lineRange(for: NSRange(location: lineStart, length: 0)))
-            line += 1
-        }
-        let range = ns.lineRange(for: NSRange(location: min(lineStart, max(0, ns.length - 1)), length: 0))
+        guard let range = IndentEngine.rangeOfLines(n...n, in: string) else { return }   // clamps past-EOF to the last line
         setSelectedRange(NSRange(location: range.location, length: 0))
         scrollRangeToVisible(range)
         window?.makeFirstResponder(self)
@@ -105,9 +99,6 @@ final class EditorTextView: NSTextView {
         guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
         textStorage?.replaceCharacters(in: edit.range, with: edit.replacement)
         didChangeText()
-        let len = (string as NSString).length
-        let lo = max(0, min(edit.selection.location, len))
-        let hi = max(lo, min(NSMaxRange(edit.selection), len))
-        setSelectedRange(NSRange(location: lo, length: hi - lo))
+        setSelectedRange(IndentEngine.clamp(edit.selection, (string as NSString).length))
     }
 }

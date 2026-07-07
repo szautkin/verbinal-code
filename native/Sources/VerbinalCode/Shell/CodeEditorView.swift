@@ -160,13 +160,13 @@ struct CodeEditorView: NSViewRepresentable {
             ruler?.needsDisplay = true
         }
 
-        func textViewDidChangeSelection(_ notification: Notification) { updateCurrentLine() }
+        func textViewDidChangeSelection(_ notification: Notification) { updateSelectionDecorations() }
 
         /// Selection-follows decorations, all display-only temporary attributes (no text-storage /
         /// undo impact): the faint current-line band, the BRACKET-PAIR highlight (the bracket at the
         /// caret + its same-family mate, string/comment spans excluded via the cached tokens), and
         /// the header's Ln/Col readout.
-        private func updateCurrentLine() {
+        private func updateSelectionDecorations() {
             guard let tv = textView, let lm = tv.layoutManager else { return }
             let ns = tv.string as NSString
             lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: ns.length))
@@ -175,14 +175,11 @@ struct CodeEditorView: NSViewRepresentable {
             document.setCaret(line: pos.line, col: pos.col)
             guard sel.length == 0 else { return }
             let line = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
-            lm.addTemporaryAttribute(.backgroundColor, value: NSColor.textColor.withAlphaComponent(0.06),
-                                     forCharacterRange: line)
+            lm.addTemporaryAttribute(.backgroundColor, value: SyntaxTheme.currentLineBand, forCharacterRange: line)
             let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
             if let (a, b) = IndentEngine.matchBracket(text: tv.string, caret: sel.location, excluded: excluded) {
                 for r in [a, b] {
-                    lm.addTemporaryAttribute(.backgroundColor,
-                                             value: NSColor.controlAccentColor.withAlphaComponent(0.30),
-                                             forCharacterRange: r)
+                    lm.addTemporaryAttribute(.backgroundColor, value: SyntaxTheme.bracketMatch, forCharacterRange: r)
                 }
             }
         }
@@ -200,7 +197,7 @@ struct CodeEditorView: NSViewRepresentable {
             textView?.undoManager?.removeAllActions()  // undo must NOT span buffers: replaying file A's ranges
                                                        // against a shorter file B is an NSRangeException / corruption
             applyAll()
-            updateCurrentLine()
+            updateSelectionDecorations()
             runHighlight()
         }
 
@@ -210,8 +207,8 @@ struct CodeEditorView: NSViewRepresentable {
         /// Scroll to + select the earliest diagnostic (badge "click to jump").
         func revealFirstDiagnostic() {
             guard let tv = textView, let scroll = scrollView,
-                  let d = diagnostics.min(by: { $0.range.location < $1.range.location }),
-                  let r = clamp(d.range, (tv.string as NSString).length) else { return }
+                  let d = diagnostics.min(by: { $0.range.location < $1.range.location }) else { return }
+            let r = IndentEngine.clamp(d.range, (tv.string as NSString).length)
             tv.setSelectedRange(NSRange(location: r.location, length: 0))
             Coordinator.center(range: r, tv: tv, scroll: scroll)
             tv.window?.makeFirstResponder(tv)
@@ -255,12 +252,14 @@ struct CodeEditorView: NSViewRepresentable {
             guard let tv = textView, let ts = tv.textStorage else { return }
             let len = ts.length
             let full = NSRange(location: 0, length: len)
-            let spot = spotlight.flatMap { charRange(forLines: $0, in: tv.string) }.flatMap { clamp($0, len) }
+            let spot = spotlight.flatMap { IndentEngine.rangeOfLines($0, in: tv.string) }
+                                .map { IndentEngine.clamp($0, len) }
 
             ts.beginEditing()
             ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: full)
             for token in tokens {
-                guard let r = clamp(token.range, len), r.length > 0 else { continue }
+                let r = IndentEngine.clamp(token.range, len)
+                guard r.length > 0 else { continue }
                 ts.addAttribute(.foregroundColor, value: SyntaxTheme.color(token.kind), range: r)
             }
             ts.removeAttribute(.backgroundColor, range: full)
@@ -294,7 +293,8 @@ struct CodeEditorView: NSViewRepresentable {
             tv.removeAllToolTips()
 
             for d in diagnostics {
-                guard let r = clamp(d.range, len), r.length > 0 else { continue }
+                let r = IndentEngine.clamp(d.range, len)
+                guard r.length > 0 else { continue }
                 lm.addTemporaryAttribute(.underlineStyle,
                                          value: NSUnderlineStyle.thick.rawValue | NSUnderlineStyle.patternDot.rawValue,
                                          forCharacterRange: r)
@@ -320,27 +320,7 @@ struct CodeEditorView: NSViewRepresentable {
         }
 
         // MARK: geometry helpers (spotlight + scroll)
-
-        private func clamp(_ r: NSRange, _ len: Int) -> NSRange? {
-            let lo = max(0, min(r.location, len))
-            let hi = max(lo, min(NSMaxRange(r), len))
-            return NSRange(location: lo, length: hi - lo)
-        }
-
-        private func charRange(forLines lines: ClosedRange<Int>, in s: String) -> NSRange? {
-            let ns = s as NSString
-            var ranges: [NSRange] = []
-            ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length),
-                                   options: [.byLines, .substringNotRequired]) { _, _, enclosing, _ in
-                ranges.append(enclosing)
-            }
-            guard !ranges.isEmpty else { return nil }
-            let lo = min(max(1, lines.lowerBound), ranges.count)
-            let hi = min(max(lo, lines.upperBound), ranges.count)
-            let start = ranges[lo - 1].location
-            let end = ranges[hi - 1].location + ranges[hi - 1].length
-            return NSRange(location: start, length: max(0, end - start))
-        }
+        // (Range clamping + line→range mapping live in IndentEngine — the editor's one text-math home.)
 
         /// After the host sizes the scroll view, reconcile the ruler/clip geometry (tile) and, when
         /// no function is spotlit, pin the viewport to the top (scroll to origin). Deferred so it runs

@@ -59,37 +59,15 @@ final class EditorHeroSnapshotTests: XCTestCase {
         m.selectedPath = "job.py"
         m.selectedFunction = run          // → header label + jump-bar + editor spotlight
 
-        let size = NSSize(width: 560, height: 720)
-        let host = NSHostingView(rootView:
-            SourceView(model: m)
-                .frame(width: size.width, height: size.height)
-                .background(Color(red: 0.11, green: 0.12, blue: 0.14))   // the app's dark chrome behind the panel
-                .preferredColorScheme(.dark))
-        host.frame = NSRect(origin: .zero, size: size)
-        host.wantsLayer = true
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)   // match the real app window (AppDelegate)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-
-        // Let SwiftUI mount (SourceView.onAppear → syncEditor loads the file), then wait for the
-        // DETACHED ParserKit highlight to land its diagnostics (the unclosed paren in _send).
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while m.document.diagnostics.isEmpty, Date() < deadline {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-        }
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))   // settle layout + attribute passes
-        host.displayIfNeeded()
+        // Mount (SourceView.onAppear → syncEditor loads the file) and wait for the DETACHED ParserKit
+        // highlight to land its diagnostics (the unclosed paren in _send) before rasterizing.
+        let rep = SnapshotHost.renderPNG(SourceView(model: m), size: NSSize(width: 560, height: 720),
+                                         to: "/tmp/verbinal-editor-hero.png",
+                                         readyWhen: { !m.document.diagnostics.isEmpty })
 
         XCTAssertEqual(m.document.path, "job.py", "the editor followed the selection")
         XCTAssertFalse(m.document.diagnostics.isEmpty, "the deliberate unclosed paren produced a diagnostic")
         XCTAssertEqual(m.document.caret, .init(line: 1, col: 1), "the Ln/Col readout published on load")
-
-        guard let rep = EditorRender.offscreenRep(for: host) else { throw XCTSkip("host cannot rasterize a bitmap") }
-        if let data = rep.representation(using: .png, properties: [:]) {
-            try data.write(to: URL(fileURLWithPath: "/tmp/verbinal-editor-hero.png"))
-            print("[editor-hero] wrote /tmp/verbinal-editor-hero.png px=\(rep.pixelsWide)x\(rep.pixelsHigh) diags=\(m.document.diagnostics.count)")
-        }
+        if rep == nil { throw XCTSkip("host cannot rasterize a bitmap") }
     }
 }
