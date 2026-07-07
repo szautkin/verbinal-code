@@ -85,6 +85,12 @@ struct SourceView: View {
                     .font(.cadCaption)
                     .foregroundStyle(.tertiary)
             }
+            if let c = document.caret, document.path != nil {
+                Text("Ln \(c.line), Col \(c.col)")
+                    .font(.cadCaption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+            }
             jumpBar
         }
         .padding(.horizontal, 10)

@@ -141,4 +141,61 @@ final class IndentEngineTests: XCTestCase {
         XCTAssertNil(IndentEngine.commentPrefix(for: .markdown))
         XCTAssertNil(IndentEngine.commentPrefix(for: .html))
     }
+
+    // MARK: - lineCol (the header's Ln/Col readout)
+
+    func testLineColBasics() {
+        let text = "one\ntwo\nthree"
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 0).line, 1)
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 0).col, 1)
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 3).col, 4, "end of 'one'")
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 4).line, 2, "just after the first \\n")
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 4).col, 1)
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 10).line, 3)
+        XCTAssertEqual(IndentEngine.lineCol(text: text, caret: 999).line, 3, "clamped to the end")
+        XCTAssertEqual(IndentEngine.lineCol(text: "", caret: 0).line, 1, "empty buffer is Ln 1, Col 1")
+    }
+
+    // MARK: - matchBracket (the pair highlight)
+
+    private func match(_ text: String, _ caret: Int, excluded: [NSRange] = []) -> (Int, Int)? {
+        IndentEngine.matchBracket(text: text, caret: caret, excluded: excluded)
+            .map { ($0.0.location, $0.1.location) }
+    }
+
+    func testMatchBracketSimpleAndNested() {
+        //          0123456789
+        let text = "f(a, (b))"
+        XCTAssertEqual(match(text, 2)?.0, 1, "caret after '(' picks it")
+        XCTAssertEqual(match(text, 2)?.1, 8, "…and its mate is the OUTER ')'")
+        XCTAssertEqual(match(text, 9)?.0, 8, "caret after the final ')'")
+        XCTAssertEqual(match(text, 9)?.1, 1)
+        XCTAssertEqual(match(text, 6)?.1, 7, "inner pair matches inner")
+        XCTAssertNil(match(text, 4), "no bracket at the caret → nil")
+    }
+
+    func testMatchBracketIsFamilySpecific() {
+        //          0123456
+        let text = "([a]b)"
+        XCTAssertEqual(match(text, 1)?.1, 5, "'(' skips the [] family and finds ')'")
+        XCTAssertEqual(match(text, 2)?.1, 3, "'[' matches ']' ignoring the parens")
+    }
+
+    func testMatchBracketPrefersLeftAndHonorsExclusions() {
+        //              012345
+        XCTAssertEqual(match("(a)(b)", 3)?.0, 2, "between ')(' the LEFT (matched) bracket wins")
+        XCTAssertEqual(match("(a)(b)", 3)?.1, 0)
+        XCTAssertEqual(match(")(x)", 1)?.0, 1, "an UNMATCHED left bracket falls through to the right one")
+        XCTAssertEqual(match(")(x)", 1)?.1, 3)
+        //             0123456789012
+        let s      = #"f("(", (a))"#          // the '(' inside the string must not fool the scan
+        let string = NSRange(location: 2, length: 3)   // "("
+        XCTAssertEqual(match(s, 2, excluded: [string])?.1, 10, "the mate scan skips string spans")
+        XCTAssertNil(match(s, 4, excluded: [string]), "a bracket INSIDE a string is not a candidate")
+    }
+
+    func testMatchBracketUnmatchedIsNil() {
+        XCTAssertNil(match("(((", 1), "no mate anywhere → nil")
+        XCTAssertNil(match("", 0))
+    }
 }

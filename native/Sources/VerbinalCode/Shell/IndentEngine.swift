@@ -159,6 +159,80 @@ enum IndentEngine {
         return Edit(range: block, replacement: "", selection: NSRange(location: block.location, length: 0))
     }
 
+    // MARK: caret readout + bracket matching (display-only consumers — the status line + pair highlight)
+
+    /// 1-based (line, column) of `caret`; column counts UTF-16 units from the line start. Scans by
+    /// newline hops (each a fast library scan), so cost is O(caret) with no per-character Swift work
+    /// — cheap enough for every selection change under the editor's 2 MB file cap.
+    static func lineCol(text: String, caret: Int) -> (line: Int, col: Int) {
+        let ns = text as NSString
+        let c = max(0, min(caret, ns.length))
+        var line = 1, i = 0, lineStart = 0
+        while i < c {
+            let r = ns.range(of: "\n", options: [], range: NSRange(location: i, length: c - i))
+            if r.location == NSNotFound { break }
+            line += 1
+            i = r.location + 1
+            lineStart = i
+        }
+        return (line, c - lineStart + 1)
+    }
+
+    /// The bracket PAIR at the caret: the bracket immediately BEFORE the caret (preferred — the one
+    /// just typed or passed) or immediately after, plus its mate found by same-family depth counting
+    /// (a `)` only pairs with `(`; braces/brackets don't interfere, matching Xcode). Positions inside
+    /// `excluded` ranges (string/comment token spans) are ignored both as candidates and during the
+    /// scan, so a paren in a string literal can't steal the match. nil when the caret isn't at a
+    /// bracket or no mate exists within `cap` scanned positions (a runaway-scan guard, not a feature).
+    static func matchBracket(text: String, caret: Int, excluded: [NSRange] = [],
+                             cap: Int = 200_000) -> (NSRange, NSRange)? {
+        let ns = text as NSString
+        let len = ns.length
+        guard len > 0 else { return nil }
+        let opens: [unichar: unichar] = [40: 41, 91: 93, 123: 125]    // ( [ {  →  ) ] }
+        let closes: [unichar: unichar] = [41: 40, 93: 91, 125: 123]   // ) ] }  →  ( [ {
+        let sorted = excluded.sorted { $0.location < $1.location }
+        func isExcluded(_ i: Int) -> Bool {   // binary search — the scan visits up to `cap` positions
+            var lo = 0, hi = sorted.count - 1
+            while lo <= hi {
+                let mid = (lo + hi) / 2
+                let r = sorted[mid]
+                if i < r.location { hi = mid - 1 }
+                else if i >= NSMaxRange(r) { lo = mid + 1 }
+                else { return true }
+            }
+            return false
+        }
+
+        func mateOf(_ idx: Int) -> NSRange? {
+            let ch = ns.character(at: idx)
+            let forward = opens[ch] != nil
+            guard let mate = forward ? opens[ch] : closes[ch] else { return nil }
+            var depth = 0, steps = 0, i = idx
+            while steps < cap {
+                i += forward ? 1 : -1
+                guard i >= 0, i < len else { return nil }
+                steps += 1
+                if isExcluded(i) { continue }
+                let c = ns.character(at: i)
+                if c == ch { depth += 1 }
+                else if c == mate {
+                    if depth == 0 { return NSRange(location: i, length: 1) }
+                    depth -= 1
+                }
+            }
+            return nil
+        }
+        // Candidates: the bracket LEFT of the caret first (the one just typed/passed), then the one
+        // under it — falling through so an unmatched left bracket doesn't hide a matched right one.
+        for idx in [caret - 1, caret] where idx >= 0 && idx < len {
+            let ch = ns.character(at: idx)
+            guard opens[ch] != nil || closes[ch] != nil, !isExcluded(idx) else { continue }
+            if let mate = mateOf(idx) { return (NSRange(location: idx, length: 1), mate) }
+        }
+        return nil
+    }
+
     // MARK: shared plumbing
 
     /// Apply a per-line transform to every line the selection touches; the edit selects the whole

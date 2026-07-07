@@ -79,6 +79,10 @@ struct CodeEditorView: NSViewRepresentable {
         }
         tv.delegate = context.coordinator
         tv.string = document.text
+        tv.setSelectedRange(NSRange(location: 0, length: 0))   // fresh mount: caret at the top, where the
+                                                               // viewport pins — NSTextView's default after
+                                                               // `string =` parks it at EOF, so the first
+                                                               // keystroke would teleport to the file's end
 
         let coord = context.coordinator
         coord.textView = tv
@@ -88,6 +92,7 @@ struct CodeEditorView: NSViewRepresentable {
         coord.language = language
         (tv as? EditorTextView)?.editorLanguage = language
         coord.appliedBufferVersion = document.bufferVersion
+        coord.appliedPath = document.path
         coord.onBufferReplaced()
         coord.pinViewport(hasSpotlight: highlight != nil)
         return scroll
@@ -103,7 +108,12 @@ struct CodeEditorView: NSViewRepresentable {
         // never on per-keystroke @Published churn — otherwise SwiftUI fights the typist.
         if coord.appliedBufferVersion != document.bufferVersion {
             coord.appliedBufferVersion = document.bufferVersion
-            let caret = min(tv.selectedRange().location, (document.text as NSString).length)
+            // SAME file replaced (save-reformat / reload) → keep the caret's place (clamped). A file
+            // SWITCH → caret to the top: the old file's offset is meaningless here, and typing from a
+            // random mid-file caret while the viewport shows the top teleports the user.
+            let sameFile = coord.appliedPath == document.path
+            coord.appliedPath = document.path
+            let caret = sameFile ? min(tv.selectedRange().location, (document.text as NSString).length) : 0
             tv.string = document.text
             tv.setSelectedRange(NSRange(location: caret, length: 0))
             coord.onBufferReplaced()
@@ -130,6 +140,7 @@ struct CodeEditorView: NSViewRepresentable {
         var language: Language = .plain
         var appliedBufferVersion = -1
         var appliedRevealRequest = 0
+        var appliedPath: String?          // which file the buffer belongs to (same-file replace keeps the caret)
 
         private var tokens: [TokenSpan] = []
         private var diagnostics: [Diagnostic] = []
@@ -151,17 +162,29 @@ struct CodeEditorView: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) { updateCurrentLine() }
 
-        /// Faint background behind the caret's line (only with a zero-length selection). Uses a
-        /// display-only temporary attribute, independent of the syntax/spotlight/squiggle layers.
+        /// Selection-follows decorations, all display-only temporary attributes (no text-storage /
+        /// undo impact): the faint current-line band, the BRACKET-PAIR highlight (the bracket at the
+        /// caret + its same-family mate, string/comment spans excluded via the cached tokens), and
+        /// the header's Ln/Col readout.
         private func updateCurrentLine() {
             guard let tv = textView, let lm = tv.layoutManager else { return }
             let ns = tv.string as NSString
             lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: ns.length))
             let sel = tv.selectedRange()
+            let pos = IndentEngine.lineCol(text: tv.string, caret: sel.location)
+            document.setCaret(line: pos.line, col: pos.col)
             guard sel.length == 0 else { return }
             let line = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
             lm.addTemporaryAttribute(.backgroundColor, value: NSColor.textColor.withAlphaComponent(0.06),
                                      forCharacterRange: line)
+            let excluded = tokens.compactMap { ($0.kind == .string || $0.kind == .comment) ? $0.range : nil }
+            if let (a, b) = IndentEngine.matchBracket(text: tv.string, caret: sel.location, excluded: excluded) {
+                for r in [a, b] {
+                    lm.addTemporaryAttribute(.backgroundColor,
+                                             value: NSColor.controlAccentColor.withAlphaComponent(0.30),
+                                             forCharacterRange: r)
+                }
+            }
         }
 
         // MARK: highlight pipeline

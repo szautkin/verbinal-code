@@ -16,6 +16,14 @@ final class EditorDocument: ObservableObject {
     @Published private(set) var bufferVersion = 0      // bumps on wholesale buffer replacement
     @Published private(set) var diagnostics: [Diagnostic] = []   // for the gutter / status
     @Published private(set) var revealRequest = 0                // bumps when the UI asks to jump to the first diagnostic
+    @Published private(set) var caret: CaretPosition?            // 1-based Ln/Col for the header readout
+
+    struct CaretPosition: Equatable { let line: Int; let col: Int }
+    /// Equality-guarded so a same-place selection notification doesn't re-publish the header.
+    func setCaret(line: Int, col: Int) {
+        let next = CaretPosition(line: line, col: col)
+        if caret != next { caret = next }
+    }
 
     private(set) var text = ""                         // mirrors the NSTextView string
     private var diskText = ""                           // last-known on-disk content (post-format)
@@ -51,6 +59,7 @@ final class EditorDocument: ObservableObject {
 
     func close() {
         path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; diagnostics = []
+        caret = nil
         bufferVersion += 1
     }
 
