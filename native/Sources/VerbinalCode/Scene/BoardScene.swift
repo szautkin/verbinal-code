@@ -401,6 +401,7 @@ enum BoardScene {
         //    single board the channels share fixed global anchors. ─────────────────────────────────────
         emitSkyChannels(externalRefs: r.externalRefs, mode: r.mode, platesActive: r.platesActive, showSky: layout.showSky,
                         plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation, filePos: s.filePos, positions: s.positions,
+                        plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                         emitCapsule: { s.emit(.capsule, $0, $1, $2, $3) },
                         segments: &s.segments, linksBySelectable: &s.linksBySelectable)
 
@@ -1038,6 +1039,7 @@ enum BoardScene {
     private static func emitSkyChannels(externalRefs: [ExternalRef], mode: ViewMode, platesActive: Bool, showSky: Bool,
                                         plateBounds: [String: Rect], moduleElevation: [String: Float],
                                         filePos: [String: SIMD3<Float>], positions: [String: SIMD3<Float>],
+                                        plateKeyOf: (String) -> String,
                                         emitCapsule: (GPUInstance, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
                                         segments: inout [LineSeg], linksBySelectable: inout [String: [LineSeg]]) {
         // An energy beam: a few segments brightening from dim at the box to a hot (HDR, whitened) tip at the
@@ -1066,25 +1068,28 @@ enum BoardScene {
                 var seen = Set<String>()
                 for ref in externalRefs {
                     let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                    let mod = ParadigmClassifier.module(of: file)
+                    let mod = plateKeyOf(file)
                     guard seen.insert(file + "|" + ref.channel.rawValue).inserted,
                           let from = filePos[file], let to = anchorFor(mod, ref.channel) else { continue }
                     addBeam(file: file, key: file, channel: ref.channel, from: from, to: to)
                 }
             } else {
                 for ref in externalRefs {
-                    let mod = ParadigmClassifier.module(of: String(ref.functionID.prefix(while: { $0 != "#" })))
+                    let mod = plateKeyOf(String(ref.functionID.prefix(while: { $0 != "#" })))
                     guard let from = positions[ref.functionID], let to = anchorFor(mod, ref.channel) else { continue }
                     addBeam(file: ref.functionID, key: ref.functionID, channel: ref.channel, from: from, to: to)
                 }
             }
         }
         if showSky && platesActive {
-            // Per-(module, channel) anchor: above the plate, fanned out so multiple channels stay legible.
+            // Per-(plate, channel) anchor: above the plate, fanned out so multiple channels stay legible.
+            // Grouped by plateKeyOf — the SAME key the plates themselves use — so the archipelago works
+            // too: grouping by top-level module while bases keyed plates by base id made every
+            // `plateBounds[mod]` lookup miss, and the whole sky tier silently vanished in bases mode.
             var chByModule: [String: Set<ExternalChannel>] = [:]
             for ref in externalRefs {
                 let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                chByModule[ParadigmClassifier.module(of: file), default: []].insert(ref.channel)
+                chByModule[plateKeyOf(file), default: []].insert(ref.channel)
             }
             var anchorAt: [String: SIMD3<Float>] = [:]   // "module|channel" → anchor
             for (mod, chs) in chByModule {

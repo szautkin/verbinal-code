@@ -354,6 +354,32 @@ final class BoardSceneTests: XCTestCase {
         } else { XCTFail("src plate bounds missing") }
     }
 
+    // The sky tier must exist in the ARCHIPELAGO too: anchors group by the same plate key the plates use
+    // (base ids), so a channel beacon floats over the island whose file touches it and the beam connects.
+    // (Regression: grouping by top-level module made every plateBounds lookup miss in bases mode — the
+    // whole sky tier silently vanished from the flagship layout.)
+    func testSkyChannelsRenderInBasesMode() {
+        let f = fixture()   // alpha in a.swift touches the network
+        var r = BoardBuildRequest(repo: f.repo, functionsByFile: f.fbf, importsByFile: f.ibf,
+                                  callEdges: f.edges, externalRefs: f.refs, mode: .function)
+        r.platesActive = true
+        r.baseOf = ["a.swift": "base:core", "b.swift": "base:core"]
+
+        let board = BoardScene.build(r)
+        XCTAssertEqual(board.instancesByClass[.capsule]?.count ?? 0, 1, "one channel beacon over the island")
+        XCTAssertTrue(board.picks.contains { if case .channel = $0.target { return true }; return false },
+                      "the beacon is pickable")
+        XCTAssertFalse((board.linksBySelectable["ch:network"] ?? []).isEmpty, "the beam keys under the channel")
+        // And the anchor actually sits ABOVE the island's plate footprint, not at a phantom module spot.
+        if let plate = board.plateBounds["base:core"],
+           let beacon = board.picks.first(where: { if case .channel = $0.target { return true }; return false }) {
+            let cx = (beacon.mn.x + beacon.mx.x) / 2, cz = (beacon.mn.z + beacon.mx.z) / 2
+            XCTAssertTrue(cx >= plate.x - 1 && cx <= plate.x + plate.w + 1, "anchor x over the island")
+            XCTAssertTrue(cz >= plate.z - 1 && cz <= plate.z + plate.d + 1, "anchor z over the island")
+            XCTAssertGreaterThan(beacon.mn.y, 2, "…floating in the sky stratum")
+        } else { XCTFail("missing plate bounds or beacon pick") }
+    }
+
     // Content primacy: the clustering-flagged HUB plate carries a whisper of emissive (well under the
     // 0.15 focus pop) and a slightly brighter tint; a NON-CODE (dimmed) island's plate desaturates —
     // its RGB channels pull toward each other — versus the same district color un-dimmed.
