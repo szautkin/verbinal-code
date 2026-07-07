@@ -242,6 +242,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         editorItem("Duplicate Line", #selector(EditorTextView.duplicateLine(_:)), "d")
         editorItem("Delete Line", #selector(EditorTextView.deleteLine(_:)), "k", [.control, .shift])
         editorItem("Go to Line…", #selector(EditorTextView.goToLine(_:)), "l")
+        editMenu.addItem(.separator())
+        // Navigation by the ANALYZER's graph — definition + callers of the identifier at the caret.
+        editorItem("Jump to Definition", #selector(EditorTextView.jumpToDefinition(_:)), "j", [.command, .control])
+        editorItem("Find Callers", #selector(EditorTextView.findCallers(_:)), "k", [.command, .control])
 
         // View menu — mirrors the toolbar's key toggles; rebuilt fresh on every open (menuNeedsUpdate)
         // so checkmarks always match the model without state-sync plumbing.

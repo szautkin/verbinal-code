@@ -55,6 +55,42 @@ final class EditorTextView: NSTextView {
     @objc func duplicateLine(_ sender: Any?) { apply(IndentEngine.duplicateLines(text: string, selection: selectedRange())) }
     @objc func deleteLine(_ sender: Any?)    { apply(IndentEngine.deleteLines(text: string, selection: selectedRange())) }
 
+    /// The identifier at the caret (or nil) — shared by the definition/caller commands + their menus.
+    private var identifierAtCaret: (name: String, range: NSRange)? {
+        IndentEngine.identifierAt(text: string, caret: selectedRange().location)
+    }
+
+    /// ⌃⌘J: jump to the definition of the identifier at the caret (analyzer graph; same-file wins).
+    @objc func jumpToDefinition(_ sender: Any?) {
+        guard let (name, _) = identifierAtCaret else { NSSound.beep(); return }
+        AppModel.shared.jumpToDefinition(named: name, from: AppModel.shared.document.path)
+    }
+
+    /// ⌃⌘K: list everything that calls the identifier at the caret (opens the Search tab).
+    @objc func findCallers(_ sender: Any?) {
+        guard let (name, _) = identifierAtCaret else { NSSound.beep(); return }
+        AppModel.shared.findCallers(named: name, from: AppModel.shared.document.path)
+    }
+
+    /// Right-click: prepend definition/caller jumps for the identifier UNDER THE CLICK (not the
+    /// caret) to the standard text-view menu.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let p = convert(event.locationInWindow, from: nil)
+        let idx = characterIndexForInsertion(at: p)
+        if let (name, _) = IndentEngine.identifierAt(text: string, caret: idx) {
+            let path = AppModel.shared.document.path
+            menu.insertItem(ClosureMenuItem("Jump to Definition of “\(name)”") {
+                AppModel.shared.jumpToDefinition(named: name, from: path)
+            }, at: 0)
+            menu.insertItem(ClosureMenuItem("Find Callers of “\(name)”") {
+                AppModel.shared.findCallers(named: name, from: path)
+            }, at: 1)
+            menu.insertItem(.separator(), at: 2)
+        }
+        return menu
+    }
+
     /// Go to Line… (⌘L): a small modal prompt, then select + scroll that line to center.
     @objc func goToLine(_ sender: Any?) {
         let alert = NSAlert()
@@ -81,6 +117,9 @@ final class EditorTextView: NSTextView {
             || item.action == #selector(moveLineUp(_:)) || item.action == #selector(moveLineDown(_:))
             || item.action == #selector(duplicateLine(_:)) || item.action == #selector(deleteLine(_:)) {
             return isEditable
+        }
+        if item.action == #selector(jumpToDefinition(_:)) || item.action == #selector(findCallers(_:)) {
+            return identifierAtCaret != nil
         }
         return super.validateUserInterfaceItem(item)
     }

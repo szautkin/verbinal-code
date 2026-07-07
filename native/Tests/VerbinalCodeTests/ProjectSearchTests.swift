@@ -84,6 +84,80 @@ final class ProjectSearchTests: XCTestCase {
         XCTAssertEqual(m.document.revealTarget, .init(line: 3, match: "needle"))
     }
 
+    // MARK: identifier at caret (the definition/caller commands' anchor)
+
+    func testIdentifierAt() {
+        let t = "foo(bar_2, 34)"
+        XCTAssertEqual(IndentEngine.identifierAt(text: t, caret: 1)?.name, "foo", "inside the word")
+        XCTAssertEqual(IndentEngine.identifierAt(text: t, caret: 3)?.name, "foo", "caret just AFTER it")
+        XCTAssertEqual(IndentEngine.identifierAt(text: t, caret: 6)?.name, "bar_2", "underscores + digits")
+        XCTAssertEqual(IndentEngine.identifierAt(text: t, caret: 9)?.name, "bar_2")
+        XCTAssertNil(IndentEngine.identifierAt(text: t, caret: 12), "a bare number isn't an identifier")
+        XCTAssertNil(IndentEngine.identifierAt(text: "  ", caret: 1), "whitespace")
+        XCTAssertNil(IndentEngine.identifierAt(text: "", caret: 0))
+    }
+
+    // MARK: definitions & callers (the analyzer graph answering editor questions)
+
+    private func seededModel() -> AppModel {
+        let m = AppModel(defaults: ephemeralDefaults("defs"))
+        m.repo = RepoModel(root: "/r", files: [FileEntry(path: "a.py", loc: 30, bytes: 300),
+                                               FileEntry(path: "b.py", loc: 30, bytes: 300)])
+        func fn(_ name: String, _ path: String, _ start: Int) -> FunctionSymbol {
+            FunctionSymbol(name: name, filePath: path, startLine: start, endLine: start + 5,
+                           kind: .impure, isAsync: false, isExported: false)
+        }
+        let runA = fn("run", "a.py", 10), helper = fn("helper", "a.py", 20)
+        let runB = fn("run", "b.py", 3), other = fn("other", "b.py", 12)
+        m.functionsByFile = ["a.py": [runA, helper], "b.py": [runB, other]]
+        m.callEdges = [CallEdge(fromID: helper.id, toID: runA.id),
+                       CallEdge(fromID: other.id, toID: runA.id)]
+        return m
+    }
+
+    func testJumpToDefinitionPrefersSameFileAndReveals() {
+        let m = seededModel()
+        XCTAssertTrue(m.jumpToDefinition(named: "run", from: "a.py"))
+        XCTAssertEqual(m.rightTab, .code)
+        XCTAssertEqual(m.selectedPath, "a.py", "the same-file candidate wins over b.py's run")
+        XCTAssertEqual(m.document.revealTarget, .init(line: 10, match: "run"))
+        XCTAssertEqual(m.selectedFunction?.id, m.functionsByFile["a.py"]?.first?.id, "spotlight re-armed")
+    }
+
+    func testJumpToDefinitionAmbiguousListsAllAndUnknownExplains() {
+        let m = seededModel()
+        XCTAssertTrue(m.jumpToDefinition(named: "run", from: nil))   // no home file → jump to first, list both
+        XCTAssertEqual(m.searchLabel, "Definitions of run (2)")
+        XCTAssertEqual(m.searchResults.totalHits, 2)
+        XCTAssertFalse(m.jumpToDefinition(named: "nope", from: "a.py"))
+        XCTAssertTrue(m.mcpInfo?.contains("No definition of “nope”") ?? false)
+    }
+
+    func testFindCallersListsCallSites() {
+        let m = seededModel()
+        m.findCallers(named: "run", from: "a.py")
+        XCTAssertEqual(m.rightTab, .search)
+        XCTAssertEqual(m.searchLabel, "Callers of run (2)")
+        XCTAssertEqual(m.searchResults.files.map(\.path), ["a.py", "b.py"], "helper (a.py) + other (b.py)")
+        m.findCallers(named: "helper", from: "a.py")
+        XCTAssertTrue(m.mcpInfo?.contains("No callers of “helper”") ?? false)
+    }
+
+    // MARK: the panel, eyeballable
+
+    func testSearchPanelRendersResults() throws {
+        let m = seededModel()
+        m.searchQuery = "run"
+        m.showSearchResults(.init(files: [.init(path: "a.py", hits: [.init(line: 10, column: 5, lineText: "def run(self):"),
+                                                                     .init(line: 42, column: 9, lineText: "self.run()")]),
+                                          .init(path: "b.py", hits: [.init(line: 3, column: 5, lineText: "def run(self):")])],
+                                  totalHits: 3, truncated: false),
+                            label: "Callers of run (3)")
+        guard SnapshotHost.renderPNG(SearchPanel(model: m), size: NSSize(width: 340, height: 480),
+                                     to: "/tmp/verbinal-search-panel.png") != nil
+        else { throw XCTSkip("host cannot rasterize a bitmap") }
+    }
+
     // MARK: the MCP surface
 
     func testSearchTextToolReturnsHitsJSON() throws {

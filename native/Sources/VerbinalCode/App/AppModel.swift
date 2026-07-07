@@ -1292,6 +1292,67 @@ final class AppModel: ObservableObject {
         document.requestReveal(line: line, match: match)
     }
 
+    // MARK: definitions & references — the analyzer's own graph answering editor questions
+
+    /// Every analyzed function named `name` (exact match — identifiers), deterministic order.
+    func definitions(named name: String) -> [FunctionSymbol] {
+        functionsByFile.values.flatMap { $0 }.filter { $0.name == name }
+            .sorted { ($0.filePath, $0.startLine) < ($1.filePath, $1.startLine) }
+    }
+
+    /// Jump to `name`'s definition: a same-file candidate wins; with several elsewhere the full list
+    /// also opens in the Search tab (the jump still goes to the first) — and no match explains itself.
+    @discardableResult
+    func jumpToDefinition(named name: String, from path: String?) -> Bool {
+        let defs = definitions(named: name)
+        guard !defs.isEmpty else {
+            flashInfo("No definition of “\(name)” in the analyzed repo.")
+            return false
+        }
+        let pick = defs.first(where: { $0.filePath == path }) ?? defs[0]
+        if defs.count > 1, pick.filePath != path {
+            showSearchResults(Self.symbolHits(defs), label: "Definitions of \(name) (\(defs.count))")
+        }
+        revealInCode(path: pick.filePath, line: pick.startLine, match: name)
+        selectedFunction = pick          // AFTER revealInCode — selectFile clears it; this re-arms the spotlight
+        selectedFocusID = pick.id
+        return true
+    }
+
+    /// Everything that CALLS `name` (via the analyzed call graph), listed in the Search tab.
+    func findCallers(named name: String, from path: String?) {
+        let defs = definitions(named: name)
+        guard let target = defs.first(where: { $0.filePath == path }) ?? defs.first else {
+            flashInfo("No definition of “\(name)” found to trace callers.")
+            return
+        }
+        var byID: [String: FunctionSymbol] = [:]
+        for fns in functionsByFile.values { for f in fns { byID[f.id] = f } }
+        let callers = Set(callEdges.filter { $0.toID == target.id }.map(\.fromID))
+            .compactMap { byID[$0] }
+            .sorted { ($0.filePath, $0.startLine) < ($1.filePath, $1.startLine) }
+        guard !callers.isEmpty else {
+            flashInfo("No callers of “\(name)” in the call graph.")
+            return
+        }
+        showSearchResults(Self.symbolHits(callers), label: "Callers of \(name) (\(callers.count))")
+    }
+
+    /// Function symbols → the Search tab's result shape (grouped by file, one row per symbol).
+    private static func symbolHits(_ symbols: [FunctionSymbol]) -> ProjectSearch.Result {
+        var files: [ProjectSearch.FileHits] = []
+        for s in symbols {
+            let hit = ProjectSearch.Hit(line: s.startLine, column: 1,
+                                        lineText: "ƒ \(s.name) · L\(s.startLine)–\(s.endLine)")
+            if let i = files.firstIndex(where: { $0.path == s.filePath }) {
+                files[i] = ProjectSearch.FileHits(path: s.filePath, hits: files[i].hits + [hit])
+            } else {
+                files.append(ProjectSearch.FileHits(path: s.filePath, hits: [hit]))
+            }
+        }
+        return ProjectSearch.Result(files: files, totalHits: symbols.count, truncated: false)
+    }
+
     /// Open a folder DROPPED on the window (Finder drag → CodeWorld): resolve it to its git toplevel and
     /// route through the guarded UI open. A non-repo drop explains itself instead of silently bouncing.
     func openDroppedFolder(_ url: URL) {

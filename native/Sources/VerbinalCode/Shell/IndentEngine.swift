@@ -183,6 +183,30 @@ enum IndentEngine {
         return range
     }
 
+    /// The identifier (`[A-Za-z_][A-Za-z0-9_]*`) covering `caret` — or immediately LEFT of it, so a
+    /// caret parked right after a name still resolves. nil on whitespace/punctuation or a pure
+    /// number. Drives Jump-to-Definition / Find-Callers.
+    static func identifierAt(text: String, caret: Int) -> (name: String, range: NSRange)? {
+        let ns = text as NSString
+        let len = ns.length
+        guard len > 0 else { return nil }
+        func isWord(_ c: unichar) -> Bool {
+            (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+        }
+        var i = max(0, min(caret, len))
+        if i >= len || !isWord(ns.character(at: i)) {
+            guard i > 0, isWord(ns.character(at: i - 1)) else { return nil }
+            i -= 1
+        }
+        var lo = i, hi = i
+        while lo > 0, isWord(ns.character(at: lo - 1)) { lo -= 1 }
+        while hi + 1 < len, isWord(ns.character(at: hi + 1)) { hi += 1 }
+        let first = ns.character(at: lo)
+        guard !(first >= 48 && first <= 57) else { return nil }   // a bare number isn't an identifier
+        let r = NSRange(location: lo, length: hi - lo + 1)
+        return (ns.substring(with: r), r)
+    }
+
     /// 1-based (line, column) of `caret`; column counts UTF-16 units from the line start. Scans by
     /// newline hops (each a fast library scan), so cost is O(caret) with no per-character Swift work
     /// — cheap enough for every selection change under the editor's 2 MB file cap.
