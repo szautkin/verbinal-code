@@ -119,6 +119,70 @@ final class EditorTextViewTests: XCTestCase {
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 1))
     }
 
+    /// A plain keystroke into the view, as AppKit delivers it.
+    private func typeKey(_ tv: EditorTextView, _ s: String) {
+        tv.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// The multi-caret loop: ⌃G selects the word, ⌃G again adds the next occurrence; typing runs a
+    /// VISIBLE session — each keystroke rewrites every site with the growing text (g → go), which
+    /// stays selected at all sites; backspace un-types; one undo per keystroke walks back the session.
+    func testMultiCaretAddNextTypeSessionAndBackspace() {
+        let tv = makeView("let run = 1\ncall(run)\n")
+        tv.setSelectedRange(NSRange(location: 5, length: 0))     // caret in the first `run`
+        tv.addNextOccurrence(nil)
+        XCTAssertEqual(tv.selectedRanges.map(\.rangeValue), [NSRange(location: 4, length: 3)], "first ⌃G = the word")
+        tv.addNextOccurrence(nil)
+        XCTAssertEqual(tv.selectedRanges.map(\.rangeValue),
+                       [NSRange(location: 4, length: 3), NSRange(location: 17, length: 3)], "second ⌃G adds the next")
+
+        typeKey(tv, "g")
+        XCTAssertEqual(tv.string, "let g = 1\ncall(g)\n", "first keystroke replaces BOTH occurrences")
+        typeKey(tv, "o")
+        XCTAssertEqual(tv.string, "let go = 1\ncall(go)\n", "the session APPENDS at every site")
+        XCTAssertEqual(tv.selectedRanges.map(\.rangeValue),
+                       [NSRange(location: 4, length: 2), NSRange(location: 16, length: 2)],
+                       "the inserted text stays visibly selected at each site")
+
+        tv.deleteBackward(nil)
+        XCTAssertEqual(tv.string, "let g = 1\ncall(g)\n", "backspace un-types one character everywhere")
+    }
+
+    func testMultiCaretSelectAllAndDelete() {
+        let tv = makeView("hop hop hop")
+        tv.setSelectedRange(NSRange(location: 0, length: 3))
+        tv.selectAllOccurrences(nil)
+        XCTAssertEqual(tv.selectedRanges.count, 3, "⌃⌘G grabs all three")
+        tv.deleteBackward(nil)        // fresh multi-selection (no session) → delete the contents
+        XCTAssertEqual(tv.string, "  ", "all three occurrences deleted in one change")
+    }
+
+    /// Smart pairs stand down in multi-caret mode: a `(` types plainly at every site (no pair spam).
+    func testMultiCaretSkipsSmartPairs() {
+        let tv = makeView("fooX barX")
+        tv.selectedRanges = [NSValue(range: NSRange(location: 3, length: 1)),
+                             NSValue(range: NSRange(location: 8, length: 1))]
+        typeKey(tv, "(")
+        XCTAssertEqual(tv.string, "foo( bar(", "plain replacement at both sites — no auto-close in multi mode")
+    }
+
+    /// The whole multi-edit is undoable (one step per keystroke) when a window supplies the undo
+    /// manager, exactly as in the app.
+    func testMultiCaretUndoRestores() {
+        let tv = makeView("hop hop")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView()
+        window.contentView?.addSubview(tv)
+        tv.setSelectedRange(NSRange(location: 0, length: 3))
+        tv.selectAllOccurrences(nil)
+        typeKey(tv, "z")
+        XCTAssertEqual(tv.string, "z z")
+        tv.undoManager?.undo()
+        XCTAssertEqual(tv.string, "hop hop", "one undo restores the whole multi-edit")
+    }
+
     /// An engine command during IME composition must be a no-op (never rewrite under marked text).
     func testCommandDuringMarkedTextIsNoOp() {
         let tv = makeView("let a = 1")

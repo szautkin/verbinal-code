@@ -18,6 +18,11 @@ final class EditorTextView: NSTextView {
     // MARK: key commands
 
     override func insertNewline(_ sender: Any?) {
+        if isMultiSelection, !hasMarkedText() {   // Return at every site (plain \n — no per-site auto-indent yet)
+            let session = activeMultiSession
+            multiReplace(selectedRanges.map(\.rangeValue), with: (session?.text ?? "") + "\n")
+            return
+        }
         let sel = selectedRange()
         // During IME composition (Japanese/Chinese/Korean marked text) let AppKit handle the key —
         // rewriting the buffer under a marked range desyncs the input context.
@@ -34,6 +39,14 @@ final class EditorTextView: NSTextView {
     /// Only plain single-character keystrokes are intercepted — IME composition, paste, and every
     /// programmatic insert go straight through.
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        // Multi-caret typing first: every selected range gets the keystroke as one undoable change.
+        // A live session APPENDS (the sites hold "g"; typing o writes "go" everywhere).
+        if isMultiSelection, !hasMarkedText(), replacementRange.location == NSNotFound,
+           let s = insertString as? String {
+            let session = activeMultiSession
+            multiReplace(selectedRanges.map(\.rangeValue), with: (session?.text ?? "") + s)
+            return
+        }
         if !hasMarkedText(), replacementRange.location == NSNotFound,   // a plain keystroke, not a targeted replace
            let s = insertString as? String,
            let action = IndentEngine.pairAction(text: string, selection: selectedRange(),
@@ -50,7 +63,19 @@ final class EditorTextView: NSTextView {
     }
 
     /// Backspace inside an empty pair deletes both halves — undoing an auto-close with one key.
+    /// With multiple carets, deletes at EVERY one as a single undoable change.
     override func deleteBackward(_ sender: Any?) {
+        if isMultiSelection, !hasMarkedText() {
+            if let session = activeMultiSession, !session.text.isEmpty {   // un-type one character everywhere
+                multiReplace(session.ranges, with: String(session.text.dropLast()))
+                return
+            }
+            let targets = selectedRanges.map(\.rangeValue).map { r -> NSRange in
+                r.length > 0 ? r : NSRange(location: max(0, r.location - 1), length: r.location > 0 ? 1 : 0)
+            }.filter { $0.length > 0 }
+            if !targets.isEmpty { multiReplace(targets, with: "") }
+            return
+        }
         if !hasMarkedText(), let e = IndentEngine.pairedBackspace(text: string, selection: selectedRange()) {
             apply(e); return
         }
@@ -91,6 +116,97 @@ final class EditorTextView: NSTextView {
     }
     @objc func duplicateLine(_ sender: Any?) { apply(IndentEngine.duplicateLines(text: string, selection: selectedRange())) }
     @objc func deleteLine(_ sender: Any?)    { apply(IndentEngine.deleteLines(text: string, selection: selectedRange())) }
+
+    // MARK: multi-caret — WebStorm's ⌃G / ⌃⌘G on NSTextView's native discontiguous selection.
+    // Typing, Return, and backspace act on EVERY range as ONE undoable change; clicking collapses.
+
+    /// ⌃G: first press selects the identifier at the caret; each further press ADDS the next
+    /// occurrence of the selected text (wrapping once). Type to replace them all.
+    @objc func addNextOccurrence(_ sender: Any?) {
+        let ns = string as NSString
+        var ranges = selectedRanges.map(\.rangeValue)
+        guard let last = ranges.max(by: { NSMaxRange($0) < NSMaxRange($1) }) else { return }
+        if last.length == 0 {
+            guard let (_, r) = IndentEngine.identifierAt(text: string, caret: last.location) else { NSSound.beep(); return }
+            selectedRanges = [NSValue(range: r)]
+            return
+        }
+        let needle = ns.substring(with: last)
+        var found = ns.range(of: needle, options: [],
+                             range: NSRange(location: NSMaxRange(last), length: ns.length - NSMaxRange(last)))
+        if found.location == NSNotFound {   // wrap once
+            found = ns.range(of: needle, options: [], range: NSRange(location: 0, length: last.location))
+        }
+        guard found.location != NSNotFound, !ranges.contains(found) else { NSSound.beep(); return }
+        ranges.append(found)
+        selectedRanges = ranges.sorted { $0.location < $1.location }.map { NSValue(range: $0) }
+        scrollRangeToVisible(found)
+    }
+
+    /// ⌃⌘G: select EVERY occurrence of the selection (or the identifier at the caret) at once.
+    @objc func selectAllOccurrences(_ sender: Any?) {
+        let ns = string as NSString
+        let sel = selectedRange()
+        let needle: String
+        if sel.length > 0 { needle = ns.substring(with: sel) }
+        else if let (name, _) = IndentEngine.identifierAt(text: string, caret: sel.location) { needle = name }
+        else { NSSound.beep(); return }
+        var out: [NSRange] = []
+        var at = 0
+        while at < ns.length, out.count < 1000 {
+            let r = ns.range(of: needle, options: [], range: NSRange(location: at, length: ns.length - at))
+            guard r.location != NSNotFound else { break }
+            out.append(r)
+            at = NSMaxRange(r)
+        }
+        guard out.count > 1 else { NSSound.beep(); return }
+        selectedRanges = out.map { NSValue(range: $0) }
+    }
+
+    /// A live multi-edit typing session: what we last inserted at every site, and where it now sits.
+    /// NSTextView supports multiple non-empty selections but only ONE insertion point — so instead of
+    /// invisible phantom carets, the inserted text STAYS SELECTED at every site (visible!), and the
+    /// session translates the next keystroke into an append ("g" → "go" → "gone"); backspace un-types.
+    /// Any selection change that isn't ours ends the session.
+    private var multiTyping: (text: String, ranges: [NSRange])?
+
+    /// The heart of multi-caret editing: replace EVERY range with `s` as one undoable change, then
+    /// keep each replacement SELECTED (the visible multi-site anchor for continued typing).
+    private func multiReplace(_ ranges: [NSRange], with s: String) {
+        var seen = Set<NSRange>()
+        let sorted = ranges.filter { seen.insert($0).inserted }.sorted { $0.location < $1.location }
+        guard !sorted.isEmpty,
+              shouldChangeText(inRanges: sorted.map { NSValue(range: $0) },
+                               replacementStrings: Array(repeating: s, count: sorted.count)),
+              let ts = textStorage else { NSSound.beep(); return }
+        ts.beginEditing()
+        for r in sorted.reversed() { ts.replaceCharacters(in: r, with: s) }
+        ts.endEditing()
+        didChangeText()
+        var landed: [NSRange] = []
+        var delta = 0
+        let len = (s as NSString).length
+        for r in sorted {
+            landed.append(NSRange(location: r.location + delta, length: len))
+            delta += len - r.length
+        }
+        if len > 0, landed.count > 1 {
+            selectedRanges = landed.map { NSValue(range: $0) }
+            multiTyping = (s, landed)
+        } else {   // an empty replacement leaves nothing selectable — collapse to the first site
+            multiTyping = nil
+            setSelectedRange(NSRange(location: landed.first?.location ?? 0, length: 0))
+        }
+    }
+
+    /// True while more than one range is selected (the multi-caret editing mode).
+    private var isMultiSelection: Bool { selectedRanges.count > 1 }
+
+    /// The active typing session, iff the current selection is still exactly what we last set.
+    private var activeMultiSession: (text: String, ranges: [NSRange])? {
+        guard let mt = multiTyping, selectedRanges.map(\.rangeValue) == mt.ranges else { return nil }
+        return mt
+    }
 
     /// ⌥↑: grow the selection structurally — identifier → inside the enclosing pair → the pair →
     /// outward → line → whole file (IntelliJ's Extend Selection).

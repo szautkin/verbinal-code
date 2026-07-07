@@ -244,6 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         editorItem("Go to Line…", #selector(EditorTextView.goToLine(_:)), "l")
         editorItem("Expand Selection", #selector(EditorTextView.expandSelection(_:)), "\u{F700}", [.option])   // ⌥↑
         editorItem("Shrink Selection", #selector(EditorTextView.shrinkSelection(_:)), "\u{F701}", [.option])   // ⌥↓
+        editorItem("Add Next Occurrence", #selector(EditorTextView.addNextOccurrence(_:)), "g", [.control])            // ⌃G (WebStorm)
+        editorItem("Select All Occurrences", #selector(EditorTextView.selectAllOccurrences(_:)), "g", [.control, .command])   // ⌃⌘G
         editorItem("Complete", #selector(NSTextView.complete(_:)), " ", [.control])                            // ⌃Space
         editMenu.addItem(.separator())
         // Navigation by the ANALYZER's graph — definition + callers of the identifier at the caret.
