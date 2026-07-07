@@ -10,6 +10,7 @@ import simd
 @MainActor protocol BoardRenderProxy: AnyObject {
     func snapshotPNG(width: Int, height: Int) -> Data?
     func focusPoint(forID id: String) -> SIMD3<Float>?
+    func focusBox(forID id: String) -> (mn: SIMD3<Float>, mx: SIMD3<Float>)?   // full AABB → camera_frame FITS, not just centers
     func walkerVisit(forID id: String)   // an MCP read sends a devnion to that box
     func viewportCenterOnBoard() -> SIMD2<Float>                                 // board-plane point at the viewport centre (new slab zones spawn here)
     func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)]         // current islands' footprints (so a new slab avoids overlap)
@@ -1019,6 +1020,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// "ch:…"), so the camera can frame it. nil when no current pick matches.
     func focusPoint(forID id: String) -> SIMD3<Float>? {
         picker.focusPoint(forID: id)
+    }
+
+    /// Full AABB of that pick (same resolution rules) — camera_frame fits the element with it.
+    func focusBox(forID id: String) -> (mn: SIMD3<Float>, mx: SIMD3<Float>)? {
+        picker.focusBox(forID: id)
     }
 
     /// The board-plane (y=0) point at the centre of the viewport — the camera's orbit target projected down.

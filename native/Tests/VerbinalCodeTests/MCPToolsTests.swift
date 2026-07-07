@@ -133,6 +133,7 @@ final class MCPToolsTests: XCTestCase {
         init(pngBytes: Int = 8) { self.pngBytes = pngBytes }
         func snapshotPNG(width: Int, height: Int) -> Data? { lastWidth = width; lastHeight = height; return Data(count: pngBytes) }
         func focusPoint(forID id: String) -> SIMD3<Float>? { nil }
+        func focusBox(forID id: String) -> (mn: SIMD3<Float>, mx: SIMD3<Float>)? { nil }
         func walkerVisit(forID id: String) {}
         func viewportCenterOnBoard() -> SIMD2<Float> { .zero }
         func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] { [] }
@@ -148,6 +149,9 @@ final class MCPToolsTests: XCTestCase {
     @MainActor private final class FocusProbeProxy: BoardRenderProxy {
         func snapshotPNG(width: Int, height: Int) -> Data? { nil }
         func focusPoint(forID id: String) -> SIMD3<Float>? { id == "a/b.swift" ? SIMD3<Float>(1, 0, 2) : nil }
+        func focusBox(forID id: String) -> (mn: SIMD3<Float>, mx: SIMD3<Float>)? {
+            id == "a/b.swift" ? (SIMD3<Float>(0.5, -0.5, 1.5), SIMD3<Float>(1.5, 0.5, 2.5)) : nil
+        }
         func walkerVisit(forID id: String) {}
         func viewportCenterOnBoard() -> SIMD2<Float> { .zero }
         func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)] { [] }
@@ -168,9 +172,28 @@ final class MCPToolsTests: XCTestCase {
         let saved = m.boardRenderProxy; defer { m.boardRenderProxy = saved }
         m.boardRenderProxy = probe
         let actions = AppActions(model: m)
-        XCTAssertEqual(actions.cameraFrame("a/b.swift"), "framed a/b.swift", "raw file path still works")
-        XCTAssertEqual(actions.cameraFrame("file:a/b.swift"), "framed file:a/b.swift", "canonical file: id resolves via the raw-key fallback")
+        XCTAssertTrue(actions.cameraFrame("a/b.swift").hasPrefix("framed a/b.swift"), "raw file path still works")
+        XCTAssertTrue(actions.cameraFrame("file:a/b.swift").hasPrefix("framed file:a/b.swift"), "canonical file: id resolves via the raw-key fallback")
         XCTAssertEqual(actions.cameraFrame("file:missing.swift"), "no board element with id file:missing.swift", "unknown ids still report cleanly")
+    }
+
+    /// camera_frame FITS the element (flies the distance in), not just centers it — at the whole-repo
+    /// distance a "framed" file was a handful of pixels in the agent's next capture.
+    @MainActor
+    func testCameraFrameFliesToFitNotJustCenter() {
+        let m = AppModel.shared
+        let probe = FocusProbeProxy()
+        let savedProxy = m.boardRenderProxy; defer { m.boardRenderProxy = savedProxy }
+        let savedCam = m.boardCamera; defer { m.boardCamera = savedCam }
+        m.boardRenderProxy = probe
+        let cam = Camera(); cam.isOrthographic = false
+        cam.distance = 200; cam.targetDistance = 200   // parked at a whole-repo view
+        m.boardCamera = cam
+        _ = AppActions(model: m).cameraFrame("a/b.swift")
+        let start = CACurrentMediaTime()   // the flight starts on the real clock inside cameraFrame
+        for i in 1...200 { cam.advanceAnimations(now: start + Double(i) / 60.0) }
+        XCTAssertLessThan(cam.distance, 30, "the flight brings the camera IN to the element, not center-at-200")
+        XCTAssertEqual(cam.target, SIMD3<Float>(1, 0, 2), "…and lands centered on it")
     }
 
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in

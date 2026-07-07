@@ -710,9 +710,24 @@ struct BoardViewport: NSViewRepresentable {
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
         if AppModel.shared.pendingPlateRecenter {
             AppModel.shared.pendingPlateRecenter = false
+            let fit = AppModel.shared.pendingPlateRecenterFit
+            AppModel.shared.pendingPlateRecenterFit = false
             let nowT = CACurrentMediaTime()
             if let f = AppModel.shared.activePlateModule, let c = board.plateCenters[f] {
-                coord.camera?.glideTarget(to: c, now: nowT)
+                if fit, let cam = coord.camera, let rect = board.plateBounds[f] {
+                    // The island-commit beat (MCP focus_base): fly target AND distance so the island fills
+                    // the shot. Envelope = the plate footprint + glyph headroom, fitted at the current view
+                    // angle and the real viewport aspect (same fit as the load framing).
+                    let vs = AppModel.shared.boardView?.bounds.size
+                    let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
+                    let mn = SIMD3<Float>(rect.x, c.y - 0.5, rect.z)
+                    let mx = SIMD3<Float>(rect.x + rect.w, c.y + 6, rect.z + rect.d)
+                    cam.flyTo(target: c,
+                              distance: cam.fitDistance(boxMin: mn, boxMax: mx, target: c, aspect: aspect, floor: 10),
+                              duration: 0.55, now: nowT)
+                } else {
+                    coord.camera?.glideTarget(to: c, now: nowT)
+                }
             } else if !board.plateCenters.isEmpty {
                 let vals = Array(board.plateCenters.values)
                 coord.camera?.glideTarget(to: vals.reduce(SIMD3<Float>(0, 0, 0), +) / Float(vals.count), now: nowT)

@@ -276,10 +276,23 @@ struct AppActions {
         // Accept BOTH the legacy raw keys (file path / function id) the picker indexes AND the canonical
         // NodeIDs (`file:…` / `fn:…`) every read tool returns — find_nodes → camera_frame must chain.
         let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id   // strip file:/fn: to the legacy picker key, else raw
-        guard let p = m.boardRenderProxy?.focusPoint(forID: id) ?? m.boardRenderProxy?.focusPoint(forID: raw)
+        guard let box = m.boardRenderProxy?.focusBox(forID: id) ?? m.boardRenderProxy?.focusBox(forID: raw)
         else { return "no board element with id \(id)" }
-        m.boardCamera?.glideTarget(to: p, now: CACurrentMediaTime())   // eased glide, consistent with the GUI focus + F frame-selection
-        return "framed \(id)"
+        let center = (box.mn + box.mx) * 0.5
+        let now = CACurrentMediaTime()
+        // FIT the element, don't just center it: at the whole-repo load distance a "framed" file was a
+        // handful of pixels — the agent's next capture showed nothing usable. Distance is fitted at the
+        // current view angle (low floor: framing a single box flies IN); the frame stays an eased flight.
+        if let cam = m.boardCamera {
+            let vs = m.boardView?.bounds.size
+            let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
+            let pad = SIMD3<Float>(repeating: 0.6)   // breathing room around a tight single-glyph box
+            cam.flyTo(target: center,
+                      distance: cam.fitDistance(boxMin: box.mn - pad, boxMax: box.mx + pad, target: center,
+                                                aspect: aspect, floor: 6),
+                      duration: 0.5, now: now)
+        }
+        return "framed \(id) — flying to fit it in view"
     }
 
     // MARK: selection / navigation
@@ -938,9 +951,9 @@ struct AppActions {
         } else {
             return "unknown island \(id) — see list_bases / list_slabs"
         }
-        m.focusPlate(id)
+        m.focusPlate(id, fit: true)   // fit: the agent's next capture should show the island FILLING the shot
         m.selection = Set(files.map { NodeID.file($0) })
-        return "focused \(name) — island framed, \(files.count) file(s) selected"
+        return "focused \(name) — flying to frame the island (allow ~1s), \(files.count) file(s) selected"
     }
 
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {

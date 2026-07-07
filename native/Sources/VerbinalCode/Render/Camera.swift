@@ -331,8 +331,10 @@ final class Camera {
     /// (the affine curve was tuned for "roughly-landscape" and cropped the near island of a spread
     /// archipelago on first load). `margin` < 1 keeps a breathing border (0.90 ≈ a 5% frame inset per side).
     /// Pure math on the pose (doesn't move the camera); floored/capped like every other framing.
+    /// `floor` = the closest the fit will park (18 keeps the strata visible for the whole-repo load
+    /// framing; a single-element frame passes lower to actually fly in close).
     func fitDistance(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, target t: SIMD3<Float>,
-                     aspect: Float, margin: Float = 0.90) -> Float {
+                     aspect: Float, margin: Float = 0.90, floor: Float = 18) -> Float {
         // View basis from the pose (matches `eye`/`view()`): forward looks from eye toward the target.
         let ce = cos(elevation), se = sin(elevation)
         let ca = cos(azimuth), sa = sin(azimuth)
@@ -360,7 +362,7 @@ final class Camera {
                 }
             }
         }
-        return min(Self.maxDistance, max(18, d))
+        return min(Self.maxDistance, max(floor, d))
     }
 
     /// Orbit distance that FRAMES a selection whose bounding box has `halfExtent` (largest half-dimension) —

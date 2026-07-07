@@ -193,6 +193,13 @@ struct ScenePicker {
     /// World-space center of the pick whose target matches `id` (function id / file path / "pkg:…" /
     /// "ch:…"), so the camera can frame it. nil when no current pick matches.
     func focusPoint(forID id: String) -> SIMD3<Float>? {
+        focusBox(forID: id).map { ($0.mn + $0.mx) * 0.5 }
+    }
+
+    /// World-space AABB of the pick whose target matches `id` — same resolution rules as `focusPoint`
+    /// (including the file→union-of-its-function-glyphs fallback in function view), but the full box, so
+    /// `camera_frame` can FIT the element instead of only centering it at whatever the current zoom is.
+    func focusBox(forID id: String) -> (mn: SIMD3<Float>, mx: SIMD3<Float>)? {
         for e in picks {
             let match: Bool
             switch e.target {
@@ -202,7 +209,7 @@ struct ScenePicker {
             case .channel(let c):       match = "ch:\(c.rawValue)" == id
             case .base(let bid):        match = bid == id          // a base island's slab (bases layout)
             }
-            if match { return SIMD3<Float>((e.mn.x + e.mx.x) * 0.5, (e.mn.y + e.mx.y) * 0.5, (e.mn.z + e.mx.z) * 0.5) }
+            if match { return (e.mn, e.mx) }
         }
         // A FILE in FUNCTION view has no pick of its own — its functions do. Resolve the file to the
         // union bbox of its function glyphs so camera_frame / reveal_node work on files in BOTH views.
@@ -215,7 +222,7 @@ struct ScenePicker {
                 mn = simd_min(mn, e.mn); mx = simd_max(mx, e.mx); any = true
             }
         }
-        return any ? (mn + mx) * 0.5 : nil
+        return any ? (mn, mx) : nil
     }
 
     /// The pick indices a node id shines through: its own pick, or — a FILE in function view — every

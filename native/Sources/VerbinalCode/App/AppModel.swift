@@ -266,11 +266,16 @@ final class AppModel: ObservableObject {
     /// One-shot: an EXPLICIT focus asked the next rebuild to re-centre the camera. A plain selection never
     /// sets this; neither does a watcher rebuild while a plate stays selected — so the camera isn't yanked.
     var pendingPlateRecenter = false
+    /// One-shot companion: the recenter should also FIT the island (fly the distance, not just the target).
+    var pendingPlateRecenterFit = false
     /// Explicit focus: select a plate AND glide the camera to centre on it (context-menu "Select / focus",
     /// MCP focus_plate). Distinct from a board click, which only selects/arms the plate (selectPicked) and
     /// leaves the camera put. `nil` deselects + recentres on the whole scene.
-    func focusPlate(_ module: String?) {
+    func focusPlate(_ module: String?, fit: Bool = false) {
         pendingPlateRecenter = true
+        pendingPlateRecenterFit = fit   // fit=true (the MCP focus_base path) FLIES to frame the island —
+                                        // an agent that focused an island wants it filling the shot; the
+                                        // GUI click keeps the target-only glide (the user's zoom is theirs)
         if activePlateModule == module { sceneVersion += 1 }   // already selected → still rebuild + recentre
         else { activePlateModule = module }                     // change → didSet rebuilds; recenter flag set above
     }
