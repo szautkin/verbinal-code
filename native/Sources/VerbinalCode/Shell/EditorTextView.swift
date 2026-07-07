@@ -16,8 +16,39 @@ final class EditorTextView: NSTextView {
         // During IME composition (Japanese/Chinese/Korean marked text) let AppKit handle the key —
         // rewriting the buffer under a marked range desyncs the input context.
         guard !hasMarkedText(), sel.length == 0 else { super.insertNewline(sender); return }
+        // Return BETWEEN a pair — `{|}` — expands the block (body line + closer on its own line).
+        if let block = IndentEngine.blockNewline(text: string, caret: sel.location, language: editorLanguage) {
+            apply(block); return
+        }
         let insertion = IndentEngine.newlineInsertion(text: string, caret: sel.location, language: editorLanguage)
         insertText(insertion, replacementRange: sel)   // one undoable insert; delegate's textDidChange fires
+    }
+
+    /// Smart pairs: auto-close at boundaries, wrap a selection, STEP OVER an already-present closer.
+    /// Only plain single-character keystrokes are intercepted — IME composition, paste, and every
+    /// programmatic insert go straight through.
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        if !hasMarkedText(), replacementRange.location == NSNotFound,   // a plain keystroke, not a targeted replace
+           let s = insertString as? String,
+           let action = IndentEngine.pairAction(text: string, selection: selectedRange(),
+                                                typed: s, language: editorLanguage) {
+            switch action {
+            case .stepOver:
+                setSelectedRange(NSRange(location: selectedRange().location + 1, length: 0))
+                return
+            case .edit(let e):
+                apply(e); return
+            }
+        }
+        super.insertText(insertString, replacementRange: replacementRange)
+    }
+
+    /// Backspace inside an empty pair deletes both halves — undoing an auto-close with one key.
+    override func deleteBackward(_ sender: Any?) {
+        if !hasMarkedText(), let e = IndentEngine.pairedBackspace(text: string, selection: selectedRange()) {
+            apply(e); return
+        }
+        super.deleteBackward(sender)
     }
 
     override func insertTab(_ sender: Any?) {

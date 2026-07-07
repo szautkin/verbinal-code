@@ -66,6 +66,43 @@ final class EditorTextViewTests: XCTestCase {
         XCTAssertEqual(del.string, "alpha\ngamma\n")
     }
 
+    /// A plain keystroke, as AppKit delivers it (replacementRange = {NSNotFound, 0} → "at the selection").
+    private func type(_ tv: EditorTextView, _ s: String) {
+        tv.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// The smart-pair typing loop end-to-end: open → pair; type the closer → step OVER (no doubling);
+    /// backspace inside the empty pair → both halves gone.
+    func testSmartPairTypeOverAndPairDelete() {
+        let tv = makeView("x = ")
+        tv.setSelectedRange(NSRange(location: 4, length: 0))
+        type(tv, "(")
+        XCTAssertEqual(tv.string, "x = ()")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 5, length: 0), "caret inside the pair")
+        type(tv, ")")
+        XCTAssertEqual(tv.string, "x = ()", "typing the closer steps over — never `())`")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 6, length: 0))
+        tv.setSelectedRange(NSRange(location: 5, length: 0))
+        tv.deleteBackward(nil)
+        XCTAssertEqual(tv.string, "x = ", "backspace in the empty pair removes both halves")
+    }
+
+    func testSmartPairWrapsSelection() {
+        let tv = makeView("hello")
+        tv.setSelectedRange(NSRange(location: 0, length: 5))
+        type(tv, "\"")
+        XCTAssertEqual(tv.string, "\"hello\"")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 1, length: 5), "the wrapped text stays selected")
+    }
+
+    func testReturnBetweenBracesExpandsBlock() {
+        let tv = makeView("if x {}")
+        tv.setSelectedRange(NSRange(location: 6, length: 0))   // between {|}
+        tv.insertNewline(nil)
+        XCTAssertEqual(tv.string, "if x {\n    \n}", "body line + closer on its own line")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 11, length: 0), "caret at the indented body")
+    }
+
     /// An engine command during IME composition must be a no-op (never rewrite under marked text).
     func testCommandDuringMarkedTextIsNoOp() {
         let tv = makeView("let a = 1")

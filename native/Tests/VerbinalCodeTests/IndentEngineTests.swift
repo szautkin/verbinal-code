@@ -142,6 +142,65 @@ final class IndentEngineTests: XCTestCase {
         XCTAssertNil(IndentEngine.commentPrefix(for: .html))
     }
 
+    // MARK: - smart pairs (auto-close / type-over / wrap / pair-delete / block-Return)
+
+    private func pair(_ text: String, _ sel: NSRange, _ typed: String) -> IndentEngine.PairAction? {
+        IndentEngine.pairAction(text: text, selection: sel, typed: typed, language: .swift)
+    }
+
+    func testOpenerPairsAtBoundariesOnly() {
+        // EOL → pair, caret inside.
+        XCTAssertEqual(pair("x = ", NSRange(location: 4, length: 0), "("),
+                       .edit(.init(range: NSRange(location: 4, length: 0), replacement: "()",
+                                   selection: NSRange(location: 5, length: 0))))
+        // Before a word → plain insert (typing around existing code).
+        XCTAssertNil(pair("x = foo", NSRange(location: 4, length: 0), "("))
+        // Before a closer → pair (nesting).
+        XCTAssertNotNil(pair("f()", NSRange(location: 2, length: 0), "("))
+    }
+
+    func testOpenerWrapsSelection() {
+        let a = pair("call arg here", NSRange(location: 5, length: 3), "(")
+        XCTAssertEqual(a, .edit(.init(range: NSRange(location: 5, length: 3), replacement: "(arg)",
+                                      selection: NSRange(location: 6, length: 3))),
+                       "the selection stays selected inside the new pair")
+        XCTAssertEqual(pair("name", NSRange(location: 0, length: 4), "\""),
+                       .edit(.init(range: NSRange(location: 0, length: 4), replacement: "\"name\"",
+                                   selection: NSRange(location: 1, length: 4))), "quotes wrap too")
+    }
+
+    func testCloserAndQuoteStepOver() {
+        XCTAssertEqual(pair("f()", NSRange(location: 2, length: 0), ")"), .stepOver)
+        XCTAssertEqual(pair("\"s\"", NSRange(location: 2, length: 0), "\""), .stepOver)
+        XCTAssertNil(pair("f(x", NSRange(location: 3, length: 0), ")"), "no twin at the caret → plain insert")
+    }
+
+    func testQuoteRefusesToPairAfterWordOrQuote() {
+        XCTAssertNil(pair("it", NSRange(location: 2, length: 0), "'"), "apostrophe after a word: it's, not it''s")
+        XCTAssertNil(pair("\"\"", NSRange(location: 2, length: 0), "\""), "not right after its own kind")
+        XCTAssertNotNil(pair("x = ", NSRange(location: 4, length: 0), "\""), "a fresh string still pairs")
+    }
+
+    func testPairedBackspaceDeletesBothHalves() {
+        XCTAssertEqual(IndentEngine.pairedBackspace(text: "f()", selection: NSRange(location: 2, length: 0)),
+                       .init(range: NSRange(location: 1, length: 2), replacement: "",
+                             selection: NSRange(location: 1, length: 0)))
+        XCTAssertNil(IndentEngine.pairedBackspace(text: "f(x)", selection: NSRange(location: 3, length: 0)),
+                     "a non-empty pair deletes normally")
+    }
+
+    func testBlockNewlineExpandsBetweenBraces() {
+        //          0123456789…       caret between {|} at 11
+        let text = "  if (x) {}"
+        let e = IndentEngine.blockNewline(text: text, caret: 10, language: .swift)
+        XCTAssertEqual(e, .init(range: NSRange(location: 10, length: 0),
+                                replacement: "\n    \n  ",           // indent(2) + unit(2) body, closer at indent(2)
+                                selection: NSRange(location: 15, length: 0)),
+                       "body line at indent+unit, closer on its own line at the original indent")
+        XCTAssertNil(IndentEngine.blockNewline(text: "\"\"", caret: 1, language: .swift), "quotes don't block-expand")
+        XCTAssertNil(IndentEngine.blockNewline(text: "{x}", caret: 2, language: .swift), "only BETWEEN the pair")
+    }
+
     // MARK: - lineCol (the header's Ln/Col readout)
 
     func testLineColBasics() {

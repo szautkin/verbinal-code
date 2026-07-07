@@ -159,6 +159,92 @@ enum IndentEngine {
         return Edit(range: block, replacement: "", selection: NSRange(location: block.location, length: 0))
     }
 
+    // MARK: typing intelligence — smart pairs (auto-close / type-over / wrap / pair-delete / block-Return)
+
+    /// What typing `typed` should do INSTEAD of a plain insert, or nil for the default.
+    enum PairAction: Equatable {
+        case edit(Edit)     // apply as one undoable change
+        case stepOver       // the closer already sits at the caret — just move over it (no edit, no undo entry)
+    }
+
+    private static let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}",
+                                                        "\"": "\"", "'": "'", "`": "`"]
+    private static let closers = Set(")]}")
+
+    /// Smart-pair typing, IntelliJ rules:
+    ///   • an OPENER with a selection WRAPS it (the selection stays selected inside);
+    ///   • an opener at a boundary (before whitespace / a closer / EOL) inserts the PAIR, caret inside —
+    ///     before a word it inserts plain (you're typing around existing code, not opening a region);
+    ///   • a CLOSER (or quote) whose twin already sits at the caret STEPS OVER it;
+    ///   • a QUOTE also refuses to pair right after a word character or its own kind (appending to
+    ///     `it's` or after a closing quote shouldn't spawn `''`).
+    static func pairAction(text: String, selection: NSRange, typed: String,
+                           language: Language) -> PairAction? {
+        guard typed.count == 1, let ch = typed.first else { return nil }
+        let ns = text as NSString
+        let sel = clamp(selection, ns.length)
+        let isQuote = ch == "\"" || ch == "'" || ch == "`"
+
+        // Type-over: the very character being typed is already at the caret (closers + quotes).
+        if sel.length == 0, closers.contains(ch) || isQuote,
+           sel.location < ns.length, ns.character(at: sel.location) == ch.utf16.first! {
+            return .stepOver
+        }
+        guard let close = pairs[ch] else { return nil }
+
+        if sel.length > 0 {   // wrap the selection (openers AND quotes)
+            let inner = ns.substring(with: sel)
+            return .edit(Edit(range: sel, replacement: String(ch) + inner + String(close),
+                              selection: NSRange(location: sel.location + 1, length: sel.length)))
+        }
+
+        // Pair only at a boundary: next is EOL / whitespace / a closer / a quote.
+        if sel.location < ns.length {
+            let next = ns.character(at: sel.location)
+            let nextOK = next == 0x0A || next == 0x0D || next == 0x20 || next == 0x09
+                || closers.contains(Character(UnicodeScalar(next) ?? " "))
+                || next == 0x22 || next == 0x27 || next == 0x60 || next == 0x2C || next == 0x3B || next == 0x3A
+            guard nextOK else { return nil }
+        }
+        if isQuote, sel.location > 0 {   // no pair right after a word char or the same quote
+            let prev = ns.character(at: sel.location - 1)
+            let isWord = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90)
+                || (prev >= 97 && prev <= 122) || prev == 95
+            if isWord || prev == ch.utf16.first! { return nil }
+        }
+        return .edit(Edit(range: sel, replacement: String(ch) + String(close),
+                          selection: NSRange(location: sel.location + 1, length: 0)))
+    }
+
+    /// Backspace inside an EMPTY pair — `(|)`, `"|"` … — deletes BOTH halves; nil for a normal delete.
+    static func pairedBackspace(text: String, selection: NSRange) -> Edit? {
+        guard selection.length == 0, selection.location > 0 else { return nil }
+        let ns = text as NSString
+        guard selection.location < ns.length else { return nil }
+        let prev = Character(UnicodeScalar(ns.character(at: selection.location - 1)) ?? " ")
+        let next = ns.character(at: selection.location)
+        guard let close = pairs[prev], close.utf16.first! == next else { return nil }
+        return Edit(range: NSRange(location: selection.location - 1, length: 2), replacement: "",
+                    selection: NSRange(location: selection.location - 1, length: 0))
+    }
+
+    /// Return BETWEEN a bracket pair — `{|}` and friends — expands the block: open line kept, an
+    /// indented body line for the caret, the closer moved to its own line at the original indent.
+    static func blockNewline(text: String, caret: Int, language: Language) -> Edit? {
+        let ns = text as NSString
+        guard caret > 0, caret < ns.length else { return nil }
+        let prev = Character(UnicodeScalar(ns.character(at: caret - 1)) ?? " ")
+        guard let close = pairs[prev], prev != "\"", prev != "'", prev != "`",
+              close.utf16.first! == ns.character(at: caret) else { return nil }
+        let line = ns.lineRange(for: NSRange(location: caret, length: 0))
+        let head = ns.substring(with: NSRange(location: line.location, length: caret - line.location))
+        let indent = String(head.prefix(while: { $0 == " " || $0 == "\t" }))
+        let unit = indentUnit(for: text)
+        let body = "\n" + indent + unit
+        return Edit(range: NSRange(location: caret, length: 0), replacement: body + "\n" + indent,
+                    selection: NSRange(location: caret + (body as NSString).length, length: 0))
+    }
+
     // MARK: caret readout + bracket matching (display-only consumers — the status line + pair highlight)
 
     /// UTF-16 range covering 1-based `lines` (inclusive; line numbers clamp into the buffer, so a
