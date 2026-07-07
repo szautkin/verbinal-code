@@ -370,7 +370,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.appliedHighlight = highlightedFiles
             var segs: [LineSeg] = []
             for path in highlightedFiles {
-                if let box = coord.renderer?.pickAABB(forID: "file:" + path) {
+                if let box = coord.renderer?.pickAABB(forID: NodeID.file(path)) {
                     segs += Self.boxOutline(box, inflate: 0.085, color: SIMD3<Float>(1.0, 0.62, 0.16))   // warm amber
                 }
             }
@@ -381,7 +381,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.appliedCycles = cycleFiles
             var segs: [LineSeg] = []
             for path in cycleFiles {
-                if let box = coord.renderer?.pickAABB(forID: "file:" + path) {
+                if let box = coord.renderer?.pickAABB(forID: NodeID.file(path)) {
                     segs += Self.boxOutline(box, inflate: 0.10, color: SIMD3<Float>(1.0, 0.16, 0.62))   // magenta
                 }
             }

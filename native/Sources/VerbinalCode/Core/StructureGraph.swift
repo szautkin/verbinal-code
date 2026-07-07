@@ -31,6 +31,37 @@ enum NodeID {
         case .base(let id):          return id          // base ids are already canonical ("base:…")
         }
     }
+
+    // MARK: - decode (the parsing half the doc-comment promised) — the ONE place prefixes are stripped,
+    // so 40+ hand-rolled dropFirst/hasPrefix sites can't drift on a prefix length. GUARDED decoders return
+    // nil for a non-matching id (never raw-passthrough); `plainPath` is the raw-passthrough variant.
+
+    /// Repo-relative path for a `file:` id, else nil. (`file:` is 5 chars.)
+    nonisolated static func filePath(_ id: String) -> String? { id.hasPrefix("file:") ? String(id.dropFirst(5)) : nil }
+    /// The symbol id inside a `fn:` id, else nil. (`fn:` is 3 chars. The symbol id itself may contain
+    /// `#`-separated fields — this does NOT split them; use `fileOf` for the owning path.)
+    nonisolated static func functionID(_ id: String) -> String? { id.hasPrefix("fn:") ? String(id.dropFirst(3)) : nil }
+    /// Module name for a `pkg:` id, else nil. (`pkg:` is 4 chars.)
+    nonisolated static func moduleName(_ id: String) -> String? { id.hasPrefix("pkg:") ? String(id.dropFirst(4)) : nil }
+    /// Directory path for a `dir:` id, else nil. (`dir:` is 4 chars.)
+    nonisolated static func dirPath(_ id: String) -> String? { id.hasPrefix("dir:") ? String(id.dropFirst(4)) : nil }
+
+    /// Strip a `file:` prefix if present, else return the id UNCHANGED — the raw-passthrough decode that
+    /// slab/base keys (`base:`/`slab:` are already canonical) and plain-path callers rely on.
+    nonisolated static func plainPath(_ id: String) -> String { filePath(id) ?? id }
+
+    /// Idempotent `file:` prefix: the id unchanged if already a `file:` id, else `file:`-prefixed. The one
+    /// home for the `x.hasPrefix("file:") ? x : "file:" + x` pattern that was copy-pasted across the MCP
+    /// slab/assign verbs (an agent may pass either a plain path or a canonical file id).
+    nonisolated static func ensureFile(_ id: String) -> String { id.hasPrefix("file:") ? id : file(id) }
+
+    /// The owning FILE path of any node: a `file:` id → its path; a `fn:<path>#…` id → the path before the
+    /// first `#`; anything else → nil. (A `fn:` id with no `#` yields nil — matches the original behaviour.)
+    nonisolated static func fileOf(_ id: String) -> String? {
+        if let p = filePath(id) { return p }
+        if let body = functionID(id), let hash = body.firstIndex(of: "#") { return String(body[..<hash]) }
+        return nil
+    }
 }
 
 enum NodeKind: String, Codable, Sendable, CaseIterable {

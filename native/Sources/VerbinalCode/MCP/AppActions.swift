@@ -203,8 +203,8 @@ struct AppActions {
     /// Select any element by canonical NodeID — bridges the graph to the existing selection (so an agent
     /// can `find_nodes` → `select_node` in one vocabulary).
     func selectNode(_ id: String) -> String {
-        if id.hasPrefix("fn:")  { return selectFunction(String(id.dropFirst(3))) }
-        if id.hasPrefix("file:") { return selectFile(String(id.dropFirst(5))) }
+        if let fn = NodeID.functionID(id) { return selectFunction(fn) }
+        if let p = NodeID.filePath(id) { return selectFile(p) }
         if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; m.selection = [id]; noteReading(id); return "focused \(id)" }
         if id.hasPrefix("dir:") { return "folders aren't directly selectable yet (\(id))" }
         return "unknown node id \(id)"
@@ -222,7 +222,7 @@ struct AppActions {
     /// Accepts a repo-relative file path, a `file:`/`fn:` canonical id, or a raw function id.
     func revealNode(_ id: String) -> String {
         let canonical = (id.hasPrefix("file:") || id.hasPrefix("fn:")) ? id
-                      : (id.contains("#") ? "fn:" + id : "file:" + id)
+                      : (id.contains("#") ? NodeID.function(id) : NodeID.file(id))
         // Frame FIRST — it validates the node actually has a glyph on the board right now (selectFile
         // doesn't), so a bad path returns a real error instead of a rim on nothing.
         let framed = cameraFrame(canonical)
@@ -243,7 +243,7 @@ struct AppActions {
     /// Bulk file MARKS — the Selection tab's Mark menu as one call: spray and/or colour and/or shape over
     /// many files (or the current selection), one rebuild. Empty-string fields CLEAR that mark.
     func markFiles(_ files: [String], spray: String?, color: String?, shape: String?) -> String {
-        let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })
+        let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
         guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
         var did: [String] = []
@@ -272,8 +272,7 @@ struct AppActions {
     func cameraFrame(_ id: String) -> String {
         // Accept BOTH the legacy raw keys (file path / function id) the picker indexes AND the canonical
         // NodeIDs (`file:…` / `fn:…`) every read tool returns — find_nodes → camera_frame must chain.
-        let raw = id.hasPrefix("file:") ? String(id.dropFirst(5))
-                : id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
+        let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id   // strip file:/fn: to the legacy picker key, else raw
         guard let p = m.boardRenderProxy?.focusPoint(forID: id) ?? m.boardRenderProxy?.focusPoint(forID: raw)
         else { return "no board element with id \(id)" }
         m.boardCamera?.glideTarget(to: p, now: CACurrentMediaTime())   // eased glide, consistent with the GUI focus + F frame-selection
@@ -494,17 +493,17 @@ struct AppActions {
 
     /// Recover a function's architectural role: its construct + confidence + the shape it maps to.
     func classifyNode(_ id: String) -> String {
-        let raw = id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
+        let raw = NodeID.functionID(id) ?? id
         let all = m.classifications   // cached per analysis (see AppModel.classifications) — not recomputed per call
         guard let c = all[raw] else { return json(["error": "no such function: \(id)"]) }
-        return json(["node": "fn:" + raw, "construct": c.construct.rawValue,
+        return json(["node": NodeID.function(raw), "construct": c.construct.rawValue,
                      "shape": c.construct.shape.label, "confidence": c.confidence])
     }
 
     /// Pin a function to a construct, locking its shape (overrides the auto-classification). Reuses the
     /// legend's per-instance override, so it persists with the project like any other shape pin.
     func setConstruct(_ id: String, _ construct: String) -> String {
-        let raw = id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
+        let raw = NodeID.functionID(id) ?? id
         guard let c = Construct(rawValue: construct) else {
             return "unknown construct: \(construct) — try one of: \(Construct.allCases.map(\.rawValue).joined(separator: ", "))"
         }
@@ -777,11 +776,11 @@ struct AppActions {
     func deleteSlab(_ id: String) -> String { m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases" }
     func assignToSlab(_ id: String, _ files: [String]) -> String {
         guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "unknown slab \(id) — see list_slabs" }
-        m.assignToSlab(id, Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 }))
+        m.assignToSlab(id, Set(files.map { NodeID.ensureFile($0) }))
         return "moved \(files.count) file(s) onto \(id)"
     }
     func unassignFromSlab(_ id: String, _ files: [String]) -> String {
-        m.unassignFromSlab(id, Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 }))
+        m.unassignFromSlab(id, Set(files.map { NodeID.ensureFile($0) }))
         return "removed \(files.count) file(s) from \(id) (returned to the next slab / auto-base)"
     }
     /// Move files onto ANY island — a base (base:…) or a slab (slab:…). The MCP form of dragging a selection
@@ -790,7 +789,7 @@ struct AppActions {
     /// Undo island overrides (the MCP form of the GUI "Send to auto-base"): clear base pins + drop the
     /// files off their slabs (excluded, so a slab rule can't instantly re-claim them).
     func sendToAutoBase(_ files: [String]) -> String {
-        let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })
+        let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
         guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
         let n = m.sendToAutoBase(use)
@@ -799,7 +798,7 @@ struct AppActions {
 
     func moveToIsland(_ island: String, _ files: [String]) -> String {
         guard !island.isEmpty else { return "missing island" }
-        let explicit = Set(files.map { $0.hasPrefix("file:") ? $0 : "file:" + $0 })
+        let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
         guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
         m.moveFilesToIsland(island, use)

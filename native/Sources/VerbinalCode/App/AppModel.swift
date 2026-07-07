@@ -1164,7 +1164,7 @@ final class AppModel: ObservableObject {
         selectedFunction = nil
         selectedPath = path
         selectedFocusID = path
-        selection = ["file:\(path)"]
+        selection = [NodeID.file(path)]
     }
 
     /// Clear selection AND focus (function/path/focusID) together — the one method behind both the
@@ -1407,7 +1407,7 @@ final class AppModel: ObservableObject {
         overlayChanged()
     }
     /// Strip a `file:` NodeID prefix to the plain repo path (the key `keyByFile` / `basePins` use). Idempotent.
-    static func plainPath(_ id: String) -> String { id.hasPrefix("file:") ? String(id.dropFirst(5)) : id }
+    nonisolated static func plainPath(_ id: String) -> String { NodeID.plainPath(id) }   // one decode impl — see NodeID
     /// RTS "move to island": drop files (`file:`-prefixed ids) onto island `key`. A custom SLAB records them as
     /// manual members; a default BASE records a per-file pin. Either way a file ends up on exactly ONE island
     /// (the other override is cleared). The drag-and-drop drop commit. No-op for an empty set.
@@ -1474,7 +1474,7 @@ final class AppModel: ObservableObject {
     func selectionCoversIsland(_ key: String) -> Bool {
         let sel = selectionFileIDs()
         guard !sel.isEmpty else { return false }
-        let island = Set(effectivePartition.keyByFile.compactMap { $0.value == key ? "file:" + $0.key : nil })
+        let island = Set(effectivePartition.keyByFile.compactMap { $0.value == key ? NodeID.file($0.key) : nil })
         return !island.isEmpty && sel == island
     }
     /// The ISLAND id whose octagon plate a pick lands on — a user SLAB or an auto-BASE (e.g. "public"). Both are
@@ -1820,15 +1820,13 @@ final class AppModel: ObservableObject {
     /// Focus a node in the Code panel (from the Selection tab / a double-click) — sets the editor target
     /// + switches to the Code tab, WITHOUT changing the selection set.
     func openNodeInCode(_ id: String) {
-        if id.hasPrefix("fn:") {
-            let raw = String(id.dropFirst(3))
+        if let raw = NodeID.functionID(id) {
             for fns in functionsByFile.values where !fns.isEmpty {
                 if let f = fns.first(where: { $0.id == raw }) {
                     selectedFunction = f; selectedPath = f.filePath; selectedFocusID = f.id; rightTab = .code; return
                 }
             }
-        } else if id.hasPrefix("file:") {
-            let p = String(id.dropFirst(5))
+        } else if let p = NodeID.filePath(id) {
             selectedPath = p; selectedFunction = nil; selectedFocusID = p; rightTab = .code
         }
     }

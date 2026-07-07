@@ -192,14 +192,7 @@ enum BoardLayout {
         return offs
     }
 
-    nonisolated static func fileOfNode(_ id: String) -> String? {
-        if id.hasPrefix("file:") { return String(id.dropFirst(5)) }
-        if id.hasPrefix("fn:") {
-            let body = id.dropFirst(3)
-            if let hash = body.firstIndex(of: "#") { return String(body[..<hash]) }
-        }
-        return nil
-    }
+    nonisolated static func fileOfNode(_ id: String) -> String? { NodeID.fileOf(id) }   // one decode impl — see NodeID
 
     /// "#RRGGBB" → sRGB triple, or nil when malformed — the strict half of `groupColor`, for callers
     /// that must REJECT bad input (MCP mark_files) instead of falling back to a hashed colour.

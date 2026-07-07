@@ -91,7 +91,7 @@ struct BasesPanel: View {
         .background(focused ? Color.white.opacity(0.07) : .clear)
         .onTapGesture {
             model.focusPlate(base.id)                                  // pop the island + frame the camera
-            model.selection = Set(base.files.map { "file:" + $0 })     // glow its members
+            model.selection = Set(base.files.map { NodeID.file($0) })     // glow its members
         }
         .contextMenu {
             if let dir = base.rootPath {

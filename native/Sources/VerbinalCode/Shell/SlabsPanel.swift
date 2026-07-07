@@ -322,7 +322,7 @@ private struct DefaultIslandRow: View {
             }
             HStack(spacing: 8) {
                 Button {
-                    _ = model.createSlab(name: base.name, members: Set(base.files.map { "file:" + $0 }))
+                    _ = model.createSlab(name: base.name, members: Set(base.files.map { NodeID.file($0) }))
                 } label: { Label("Make slab", systemImage: "plus.square.on.square") }
                     .controlSize(.small).help("Promote to a custom slab (seeded with its files) you can recolour, reshape and move")
                 Spacer()
@@ -376,7 +376,7 @@ private struct IslandFiles: View {
                 Text("No files on this island yet.").font(.cadCaption).foregroundStyle(.secondary).padding(.vertical, 2)
             } else {
                 ForEach(paths.prefix(Self.cap), id: \.self) { path in
-                    let id = "file:" + path
+                    let id = NodeID.file(path)
                     HStack(spacing: 6) {
                         Image(systemName: model.codeGraph.node(id)?.kind.glyphName ?? "doc")
                             .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)

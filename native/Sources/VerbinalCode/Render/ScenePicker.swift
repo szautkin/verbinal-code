@@ -206,7 +206,7 @@ struct ScenePicker {
         }
         // A FILE in FUNCTION view has no pick of its own — its functions do. Resolve the file to the
         // union bbox of its function glyphs so camera_frame / reveal_node work on files in BOTH views.
-        let path = id.hasPrefix("file:") ? String(id.dropFirst(5)) : id
+        let path = NodeID.plainPath(id)
         var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
         var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
         var any = false
@@ -222,7 +222,7 @@ struct ScenePicker {
     /// function glyph belonging to it. Drives the reveal flash.
     func flashIndices(forID id: String) -> [Int] {
         if let i = pickIndexByID[id] { return [i] }
-        let path = id.hasPrefix("file:") ? String(id.dropFirst(5)) : id
+        let path = NodeID.plainPath(id)
         return (0..<picks.count).filter {
             if case .function(let f) = picks[$0].target { return f.filePath == path }
             return false
