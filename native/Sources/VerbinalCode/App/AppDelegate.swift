@@ -249,6 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Navigation by the ANALYZER's graph — definition + callers of the identifier at the caret.
         editorItem("Jump to Definition", #selector(EditorTextView.jumpToDefinition(_:)), "j", [.command, .control])
         editorItem("Find Callers", #selector(EditorTextView.findCallers(_:)), "k", [.command, .control])
+        editorItem("Rename Symbol…", #selector(EditorTextView.renameSymbol(_:)), "\u{F709}", [.shift])   // ⇧F6
 
         // View menu — mirrors the toolbar's key toggles; rebuilt fresh on every open (menuNeedsUpdate)
         // so checkmarks always match the model without state-sync plumbing.

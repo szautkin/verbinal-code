@@ -130,6 +130,23 @@ final class EditorTextView: NSTextView {
         AppModel.shared.findCallers(named: name, from: AppModel.shared.document.path)
     }
 
+    /// ⇧F6: rename the identifier at the caret — same-file applies immediately (one undoable buffer
+    /// replacement); cross-file previews in the Search tab with an Apply bar.
+    @objc func renameSymbol(_ sender: Any?) {
+        guard let (name, _) = identifierAtCaret else { NSSound.beep(); return }
+        let alert = NSAlert()
+        alert.messageText = "Rename “\(name)”"
+        alert.informativeText = "Every whole-word use outside strings and comments, across the repo."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.stringValue = name
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        _ = AppModel.shared.renameSymbol(name, to: field.stringValue.trimmingCharacters(in: .whitespaces))
+    }
+
     /// Right-click: prepend definition/caller jumps for the identifier UNDER THE CLICK (not the
     /// caret) to the standard text-view menu.
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -178,6 +195,9 @@ final class EditorTextView: NSTextView {
         }
         if item.action == #selector(jumpToDefinition(_:)) || item.action == #selector(findCallers(_:)) {
             return identifierAtCaret != nil
+        }
+        if item.action == #selector(renameSymbol(_:)) {
+            return identifierAtCaret != nil && isEditable
         }
         return super.validateUserInterfaceItem(item)
     }

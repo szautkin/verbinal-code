@@ -147,6 +147,16 @@ final class EditorDocument: ObservableObject {
         return onDisk != diskText
     }
 
+    /// Replace the WHOLE buffer programmatically (rename/refactors): the view resyncs via
+    /// bufferVersion (same-file, so the caret keeps its clamped place); dirty is re-measured against
+    /// disk. Distinct from markEdited (typing) — this is an external transformation of the buffer.
+    func replaceEntireText(_ new: String) {
+        text = new
+        isDirty = (new != diskText)
+        bufferVersion += 1
+        if autosaveEnabled, isDirty { autosaveNow() }   // a refactor is a deliberate act — persist like one
+    }
+
     func reloadFromDisk() {
         guard let url, let onDisk = try? String(contentsOf: url, encoding: .utf8) else { return }
         text = onDisk

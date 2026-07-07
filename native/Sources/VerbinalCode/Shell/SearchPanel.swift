@@ -11,6 +11,17 @@ struct SearchPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            if model.pendingRename != nil {   // the previewed rename waits for an explicit go
+                HStack(spacing: 8) {
+                    Image(systemName: "pencil.line").foregroundStyle(.orange)
+                    Text("Preview — nothing changed yet.").font(.cadCaption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { model.cancelPendingRename() }.controlSize(.small)
+                    Button("Apply Rename") { _ = model.applyPendingRename() }
+                        .controlSize(.small).buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 10).padding(.bottom, 6)
+            }
             Divider()
             if model.repo == nil {
                 empty("Open a repo to search it.")

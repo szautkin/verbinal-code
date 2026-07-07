@@ -1292,6 +1292,90 @@ final class AppModel: ObservableObject {
         document.requestReveal(line: line, match: match)
     }
 
+    // MARK: rename symbol (⇧F6 / rename_symbol) — preview-then-apply, buffer-aware
+
+    @Published private(set) var pendingRename: RenameSymbol.Plan?
+
+    /// Rename `name` → `to` across the repo. Same-file-only hits apply IMMEDIATELY (one buffer
+    /// replacement); cross-file plans PREVIEW in the Search tab and wait for Apply — unless `force`
+    /// (the MCP tool's apply=true). Returns the user/agent-facing outcome.
+    @discardableResult
+    func renameSymbol(_ name: String, to: String, force: Bool = false) -> String {
+        guard let repo else { return "no repo open" }
+        let openPath = document.path
+        let result = RenameSymbol.plan(name: name, to: to, paths: repo.files.map(\.path)) { path in
+            path == openPath ? document.text
+                             : try? String(contentsOf: URL(fileURLWithPath: repo.root + "/" + path), encoding: .utf8)
+        }
+        switch result {
+        case .failure(let why):
+            flashInfo("Rename: \(why.message).")
+            return "rename failed: \(why.message)"
+        case .success(let plan):
+            let localOnly = plan.files.count == 1 && plan.files[0].path == openPath
+            if localOnly || force {
+                return applyRename(plan)
+            }
+            pendingRename = plan
+            showSearchResults(renamePreviewHits(plan, root: repo.root),
+                              label: "Rename \(name) → \(to) · \(plan.totalOccurrences) in \(plan.files.count) file(s)")
+            return "preview shown — \(plan.totalOccurrences) occurrence(s) in \(plan.files.count) file(s); apply to proceed"
+        }
+    }
+
+    /// Confirm the previewed rename (the Search tab's Apply bar).
+    @discardableResult
+    func applyPendingRename() -> String {
+        guard let plan = pendingRename else { return "no pending rename" }
+        return applyRename(plan)
+    }
+    func cancelPendingRename() {
+        pendingRename = nil
+        searchLabel = nil
+        searchResults = .empty
+    }
+
+    private func applyRename(_ plan: RenameSymbol.Plan) -> String {
+        guard let root = repo?.root else { return "no repo open" }
+        var failed: [String] = []
+        for f in plan.files {
+            if f.path == document.path {
+                document.replaceEntireText(f.newText)   // the open buffer transforms in place (dirty-aware)
+            } else if (try? Data(f.newText.utf8).write(to: URL(fileURLWithPath: root + "/" + f.path),
+                                                       options: .atomic)) == nil {
+                failed.append(f.path)
+            }
+        }
+        pendingRename = nil
+        if searchLabel?.hasPrefix("Rename ") == true { searchLabel = nil; searchResults = .empty }
+        var summary = "renamed \(plan.name) → \(plan.to): \(plan.totalOccurrences) occurrence(s) in \(plan.files.count) file(s)"
+        if !failed.isEmpty { summary += " — FAILED to write: \(failed.joined(separator: ", "))" }
+        flashInfo(summary.prefix(1).uppercased() + summary.dropFirst() + ".")
+        return summary
+    }
+
+    /// The preview's Search-tab rows: each occurrence with its line text (from the SAME text the
+    /// plan was computed against, buffer included).
+    private func renamePreviewHits(_ plan: RenameSymbol.Plan, root: String) -> ProjectSearch.Result {
+        var files: [ProjectSearch.FileHits] = []
+        for f in plan.files {
+            let text = f.path == document.path ? document.text
+                     : (try? String(contentsOf: URL(fileURLWithPath: root + "/" + f.path), encoding: .utf8)) ?? ""
+            let ns = text as NSString
+            var hits: [ProjectSearch.Hit] = []
+            var seenLines = Set<Int>()
+            for r in f.occurrences where r.location < ns.length {
+                let pos = IndentEngine.lineCol(text: text, caret: r.location)
+                guard seenLines.insert(pos.line).inserted else { continue }
+                let lineRange = ns.lineRange(for: NSRange(location: r.location, length: 0))
+                let lineText = ns.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
+                hits.append(.init(line: pos.line, column: pos.col, lineText: String(lineText.prefix(200))))
+            }
+            files.append(.init(path: f.path, hits: hits))
+        }
+        return .init(files: files, totalHits: plan.totalOccurrences, truncated: false)
+    }
+
     // MARK: definitions & references — the analyzer's own graph answering editor questions
 
     /// Every analyzed function named `name` (exact match — identifiers), deterministic order.

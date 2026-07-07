@@ -1,0 +1,100 @@
+import XCTest
+import TestSupport
+@testable import VerbinalCode
+
+/// Scoped rename: whole-word plans with string/comment protection, back-to-front application, the
+/// same-file fast path (immediate buffer replacement) vs the cross-file preview+Apply flow.
+@MainActor
+final class RenameSymbolTests: XCTestCase {
+
+    func testIdentifierValidation() {
+        XCTAssertTrue(RenameSymbol.isValidIdentifier("run_2"))
+        XCTAssertTrue(RenameSymbol.isValidIdentifier("_private"))
+        XCTAssertFalse(RenameSymbol.isValidIdentifier("2fast"))
+        XCTAssertFalse(RenameSymbol.isValidIdentifier("has space"))
+        XCTAssertFalse(RenameSymbol.isValidIdentifier(""))
+    }
+
+    func testPlanProtectsStringsAndWholeWords() throws {
+        let texts = [
+            "a.py": "run()\nrunner()\nprint(\"run\")  # run comments too\n",
+            "b.py": "x = run\n",
+            "c.py": "nothing\n",
+        ]
+        let plan = try RenameSymbol.plan(name: "run", to: "launch", paths: Array(texts.keys)) { texts[$0] }.get()
+        XCTAssertEqual(plan.files.map(\.path), ["a.py", "b.py"], "sorted; no-hit files dropped")
+        XCTAssertEqual(plan.files[0].occurrences.count, 1,
+                       "runner (not whole-word), the string literal, and the comment are all protected")
+        XCTAssertEqual(plan.files[0].newText, "launch()\nrunner()\nprint(\"run\")  # run comments too\n")
+        XCTAssertEqual(plan.totalOccurrences, 2)
+    }
+
+    func testPlanFailures() {
+        func failure(_ r: Result<RenameSymbol.Plan, RenameSymbol.Failure>) -> RenameSymbol.Failure? {
+            if case .failure(let f) = r { return f }; return nil
+        }
+        XCTAssertEqual(failure(RenameSymbol.plan(name: "a", to: "2x", paths: []) { _ in nil }),
+                       .invalidIdentifier("2x"))
+        XCTAssertEqual(failure(RenameSymbol.plan(name: "a", to: "a", paths: []) { _ in nil }), .sameName)
+        XCTAssertEqual(failure(RenameSymbol.plan(name: "zz", to: "yy", paths: ["a.py"]) { _ in "none here\n" }),
+                       .nothingFound)
+    }
+
+    func testApplyBackToFrontWithLengthChange() {
+        let occ = [NSRange(location: 0, length: 3), NSRange(location: 8, length: 3)]
+        XCTAssertEqual(RenameSymbol.apply(occ, to: "launch", in: "run and run"), "launch and launch")
+    }
+
+    // MARK: model orchestration
+
+    private func repoModel(_ files: [String: String]) throws -> (AppModel, String) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rename-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (name, contents) in files {
+            try contents.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let m = AppModel(defaults: ephemeralDefaults("rename"))
+        m.repo = RepoModel(root: dir.path, files: files.keys.sorted().map { FileEntry(path: $0, loc: 5, bytes: 50) })
+        return (m, dir.path)
+    }
+
+    func testSameFileRenameAppliesImmediatelyToTheBuffer() throws {
+        let (m, root) = try repoModel(["only.py": "def work():\n    return work\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        m.document.load(path: "only.py", root: root)
+        let v0 = m.document.bufferVersion
+        let reply = m.renameSymbol("work", to: "labor")
+        XCTAssertTrue(reply.hasPrefix("renamed work → labor: 2 occurrence(s) in 1 file(s)"), reply)
+        XCTAssertEqual(m.document.text, "def labor():\n    return labor\n", "the buffer transformed in place")
+        XCTAssertGreaterThan(m.document.bufferVersion, v0, "the view resyncs")
+        XCTAssertNil(m.pendingRename)
+    }
+
+    func testCrossFileRenamePreviewsThenApplies() throws {
+        let (m, root) = try repoModel(["a.py": "work()\n", "b.py": "work()\nwork()\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let reply = m.renameSymbol("work", to: "labor")
+        XCTAssertTrue(reply.hasPrefix("preview shown"), reply)
+        XCTAssertNotNil(m.pendingRename)
+        XCTAssertEqual(m.rightTab, .search)
+        XCTAssertEqual(m.searchLabel, "Rename work → labor · 3 in 2 file(s)")
+        // Nothing on disk changed yet.
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/a.py"), encoding: .utf8), "work()\n")
+
+        let applied = m.applyPendingRename()
+        XCTAssertTrue(applied.hasPrefix("renamed work → labor: 3 occurrence(s) in 2 file(s)"), applied)
+        XCTAssertNil(m.pendingRename)
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/a.py"), encoding: .utf8), "labor()\n")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8), "labor()\nlabor()\n")
+    }
+
+    func testCancelPendingRenameChangesNothing() throws {
+        let (m, root) = try repoModel(["a.py": "work()\n", "b.py": "work()\n"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        _ = m.renameSymbol("work", to: "labor")
+        XCTAssertNotNil(m.pendingRename)
+        m.cancelPendingRename()
+        XCTAssertNil(m.pendingRename)
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/a.py"), encoding: .utf8), "work()\n")
+    }
+}
