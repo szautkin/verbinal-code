@@ -49,6 +49,30 @@ that belief is a bug here, even when the code is behaving as designed.
 - **P7 — First-run hint chip** (F7). Once per install, dismissable, fades on first use.
 - **P8 — Test hygiene** (F9). Suites clean up their domains; one-time litter sweep.
 
+## Status — 2026-07-07: ALL PHASES SHIPPED (8 commits on feat/scene-graph)
+
+P1 atlas labels · P2 corner-exact fit + viewport-true captures + window/split fixes · P3 the
+island-commit beat · P4 MCP unknown-arg rejection (immediately caught 2 latent harness bugs) ·
+P5 hub/non-code primacy · P6 drop-to-open + recents · P7 hints chip · P8 defaults-litter fix
+(3,348 plists swept; convergence verified run-over-run: 13 → 0).
+
+End-to-end validation on the final build: flask (true first run, all 9 islands named/framed,
+src focus fills the shot), express (TEST-Manhattan vs LIB hub reads instantly), django (6,000
+files — legible, DOCS muted, DJANGO hub colorful), 601 native + 82 ParserKit tests green,
+0 warnings, MCP coverage 106/106.
+
+**Found, deferred (candidates for the next pass):**
+- Sky channels never render in bases mode: `emitSkyChannels` per-plate anchors look up
+  `plateBounds[module]` with top-level-module keys while archipelago plates key by base id —
+  every anchor misses, beams/beacons silently vanish. (Latent before this pass; surfaced by the
+  fit-framing investigation.)
+- The coverage harness's "restore baseline" leaks persisted toggles (a run leaves bases OFF +
+  dark background behind on the host app).
+- Composition: the whole-world fit leaves sky headroom (content biases low); a vertical-centering
+  refinement of the fit would balance it.
+- Atlas labels read upside-down from the opposite azimuth (map convention; revisit only if it
+  grates). Dock-icon drops need the signed .app's CFBundleDocumentTypes.
+
 ## Verification loop
 
 Rebuild → relaunch fresh-domain instance on the flask clone → `capture_scene` before/after per
