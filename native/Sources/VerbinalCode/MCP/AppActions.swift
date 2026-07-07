@@ -723,6 +723,20 @@ struct AppActions {
         return "applied \(op) to lines \(start)–\(end) of \(path)\(isOpen ? " (open buffer)" : "")"
     }
 
+    /// Move a function's block to another file (edit-gated). apply=false previews the landing.
+    func moveFunction(_ name: String, from: String?, to: String, afterLine: Int?, apply: Bool) -> String {
+        guard !apply else { return m.moveFunction(named: name, from: from, to: to, afterLine: afterLine) }
+        let defs = m.definitions(named: name)
+        guard let fn = defs.first(where: { $0.filePath == from }) ?? (from == nil ? defs.first : nil) else {
+            return "no definition of \(name)\(from.map { " in \($0)" } ?? "") — see find_definitions"
+        }
+        return json(["status": "preview",
+                     "function": name, "from": fn.filePath, "lines": "\(fn.startLine)–\(fn.endLine)",
+                     "to": to, "at": afterLine.map { "after line \($0)" } ?? "end of file",
+                     "note": "textual move — imports/references are yours to reconcile; the analyzer re-runs after",
+                     "next": "call again with apply=true"])
+    }
+
     /// The File ▸ Auto-Save toggle, agent form.
     func setAutosave(_ on: Bool) -> String {
         m.autosaveCodeEdits = on

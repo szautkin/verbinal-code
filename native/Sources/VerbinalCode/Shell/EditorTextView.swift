@@ -161,9 +161,34 @@ final class EditorTextView: NSTextView {
             menu.insertItem(ClosureMenuItem("Find Callers of “\(name)”") {
                 AppModel.shared.findCallers(named: name, from: path)
             }, at: 1)
-            menu.insertItem(.separator(), at: 2)
+            var extra = 2
+            // A function DEFINED in this file can emigrate — the CodeWorld refactor, from the text side.
+            if let path, AppModel.shared.functionsByFile[path]?.contains(where: { $0.name == name }) == true {
+                menu.insertItem(ClosureMenuItem("Move “\(name)” to File…") {
+                    Self.promptMoveFunction(name: name, from: path)
+                }, at: 2)
+                extra = 3
+            }
+            menu.insertItem(.separator(), at: extra)
         }
         return menu
+    }
+
+    /// The Move-to-File prompt: a target path (new files allowed — directories are created).
+    private static func promptMoveFunction(name: String, from: String) {
+        let alert = NSAlert()
+        alert.messageText = "Move “\(name)” to file"
+        alert.informativeText = "The function's block moves to the END of the target (created if new). Imports and references stay yours to reconcile."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "repo-relative path, e.g. src/utils.py"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Move")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let to = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !to.isEmpty else { return }
+        _ = AppModel.shared.moveFunction(named: name, from: from, to: to)
     }
 
     /// Go to Line… (⌘L): a small modal prompt, then select + scroll that line to center.

@@ -1376,6 +1376,52 @@ final class AppModel: ObservableObject {
         return .init(files: files, totalHits: plan.totalOccurrences, truncated: false)
     }
 
+    // MARK: move function (file → file) — the CodeWorld-native refactor
+
+    /// Move `name`'s definition block from its file into `toPath` (created if new; `afterLine` 0 =
+    /// top, nil = end). Buffer-aware like rename: open files transform in their buffers, others on
+    /// disk; the watcher re-analyzes so the function's glyph re-homes on the board.
+    @discardableResult
+    func moveFunction(named name: String, from: String? = nil, to toPath: String,
+                      afterLine: Int? = nil) -> String {
+        guard let root = repo?.root else { return "no repo open" }
+        let defs = definitions(named: name)
+        guard let fn = defs.first(where: { $0.filePath == from }) ?? (from == nil ? defs.first : nil) else {
+            return "no definition of \(name)\(from.map { " in \($0)" } ?? "") — see find_definitions"
+        }
+        func textOf(_ path: String) -> String? {
+            path == document.path ? document.text
+                : (try? String(contentsOf: URL(fileURLWithPath: root + "/" + path), encoding: .utf8))
+        }
+        guard let sourceText = textOf(fn.filePath) else { return "cannot read \(fn.filePath)" }
+        let targetText = textOf(toPath) ?? ""   // absent → a new file is born with the function
+        let position: MoveFunction.Position = afterLine.map { .afterLine($0) } ?? .end
+        switch MoveFunction.plan(name: name, lines: fn.startLine...max(fn.startLine, fn.endLine),
+                                 sourcePath: fn.filePath, sourceText: sourceText,
+                                 targetPath: toPath, targetText: targetText, at: position) {
+        case .failure(let why):
+            flashInfo("Move \(name): \(why.message).")
+            return "move failed: \(why.message)"
+        case .success(let plan):
+            var failed: [String] = []
+            for (path, newText) in [(plan.sourcePath, plan.newSourceText), (plan.targetPath, plan.newTargetText)] {
+                if path == document.path {
+                    document.replaceEntireText(newText)
+                } else {
+                    let url = URL(fileURLWithPath: root + "/" + path)
+                    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                             withIntermediateDirectories: true)   // a brand-new home may need its street built
+                    if (try? Data(newText.utf8).write(to: url, options: .atomic)) == nil { failed.append(path) }
+                }
+            }
+            var summary = "moved \(name): \(plan.sourcePath) → \(plan.targetPath) at line \(plan.targetInsertLine)"
+            if !failed.isEmpty { summary += " — FAILED to write: \(failed.joined(separator: ", "))" }
+            flashInfo(summary.prefix(1).uppercased() + summary.dropFirst()
+                      + ". Imports/references are yours to reconcile.")
+            return summary
+        }
+    }
+
     // MARK: definitions & references — the analyzer's own graph answering editor questions
 
     /// Every analyzed function named `name` (exact match — identifiers), deterministic order.
