@@ -10,6 +10,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var viewBarMenu: NSMenu?
     private var subs = Set<AnyCancellable>()
 
+    /// Finder "Open With", a folder dropped on the DOCK icon, or `open -a VerbinalCode <path>` — all
+    /// deliver URLs here once the bundled app declares `public.folder` in CFBundleDocumentTypes
+    /// (Packaging/Info.plist.template; the bare SwiftPM dev binary has no Info.plist, so only the
+    /// in-window drop works there). Routes through the same guarded open as a window drop.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        AppModel.shared.openDroppedFolder(url)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         // Expose the app's actions over MCP — opt-in, persisted (starts only if the user enabled it).

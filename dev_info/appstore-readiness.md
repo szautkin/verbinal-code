@@ -39,10 +39,13 @@ the same day; what remains is account/packaging work and on-device verification.
 2. **App Group + profile (BLOCKER)**: create the App Group in the developer portal; MAS provisioning
    profile embedding it; codesign the .app with these entitlements (the binary is BOTH the GUI and the
    `mcp` bridge).
-3. **Info.plist / bundle (BLOCKER)**: the repo builds a bare SPM binary — the Xcode app target needs
-   `CFBundleIdentifier`, versions, `LSMinimumSystemVersion 14.0`, `LSApplicationCategoryType`
-   (`public.app-category.developer-tools`), copyright, `ITSAppUsesNonExemptEncryption=false`,
-   `NSPrincipalClass=NSApplication`. NO usage-description strings are needed (no camera/mic/AppleEvents).
+3. **Info.plist / bundle (BLOCKER)**: the repo builds a bare SPM binary — the Xcode app target takes
+   its bundle keys from **`native/Packaging/Info.plist.template`** (identifier placeholder, versions,
+   `LSMinimumSystemVersion 14.0`, `LSApplicationCategoryType public.app-category.developer-tools`,
+   copyright, `ITSAppUsesNonExemptEncryption=false`, `NSPrincipalClass=NSApplication`, and
+   `CFBundleDocumentTypes` claiming `public.folder` as Viewer/Alternate so a repo folder can be
+   dropped on the **Dock icon** — `AppDelegate.application(_:open:)` already routes it). NO
+   usage-description strings are needed (no camera/mic/AppleEvents).
 4. **On a signed sandboxed build, verify end-to-end**: open repo → git listing works (child git inherits
    the parent's scope — the one design bet needing device proof), overlay/marks write, FSEvents fire,
    relaunch reopens the last repo, `VerbinalCode mcp` launched by an MCP client reaches the App Group

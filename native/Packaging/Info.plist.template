@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Canonical Info.plist for the SIGNED .app (Xcode target) — checklist item 3 in
+  dev_info/appstore-readiness.md. The bare SwiftPM dev binary ships no Info.plist; this template is
+  the single in-repo source for the bundle keys so the Xcode target copies values instead of
+  inventing them.
+
+  ⚠ CFBundleIdentifier is the PLACEHOLDER id — replace in lockstep with VerbinalCode.entitlements,
+  MetaRepo/AppContainer.swift (appGroupID) and MCP/MCPServer.swift (appBundleID) per checklist item 1.
+
+  CFBundleDocumentTypes declares `public.folder` as a VIEWER with rank ALTERNATE: this is what makes
+  a repo folder droppable on the DOCK ICON and offered under Finder's "Open With" — while never
+  claiming folders away from Finder as the default handler. AppDelegate.application(_:open:) routes
+  the URLs through the same guarded open as an in-window drop.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.codebg.VerbinalCode</string>
+    <key>CFBundleName</key>
+    <string>Verbinal Code</string>
+    <key>CFBundleDisplayName</key>
+    <string>Verbinal Code</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026. Licensed under MPL-2.0; provided AS IS, no warranty.</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Repository Folder</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>
