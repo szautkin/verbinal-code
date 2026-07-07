@@ -77,6 +77,14 @@ Primary: **Developer Tools**. Secondary: none.
    (Use `testHeroShotOffscreen` → /tmp/verbinal-hero.png as the framing reference; capture real
    windows for submission — App Store screenshots must show actual UI.)
 
+## Required URLs (App Store Connect will not submit without these)
+
+- **Support URL** (required): a reachable page — the GitHub repo's issues page works
+  (e.g. `https://github.com/szautkin/verbinal-code/issues`) or any contact page.
+- **Privacy Policy URL** (required even for "no data collected"): a short page stating exactly
+  that — no data is collected, processed, or transmitted; the app has no network access. Can live
+  in the repo (e.g. `PRIVACY.md` rendered on GitHub) or on any static page.
+
 ## Version
 
 1.0.0 (build 1) — matches Info.plist.template. Bump `CFBundleVersion` per upload.
