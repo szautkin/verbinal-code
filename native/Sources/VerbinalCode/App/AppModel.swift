@@ -1220,6 +1220,10 @@ final class AppModel: ObservableObject {
     /// Whether the right-hand inspector panel is shown (the IDE toolbar's inspector toggle). Persisted.
     @Persisted("VerbinalInspectorVisible") var inspectorVisible: Bool = true
 
+    /// One-shot: the first-run control-hints chip has been dismissed (X, or it timed out after being
+    /// read). Nothing else in the app tells a stranger that drag orbits and ⇧drag selects.
+    @Persisted("VerbinalHintsSeen") var controlHintsSeen: Bool = false
+
     /// Recent projects for the toolbar switcher + File ▸ Open Recent, newest first.
     var recentProjects: [ProjectMeta] {
         projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }

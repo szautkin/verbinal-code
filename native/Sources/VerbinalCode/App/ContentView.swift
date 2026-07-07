@@ -127,6 +127,12 @@ struct ContentView: View {
                 MinimapView(model: model)   // RTS minimap — archipelago geography + the camera frustum; click/drag to move
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(12)
+                if model.repo != nil, !model.controlHintsSeen {
+                    ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 16)
+                        .transition(.opacity)
+                }
                 if let info = model.mcpInfo {
                     VStack {
                         HStack(spacing: 8) {
@@ -559,6 +565,44 @@ struct ContentView: View {
         .padding(28)
         .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// First-run control hints — nothing else tells a stranger that drag orbits and ⇧drag selects (the RTS
+/// grammar is invisible until guessed). Shows over the board once per install while a repo is open;
+/// the X (or a generous read-timeout) persists `VerbinalHintsSeen` and it never returns.
+private struct ControlHintsChip: View {
+    @ObservedObject var model: AppModel
+
+    private func hint(_ key: String, _ does: String) -> some View {
+        HStack(spacing: 4) {
+            Text(key).font(.system(size: 11, weight: .bold, design: .monospaced))
+            Text(does).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+        }
+    }
+    private var dot: some View { Circle().fill(.white.opacity(0.25)).frame(width: 3, height: 3) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            hint("drag", "orbits"); dot
+            hint("⇧ drag", "selects"); dot
+            hint("scroll", "zooms"); dot
+            hint("F", "frames"); dot
+            hint("double-click", "opens code")
+            Button { withAnimation(.easeOut(duration: 0.3)) { model.controlHintsSeen = true } } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Got it — don't show again")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.black.opacity(0.55), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        .onAppear {   // read-timeout: after a minute and a half it has been seen, whatever was clicked
+            DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+                if !model.controlHintsSeen { withAnimation(.easeOut(duration: 0.6)) { model.controlHintsSeen = true } }
+            }
+        }
     }
 }
 
