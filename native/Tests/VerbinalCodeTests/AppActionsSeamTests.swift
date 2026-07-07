@@ -13,10 +13,7 @@ final class AppActionsSeamTests: XCTestCase {
     /// UserDefaults suite (so `@Persisted` state doesn't bleed to/from the singleton), and the test-mode
     /// project store (a per-process temp dir — never the real container).
     @MainActor private func makeFreshModel() -> AppModel {
-        let suite = "verbinal.seam.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        return AppModel(defaults: defaults, autoLoadOnInit: false, liveWatcher: false)
+        return AppModel(defaults: ephemeralDefaults("seam"), autoLoadOnInit: false, liveWatcher: false)
     }
 
     /// A mutating tool dispatched through `AppActions(model: fresh)` changes the FRESH model's state, while

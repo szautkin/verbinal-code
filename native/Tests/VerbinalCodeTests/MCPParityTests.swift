@@ -1,11 +1,12 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// The MCP tools added to reach full parity with GUI-only interactions: reset_lights, clear_category_style,
 /// set_plate_shape(all:), and focus_base (the Bases-panel click). Each uses a fresh ephemeral model.
 @MainActor
 final class MCPParityTests: XCTestCase {
-    private func freshModel() -> AppModel { AppModel(defaults: UserDefaults(suiteName: "parity-\(UUID().uuidString)")!) }
+    private func freshModel() -> AppModel { AppModel(defaults: ephemeralDefaults("parity")) }
 
     func testSetPlateShapeAllClearsOverrides() {
         let m = freshModel(); let a = AppActions(model: m)

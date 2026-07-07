@@ -15,6 +15,47 @@ public enum TestGit {
     }
 }
 
+public extension XCTestCase {
+    /// A unique defaults suite name that ACTUALLY disappears. `removePersistentDomain` alone clears the
+    /// keys but leaves an empty plist behind in ~/Library/Preferences — 1,058 of them had accumulated on
+    /// the dev machine from per-test `UserDefaults(suiteName: "x-\(UUID())")` calls. Teardown clears the
+    /// domain; the bundle-end sweeper below removes the plists (a per-test file delete loses a race with
+    /// cfprefsd, which can flush the emptied domain BACK to disk after the delete).
+    func ephemeralDefaultsSuite(_ label: String) -> String {
+        EphemeralDefaultsSweeper.registerOnce()
+        let name = "VerbinalTest.\(label).\(UUID().uuidString)"
+        addTeardownBlock {
+            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+        }
+        return name
+    }
+
+    /// The common case: a throwaway UserDefaults in its own self-cleaning suite (see above).
+    func ephemeralDefaults(_ label: String) -> UserDefaults {
+        UserDefaults(suiteName: ephemeralDefaultsSuite(label))!
+    }
+}
+
+/// Deletes every residual `VerbinalTest.*` plist when the test bundle finishes — including stragglers
+/// from PREVIOUS runs (the shared recognizable prefix makes each run sweep the last run's tail), so the
+/// litter converges to ~zero instead of growing by a few files per run forever.
+final class EphemeralDefaultsSweeper: NSObject, XCTestObservation {
+    private static let shared = EphemeralDefaultsSweeper()
+    private static var registered = false
+    static func registerOnce() {
+        guard !registered else { return }
+        registered = true
+        XCTestObservationCenter.shared.addTestObserver(shared)
+    }
+    func testBundleDidFinish(_ testBundle: Bundle) {
+        let prefs = ("~/Library/Preferences" as NSString).expandingTildeInPath
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: prefs)) ?? []
+        where f.hasPrefix("VerbinalTest.") && f.hasSuffix(".plist") {
+            try? FileManager.default.removeItem(atPath: prefs + "/" + f)
+        }
+    }
+}
+
 /// A fresh, unique temp directory under NSTemporaryDirectory(), created on disk. Caller deletes it.
 public enum TempDir {
     public static func make(_ prefix: String) throws -> String {

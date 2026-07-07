@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// The committable in-repo overlay copy (`.verbinal-code/overlay.json`): deterministic bytes, the
@@ -112,7 +113,7 @@ final class RepoOverlayStoreTests: XCTestCase {
         ps.saveOverlay(shardOverlay)
         var repoOverlay = SceneOverlay(); repoOverlay.basePins["fresh.swift"] = "base:new"
         ps.repoStore.save(repoOverlay, root: repoRoot.path)
-        XCTAssertEqual(ps.loadOverlay(legacy: UserDefaults(suiteName: "vro-\(UUID().uuidString)")!), repoOverlay,
+        XCTAssertEqual(ps.loadOverlay(legacy: ephemeralDefaults("vro")), repoOverlay,
                        "the committable in-repo copy is the source of truth when present")
 
         // With repo storage enabled, a save lands in BOTH places.
@@ -122,7 +123,7 @@ final class RepoOverlayStoreTests: XCTestCase {
     }
 
     func testAppModelToggleAndExternalChangeAdoption() throws {
-        let model = AppModel(defaults: UserDefaults(suiteName: "vro-model-\(UUID().uuidString)")!)
+        let model = AppModel(defaults: ephemeralDefaults("vro-model"))
         model.projectStore.activate(repoRoot: repoRoot.path, name: "t")
         model.repo = RepoModel(root: repoRoot.path, files: [FileEntry(path: "a.swift", loc: 10, bytes: 100)])
 

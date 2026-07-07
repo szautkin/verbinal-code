@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// The shared board-toggle table (the SSOT that ended the toolbar/menu/context-menu label drift). Each
@@ -7,7 +8,7 @@ import XCTest
 @MainActor
 final class BoardToggleTests: XCTestCase {
     private func model() -> AppModel {
-        AppModel(defaults: UserDefaults(suiteName: "toggle-\(UUID().uuidString)")!)
+        AppModel(defaults: ephemeralDefaults("toggle"))
     }
 
     func testEveryToggleGetSetRoundTripsOnTheModel() {

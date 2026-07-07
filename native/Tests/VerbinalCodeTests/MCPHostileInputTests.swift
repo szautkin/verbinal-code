@@ -11,9 +11,7 @@ import TestSupport
 final class MCPHostileInputTests: XCTestCase {
 
     private func freshModel() -> AppModel {
-        let suite = "verbinal.hostile.\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        let m = AppModel(defaults: UserDefaults(suiteName: suite)!)
+        let m = AppModel(defaults: ephemeralDefaults("hostile"))
         m.repo = RepoModel(root: "/r", files: (0..<5).map { FileEntry(path: "f\($0).ts", loc: 10, bytes: 100) })
         return m
     }

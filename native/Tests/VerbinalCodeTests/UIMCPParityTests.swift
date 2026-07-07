@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// UI↔MCP parity regressions from the 2026-07-06 audit: the fixes ensure a human control and its MCP tool
@@ -6,7 +7,7 @@ import XCTest
 @MainActor
 final class UIMCPParityTests: XCTestCase {
     private func model() -> AppModel {
-        let m = AppModel(defaults: UserDefaults(suiteName: "uimcp-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("uimcp"))
         m.repo = RepoModel(root: "/r", files: [
             FileEntry(path: "src/a.ts", loc: 10, bytes: 100),
             FileEntry(path: "src/b.ts", loc: 10, bytes: 100),

@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// The built-in DEFAULT skip-list: non-source dirs (every dot-dir, plus vendored / build / cache names) are
@@ -7,7 +8,7 @@ import XCTest
 /// `includedDirs` override. See AppModel.defaultSkipDirs / isDefaultSkipName / isFileExcluded.
 final class DefaultSkipTests: XCTestCase {
     @MainActor private func makeModel(_ paths: [String]) -> AppModel {
-        let m = AppModel(defaults: UserDefaults(suiteName: "defskip-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("defskip"))
         m.repo = RepoModel(root: "/r", files: paths.map { FileEntry(path: $0, loc: 100, bytes: 2000) })
         m.functionsByFile = Dictionary(grouping: paths.map {
             FunctionSymbol(name: "fn", filePath: $0, startLine: 1, endLine: 20, kind: .impure, isAsync: false, isExported: true)

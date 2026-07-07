@@ -14,7 +14,7 @@ final class AppModelCoverageTests: XCTestCase {
     /// empty overlay. `basesMode` defaults ON (the archipelago is the headline view). No async analysis runs
     /// (autoLoadOnInit defaults off under tests), so the seeded `functionsByFile`/`callEdges` are authoritative.
     private func makeModel(suite: String = "appmodel-cov") -> AppModel {
-        let m = AppModel(defaults: UserDefaults(suiteName: "\(suite)-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults(suite))
         m.repo = RepoModel(root: "/r", files: [
             FileEntry(path: "src/a.ts", loc: 100, bytes: 1000),
             FileEntry(path: "src/b.test.ts", loc: 40, bytes: 400),

@@ -15,9 +15,7 @@ final class MCPActionsCoverageTests: XCTestCase {
     /// `liveWatcher` OFF under tests (see `AppModel.isRunningTests`), so there's no launch auto-load or live
     /// watcher. Mirrors `MCPParityTests.freshModel()`.
     private func freshModel() -> AppModel {
-        let suite = "verbinal.mcpcov.\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
-        return AppModel(defaults: UserDefaults(suiteName: suite)!)
+        return AppModel(defaults: ephemeralDefaults("mcpcov"))
     }
 
     /// Seed a small two-cluster repo (`src/alpha/*` depends on `src/beta/*`) so the deterministic clustering

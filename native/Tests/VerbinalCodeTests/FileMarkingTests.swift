@@ -21,7 +21,7 @@ final class FileMarkingTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: repoRoot); super.tearDown() }
 
     private func makeModel() -> AppModel {
-        let m = AppModel(defaults: UserDefaults(suiteName: "marks-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("marks"))
         m.repo = RepoModel(root: repoRoot.path, files: [
             FileEntry(path: "src/a.ts", loc: 120, bytes: 1200),
             FileEntry(path: "src/b.ts", loc: 80, bytes: 800),

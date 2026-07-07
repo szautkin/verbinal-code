@@ -54,7 +54,7 @@ final class MinimapTests: XCTestCase {
 
     @MainActor
     func testMinimapRendersOffscreen() throws {
-        let m = AppModel(defaults: UserDefaults(suiteName: "minimap-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("minimap"))
         m.minimapIslands = [
             MinimapIsland(key: "base:src/store", rect: Rect(x: -20, z: -14, w: 14, d: 12)),
             MinimapIsland(key: "base:src/roles", rect: Rect(x: 2, z: -10, w: 16, d: 10)),

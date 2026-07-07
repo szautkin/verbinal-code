@@ -1,24 +1,24 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// `ProjectStore` authored-state persistence + the one-time migration from the pre-project per-repo
 /// `UserDefaults` keys. Uses an isolated defaults suite + a temp store dir so nothing touches the real app.
+/// (The suite comes from `ephemeralDefaultsSuite` — the old per-test "VerbinalMigTests-<UUID>" suites left
+/// their empty plists behind even with removePersistentDomain; 1,058 had piled up in ~/Library/Preferences.)
 @MainActor
 final class ProjectMigrationTests: XCTestCase {
     private var root: URL!
-    private var suiteName: String!
     private var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("VerbinalMig-\(UUID().uuidString)", isDirectory: true)
-        suiteName = "VerbinalMigTests-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = ephemeralDefaults("mig")
     }
     override func tearDown() {
         try? FileManager.default.removeItem(at: root)
-        defaults.removePersistentDomain(forName: suiteName)
         super.tearDown()
     }
 

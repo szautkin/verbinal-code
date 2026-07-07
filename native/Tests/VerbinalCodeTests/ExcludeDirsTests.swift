@@ -1,11 +1,12 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// "Skip directories": a user-chosen excluded dir is dropped from the code graph, the analysis repo, and the
 /// bases clustering (so non-code dirs don't become islands) — persisted per-repo, and recoverable.
 final class ExcludeDirsTests: XCTestCase {
     @MainActor private func makeModel() -> AppModel {
-        let m = AppModel(defaults: UserDefaults(suiteName: "exclude-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("exclude"))
         let paths = ["src/a", "src/b", "docs/x", "docs/y", ".agents/t1", ".agents/t2"]
         m.repo = RepoModel(root: "/r", files: paths.map { FileEntry(path: $0 + ".ts", loc: 100, bytes: 2000) })
         m.functionsByFile = Dictionary(grouping: paths.map {

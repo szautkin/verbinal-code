@@ -10,7 +10,7 @@ import TestSupport
 final class SlabsPanelSnapshotTests: XCTestCase {
     @MainActor
     func testSlabsPanelRendersStorageSection() throws {
-        let m = AppModel(defaults: UserDefaults(suiteName: "slabs-panel-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("slabs-panel"))
         m.repo = RepoModel(root: "/r", files: [
             FileEntry(path: "src/a.ts", loc: 100, bytes: 1000),
             FileEntry(path: "src/b.test.ts", loc: 40, bytes: 400),

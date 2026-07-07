@@ -11,7 +11,7 @@ import TestSupport
 final class SelectionPanelSnapshotTests: XCTestCase {
     @MainActor
     func testSelectionPanelRendersIslandBadges() throws {
-        let m = AppModel(defaults: UserDefaults(suiteName: "sel-panel-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("sel-panel"))
         m.repo = RepoModel(root: "/r", files: [
             FileEntry(path: "src/a.ts", loc: 100, bytes: 1000),
             FileEntry(path: "src/b.test.ts", loc: 40, bytes: 400),

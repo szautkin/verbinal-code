@@ -10,7 +10,7 @@ import TestSupport
 final class BasesPanelSnapshotTests: XCTestCase {
     @MainActor
     func testBasesPanelRendersOffscreen() throws {
-        let m = AppModel(defaults: UserDefaults(suiteName: "bases-panel-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("bases-panel"))
         // A glaciarius-shaped sample: a store hub + decoupled role/shared islands.
         let paths = [
             "src/store/slices/a", "src/store/sagas/b", "src/store/selectors/c",

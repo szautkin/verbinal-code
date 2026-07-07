@@ -114,9 +114,8 @@ final class PersistedTests: XCTestCase {
     /// (not `.standard`), and `autoLoadOnInit: false` means it doesn't auto-load a repo at construction.
     /// This is the end-to-end proof that the `defaults` seam reaches the `@Persisted` wrapper.
     func testInjectedDefaultsReachTheWrapper() {
-        let suite = "VerbinalPersistedTests-\(UUID().uuidString)"
+        let suite = ephemeralDefaultsSuite("persisted")
         let ud = UserDefaults(suiteName: suite)!
-        defer { ud.removePersistentDomain(forName: suite) }
 
         let model = AppModel(defaults: ud, autoLoadOnInit: false, liveWatcher: false)
         XCTAssertNil(model.repo, "autoLoadOnInit: false → no launch-time auto-load")
@@ -134,9 +133,7 @@ final class PersistedTests: XCTestCase {
     /// the INJECTED `makeWatcher` instead of constructing a real `RepoWatcher` directly. Stops immediately so
     /// no FSEvents stream lingers.
     func testWatchEnabledUsesInjectedWatcherFactory() {
-        let suite = "VerbinalPersistedTests-\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suite)!
-        defer { ud.removePersistentDomain(forName: suite) }
+        let ud = ephemeralDefaults("persisted")
 
         // A unique, empty temp dir for the repo root → the real FSEvents stream the watcher opens sees no
         // churn (nothing to fire) and is torn down immediately.

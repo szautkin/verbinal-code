@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// The IDE chrome's model logic: the fixed tool palette (BoardTool over the four exclusive mode
@@ -6,7 +7,7 @@ import XCTest
 @MainActor
 final class IDEChromeTests: XCTestCase {
     private func makeModel() -> AppModel {
-        let m = AppModel(defaults: UserDefaults(suiteName: "chrome-\(UUID().uuidString)")!)
+        let m = AppModel(defaults: ephemeralDefaults("chrome"))
         m.repo = RepoModel(root: "/r", files: [
             FileEntry(path: "src/a.ts", loc: 100, bytes: 1000),
             FileEntry(path: "lib/x.ts", loc: 80, bytes: 800),
