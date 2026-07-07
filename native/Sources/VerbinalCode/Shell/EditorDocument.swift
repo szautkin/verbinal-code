@@ -73,6 +73,7 @@ final class EditorDocument: ObservableObject {
             text = ""   // not on disk yet — a legitimately empty start
         }
         diskText = text
+        diskStamp = self.url.flatMap { statStamp($0) }
         isDirty = false
         diagnostics = []
         bufferVersion += 1
@@ -105,6 +106,7 @@ final class EditorDocument: ObservableObject {
         if hasExternalChange() { return }   // includes "disk no longer decodes" — never write blind
         guard (try? Data(text.utf8).write(to: url, options: .atomic)) != nil else { return }
         diskText = text
+        diskStamp = statStamp(url)
         isDirty = false
     }
 
@@ -145,6 +147,7 @@ final class EditorDocument: ObservableObject {
         let reformatted = (formatted != text)
         text = formatted
         diskText = formatted
+        diskStamp = statStamp(url)
         isDirty = false
         if reformatted { bufferVersion += 1 }   // tell the editor to re-sync the (now tidied) buffer
         return .saved
@@ -155,10 +158,24 @@ final class EditorDocument: ObservableObject {
     /// as "don't write", never as "all clear".
     func hasExternalChange() -> Bool {
         guard let url else { return false }
+        // STAT FIRST: this runs on every autosave tick and every ⌘S — re-reading the whole file on
+        // the main actor each time beachballs on iCloud/SMB volumes. The full content compare only
+        // runs when size or mtime moved (covers touch-without-change).
+        if let stamp = diskStamp, statStamp(url) == stamp { return false }
         guard let onDisk = try? String(contentsOf: url, encoding: .utf8) else {
             return FileManager.default.fileExists(atPath: url.path)
         }
         return onDisk != diskText
+    }
+
+    /// (size, mtime) of the file we last loaded/saved — the cheap first line of conflict detection.
+    private var diskStamp: FileStamp?
+    private struct FileStamp: Equatable { let size: Int; let mtime: Date }
+    private func statStamp(_ url: URL) -> FileStamp? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (a[.size] as? NSNumber)?.intValue,
+              let mtime = a[.modificationDate] as? Date else { return nil }
+        return FileStamp(size: size, mtime: mtime)
     }
 
     /// Replace the WHOLE buffer programmatically (rename/refactors): the view resyncs via
@@ -176,6 +193,7 @@ final class EditorDocument: ObservableObject {
         guard let url, let onDisk = try? String(contentsOf: url, encoding: .utf8) else { return }
         text = onDisk
         diskText = onDisk
+        diskStamp = statStamp(url)
         isDirty = false
         diagnostics = []
         bufferVersion += 1

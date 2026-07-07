@@ -56,7 +56,11 @@ enum Analyzer {
             for f in r.files {
                 if Task.isCancelled { return .cancelled }
                 let full = readRoot + "/" + f.path
-                if let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
+                // Size-gate BEFORE reading (f.bytes was statted at load): the old order read a
+                // 500MB blob into memory just to discard it — and force-downloaded dataless
+                // iCloud files it was about to reject.
+                if f.bytes < 1_500_000,
+                   let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
                    let s = String(data: data, encoding: .utf8) {
                     warm[f.path] = s.components(separatedBy: "\n")
                 }
@@ -80,7 +84,10 @@ enum Analyzer {
         struct FileExtract { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String] }
         let extracted: [FileExtract?] = ParallelMerge.map(r.files) { f in
             let full = readRoot + "/" + f.path
-            guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
+            // Size-gate BEFORE reading — see the warm path above; ×cores parallel reads made the
+            // eager-read-then-discard shape a multi-GB transient spike on blob-heavy repos.
+            guard f.bytes < 1_500_000,
+                  let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
                   let content = String(data: data, encoding: .utf8) else { return nil }
             return FileExtract(path: f.path,
                                syms: FunctionExtractor.extract(path: f.path, content: content),

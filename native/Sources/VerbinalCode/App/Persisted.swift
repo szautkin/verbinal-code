@@ -62,7 +62,14 @@ struct Persisted<Value> {
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
         where Value == Float {
         self.onSet = onSet
-        self.get = { $0.object(forKey: key) != nil ? $0.float(forKey: key) : wrappedValue }
+        // Read-side sanitization: a corrupted/wrong-typed value must fall back to the CODED default,
+        // not 0 (float(forKey:) returns 0 for a String — keyIntensity 0 = a near-black board with no
+        // visible cause), and a persisted NaN/inf must never reach the render uniforms.
+        self.get = {
+            guard let n = $0.object(forKey: key) as? NSNumber else { return wrappedValue }
+            let f = n.floatValue
+            return f.isFinite ? f : wrappedValue
+        }
         self.set = { $0.set($1, forKey: key) }
     }
     /// RawRepresentable<String> enums (NoiseDisplay / PlateShape / BackgroundStyle / MaterialFinish / LightMode).

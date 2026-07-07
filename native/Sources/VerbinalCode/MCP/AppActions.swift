@@ -578,7 +578,7 @@ struct AppActions {
             return "no such project: \(id) (use list_projects for ids)"
         }
         if m.document.isDirty { _ = m.document.save() }   // switching repos must not silently orphan unsaved editor edits
-        m.load(root: p.repoRoot)
+        m.load(root: p.repoRoot, interactive: false)
         return "opening project \(p.name) — \(p.repoRoot)"
     }
 
@@ -614,7 +614,7 @@ struct AppActions {
         guard !p.isEmpty else { return "no path" }
         let root = RepoLoader.gitToplevel(of: p) ?? p
         if m.document.isDirty { _ = m.document.save() }   // don't drop unsaved editor edits when switching repos
-        m.load(root: root)
+        m.load(root: root, interactive: false)
         return "loading \(root)"
     }
     /// Fit the camera to the current selection (or ease home when empty) — the F key / toolbar scope button.

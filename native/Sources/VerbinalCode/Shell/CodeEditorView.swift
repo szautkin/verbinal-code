@@ -351,10 +351,15 @@ struct CodeEditorView: NSViewRepresentable {
 
             ts.beginEditing()
             ts.addAttribute(.foregroundColor, value: SyntaxTheme.plain, range: full)
-            for token in tokens {
-                let r = IndentEngine.clamp(token.range, len)
-                guard r.length > 0 else { continue }
-                ts.addAttribute(.foregroundColor, value: SyntaxTheme.color(token.kind), range: r)
+            // Degrade before we stall: a near-cap minified/generated file can carry hundreds of
+            // thousands of tokens, and one addAttribute per token on the MAIN thread is a
+            // multi-second freeze while typing. Past the cap the file reads in plain text.
+            if tokens.count <= 60_000 {
+                for token in tokens {
+                    let r = IndentEngine.clamp(token.range, len)
+                    guard r.length > 0 else { continue }
+                    ts.addAttribute(.foregroundColor, value: SyntaxTheme.color(token.kind), range: r)
+                }
             }
             ts.removeAttribute(.backgroundColor, range: full)
             if let spot {

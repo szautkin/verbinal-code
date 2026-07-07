@@ -50,7 +50,9 @@ enum IncrementalAnalysis {
         // retained contentsByFile stay raw.)
         func maskedMap<S: Sequence>(_ files: S) -> [String: [String]] where S.Element == String {
             var m: [String: [String]] = [:]
-            for f in files { if let raw = cbf[f] { m[f] = FunctionExtractor.maskedLines(raw, path: f) } }
+            // Cache miss → re-read: the retained cache is memory-capped (huge files aren't kept),
+            // so the full-rebuild path must fall back to disk instead of silently losing edges.
+            for f in files { if let raw = cbf[f] ?? readLines(f) { m[f] = FunctionExtractor.maskedLines(raw, path: f) } }
             return m
         }
         let maskedTouched = maskedMap(touched)   // masked source for the touched files' body scans

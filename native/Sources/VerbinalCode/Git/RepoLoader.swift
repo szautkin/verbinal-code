@@ -9,12 +9,13 @@ enum RepoLoader {
     /// Settable for injection in tests; production-identical to the real shell-out.
     static var git: GitRunning = SystemGitRunner.shared
 
-    /// What a load actually produced — the caller surfaces walk-mode and truncation to the user
-    /// instead of silently pretending everything is a complete git repo.
+    /// What a load actually produced — the caller surfaces walk-mode, truncation, and unreadable
+    /// subtrees to the user instead of silently pretending everything is a complete git repo.
     struct LoadOutcome {
         let model: RepoModel
-        let viaWalk: Bool      // git couldn't list (no CLT / not a repo) — filesystem walk used
-        let truncated: Bool    // the folder has MORE than maxFiles; the board shows the first slice
+        let viaWalk: Bool          // git couldn't list (no CLT / not a repo) — filesystem walk used
+        let truncated: Bool        // the folder has MORE than maxFiles; the board shows the first slice
+        var unreadableDirs: Int = 0   // permission-denied subtrees the walk could not enter
     }
 
     /// Resolve a repo root from `--repo <path>`, `VERBINAL_REPO`, then the cwd.
@@ -47,9 +48,11 @@ enum RepoLoader {
 
     /// Directory names the WALK fallback never descends into — dependency/build/output junk that
     /// git's --exclude-standard would normally hide. Dot-directories are skipped wholesale.
+    /// Deliberately NOT listed (review catch): `bin`, `vendor`, `out`, `obj` — commonly TRACKED
+    /// source (Rails bin/, Go vendor/); wrongly hiding real code is worse than showing some junk.
     static let walkSkipDirs: Set<String> = [
-        "node_modules", "__pycache__", "Pods", "DerivedData", "build", "dist", "out",
-        "target", "vendor", "coverage", "venv", "bin", "obj",
+        "node_modules", "__pycache__", "Pods", "DerivedData", "build", "dist",
+        "target", "coverage", "venv",
     ]
 
     /// The repo's working-tree files (tracked + untracked-non-ignored) with size + LOC — the git-aware
@@ -72,10 +75,14 @@ enum RepoLoader {
 
     /// The current file set for the watcher/loader, git-first with the walk fallback — the ONE
     /// membership choke point, so live loads, incremental diffs, and git-less mode can't disagree.
+    /// The empty-git-repo rule MIRRORS loadOutcome exactly: when git ANSWERS with an empty listing
+    /// for a real repo (all-ignored / fresh init), the walk must not resurrect the ignored files
+    /// the loader refused to show (a `.gitignore` edit used to flip the watcher into walk mode).
     static func workingPaths(root: String, maxFiles: Int = 6000) -> [String] {
         if let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
             let rels = GitParse.nulPaths(listing)
             if !rels.isEmpty { return Array(rels.prefix(maxFiles)) }
+            if FileManager.default.fileExists(atPath: root + "/.git") { return [] }
         }
         return walk(root: root, maxFiles: maxFiles).paths
     }
@@ -86,19 +93,26 @@ enum RepoLoader {
     }
 
     /// The junk-skipping filesystem walk: every regular non-hidden file below `root`, skipping
-    /// dot-directories and `walkSkipDirs` at ANY depth. Deterministic order (git-less loads must be
-    /// stable across relaunches for the auto-base layout).
-    static func walk(root: String, maxFiles: Int = 6000) -> (paths: [String], truncated: Bool) {
+    /// dot-directories and `walkSkipDirs` at ANY depth. The truncation slice is the
+    /// LEXICOGRAPHICALLY-FIRST maxFiles — collected in full, then sorted, then cut. Cutting in
+    /// enumerator order picked a filesystem-hash-order subset (review catch: creating unrelated
+    /// files silently SWAPPED which files the board showed, and the watcher flapped membership on
+    /// every tick). Permission-denied subtrees are counted, not swallowed.
+    static func walk(root: String, maxFiles: Int = 6000) -> (paths: [String], truncated: Bool, unreadableDirs: Int) {
         let fm = FileManager.default
         // The enumerator hands back PHYSICAL paths (/private/var/…) even when root came in through a
         // symlink (/var/… — every macOS temp dir does this): relativize against the resolved root.
         let resolvedRoot = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
         let base = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+        var unreadable = 0
         guard let en = fm.enumerator(at: URL(fileURLWithPath: root),
                                      includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-                                     options: [.skipsHiddenFiles]) else { return ([], false) }
-        var paths: [String] = []
-        var truncated = false
+                                     options: [.skipsHiddenFiles],
+                                     errorHandler: { _, _ in unreadable += 1; return true }) else {
+            return ([], false, 0)
+        }
+        var all: [String] = []
+        let hardCap = maxFiles * 20   // bound pathological folders (collect enough to sort fairly, not 1M paths)
         for case let url as URL in en {
             let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
             if vals?.isDirectory == true {
@@ -106,11 +120,12 @@ enum RepoLoader {
                 continue
             }
             guard vals?.isRegularFile == true else { continue }
-            if paths.count >= maxFiles { truncated = true; break }
+            if all.count >= hardCap { break }
             let physical = url.resolvingSymlinksInPath().path
-            paths.append(physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent)
+            all.append(physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent)
         }
-        return (paths.sorted(), truncated)
+        let sorted = all.sorted()
+        return (Array(sorted.prefix(maxFiles)), sorted.count > maxFiles, unreadable)
     }
 
     /// Stat one repo-relative file → size + LOC, or nil if unreadable (e.g. deleted).
@@ -119,7 +134,13 @@ enum RepoLoader {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: full),
               let size = (attrs[.size] as? NSNumber)?.intValue else { return nil }
         var loc = 0
-        if size < 2_000_000, let content = try? String(contentsOfFile: full, encoding: .utf8) {
+        // Dataless iCloud files (evicted, ☁️ in Finder) must not be force-downloaded just to count
+        // lines — on a 6000-file evicted repo that turns "open folder" into a full-repo download.
+        // They join the board with loc 0; content fills in lazily once the file is materialized.
+        let url = URL(fileURLWithPath: full)
+        let isDataless = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))
+            .flatMap(\.ubiquitousItemDownloadingStatus).map { $0 != .current } ?? false
+        if size < 2_000_000, !isDataless, let content = try? String(contentsOfFile: full, encoding: .utf8) {
             loc = content.utf8.lazy.filter { $0 == 0x0A }.count
         }
         return FileEntry(path: path, loc: loc, bytes: size)
@@ -175,6 +196,7 @@ enum RepoLoader {
         FileHandle.standardError.write(Data("[verbinal] walk-mode root=\(root) files=\(files.count)\n".utf8))
         #endif
         return LoadOutcome(model: RepoModel(root: root, files: files),
-                           viaWalk: true, truncated: walked.truncated)
+                           viaWalk: true, truncated: walked.truncated,
+                           unreadableDirs: walked.unreadableDirs)
     }
 }

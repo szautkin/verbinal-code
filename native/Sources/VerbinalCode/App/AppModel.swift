@@ -51,6 +51,20 @@ final class AppModel: ObservableObject {
     /// Per-file source lines, retained after analysis so the live watcher can re-parse only the files
     /// that changed and rebuild the call graph from memory — never re-reading unchanged files from disk.
     var contentsByFile: [String: [String]] = [:]
+
+    /// Memory cap for the retained line cache: files above ~512KB of source aren't kept (the
+    /// incremental path re-reads misses from disk). Without this, 6000 near-cap files could pin
+    /// multi-GB of Strings for the watcher's convenience.
+    nonisolated static func trimmedContentsCache(_ c: [String: [String]]) -> [String: [String]] {
+        c.filter { entry in
+            var bytes = 0
+            for l in entry.value {
+                bytes += l.utf8.count + 1
+                if bytes > 524_288 { return false }
+            }
+            return true
+        }
+    }
     @Published var sceneVersion = 0 {
         didSet {
             if highlightCycles { recomputeCycleHighlight() }   // keep the cycle overlay in step with edits
@@ -982,7 +996,9 @@ final class AppModel: ObservableObject {
         load(root: root)
     }
 
-    func load(root: String) {
+    /// `interactive: false` = agent/MCP-initiated: a failure must NEVER park the main thread in
+    /// a modal alert nobody at the keyboard can dismiss — it flashes instead.
+    func load(root: String, interactive: Bool = true) {
         let switchingRepo = (repo?.root != root)
         stopWatching()            // a new load supersedes the old repo entirely — stop watching it first
         // Leaving any History time-travel view: drop the extracted tree + the "viewing" state. The commit
@@ -996,14 +1012,14 @@ final class AppModel: ObservableObject {
         buildProgress = BuildProgress(phase: .reading)
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let r = RepoLoader.loadOutcome(root: root)
-            await self?.finishLoading(r, root: root, gen: gen)
+            await self?.finishLoading(r, root: root, gen: gen, interactive: interactive)
         }
     }
 
     /// Apply an off-main load result on the main actor. On failure, surface WHY (instead of silently
     /// leaving the previous repo on screen). A separate method so the detached task hops via `self?.…`
     /// instead of capturing `self` inside a nested closure — the latter is a Swift 6 concurrency error.
-    private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int) {
+    private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int, interactive: Bool = true) {
         guard gen == loadGen else { return }   // a newer load (or applyRepoChanges) superseded this one
         buildProgress = nil
         if let r {
@@ -1017,6 +1033,9 @@ final class AppModel: ObservableObject {
                              : "Opened without git — the History timeline needs the Xcode Command Line Tools (xcode-select --install).")
             }
             if r.truncated { notes.append("Large folder: showing the first \(r.model.files.count) files.") }
+            if r.unreadableDirs > 0 {
+                notes.append("\(r.unreadableDirs) folder(s) couldn't be read (permissions) and aren't shown.")
+            }
             if !notes.isEmpty { flashInfo(notes.joined(separator: " ")) }
             return
         }
@@ -1033,14 +1052,14 @@ final class AppModel: ObservableObject {
             title = "Couldn’t open that folder"
             message = "“\((root as NSString).lastPathComponent)” has no readable files to show — pick a folder that contains source code."
         }
-        if NSApp.isRunning {
+        if interactive, NSApp.isRunning {
             let a = NSAlert()
             a.messageText = title
             a.informativeText = message
             a.runModal()
         } else {
-            // Headless (tests, agent-launched loads before the event loop): a modal here HANGS the
-            // process — the flash strip carries the same explanation without blocking anything.
+            // Agent-initiated (MCP) or headless: a modal would park the main thread with nobody at
+            // the keyboard to dismiss it — the flash strip carries the same explanation instead.
             flashInfo("\(title) — \(message)")
         }
     }
@@ -1709,8 +1728,13 @@ final class AppModel: ObservableObject {
     func setRepoStorage(_ on: Bool) {
         guard let root = repo?.root else { return }
         if on {
-            projectStore.repoStore.save(overlay, root: root)
+            let wrote = projectStore.repoStore.save(overlay, root: root)
             projectStore.repoStore.saveMarks(currentRepoMarks, root: root)   // marks ride along with the layout
+            if !wrote {
+                // Read-only checkout / newer-schema file: the toggle will snap back below — SAY WHY,
+                // or the user believes their layout is committed when nothing was written.
+                flashInfo("Couldn’t write .verbinal-code/ in the repo (read-only volume, or the file was written by a newer version) — layout stays in the app only.")
+            }
         } else {
             projectStore.repoStore.remove(root: root)   // removes overlay.json + marks.json (+ the empty dir)
         }
@@ -2447,7 +2471,7 @@ final class AppModel: ObservableObject {
                 return   // a newer load superseded this analysis mid-flight — commit nothing
             case .warm(let contents):
                 let filled = contents   // immutable snapshot for the concurrent hop (Swift-6 Sendable capture)
-                await MainActor.run { if gen == self.loadGen { self.contentsByFile = filled } }
+                await MainActor.run { if gen == self.loadGen { self.contentsByFile = Self.trimmedContentsCache(filled) } }
             case .full(let result):
                 await MainActor.run {
                     guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
@@ -2455,7 +2479,7 @@ final class AppModel: ObservableObject {
                     self.importsByFile = result.importsByFile
                     self.callEdges = result.callEdges
                     self.externalRefs = result.externalRefs
-                    self.contentsByFile = result.contentsByFile   // retained for the live watcher's incremental re-parse
+                    self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)   // memory-capped watcher cache
                     self.sceneVersion += 1
                     self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
                 }
@@ -2532,27 +2556,33 @@ final class AppModel: ObservableObject {
             let touched = added.union(modified)
             let result = IncrementalAnalysis.apply(touched: touched, removed: removed, base: base) { rel in
                 let full = root + "/" + rel
-                guard let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
+                // Stat-first: never read a blob just to discard it (one syscall vs a 500MB read).
+                let size = ((try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? NSNumber)?.intValue ?? .max
+                guard size < 1_500_000,
+                      let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
                       let s = String(data: data, encoding: .utf8) else { return nil }
                 return s.components(separatedBy: "\n")
             }
             if Task.isCancelled { return }
-            await MainActor.run {
-                guard gen == self.loadGen else { return }
+            let applied = await MainActor.run { () -> Bool in
+                guard gen == self.loadGen else { return false }
                 self.repo = RepoModel(root: root, files: current)
                 self.tree = FileTree.build(from: current)
                 self.functionsByFile = result.functionsByFile
                 self.importsByFile = result.importsByFile
-                self.contentsByFile = result.contentsByFile
+                self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)
                 self.callEdges = result.callEdges
                 self.externalRefs = result.externalRefs
                 self.pruneSelection(toFiles: currentPaths)
                 self.lastChangedFiles = Array(touched)   // little devs visit the changed files
                 self.animateNextReveal = false
                 self.sceneVersion += 1
+                return true
             }
-            // Keep the persisted snapshot in step with the live model so the next reopen stays warm.
-            if let projID {
+            // Keep the persisted snapshot in step with the live model so the next reopen stays warm —
+            // but ONLY if this batch actually applied: a superseded batch finishing late used to
+            // clobber the newer batch's snapshot (stale last-writer-wins on the warm start).
+            if applied, let projID {
                 store.save(RepoSnapshot(files: current, functionsByFile: result.functionsByFile,
                                         importsByFile: result.importsByFile, callEdges: result.callEdges,
                                         externalRefs: result.externalRefs), .snapshot, project: projID)
