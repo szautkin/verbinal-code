@@ -169,6 +169,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let saveAs = NSMenuItem(title: "Save As…", action: #selector(saveFileAs), keyEquivalent: "S")
         saveAs.target = self
         fileMenu.addItem(saveAs)
+        // Auto-save: raw idle-writes of the code buffer (⌘S stays the format-and-save). Checkmark
+        // reflects the persisted pref; ClosureMenuItem re-reads state each time the menu opens.
+        fileMenu.addItem(ClosureMenuItem("Auto-Save Code Edits",
+                                         state: { AppModel.shared.autosaveCodeEdits ? .on : .off }) {
+            AppModel.shared.autosaveCodeEdits.toggle()
+        })
         fileMenu.addItem(.separator())
         let export = NSMenuItem(title: "Export Board Image…", action: #selector(exportBoardImage), keyEquivalent: "e")
         export.keyEquivalentModifierMask = [.command, .shift]

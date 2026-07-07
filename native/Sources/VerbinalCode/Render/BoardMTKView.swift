@@ -402,14 +402,23 @@ final class BoardMTKView: MTKView {
 
 /// An NSMenuItem that runs a Swift closure when chosen (NSMenuItem's target/action is selector-based, so
 /// the contextual-menu builder uses this to attach AppModel actions inline).
-final class ClosureMenuItem: NSMenuItem {
+final class ClosureMenuItem: NSMenuItem, NSMenuItemValidation {
     private let handler: () -> Void
-    init(_ title: String, checked: Bool = false, _ handler: @escaping () -> Void) {
+    private let stateProvider: (() -> NSControl.StateValue)?
+    /// `checked` sets a one-time checkmark; `state` re-reads it every time the menu opens (AppKit
+    /// validates items against their target), so a toggle backed by live model state never goes stale.
+    init(_ title: String, checked: Bool = false, state: (() -> NSControl.StateValue)? = nil,
+         _ handler: @escaping () -> Void) {
         self.handler = handler
+        self.stateProvider = state
         super.init(title: title, action: #selector(fire), keyEquivalent: "")
         self.target = self
-        self.state = checked ? .on : .off
+        self.state = state?() ?? (checked ? .on : .off)
     }
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
     @objc private func fire() { handler() }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let stateProvider { menuItem.state = stateProvider() }
+        return true
+    }
 }

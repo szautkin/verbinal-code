@@ -956,6 +956,7 @@ final class AppModel: ObservableObject {
         self.watch = WatchController(model: self, makeWatcher: makeWatcher, liveWatcher: liveWatcher)
         self.history = HistoryController(model: self)
         self.overlayController = OverlayController(model: self)
+        document.autosaveEnabled = autosaveCodeEdits   // apply the persisted pref (the onSet hook only fires on writes)
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
         guard autoLoadOnInit else { return }
@@ -1223,6 +1224,12 @@ final class AppModel: ObservableObject {
     /// One-shot: the first-run control-hints chip has been dismissed (X, or it timed out after being
     /// read). Nothing else in the app tells a stranger that drag orbits and ⇧drag selects.
     @Persisted("VerbinalHintsSeen") var controlHintsSeen: Bool = false
+
+    /// Auto-save code edits after a typing pause (File ▸ Auto-Save Code Edits). Mirrored onto the
+    /// document (which owns the timer) so the pref survives relaunch while EditorDocument stays
+    /// defaults-free. Raw writes only — ⌘S remains the format-and-save.
+    @Persisted("VerbinalAutosave", onSet: { $0.document.autosaveEnabled = $0.autosaveCodeEdits })
+    var autosaveCodeEdits: Bool = true
 
     /// Recent projects for the toolbar switcher + File ▸ Open Recent, newest first.
     var recentProjects: [ProjectMeta] {

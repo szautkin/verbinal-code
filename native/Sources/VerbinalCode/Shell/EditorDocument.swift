@@ -30,6 +30,15 @@ final class EditorDocument: ObservableObject {
     private var url: URL?
     private(set) var isOversize = false                // loaded as a too-large placeholder → never savable
 
+    /// Auto-save: after `autosaveDelay` of typing idle, write the RAW buffer to disk. Raw on purpose —
+    /// running SourceFormatter here would eat the trailing space you just typed mid-thought; normalize
+    /// stays an EXPLICIT-⌘S behavior. No bufferVersion bump (the buffer didn't change, only the disk),
+    /// so the text view is never disturbed. An external-conflict autosave SKIPS silently (stays dirty;
+    /// the explicit save path surfaces the conflict) — an idle timer must never alert-spam.
+    var autosaveEnabled = true                          // mirrored from AppModel's persisted setting
+    var autosaveDelay: TimeInterval = 1.5               // injectable for tests
+    private var autosaveWork: DispatchWorkItem?
+
     enum SaveOutcome: Equatable { case saved, noChange, noFile, externalConflict, failed(String) }
 
     // MARK: load / close
@@ -40,6 +49,7 @@ final class EditorDocument: ObservableObject {
     static let maxEditableBytes = 2_000_000
 
     func load(path: String, root: String) {
+        autosaveWork?.cancel()   // a pending idle-save from the previous file is moot (and would no-op)
         let url = URL(fileURLWithPath: root + "/" + path)
         self.path = path
         self.url = url
@@ -58,6 +68,7 @@ final class EditorDocument: ObservableObject {
     }
 
     func close() {
+        autosaveWork?.cancel()
         path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; diagnostics = []
         caret = nil
         bufferVersion += 1
@@ -70,6 +81,20 @@ final class EditorDocument: ObservableObject {
     func markEdited(_ newText: String) {
         text = newText
         isDirty = (newText != diskText)
+        autosaveWork?.cancel()
+        guard autosaveEnabled, isDirty else { return }
+        let work = DispatchWorkItem { [weak self] in self?.autosaveNow() }
+        autosaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + autosaveDelay, execute: work)
+    }
+
+    /// The idle-timer save: raw buffer, atomic, conflict-silent. Internal so tests can fire it directly.
+    func autosaveNow() {
+        guard autosaveEnabled, isDirty, let url, !isOversize else { return }
+        if let onDisk = try? String(contentsOf: url, encoding: .utf8), onDisk != diskText { return }
+        guard (try? Data(text.utf8).write(to: url, options: .atomic)) != nil else { return }
+        diskText = text
+        isDirty = false
     }
 
     func setDiagnostics(_ d: [Diagnostic]) { diagnostics = d }
@@ -80,6 +105,7 @@ final class EditorDocument: ObservableObject {
     // MARK: save / external change
 
     func save() -> SaveOutcome {
+        autosaveWork?.cancel()   // the explicit save supersedes any pending idle-save
         guard let url else { return .noFile }
         if isOversize { return .noChange }   // the buffer is a placeholder, not the file — never write it back
         if !isDirty { return .noChange }

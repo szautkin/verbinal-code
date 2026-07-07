@@ -64,6 +64,66 @@ final class EditorDocumentTests: XCTestCase {
         XCTAssertEqual(doc.save(), .noChange)     // nothing left to save
     }
 
+    // MARK: - auto-save (idle raw writes; ⌘S stays the format-and-save)
+
+    /// Auto-save writes the RAW buffer (no formatter — normalizing mid-thought would eat the trailing
+    /// space just typed), clears dirty, and does NOT bump bufferVersion (the view must not resync).
+    func testAutosaveWritesRawWithoutBufferBump() throws {
+        let f = tempFile("let x = 1\n")
+        let doc = EditorDocument()
+        doc.load(path: f.path, root: f.root)
+        let v0 = doc.bufferVersion
+        doc.markEdited("let y = 2   \n")          // note the trailing spaces — autosave must keep them
+        doc.autosaveNow()
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(doc.bufferVersion, v0, "an autosave never disturbs the text view")
+        XCTAssertEqual(try String(contentsOf: f.url, encoding: .utf8), "let y = 2   \n", "raw, unformatted")
+        XCTAssertEqual(doc.save(), .noChange, "nothing left for the explicit save")
+    }
+
+    /// The idle timer path end-to-end: an edit schedules; after the (test-shortened) delay the file is
+    /// written without any explicit call.
+    func testAutosaveFiresAfterIdleDelay() throws {
+        let f = tempFile("a\n")
+        let doc = EditorDocument()
+        doc.autosaveDelay = 0.05
+        doc.load(path: f.path, root: f.root)
+        doc.markEdited("b\n")
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while doc.isDirty, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        XCTAssertFalse(doc.isDirty, "the idle save fired")
+        XCTAssertEqual(try String(contentsOf: f.url, encoding: .utf8), "b\n")
+    }
+
+    /// A conflicting on-disk change makes autosave a SILENT no-op (stays dirty, disk preserved) —
+    /// an idle timer must never clobber external work or alert-spam; ⌘S surfaces the conflict.
+    func testAutosaveSkipsSilentlyOnExternalConflict() throws {
+        let f = tempFile("let x = 1\n")
+        let doc = EditorDocument()
+        doc.load(path: f.path, root: f.root)
+        doc.markEdited("let x = 9\n")
+        try "EXTERNALLY CHANGED\n".write(to: f.url, atomically: true, encoding: .utf8)
+        doc.autosaveNow()
+        XCTAssertTrue(doc.isDirty, "the edit is not lost")
+        XCTAssertEqual(try String(contentsOf: f.url, encoding: .utf8), "EXTERNALLY CHANGED\n", "disk preserved")
+    }
+
+    /// The pref gate: disabled → neither the direct call nor the idle path writes.
+    func testAutosaveRespectsDisabledFlag() throws {
+        let f = tempFile("a\n")
+        let doc = EditorDocument()
+        doc.autosaveEnabled = false
+        doc.autosaveDelay = 0.05
+        doc.load(path: f.path, root: f.root)
+        doc.markEdited("b\n")
+        doc.autosaveNow()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        XCTAssertTrue(doc.isDirty)
+        XCTAssertEqual(try String(contentsOf: f.url, encoding: .utf8), "a\n")
+    }
+
     func testExternalChangeBlocksSave() throws {
         let f = tempFile("let x = 1\n")
         let doc = EditorDocument()
