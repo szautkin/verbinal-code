@@ -162,9 +162,10 @@ struct CodeEditorView: NSViewRepresentable {
             ruler?.needsDisplay = true
         }
 
-        /// ⌃Space / F5 completions: this buffer's identifiers by frequency (the word being typed
-        /// excluded), then the analyzer's repo-wide FUNCTION names — the cross-file half a bare
-        /// NSTextView can't know.
+        /// ⌃Space / F5 completions: after a `.` the MEMBER vocabulary (words the buffer accesses on
+        /// things) ranks first — the honest step toward type-awareness until the analyzer resolves
+        /// bindings; otherwise this buffer's identifiers by frequency. The analyzer's repo-wide
+        /// FUNCTION names follow either way — the cross-file half a bare NSTextView can't know.
         func textView(_ textView: NSTextView, completions words: [String],
                       forPartialWordRange charRange: NSRange,
                       indexOfSelectedItem index: UnsafeMutablePointer<Int>?) -> [String] {
@@ -172,7 +173,13 @@ struct CodeEditorView: NSViewRepresentable {
             let r = IndentEngine.clamp(charRange, ns.length)
             guard r.length > 0 else { return [] }
             let prefix = ns.substring(with: r)
-            var out = IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
+            let memberContext = r.location > 0 && ns.character(at: r.location - 1) == 0x2E   // '.'
+            var out = memberContext
+                ? IndentEngine.memberCandidates(in: textView.string, prefix: prefix, excluding: r)
+                : IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
+            if memberContext, out.isEmpty {   // nothing seen after a dot yet → fall back to everything
+                out = IndentEngine.completionCandidates(in: textView.string, prefix: prefix, excluding: r)
+            }
             var seen = Set(out)
             let repoFns = AppModel.shared.functionsByFile.values.flatMap { $0 }.map(\.name)
                 .filter { $0.hasPrefix(prefix) && $0 != prefix }

@@ -160,6 +160,12 @@ class QA:
         self.t("read_file", {"path": FILE}, skip_if=not FILE, skip_note="no file")
         self.t("search_text", {"query": "def", "limit": 5},
                want=lambda p: isinstance(p, dict) and "totalHits" in p and "files" in p)
+        FNAME = (self.ctx.get("FUNC") or "##").split("#")[1] if self.ctx.get("FUNC") else None
+        self.t("find_definitions", {"name": FNAME}, skip_if=not FNAME, skip_note="no function",
+               want=lambda p: p is not None)
+        self.t("find_callers", {"name": FNAME}, skip_if=not FNAME, skip_note="no function",
+               want=lambda p: p is not None)   # "no callers…" is a valid answer for a leaf fn
+        self.t("set_autosave", {"on": True})   # the default — exercising the tool restores nothing
         self.t("get_structure", {"depth": 3}, want=lambda p: p is not None)
         self.t("get_node", {"id": "file:" + FILE}, skip_if=not FILE, skip_note="no file")
         self.t("find_nodes", {"kind": "function", "limit": 5}, want=lambda p: isinstance(p, dict) and "total" in p)

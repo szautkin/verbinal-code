@@ -306,6 +306,20 @@ enum IndentEngine {
     /// join it at the delegate. Scanned on demand (⌃Space), not per keystroke.
     static func completionCandidates(in text: String, prefix: String, excluding: NSRange,
                                      cap: Int = 40) -> [String] {
+        rankedIdentifiers(in: text, prefix: prefix, excluding: excluding, memberOnly: false, cap: cap)
+    }
+
+    /// Words observed in MEMBER position — immediately after a `.` — anywhere in the buffer. The
+    /// honest approximation of member completion until the analyzer resolves types: after `x.` you
+    /// are offered what the code actually accesses on things, frequency-ranked, instead of every
+    /// word in the file.
+    static func memberCandidates(in text: String, prefix: String, excluding: NSRange,
+                                 cap: Int = 40) -> [String] {
+        rankedIdentifiers(in: text, prefix: prefix, excluding: excluding, memberOnly: true, cap: cap)
+    }
+
+    private static func rankedIdentifiers(in text: String, prefix: String, excluding: NSRange,
+                                          memberOnly: Bool, cap: Int) -> [String] {
         guard !prefix.isEmpty else { return [] }
         let ns = text as NSString
         var counts: [String: Int] = [:]
@@ -317,7 +331,8 @@ enum IndentEngine {
             var j = i + 1
             while j < ns.length, isWord(ns.character(at: j)) { j += 1 }
             let r = NSRange(location: i, length: j - i)
-            i = j
+            defer { i = j }
+            if memberOnly, r.location == 0 || ns.character(at: r.location - 1) != 0x2E { continue }   // needs a '.' before
             if NSIntersectionRange(r, excluding).length > 0 || r == excluding { continue }
             let word = ns.substring(with: r)
             if word.hasPrefix(prefix), word != prefix { counts[word, default: 0] += 1 }

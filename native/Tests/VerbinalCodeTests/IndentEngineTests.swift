@@ -258,6 +258,17 @@ final class IndentEngineTests: XCTestCase {
                                                          excluding: NSRange(location: 0, length: 0)), [])
     }
 
+    func testMemberCandidatesOnlySeeAfterDotWords() {
+        let text = "job.run()\nself.runner()\nrun = 1\njob.run()\nx.ru"
+        let out = IndentEngine.memberCandidates(in: text, prefix: "ru",
+                                                excluding: NSRange(location: 44, length: 2))   // the `ru` being typed
+        XCTAssertEqual(out, ["run", "runner"],
+                       "member vocabulary = words after a dot (run ×2 outranks runner); the bare `run = 1` doesn't count")
+        XCTAssertEqual(IndentEngine.memberCandidates(in: "plain words only", prefix: "pl",
+                                                     excluding: NSRange(location: 0, length: 0)), [],
+                       "no dot-position words at all")
+    }
+
     // MARK: - lineCol (the header's Ln/Col readout)
 
     func testLineColBasics() {
