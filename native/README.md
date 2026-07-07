@@ -4,14 +4,19 @@
 > (This README describes the code as it IS. The original planning docs live beside it —
 > `01-architecture.md` … `06-pure-swift-parsers.md` — and in `../arc-dec/`; treat those as history.)
 
-**Verbinal Code renders a git repository as a living 3-D world — the CodeWorld**: the repo splits
+**Verbinal Code renders a repository as a living 3-D world — the CodeWorld**: the repo splits
 into an archipelago of octagon islands (deterministic directory clustering + hub extraction), files
 are boxes sized by √LOC, functions are kind-shaped glyphs, dependencies are link beams, and the whole
 scene is an RTS: orbit around what you grab, box-select, drag files between islands, spray graffiti
 tags, recolor and reshape. A built-in code editor (syntax highlighting + diagnostics via the local
-ParserKit package, auto-indent, comment toggle, line ops) and a commit time-travel view ride along.
-Every user-driven interaction is also exposed to AI agents over a **116-tool MCP surface**
+ParserKit package, project search, defs/callers, multi-caret, and real refactors — scope-aware
+rename, extract function, move-function-to-file) and a commit time-travel view ride along.
+Every user-driven interaction is also exposed to AI agents over a **131-tool MCP surface**
 (`VerbinalCode mcp` bridges stdio to the running app's App Group socket).
+
+**git is optional.** With Apple's git present the loader uses exact working-tree semantics and the
+History timeline lights up; on a clean Mac (no Command Line Tools) any folder of code still opens
+via a junk-skipping filesystem walk — the app says which mode you're in.
 
 ## Layout
 

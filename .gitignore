@@ -28,3 +28,6 @@ DerivedData/
 
 # python bytecode
 __pycache__/
+
+# packaging output (make-app.sh)
+native/Packaging/build/

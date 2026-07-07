@@ -61,3 +61,7 @@ jobs:
       - name: Perf budgets (§6, release)
         working-directory: native
         run: PERF=1 swift test -c release --filter PerfBenchmarkTests
+
+      - name: Package — assemble + ad-hoc sign the .app (the submission path must stay green)
+        working-directory: native/Packaging
+        run: ./make-app.sh

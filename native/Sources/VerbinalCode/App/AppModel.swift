@@ -995,7 +995,7 @@ final class AppModel: ObservableObject {
         loadGen += 1; let gen = loadGen   // join the supersede protocol so a stale load can't win
         buildProgress = BuildProgress(phase: .reading)
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let r = RepoLoader.load(root: root)
+            let r = RepoLoader.loadOutcome(root: root)
             await self?.finishLoading(r, root: root, gen: gen)
         }
     }
@@ -1003,29 +1003,46 @@ final class AppModel: ObservableObject {
     /// Apply an off-main load result on the main actor. On failure, surface WHY (instead of silently
     /// leaving the previous repo on screen). A separate method so the detached task hops via `self?.…`
     /// instead of capturing `self` inside a nested closure — the latter is a Swift 6 concurrency error.
-    private func finishLoading(_ r: RepoModel?, root: String, gen: Int) {
+    private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int) {
         guard gen == loadGen else { return }   // a newer load (or applyRepoChanges) superseded this one
         buildProgress = nil
-        if let r { setRepo(r); return }
+        if let r {
+            setRepo(r.model)
+            // Be straight about what's on screen: a git-less walk shows the folder (no history/
+            // change-tracking), and a truncated load shows only the first slice of a huge folder.
+            var notes: [String] = []
+            if r.viaWalk {
+                notes.append(SystemGitRunner.isAvailable
+                             ? "Opened as a plain folder (not a git repository) — the History timeline is unavailable."
+                             : "Opened without git — the History timeline needs the Xcode Command Line Tools (xcode-select --install).")
+            }
+            if r.truncated { notes.append("Large folder: showing the first \(r.model.files.count) files.") }
+            if !notes.isEmpty { flashInfo(notes.joined(separator: " ")) }
+            return
+        }
         #if DEBUG
-        FileHandle.standardError.write(Data("[verbinal] load FAILED root=\(root) (git returned no files)\n".utf8))
+        FileHandle.standardError.write(Data("[verbinal] load FAILED root=\(root) (no files via git OR walk)\n".utf8))
         #endif
-        let a = NSAlert()
-        if !SystemGitRunner.isAvailable {
-            // /usr/bin/git is the Xcode CLT shim — without the Command Line Tools EVERY repo fails this
-            // way, and blaming the folder sends the user down the wrong path.
-            a.messageText = "Git isn’t available"
-            a.informativeText = "Verbinal Code reads repositories with Apple’s git, which needs the Xcode Command Line Tools. Install them by running “xcode-select --install” in Terminal, then open the repository again."
-        } else if FileManager.default.fileExists(atPath: (root as NSString).appendingPathComponent(".git")) {
+        let title: String, message: String
+        if FileManager.default.fileExists(atPath: (root as NSString).appendingPathComponent(".git")) {
             // It IS a git repo — it just has no tracked files (fresh `git init`, or everything is gitignored).
             // Blaming the folder ("not a git repository") would be misleading.
-            a.messageText = "Nothing to show yet"
-            a.informativeText = "“\((root as NSString).lastPathComponent)” is a git repository, but it has no tracked files yet — commit some files (or check your .gitignore), then open it again."
+            title = "Nothing to show yet"
+            message = "“\((root as NSString).lastPathComponent)” is a git repository, but it has no tracked files yet — commit some files (or check your .gitignore), then open it again."
         } else {
-            a.messageText = "Couldn’t open that folder"
-            a.informativeText = "“\((root as NSString).lastPathComponent)” doesn’t look like a readable git repository — git reported no files. Open the repository’s root folder (the one containing .git)."
+            title = "Couldn’t open that folder"
+            message = "“\((root as NSString).lastPathComponent)” has no readable files to show — pick a folder that contains source code."
         }
-        a.runModal()
+        if NSApp.isRunning {
+            let a = NSAlert()
+            a.messageText = title
+            a.informativeText = message
+            a.runModal()
+        } else {
+            // Headless (tests, agent-launched loads before the event loop): a modal here HANGS the
+            // process — the flash strip carries the same explanation without blocking anything.
+            flashInfo("\(title) — \(message)")
+        }
     }
 
     /// Paint (or clear, when `tag` is nil) a graffiti spray on a file box. Persisted in the project.
@@ -1623,14 +1640,10 @@ final class AppModel: ObservableObject {
         return ProjectSearch.Result(files: files, totalHits: symbols.count, truncated: false)
     }
 
-    /// Open a folder DROPPED on the window (Finder drag → CodeWorld): resolve it to its git toplevel and
-    /// route through the guarded UI open. A non-repo drop explains itself instead of silently bouncing.
+    /// Open a folder DROPPED on the window (Finder drag → CodeWorld): its git toplevel when it has
+    /// one, the folder itself otherwise (walk mode) — ANY folder of code is a valid drop.
     func openDroppedFolder(_ url: URL) {
-        if let top = RepoLoader.gitToplevel(of: url.path) {
-            openRepoFromUI(root: top)
-        } else {
-            flashInfo("Not a git repository: \(url.lastPathComponent) — drop a folder inside a git repo.")
-        }
+        openRepoFromUI(root: RepoLoader.gitToplevel(of: url.path) ?? url.path)
     }
 
     /// Guard for anything that tears down the editing session (Close Repository, UI repo switches):
@@ -2362,7 +2375,11 @@ final class AppModel: ObservableObject {
         // denies until the scope is active, so the last repo silently never reopened on relaunch.
         // (`load(root:)` re-holds the same scope afterwards; holding here first is idempotent.)
         holdRepoScope(p)
-        return RepoLoader.gitToplevel(of: p)
+        // Walk-mode roots (plain folders / no-CLT Macs) have no git toplevel — reopen the saved
+        // directory itself when it still exists.
+        if let top = RepoLoader.gitToplevel(of: p) { return top }
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: p, isDirectory: &isDir) && isDir.boolValue ? p : nil
     }
 
     /// `contentRoot` non-nil = read file contents from an extracted commit tree (History time-travel);

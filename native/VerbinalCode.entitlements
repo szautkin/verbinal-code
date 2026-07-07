@@ -5,7 +5,8 @@
 
   NOT consumed by `swift build` / `swift run`, which produce a bare, unsandboxed binary for local
   development. These take effect only once the executable is bundled into a .app and code-signed
-  (an Xcode app target, or a packaging + `codesign --entitlements` step). Until then the MCP layer
+  (an Xcode app target, or Packaging/make-app.sh's codesign step; note XML comments may never
+  contain double hyphens - AMFI refuses the whole file). Until then the MCP layer
   detects the missing App Group entitlement and falls back to unsandboxed paths (see MCPSidecar).
 
   This one file covers BOTH roles of the single binary: the GUI app AND the `VerbinalCode mcp`

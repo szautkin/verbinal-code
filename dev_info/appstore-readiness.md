@@ -50,5 +50,30 @@ the same day; what remains is account/packaging work and on-device verification.
    the parent's scope — the one design bet needing device proof), overlay/marks write, FSEvents fire,
    relaunch reopens the last repo, `VerbinalCode mcp` launched by an MCP client reaches the App Group
    socket, export panel works, Claude-config grant flow works.
-5. **No-CLT machine**: `/usr/bin/git` is the Xcode CLT shim — verify the failure message on a Mac
-   without CLT and consider a friendlier "install Command Line Tools" alert.
+5. ~~**No-CLT machine**~~ **SOLVED IN CODE (2026-07-07), beyond the ask**: the app now WORKS without
+   git entirely — `RepoLoader.loadOutcome` falls back to a junk-skipping filesystem walk (dot-dirs +
+   node_modules/build/… pruned, symlinked-temp-safe, deterministic order), so any folder of code
+   opens on a clean Mac; drops/relaunch/watcher all ride the same choke point (`workingPaths`).
+   Walk-mode and >6000-file truncation are ANNOUNCED via flashInfo instead of silently showing a
+   partial world; only the History timeline degrades (and says why + how to get git). An all-ignored
+   real git repo still refuses the walk (it would show exactly the ignored files). GitlessModeTests
+   pins all of it with an injected no-git runner.
+
+## Packaging kit (2026-07-07)
+
+- **`native/Packaging/PrivacyInfo.xcprivacy`** — the REQUIRED privacy manifest: no tracking, no data
+  collection, no network; accessed-API reasons declared for UserDefaults (CA92.1), file timestamps
+  (C617.1 + 3B52.1 user-granted files), system boot time (35F9.1, mach time for animation).
+- **`native/Packaging/make-app.sh`** — SPM release binary → signable `Verbinal Code.app` (Info.plist
+  template + icns + privacy manifest + entitlements), ad-hoc by default for local sandboxed testing;
+  `--mas` with IDENTITY/INSTALLER_IDENTITY/PROFILE produces the App Store .pkg for Transporter.
+
+## THE remaining user-only items (need the Apple Developer account; nothing else is left)
+
+1. Register the real bundle id + team; replace `A4ABW5VD88.com.codebg.VerbinalCode` IN LOCKSTEP in:
+   `native/VerbinalCode.entitlements`, `native/Packaging/Info.plist.template`,
+   `MetaRepo/AppContainer.swift` (appGroupID), `MCP/MCPServer.swift` (appBundleID).
+2. Create the App Group + MAS provisioning profile in the portal; pass them to `make-app.sh --mas`.
+3. App Store Connect listing (name, screenshots, category developer-tools, privacy questionnaire =
+   "no data collected", export compliance = no encryption) and the on-device verification pass of
+   checklist item 4 on the signed sandboxed build.

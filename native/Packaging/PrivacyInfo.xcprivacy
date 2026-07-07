@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Privacy manifest (required for App Store submission since spring 2024). Verbinal Code's story is
+  the simple one and this file states it: NO tracking, NO data collection, NO network code at all.
+  The accessed-API declarations below cover the "required reason" APIs the app legitimately uses:
+
+  • UserDefaults (CA92.1)      — the app's own settings (camera, autosave, view toggles).
+  • File timestamps (C617.1 +  — statting files inside the app container (.verbinal-code sidecars)
+    3B52.1)                      and inside the USER-SELECTED repository folder (size/LOC for the
+                                 board, watcher change detection).
+  • System boot time (35F9.1)  — mach_absolute_time/CACurrentMediaTime for on-device animation and
+                                 performance timing only.
+
+  Ship this file at Contents/Resources/PrivacyInfo.xcprivacy (the packaging script copies it).
+-->
+<plist version="1.0">
+<dict>
+    <key>NSPrivacyTracking</key>
+    <false/>
+    <key>NSPrivacyTrackingDomains</key>
+    <array/>
+    <key>NSPrivacyCollectedDataTypes</key>
+    <array/>
+    <key>NSPrivacyAccessedAPITypes</key>
+    <array>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>CA92.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>C617.1</string>
+                <string>3B52.1</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyAccessedAPIType</key>
+            <string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+            <key>NSPrivacyAccessedAPITypeReasons</key>
+            <array>
+                <string>35F9.1</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

@@ -308,15 +308,21 @@ final class AppModelCoverageTests: XCTestCase {
 
     // MARK: 8. dropped-folder open (the Finder-drag path)
 
-    /// Dropping a non-repo folder explains itself (info flash) and leaves the open repo untouched —
-    /// it must never tear down the session or silently bounce.
-    func testOpenDroppedFolderRejectsNonRepo() throws {
+    /// NEW walk-mode contract: dropping an EMPTY folder explains itself (headless-safe info flash,
+    /// never a modal) and leaves the open repo untouched — it must never tear down the session.
+    /// (A folder WITH readable code now opens in walk mode — GitlessModeTests pins that side.)
+    func testOpenDroppedFolderExplainsEmptyFolder() throws {
         let m = makeModel()
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("not-a-repo-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
         m.openDroppedFolder(tmp)
-        XCTAssertTrue(m.mcpInfo?.contains("Not a git repository") ?? false, "the drop explains why nothing opened")
+        let deadline = Date().addingTimeInterval(5)   // async load → main-actor finish
+        while m.mcpInfo == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(m.mcpInfo?.contains("Couldn’t open that folder") ?? false,
+                      "the drop explains why nothing opened (got: \(m.mcpInfo ?? "nil"))")
         XCTAssertEqual(m.repo?.root, "/r", "the open repo is untouched")
     }
 }

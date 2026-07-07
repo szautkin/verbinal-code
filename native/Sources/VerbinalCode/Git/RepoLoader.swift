@@ -1,25 +1,42 @@
 import Foundation
 
-// N1: turn a local git repo into a RepoModel by shelling to `git` (no dependency,
-// no API, no tokens — native's first superpower). Lists tracked + untracked-non-ignored
-// files so the board reflects the working tree, not just what's committed.
+// N1: turn a local folder into a RepoModel. Git first (tracked + untracked-non-ignored — the exact
+// working-tree semantics), falling back to a junk-skipping FILESYSTEM WALK when git can't answer:
+// a clean Mac App Store machine has no Command Line Tools, and "go install Xcode's CLT" is not an
+// acceptable first-run for a consumer app. In walk mode the board works fully; only git-backed
+// features (history timeline, commit info, change tracking granularity) degrade — and say so.
 enum RepoLoader {
     /// Settable for injection in tests; production-identical to the real shell-out.
     static var git: GitRunning = SystemGitRunner.shared
 
+    /// What a load actually produced — the caller surfaces walk-mode and truncation to the user
+    /// instead of silently pretending everything is a complete git repo.
+    struct LoadOutcome {
+        let model: RepoModel
+        let viaWalk: Bool      // git couldn't list (no CLT / not a repo) — filesystem walk used
+        let truncated: Bool    // the folder has MORE than maxFiles; the board shows the first slice
+    }
+
     /// Resolve a repo root from `--repo <path>`, `VERBINAL_REPO`, then the cwd.
-    /// Returns nil if none is a git repo (caller may then prompt for a folder).
+    /// Explicit paths (flag/env) fall back to the literal directory when git can't resolve a
+    /// toplevel (walk mode); the cwd is only used when it IS a git repo (a Finder launch has cwd=/).
     static func resolveRepoRoot() -> String? {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--repo"), i + 1 < args.count,
-           let top = gitToplevel(of: args[i + 1]) {
-            return top
+           let root = gitToplevel(of: args[i + 1]) ?? existingDirectory(args[i + 1]) {
+            return root
         }
         if let env = ProcessInfo.processInfo.environment["VERBINAL_REPO"], !env.isEmpty,
-           let top = gitToplevel(of: env) {
-            return top
+           let root = gitToplevel(of: env) ?? existingDirectory(env) {
+            return root
         }
         return gitToplevel(of: FileManager.default.currentDirectoryPath)
+    }
+
+    private static func existingDirectory(_ path: String) -> String? {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+            ? URL(fileURLWithPath: path).standardizedFileURL.path : nil
     }
 
     static func gitToplevel(of path: String) -> String? {
@@ -27,6 +44,13 @@ enum RepoLoader {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
+
+    /// Directory names the WALK fallback never descends into — dependency/build/output junk that
+    /// git's --exclude-standard would normally hide. Dot-directories are skipped wholesale.
+    static let walkSkipDirs: Set<String> = [
+        "node_modules", "__pycache__", "Pods", "DerivedData", "build", "dist", "out",
+        "target", "vendor", "coverage", "venv", "bin", "obj",
+    ]
 
     /// The repo's working-tree files (tracked + untracked-non-ignored) with size + LOC — the git-aware
     /// membership oracle. Reused by both the initial `load` and the incremental watcher diff, so the
@@ -46,11 +70,47 @@ enum RepoLoader {
         return files
     }
 
-    /// Just the working-tree path set (git ls-files), WITHOUT statting/reading each file — the cheap
-    /// membership oracle for the incremental watcher diff.
+    /// The current file set for the watcher/loader, git-first with the walk fallback — the ONE
+    /// membership choke point, so live loads, incremental diffs, and git-less mode can't disagree.
+    static func workingPaths(root: String, maxFiles: Int = 6000) -> [String] {
+        if let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+            let rels = GitParse.nulPaths(listing)
+            if !rels.isEmpty { return Array(rels.prefix(maxFiles)) }
+        }
+        return walk(root: root, maxFiles: maxFiles).paths
+    }
+
+    /// Legacy name — the watcher's cheap membership oracle (now walk-capable).
     static func trackedPaths(root: String, maxFiles: Int = 6000) -> [String] {
-        guard let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else { return [] }
-        return Array(GitParse.nulPaths(listing).prefix(maxFiles))
+        workingPaths(root: root, maxFiles: maxFiles)
+    }
+
+    /// The junk-skipping filesystem walk: every regular non-hidden file below `root`, skipping
+    /// dot-directories and `walkSkipDirs` at ANY depth. Deterministic order (git-less loads must be
+    /// stable across relaunches for the auto-base layout).
+    static func walk(root: String, maxFiles: Int = 6000) -> (paths: [String], truncated: Bool) {
+        let fm = FileManager.default
+        // The enumerator hands back PHYSICAL paths (/private/var/…) even when root came in through a
+        // symlink (/var/… — every macOS temp dir does this): relativize against the resolved root.
+        let resolvedRoot = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
+        let base = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+        guard let en = fm.enumerator(at: URL(fileURLWithPath: root),
+                                     includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+                                     options: [.skipsHiddenFiles]) else { return ([], false) }
+        var paths: [String] = []
+        var truncated = false
+        for case let url as URL in en {
+            let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+            if vals?.isDirectory == true {
+                if walkSkipDirs.contains(url.lastPathComponent) { en.skipDescendants() }
+                continue
+            }
+            guard vals?.isRegularFile == true else { continue }
+            if paths.count >= maxFiles { truncated = true; break }
+            let physical = url.resolvingSymlinksInPath().path
+            paths.append(physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent)
+        }
+        return (paths.sorted(), truncated)
     }
 
     /// Stat one repo-relative file → size + LOC, or nil if unreadable (e.g. deleted).
@@ -88,11 +148,33 @@ enum RepoLoader {
     }
 
     static func load(root: String, maxFiles: Int = 6000) -> RepoModel? {
-        let files = trackedFiles(root: root, maxFiles: maxFiles)
-        if files.isEmpty { return nil }
+        loadOutcome(root: root, maxFiles: maxFiles)?.model
+    }
+
+    /// The full-fidelity load: git listing when available, the walk otherwise, with walk-mode and
+    /// truncation REPORTED so the UI can tell the user instead of quietly showing a partial world.
+    static func loadOutcome(root: String, maxFiles: Int = 6000) -> LoadOutcome? {
+        if let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+            let rels = GitParse.nulPaths(listing)
+            if !rels.isEmpty {
+                let files = rels.prefix(maxFiles).compactMap { statFile(root: root, path: $0) }
+                guard !files.isEmpty else { return nil }
+                return LoadOutcome(model: RepoModel(root: root, files: files),
+                                   viaWalk: false, truncated: rels.count > maxFiles)
+            }
+            // git ANSWERED but listed nothing: a fresh `git init` / all-ignored repo. Report that
+            // truthfully (the caller's "nothing to show yet" alert) rather than walking around git —
+            // a walk here would show exactly the files the user chose to ignore.
+            if FileManager.default.fileExists(atPath: root + "/.git") { return nil }
+        }
+        // No git (clean Mac) or not a repo → the folder itself is the world.
+        let walked = walk(root: root, maxFiles: maxFiles)
+        let files = walked.paths.compactMap { statFile(root: root, path: $0) }
+        guard !files.isEmpty else { return nil }
         #if DEBUG
-        FileHandle.standardError.write(Data("[verbinal] repo=\(root) files=\(files.count)\n".utf8))
+        FileHandle.standardError.write(Data("[verbinal] walk-mode root=\(root) files=\(files.count)\n".utf8))
         #endif
-        return RepoModel(root: root, files: files)
+        return LoadOutcome(model: RepoModel(root: root, files: files),
+                           viaWalk: true, truncated: walked.truncated)
     }
 }
