@@ -25,10 +25,17 @@ final class MCPParityTests: XCTestCase {
         XCTAssertEqual(m.glowLevel, dflt, accuracy: 1e-6, "reset restored the default light values")
     }
 
-    func testClearCategoryStyle() {
+    func testClearCategoryStyle() throws {
         let m = freshModel(); let a = AppActions(model: m)
-        _ = a.setCategoryStyle("file", "sphere", nil, nil, nil, nil)
-        XCTAssertNotNil(m.legend.categories[.file])
+        _ = a.setCategoryStyle("file", .init(shape: "sphere"))
+        XCTAssertEqual(m.legend.categories[.file]?.shape, .sphere, "the shape field of the patch was applied")
+        // The StylePatch's three material fields must land on the RIGHT attributes (distinct values so a
+        // rough/metal/height swap — the reason the struct exists — would be caught).
+        _ = a.setInstanceOverride("file:x.ts", .init(rough: 0.1, metal: 0.6, height: 1.9))
+        let s = try XCTUnwrap(m.legend.instanceOverrides["file:x.ts"])
+        XCTAssertEqual(try XCTUnwrap(s.roughness), Float(0.1), accuracy: 0.0001, "rough → roughness")
+        XCTAssertEqual(try XCTUnwrap(s.metalness), Float(0.6), accuracy: 0.0001, "metal → metalness")
+        XCTAssertEqual(try XCTUnwrap(s.heightScale), Float(1.9), accuracy: 0.0001, "height → heightScale")
         XCTAssertTrue(a.clearCategoryStyle("file").contains("cleared"))
         XCTAssertNil(m.legend.categories[.file], "the category override is removed → inherits the default")
         XCTAssertTrue(a.clearCategoryStyle("bogus").contains("unknown"))

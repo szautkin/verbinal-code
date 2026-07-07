@@ -646,11 +646,23 @@ struct AppActions {
     }
 
     // MARK: legend / shape
+
+    /// A bundle of the (all-optional) material fields the style tools accept — one struct so callers
+    /// NAME the three consecutive `Double?`s (roughness/metalness/height) instead of passing them
+    /// positionally, where a reorder would silently swap them. An omitted field leaves that attribute.
+    struct StylePatch {
+        var shape: String? = nil
+        var colorHex: String? = nil
+        var rough: Double? = nil
+        var metal: Double? = nil
+        var height: Double? = nil
+    }
+
     func promoteDir(_ dir: String, _ on: Bool) -> String { m.setDirectoryPromoted(dir, on); return "ok" }
-    func setCategoryStyle(_ cat: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
+    func setCategoryStyle(_ cat: String, _ patch: StylePatch) -> String {
         guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat)" }
         var s = m.legend.categories[category] ?? PrimitiveStyle()
-        applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+        applyStyle(&s, patch)
         m.setCategoryStyle(category, s)
         return "ok"
     }
@@ -661,10 +673,10 @@ struct AppActions {
         m.clearCategoryStyle(category)
         return "cleared \(cat) category style — inherits the default"
     }
-    func setInstanceOverride(_ id: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
+    func setInstanceOverride(_ id: String, _ patch: StylePatch) -> String {
         guard !id.isEmpty else { return "no id" }
         var s = m.legend.instanceOverrides[id] ?? PrimitiveStyle()
-        applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+        applyStyle(&s, patch)
         m.setInstanceOverride(id, s)
         return "ok"
     }
@@ -672,19 +684,19 @@ struct AppActions {
     func resetLegend() -> String { m.resetLegend(); return "ok" }
     /// Restyle a function TYPE — a kind (pure/impure/…) or a construct role (handler/reducer/…). `factory`
     /// and `component` are both; an optional `kind:` / `construct:` prefix disambiguates.
-    func setFunctionTypeStyle(_ type: String, _ shape: String?, _ colorHex: String?, _ rough: Double?, _ metal: Double?, _ height: Double?) -> String {
+    func setFunctionTypeStyle(_ type: String, _ patch: StylePatch) -> String {
         let parts = type.split(separator: ":", maxSplits: 1).map(String.init)
         let scope = parts.count == 2 ? parts[0].lowercased() : ""
         let name = parts.count == 2 ? parts[1] : (parts.first ?? "")
         if scope != "construct", let kind = FunctionKind(rawValue: name) {
             var s = m.legend.functionKindStyles[kind] ?? PrimitiveStyle()
-            applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+            applyStyle(&s, patch)
             m.setFunctionKindStyle(kind, s)
             return "ok — styled function kind '\(name)'"
         }
         if scope != "kind", let con = Construct(rawValue: name), con != .plain {
             var s = m.legend.constructStyles[con] ?? PrimitiveStyle()
-            applyStyle(&s, shape: shape, colorHex: colorHex, rough: rough, metal: metal, height: height)
+            applyStyle(&s, patch)
             m.setConstructStyle(con, s)
             return "ok — styled construct role '\(name)'"
         }
@@ -932,12 +944,12 @@ struct AppActions {
     }
 
     /// Patch the provided fields onto a (category or instance) style; omitted/unparseable fields inherit.
-    private func applyStyle(_ s: inout PrimitiveStyle, shape: String?, colorHex: String?, rough: Double?, metal: Double?, height: Double?) {
-        if let shape, let sc = shapeFromName(shape) { s.shape = sc }
-        if let colorHex, let c = colorFromHex(colorHex) { s.color = c }
-        if let rough { s.roughness = Float(rough) }
-        if let metal { s.metalness = Float(metal) }
-        if let height { s.heightScale = Float(height) }
+    private func applyStyle(_ s: inout PrimitiveStyle, _ p: StylePatch) {
+        if let shape = p.shape, let sc = shapeFromName(shape) { s.shape = sc }
+        if let colorHex = p.colorHex, let c = colorFromHex(colorHex) { s.color = c }
+        if let rough = p.rough { s.roughness = Float(rough) }
+        if let metal = p.metal { s.metalness = Float(metal) }
+        if let height = p.height { s.heightScale = Float(height) }
     }
 
     // MARK: spray (graffiti tags on file boxes)
