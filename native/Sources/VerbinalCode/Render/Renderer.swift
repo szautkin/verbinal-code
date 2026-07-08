@@ -973,10 +973,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         main.depthAttachment.clearDepth = 1.0
         main.depthAttachment.storeAction = .dontCare
         if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
-            sky.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // atmosphere behind everything (no depth write)
             encodeSolids(into: enc, uniformBuffer: ubuf)
             people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
                               depth: context.depthState, shadowMap: targets.shadowMap)
+            // Sky AFTER the opaques (z=1, lessEqual): occluded sky pixels early-z out instead of
+            // being shaded then overdrawn — but BEFORE dust/overlays, which blend over it.
+            sky.encode(into: enc, uniformBuffer: ubuf, slot: slot)
             dust.encode(into: enc, uniformBuffer: ubuf, slot: slot)   // floating motes (additive, depth-tested) — atmosphere
             for pass in overlays { pass.encode(into: enc, uniformBuffer: ubuf, slot: slot) }
             enc.endEncoding()

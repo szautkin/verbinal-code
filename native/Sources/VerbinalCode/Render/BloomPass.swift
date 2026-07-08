@@ -15,11 +15,11 @@ final class BloomPass {
     var knee: Float = 0.7
 
     init(context: MetalContext) throws {
-        let hdr = RenderConfig.hdrFormat
-        thresholdPipeline = try context.fullscreenPipeline(fragment: "bloom_threshold_frag", format: hdr)
-        downPipeline = try context.fullscreenPipeline(fragment: "bloom_down13_frag", format: hdr)
+        let fmt = RenderConfig.bloomFormat   // rg11b10 — half the bandwidth of rgba16F, alpha unused
+        thresholdPipeline = try context.fullscreenPipeline(fragment: "bloom_threshold_frag", format: fmt)
+        downPipeline = try context.fullscreenPipeline(fragment: "bloom_down13_frag", format: fmt)
         // upsample accumulates each mip onto the higher one
-        upPipeline = try context.fullscreenPipeline(fragment: "bloom_up_tent_frag", format: hdr, blend: .additive)
+        upPipeline = try context.fullscreenPipeline(fragment: "bloom_up_tent_frag", format: fmt, blend: .additive)
     }
 
     private func draw(_ cmd: MTLCommandBuffer, into target: MTLTexture, load: MTLLoadAction = .dontCare,

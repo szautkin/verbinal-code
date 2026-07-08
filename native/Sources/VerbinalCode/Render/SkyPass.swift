@@ -1,6 +1,7 @@
 import Metal
 
-/// A full-screen vertical sky gradient drawn behind everything (first in the main pass, no depth write),
+/// A full-screen vertical sky gradient behind everything — encoded AFTER the opaques at far depth,
+/// so occluded sky pixels are early-z rejected (it used to be drawn first and fully shaded),
 /// so the scene sits in atmosphere instead of on a flat clear color. Colors come from the shared uniform
 /// prefix (skyZenith / skyHorizon / skyGround) so the renderer is their single source — and the same
 /// horizon color feeds the geometry fog, so far plates dissolve into the sky.
@@ -46,8 +47,10 @@ final class SkyPass {
         desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
-        // Always draw the background… without touching depth, so geometry draws over it.
-        guard let ds = MetalContext.makeDepthState(device: device, compare: .always, write: false) else { throw RenderPassError.build }
+        // Drawn AFTER the opaques at z=1 (far): lessEqual passes only where the depth buffer still
+        // holds the clear value — every sky fragment behind geometry is early-z rejected instead of
+        // shaded + overwritten (full-screen 4xMSAA HDR overdraw, every frame, on every GPU).
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .lessEqual, write: false) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

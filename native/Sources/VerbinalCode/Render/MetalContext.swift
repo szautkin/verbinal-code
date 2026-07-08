@@ -19,6 +19,9 @@ enum RenderConfig {
     /// headroom above 1.0 (an 8-bit target clips and reads "plastic"). The main + overlay pipelines
     /// render into this; the composite pass tonemaps it down to `drawableFormat`.
     static let hdrFormat: MTLPixelFormat = .rgba16Float
+    /// Bloom mip chain: RG11B10 — the chain's alpha is never sampled (composite reads .rgb), the
+    /// values are blurred glow (banding-immune), and it halves the pyramid's bandwidth + footprint.
+    static let bloomFormat: MTLPixelFormat = .rg11b10Float
     /// The MTKView drawable — sRGB so the hardware does the linear→sRGB encode on store (the composite
     /// writes linear ACES output, no manual gamma).
     static let drawableFormat: MTLPixelFormat = .bgra8Unorm_srgb

@@ -150,7 +150,7 @@ final class RenderTargets {
         var mips: [MTLTexture] = []
         var mw = max(1, w / 2), mh = max(1, h / 2)
         for _ in 0..<6 {
-            let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat, width: mw, height: mh, mipmapped: false)
+            let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.bloomFormat, width: mw, height: mh, mipmapped: false)
             md.usage = [.renderTarget, .shaderRead]; md.storageMode = .private
             if let t = device.makeTexture(descriptor: md) { mips.append(t) }
             mw = max(1, mw / 2); mh = max(1, mh / 2)
