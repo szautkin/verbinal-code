@@ -206,6 +206,7 @@ struct BoardViewport: NSViewRepresentable {
             }
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
             view.onEscape = { AppModel.shared.clearAllInteraction() }                 // Esc → clear selection + active plate + tool modes
+            view.onMoveCancel = { [weak coord = context.coordinator] in coord?.cancelLivePreviews() }         // Esc / sky-release mid-move → tear down the live plate/glyph preview
             // RTS move-command: right-click a destination island while files are selected → re-home them there,
             // no pixel-precise drag. Returns true (consumed → skip the menu) only when it actually moved files;
             // right-clicking the island they're already on, open water, or with nothing selected → false → menu.
@@ -719,6 +720,11 @@ struct BoardViewport: NSViewRepresentable {
         let v = version
         // An OFF-MAIN build finished for this version → apply it now (cheap, on main). Skip mid plate-drag (the
         // live preview owns the buffer); the drag commit re-triggers a fresh build.
+        // A build that finished DURING a live plate drag is parked in pendingBoard; while the preview is
+        // active we must HOLD it, not enqueue another build for the same version (buildingVersion was
+        // already reset to -1 on completion, so the guard below wouldn't stop the re-launch → an
+        // endless off-main rebuild loop that pins a core and floods boardBuildFinished).
+        if coord.pendingBoardVersion == v, coord.platePreviewActive { return }
         if coord.pendingBoardVersion == v, let board = coord.pendingBoard, !coord.platePreviewActive {
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1; coord.appliedVersion = v
             applyBuiltBoard(board, to: coord); return
@@ -879,6 +885,22 @@ struct BoardViewport: NSViewRepresentable {
         var pickCycler = PickCycler()   // click-through depth cycling for dense clusters (same-spot repeat clicks)
         var baseplate: BaseplatePass?
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
+
+        /// Tear down a live plate/glyph preview WITHOUT committing (Esc, or a release over the sky):
+        /// restore the captured overlay sets, drop the parked build, and force a rebuild from the
+        /// (unchanged) committed state so the poked-in-buffer instances snap back.
+        @MainActor func cancelLivePreviews() {
+            guard let renderer else { return }
+            if platePreviewActive {
+                renderer.endPlatePreview()
+                platePreviewActive = false
+                previewBaseLinks = nil; previewBaseDecals = nil; previewBaseGlows = nil; previewBaseSelLinks = nil
+                pendingBoard = nil; pendingBoardVersion = -1
+                AppModel.shared.requestBoardRebuild()   // rebuild from committed state → instances + overlays restore
+            }
+            renderer.endGlyphDrag(restore: true)   // no-op when no glyph drag is active (empty glyphPreview)
+            AppModel.shared.fileDragActive = false
+        }
         var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
         var previewBaseSelLinks: [LineSeg]?  // the SELECTED node's bright links (its beams to heaven) — rubber-banded too, else they freeze mid-drag and snap on release
         var previewBaseDecals: [DecalPass.Decal]?  // package captions / sprays captured at drag-start, rubber-banded

@@ -20,6 +20,26 @@ final class LexerHighlighterTests: XCTestCase {
         XCTAssertEqual(kind(of: "Foo", in: src, .javascript), .type)           // UpperCamel → type
     }
 
+    /// Sweep regression: the Python number scanner used to admit `+`/`-` unconditionally, swallowing
+    /// the operator AND the following identifier into one NUMBER token (soundness violation).
+    func testPythonNumberDoesNotEatOperators() {
+        let toks = ParserKit.highlight(text: "x = 1+2", language: .python).tokens
+        let numbers = toks.filter { $0.kind == .number }
+        XCTAssertEqual(numbers.count, 2, "1 and 2 are two separate number tokens, not one \"1+2\"")
+        XCTAssertTrue(numbers.allSatisfy { $0.range.length == 1 }, "no number token spans the operator")
+        XCTAssertEqual(kind(of: "offset", in: "y = 1-offset", .python), .identifier,
+                       "the identifier after a number-minus must stay an identifier, not a number")
+        XCTAssertEqual(kind(of: "1e+5", in: "z = 1e+5", .python), .number, "a real exponent sign still scans")
+    }
+
+    /// The PHP heredoc closer followed by `)` (the idiomatic `foo(<<<EOT … EOT);`) used to swallow the
+    /// entire rest of the file into one string token.
+    func testPHPHeredocCloserBeforeParen() {
+        let src = "<?php\nfoo(<<<EOT\nbody\nEOT);\n$after = 1;\n"
+        XCTAssertNotEqual(kind(of: "$after", in: src, .php), .string,
+                          "code after `EOT);` must tokenize normally, not be swallowed into the heredoc string")
+    }
+
     func testTypeScriptBlockComment() {
         let src = "/* doc */ interface Repo { id: number }"
         XCTAssertEqual(kind(of: "/* doc */", in: src, .typescript), .comment)

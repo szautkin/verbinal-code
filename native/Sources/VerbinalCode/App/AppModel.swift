@@ -272,6 +272,10 @@ final class AppModel: ObservableObject {
     }
     /// Clear ALL interaction state — selection, the active plate, and the move/rotate/resize tool modes — the
     /// Escape-key "reset everything" so a tangled drag/selection state is one keypress from clean.
+    /// Force a board rebuild from the current committed state (used to restore after a cancelled live
+    /// preview) — bumps sceneVersion, which coalesces into a renderTick.
+    func requestBoardRebuild() { sceneVersion += 1 }
+
     func clearAllInteraction() {
         selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil
         activePlateModule = nil
@@ -914,6 +918,8 @@ final class AppModel: ObservableObject {
 
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
+    /// Wire the editor's save/autosave to the re-analysis choke (set once in init).
+    private func wireDocumentReanalysis() { document.onWroteToDisk = { [weak self] p in self?.scheduleReanalysis(p) } }
 
     // The per-repo MetaRepo: opening a folder creates/activates a project under the app's managed
     // container, the analyzed representation persists there (instant warm reopen), and the authored
@@ -972,6 +978,7 @@ final class AppModel: ObservableObject {
         self.history = HistoryController(model: self)
         self.overlayController = OverlayController(model: self)
         document.autosaveEnabled = autosaveCodeEdits   // apply the persisted pref (the onSet hook only fires on writes)
+        wireDocumentReanalysis()   // editor save/autosave → re-analysis (same-process writes emit no FSEvent)
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis
         // can't race and clobber a test's seeded state mid-await (and no watcher spins up under tests).
         guard autoLoadOnInit else { return }
@@ -1349,11 +1356,34 @@ final class AppModel: ObservableObject {
         guard let root = repo?.root, let url = RepoPaths.confined(root: root, path: path) else { return false }
         if path == document.path, !document.isPlaceholder {
             document.replaceEntireText(newText)
+            scheduleReanalysis(path)
             return true
         }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        return (try? Data(newText.utf8).write(to: url, options: .atomic)) != nil
+        let ok = (try? Data(newText.utf8).write(to: url, options: .atomic)) != nil
+        if ok { scheduleReanalysis(path) }
+        return ok
+    }
+
+    /// In-app edits (editor save/autosave, refactor writes) don't emit FSEvents to our own process
+    /// (IgnoreSelf), so the watcher never sees them. Coalesce the touched paths and run ONE
+    /// incremental re-analysis on the next tick — a 50-file rename becomes one analysis pass, not 50.
+    private var pendingReanalysis: Set<String> = []
+    private var reanalysisScheduled = false
+    func scheduleReanalysis(_ path: String) {
+        guard repo != nil else { return }
+        pendingReanalysis.insert(path)
+        guard !reanalysisScheduled else { return }
+        reanalysisScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let _ = self.repo else { return }
+            self.reanalysisScheduled = false
+            let paths = self.pendingReanalysis
+            self.pendingReanalysis = []
+            guard !paths.isEmpty else { return }
+            self.applyRepoChanges(paths, structural: false)
+        }
     }
 
     /// Rename `name` → `to` across the repo. ⇧F6 semantics (`dryRun: false`): same-file-only hits
@@ -1406,6 +1436,12 @@ final class AppModel: ObservableObject {
                   .max(by: { $0.startLine < $1.startLine }),   // the INNERMOST enclosing function
               let text = refactorText(of: ctx.path),
               let body = IndentEngine.rangeOfLines(fn.startLine...max(fn.startLine, fn.endLine), in: text),
+              // Stale-analysis guard (mirrors MoveFunction/ExtractFunction): the analyzer's line range can
+              // lag the live buffer — verify the def's name is still on its claimed first line before
+              // trusting the range, else fall through to the textual repo-wide flow.
+              !IndentEngine.occurrences(of: fn.name, in: (text as NSString).substring(with:
+                  IndentEngine.rangeOfLines(fn.startLine...fn.startLine, in: text) ?? NSRange(location: 0, length: 0)),
+                  excluded: [], cap: 1).isEmpty,
               PyBindings.isLocal(name, inFunction: (text as NSString).substring(with: body))
         else { return nil }
         let occ = RenameSymbol.protectedOccurrences(of: name, in: text, path: ctx.path)
@@ -1557,7 +1593,17 @@ final class AppModel: ObservableObject {
         if firstLine.first == " " || firstLine.first == "\t" {
             return .failure(.init(message: "\(name) is a method/nested function (indented) — move its whole class, or dedent it first"))
         }
-        let targetText = refactorText(of: toPath) ?? ""   // absent → a new file is born with the function
+        // refactorText returns nil for BOTH a missing file AND an existing non-UTF-8 file — writing the
+        // new content to the latter would clobber it. Only treat a genuinely-absent file as "new".
+        let targetText: String
+        if let t = refactorText(of: toPath) {
+            targetText = t
+        } else if let root = repo?.root, let url = RepoPaths.confined(root: root, path: toPath),
+                  FileManager.default.fileExists(atPath: url.path) {
+            return .failure(.init(message: "cannot read \(toPath) (not valid UTF-8) — refusing to overwrite it"))
+        } else {
+            targetText = ""   // genuinely absent → a new file is born with the function
+        }
         let position: MoveFunction.Position = afterLine.map { .afterLine($0) } ?? .end
         switch MoveFunction.plan(name: name, lines: fn.startLine...max(fn.startLine, fn.endLine),
                                  sourcePath: fn.filePath, sourceText: sourceText,
@@ -1707,6 +1753,8 @@ final class AppModel: ObservableObject {
     private func closeRepositoryTeardown() {
         stopWatching()
         analysisTask?.cancel()
+        loadGen += 1            // supersede EVERY in-flight load/analysis/incremental-apply: task cancel is
+        buildProgress = nil    // cooperative and finishLoading runs regardless, so a late commit would reopen
         cancelPendingRename()   // a preview from THIS repo must never be applicable in the next one
         releaseRepoScope()   // stop accessing the security-scoped folder — an explicit close must not leak the grant
         history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil

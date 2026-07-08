@@ -63,7 +63,7 @@ final class SprayTextureCache {
         // Deterministic PRNG seeded by the tag so the grain is stable across edits/frames.
         var seed: UInt32 = 2166136261
         for b in display.utf8 { seed = (seed ^ UInt32(b)) &* 16777619 }
-        seed ^= UInt32(colorIndex &+ 1) &* 2654435761
+        seed ^= UInt32(truncatingIfNeeded: colorIndex &+ 1) &* 2654435761   // total: a committable marks.json colorIndex is unclamped Codable Int
         if seed == 0 { seed = 0x9E3779B9 }
         func rnd() -> Float {
             seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5

@@ -8,13 +8,15 @@ import simd
 struct ScenePicker {
     private let picks: [PickEntry]
     private let aabbs: [(SIMD3<Float>, SIMD3<Float>)]
-    private let pickIndexByID: [String: Int]   // canonical NodeID → pick index (drives setSelection)
+    private let pickIndexByID: [String: [Int]]   // canonical NodeID → ALL its pick copies (a shared
+                                                 // package/channel appears once under each island — a
+                                                 // last-wins [String:Int] highlighted the WRONG copy)
 
     init(picks: [PickEntry]) {
         self.picks = picks
         self.aabbs = picks.map { ($0.mn, $0.mx) }
-        var idx: [String: Int] = [:]
-        for (i, p) in picks.enumerated() { idx[NodeID.of(p.target)] = i }
+        var idx: [String: [Int]] = [:]
+        for (i, p) in picks.enumerated() { idx[NodeID.of(p.target), default: []].append(i) }
         self.pickIndexByID = idx
     }
 
@@ -22,8 +24,10 @@ struct ScenePicker {
 
     // MARK: read-only accessors for the GPU-touching siblings on Renderer (setSelection/writeFlag).
 
-    /// Pick index for a canonical NodeID, or nil.
-    func index(forID id: String) -> Int? { pickIndexByID[id] }
+    /// The FIRST pick index for a canonical NodeID (single-copy consumers: walker module, capture glow).
+    func index(forID id: String) -> Int? { pickIndexByID[id]?.first }
+    /// EVERY pick copy of a canonical NodeID (selection/hover flag all of them).
+    func indices(forID id: String) -> [Int] { pickIndexByID[id] ?? [] }
     /// The pick entry at a global pick index (caller guarantees range).
     func entry(_ i: Int) -> PickEntry { picks[i] }
 
@@ -146,15 +150,16 @@ struct ScenePicker {
     func rayHitsAny(ids: Set<String>, origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> Bool {
         let grow = SIMD3<Float>(repeating: inflate)
         for id in ids {
-            guard let i = pickIndexByID[id] else { continue }
-            if rayAABB(origin: origin, dir: dir, mn: picks[i].mn - grow, mx: picks[i].mx + grow) != nil { return true }
+            for i in pickIndexByID[id] ?? [] {   // any copy of the node under the ray counts
+                if rayAABB(origin: origin, dir: dir, mn: picks[i].mn - grow, mx: picks[i].mx + grow) != nil { return true }
+            }
         }
         return false
     }
 
     /// World AABB of a single pick (canonical NodeID) — for an RTS-style per-shape selection marker.
     func pickAABB(forID id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-        guard let i = pickIndexByID[id] else { return nil }
+        guard let i = pickIndexByID[id]?.first else { return nil }
         return (picks[i].mn, picks[i].mx)
     }
 
@@ -164,9 +169,10 @@ struct ScenePicker {
         var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
         var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
         var any = false
-        for id in ids where pickIndexByID[id] != nil {
-            let p = picks[pickIndexByID[id]!]
-            mn = simd_min(mn, p.mn); mx = simd_max(mx, p.mx); any = true
+        for id in ids {
+            for i in pickIndexByID[id] ?? [] {   // union across every copy of a shared node
+                mn = simd_min(mn, picks[i].mn); mx = simd_max(mx, picks[i].mx); any = true
+            }
         }
         return any ? (mn, mx) : nil
     }
@@ -228,7 +234,7 @@ struct ScenePicker {
     /// The pick indices a node id shines through: its own pick, or — a FILE in function view — every
     /// function glyph belonging to it. Drives the reveal flash.
     func flashIndices(forID id: String) -> [Int] {
-        if let i = pickIndexByID[id] { return [i] }
+        if let copies = pickIndexByID[id] { return copies }
         let path = NodeID.plainPath(id)
         return (0..<picks.count).filter {
             if case .function(let f) = picks[$0].target { return f.filePath == path }

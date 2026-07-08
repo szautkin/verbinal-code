@@ -34,6 +34,7 @@ final class BoardMTKView: MTKView {
     var islandCenterUnder: ((SIMD3<Float>, SIMD3<Float>) -> SIMD3<Float>?)?   // ray → the 3-D centre of the island under it (plate OR any glyph on it) — the ⌃-drag inspect-orbit pivot
     var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
+    var onMoveCancel: (() -> Void)?                                 // a live plate/slab move ended without a commit (Esc, or release over the sky) → tear the preview down
     var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
     var onFrameView: (() -> Void)?                                  // F key → frame the current selection (or the home framing if nothing's selected)
     var cursorHint: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?         // ray → is what's under the cursor GRABBABLE (draggable plate / selected glyph)? drives the open-hand cursor
@@ -266,6 +267,8 @@ final class BoardMTKView: MTKView {
             slabMoving = false
             if didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
                 onMoveDrag?(now.x - start.x, now.z - start.z, true)        // commit the slab relocation
+            } else if didDrag {
+                onMoveCancel?()                                            // dragged but released over the sky → no commit possible; restore
             } else if let (o, d) = worldRay(at: p) {                      // a click (no drag) just selects the slab
                 onPickRay?(o, d, event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command), event.clickCount)
             }
@@ -285,8 +288,12 @@ final class BoardMTKView: MTKView {
             onRotateDrag?(rotationDelta(from: start, to: p, roll: event.modifierFlags.contains(.shift)), true)   // commit the tumble
             rotateStart = nil; moveStartGround = nil; marqueeStart = nil; return
         }
-        if moveMode, hasActiveGroup, didDrag, let start = moveStartGround, let now = groundPoint(at: p) {
-            onMoveDrag?(now.x - start.x, now.z - start.z, true)        // commit the move
+        if moveMode, hasActiveGroup, didDrag, let start = moveStartGround {
+            if let now = groundPoint(at: p) {
+                onMoveDrag?(now.x - start.x, now.z - start.z, true)    // commit the move
+            } else {
+                onMoveCancel?()                                        // released over the sky → restore, don't strand the preview
+            }
             moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
         }
         if let start = marqueeStart {
@@ -373,6 +380,7 @@ final class BoardMTKView: MTKView {
             resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
             fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
             onMarquee?(.zero, true, false)   // clear a half-drawn marquee rect (rect == .zero → no selection change)
+            onMoveCancel?()                  // a live plate/slab preview must be torn down, not left stuck
             onEscape?(); return
         }
         let panStep: Float = 20, turnStep: Float = 40

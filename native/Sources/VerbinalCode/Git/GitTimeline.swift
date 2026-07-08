@@ -28,7 +28,7 @@ enum GitTimeline {
     /// `-m` diffs a MERGE against each parent (else merge commits report nothing); `-z` gives NUL-delimited,
     /// never-quoted paths so non-ASCII names survive.
     static func affectedFiles(root: String, sha: String) -> [String] {
-        guard let out = git.run(["-C", root, "diff-tree", "-m", "-z", "--no-commit-id", "--name-only", "-r", "--root", sha]) else { return [] }
+        guard let out = git.run(["-C", root, "diff-tree", "-m", "-z", "--no-commit-id", "--name-only", "-r", "--root", "--end-of-options", sha]) else { return [] }   // --end-of-options: sha can never parse as a flag
         return GitParse.nulPaths(out)
     }
 

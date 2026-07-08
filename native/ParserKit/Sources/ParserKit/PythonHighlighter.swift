@@ -79,7 +79,7 @@ enum PythonHighlighter {
                 // a prefix letter that wasn't a string → it's an identifier; fall through.
             }
             if c >= 48 && c <= 57 {                         // number
-                var j = i; while j < n && isNumberChar(s[j]) { j += 1 }
+                let j = Self.scanPyNumber(s, n, i)
                 add(i, j, .number); startContent(i, word: nil); i = j; prevDot = false; continue
             }
             if isIdentStart(c) {                            // identifier / keyword / type / constant
@@ -205,7 +205,31 @@ enum PythonHighlighter {
     // exponent sign (1e+5), so isNumberChar opts into exponentSign.
     private static func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) }
     private static func isIdentCont(_ c: UInt16) -> Bool { LexChars.isIdentCont(c) }
-    private static func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c, exponentSign: true) }
+    /// A Python numeric literal, scanning `+`/`-` ONLY as an exponent sign after e/E (never as an
+    /// operator, and never inside a hex/bin/oct literal) — the flat isNumberChar admitted `1-x` as
+    /// one number, coloring the following identifier as a number (a soundness violation).
+    static func scanPyNumber(_ s: [UInt16], _ n: Int, _ start: Int) -> Int {
+        var j = start
+        // 0x / 0b / 0o → hex/bin/oct: consume word chars only, no signs, no dot-exponent.
+        if start + 1 < n, s[start] == 48 {
+            let k = s[start + 1] | 0x20   // lowercase
+            if k == 120 || k == 98 || k == 111 {   // x b o
+                j = start + 2
+                while j < n, LexChars.isNumberChar(s[j], exponentSign: false) { j += 1 }
+                return j
+            }
+        }
+        while j < n {
+            let c = s[j]
+            if (c == 43 || c == 45) {                       // + / -
+                if j > start, (s[j - 1] | 0x20) == 101 { j += 1; continue }   // valid exponent sign
+                break                                        // otherwise an operator — stop
+            }
+            if LexChars.isNumberChar(c, exponentSign: false) { j += 1; continue }
+            break
+        }
+        return j
+    }
     private static func isPrefixLetter(_ c: UInt16) -> Bool {   // r R b B u U f F t T
         c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85
             || c == 102 || c == 70 || c == 116 || c == 84

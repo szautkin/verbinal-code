@@ -178,7 +178,7 @@ private func scanHeredoc(_ s: [UInt16], _ n: Int, _ start: Int) -> Int {
         var m = 0; while m < tag.count && p + m < n && s[p + m] == tag[m] { m += 1 }
         if m == tag.count {
             let after = p + m
-            if after >= n || s[after] == 10 || s[after] == 59 || s[after] == 44 || s[after] == 32 { // tag then EOL/;/,/space
+            if after >= n || !scIsIdentCont(s[after]) {   // PHP 7.3+: closer valid before ANY non-word char (incl. `EOT);`)
                 var e = after; while e < n && s[e] != 10 { e += 1 }
                 return e
             }

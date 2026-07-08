@@ -593,9 +593,12 @@ struct AppActions {
     }
     func getCommit(_ sha: String) -> String {
         guard let root = m.repo?.root else { return "no repo open" }
-        let c = commit(for: sha)
-        return json(["sha": c?.shortSHA ?? sha, "subject": c?.subject ?? "", "author": c?.author ?? "",
-                     "date": c?.date ?? "", "affectedFiles": GitTimeline.affectedFiles(root: root, sha: sha)])
+        // Gate on a VALIDATED commit and pass its 40-hex sha (from git log) to affectedFiles — the raw
+        // agent string went straight into `diff-tree … <sha>` as a positional arg (argument injection:
+        // a `--output=`-style value could write/truncate a file).
+        guard let c = commit(for: sha) else { return "unknown commit \(sha)" }
+        return json(["sha": c.shortSHA, "subject": c.subject, "author": c.author,
+                     "date": c.date, "affectedFiles": GitTimeline.affectedFiles(root: root, sha: c.sha)])
     }
     func highlightCommit(_ sha: String) -> String {
         guard let c = commit(for: sha) else { return "unknown commit \(sha)" }

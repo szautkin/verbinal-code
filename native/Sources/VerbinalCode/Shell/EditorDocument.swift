@@ -101,6 +101,11 @@ final class EditorDocument: ObservableObject {
     }
 
     /// The idle-timer save: raw buffer, atomic, conflict-silent. Internal so tests can fire it directly.
+    /// Called after a successful in-process write to `path` (save / autosave). AppModel routes it to
+    /// the analysis pipeline — a same-process atomic write emits no FSEvent (IgnoreSelf), so without
+    /// this the board's functions/edges/diagnostics never refresh after an in-app edit.
+    var onWroteToDisk: ((String) -> Void)?
+
     func autosaveNow() {
         guard autosaveEnabled, isDirty, let url, !isPlaceholder else { return }
         if hasExternalChange() { return }   // includes "disk no longer decodes" — never write blind
@@ -108,6 +113,7 @@ final class EditorDocument: ObservableObject {
         diskText = text
         diskStamp = statStamp(url)
         isDirty = false
+        if let p = path { onWroteToDisk?(p) }
     }
 
     func setDiagnostics(_ d: [Diagnostic]) { diagnostics = d }
@@ -150,6 +156,7 @@ final class EditorDocument: ObservableObject {
         diskStamp = statStamp(url)
         isDirty = false
         if reformatted { bufferVersion += 1 }   // tell the editor to re-sync the (now tidied) buffer
+        if let p = path { onWroteToDisk?(p) }
         return .saved
     }
 
