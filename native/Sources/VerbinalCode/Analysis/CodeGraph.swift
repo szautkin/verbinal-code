@@ -64,9 +64,11 @@ enum SymbolID {
         return (file, name)
     }
 
-    /// Just the repo-relative file path embedded in an id (the segment before the FIRST `#`). Tolerant of ids
-    /// that aren't fully well-formed — callers only need the file prefix for file-level grouping.
+    /// The repo-relative file path embedded in an id — delegates to the canonical NodeID decode so
+    /// this and NodeID.fileOf can't disagree on a '#'-containing path (one codec, per the round-trip
+    /// contract). Falls back to the before-first-'#' prefix for a bare (non-file:/fn:) id.
     static func file(of id: String) -> String? {
+        if let p = parse(id) { return p.file }   // RIGHTMOST split — agrees with parse on '#'-containing paths
         let f = id.prefix { $0 != "#" }
         return f.isEmpty ? nil : String(f)
     }

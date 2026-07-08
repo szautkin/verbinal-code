@@ -70,7 +70,10 @@ final class RepoWatcher: @unchecked Sendable {
 
     deinit { stop() }
 
-    // MARK: security scope (mirrors MCPIntegrationService.withConfigFolder)
+    // MARK: security scope (defense-in-depth hook)
+    // In production `bookmark` is nil — AppModel.holdRepoScope already holds the repo's security scope
+    // process-wide, so FSEvents reaches the folder without a second hold. This path stays as an
+    // optional belt-and-braces hold if a caller ever passes a bookmark.
     private func holdScope(_ bookmark: Data?) {
         guard let bookmark else { return }
         var stale = false

@@ -63,8 +63,10 @@ enum IncrementalAnalysis {
             // unaffected (their bodies didn't change and their targets keep the same ids).
             let index = CallGraph.buildIndex(functionsByFile: fbf)
             var kept = base.callEdges.filter { !droppedIds.contains($0.fromID) }
-            for f in touched where fbf[f] != nil {
-                kept.append(contentsOf: CallGraph.edges(forFile: f, symbols: fbf[f]!, contentsByFile: maskedTouched, index: index))
+            for f in touched.sorted() where fbf[f] != nil {   // deterministic: touched-set order isn't stable
+                let slice = CallGraph.edges(forFile: f, symbols: fbf[f]!, contentsByFile: maskedTouched, index: index)
+                    .sorted { ($0.fromID, $0.toID) < ($1.fromID, $1.toID) }
+                kept.append(contentsOf: slice)
             }
             callEdges = kept
         } else {

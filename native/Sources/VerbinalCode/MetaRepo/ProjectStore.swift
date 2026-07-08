@@ -50,7 +50,10 @@ final class ProjectStore: ObservableObject {
         // The committable in-repo copy wins when present (a teammate's layout arrives by `git pull`);
         // refresh the private shard from it so the cache never serves a stale overlay later.
         if let root = current?.repoRoot, let o = repoStore.load(root: root) {
-            save(o, .overlay)
+            if let id = current?.id {   // refresh the private shard THROUGH the serialize queue (was a bare write)
+                let store = fileStore
+                Self.overlaySaveQueue.sync { store.save(o, .overlay, project: id) }
+            }
             return o
         }
         return load(.overlay) ?? migrate(SceneOverlay.self, .overlay, legacyKey: "VerbinalOverlay:", defaults: defaults)

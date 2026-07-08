@@ -782,11 +782,15 @@ final class AppModel: ObservableObject {
     // Library-label font size (multiplier on the fixed base size). Persisted; a rebuild re-sizes the decals.
     @Persisted("VerbinalLabel", onSet: { $0.sceneVersion += 1 }) private(set) var labelScale: Float = 1.0
     func setLabelScale(_ v: Float) { labelScale = v }
+    /// The persisted lighting keys — ONE list, shared by resetLights (a key rename here can't silently
+    /// half-break the reset).
+    static let lightKeys = ["VerbinalKeyI", "VerbinalAmbI", "VerbinalGlow", "VerbinalKeyAz", "VerbinalKeyEl"]
     func resetLights() {
-        // Forget the keys so the next read returns the coded default (UD-as-truth); fire the same signals
-        // the old reset did (objectWillChange for the @Published role + a board rebuild via sceneVersion).
-        for k in ["VerbinalKeyI","VerbinalAmbI","VerbinalGlow","VerbinalKeyAz","VerbinalKeyEl"] { defaults.removeObject(forKey: k) }
-        objectWillChange.send(); sceneVersion += 1
+        // Forget the keys so the next read returns the coded default (UD-as-truth). Lighting is
+        // appearance-only now, so objectWillChange (→ updateNSView → renderer.apply) is enough — no
+        // board rebuild.
+        for k in Self.lightKeys { defaults.removeObject(forKey: k) }
+        objectWillChange.send()
     }
     /// All renderer-bound look settings as one value — pushed to the renderer via `apply(_:)` (no per-field mirror).
     var appearance: Appearance {
@@ -1507,8 +1511,7 @@ final class AppModel: ObservableObject {
     private func renamePreviewHits(_ plan: RenameSymbol.Plan, root: String) -> ProjectSearch.Result {
         var files: [ProjectSearch.FileHits] = []
         for f in plan.files {
-            let text = f.path == document.path ? document.text
-                     : (try? String(contentsOf: URL(fileURLWithPath: root + "/" + f.path), encoding: .utf8)) ?? ""
+            let text = refactorText(of: f.path) ?? ""   // one reader — confinement + placeholder-aware
             let ns = text as NSString
             var hits: [ProjectSearch.Hit] = []
             var seenLines = Set<Int>()
@@ -1753,9 +1756,17 @@ final class AppModel: ObservableObject {
 
     /// Agent-safe close (MCP `close_repository`): no modal (an agent can't answer a Save/Discard prompt),
     /// so auto-SAVE any dirty editor buffer first, then tear down — never silently lose the human's edits.
-    func closeRepositoryForAgent() {
-        if document.isDirty { _ = document.save() }
+    func closeRepositoryForAgent() -> String {
+        if document.isDirty {
+            let outcome = document.save()
+            // An agent can't answer a Save/Discard prompt, so we auto-SAVE — but if that fails
+            // (external conflict / write error) we must NOT tear down and silently lose the edits.
+            guard outcome == .saved || outcome == .noChange else {
+                return "not closed — the open file \(document.path ?? "") has unsaved changes that couldn't be auto-saved (\(outcome)); save or discard them first"
+            }
+        }
         closeRepositoryTeardown()
+        return "repository closed"
     }
 
     private func closeRepositoryTeardown() {
@@ -1771,6 +1782,7 @@ final class AppModel: ObservableObject {
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
+        commits = []; clearCommitSelection(); collapsedBases = []   // history + collapse state belong to the CLOSED repo
         defaults.removeObject(forKey: lastRepoKey)   // an explicit close shouldn't auto-reopen on relaunch
         sceneVersion += 1
     }
@@ -1919,6 +1931,7 @@ final class AppModel: ObservableObject {
     func deleteSlab(_ id: String) {
         overlay.slabs.removeAll { $0.id == id }
         overlay.plateOffsets[id] = nil; overlay.plateShapes[id] = nil; overlay.plateRotations[id] = nil
+        if activePlateModule == id { activePlateModule = nil }   // don't strand the Move/Resize tools on a deleted slab
         overlayChanged()
     }
     func renameSlab(_ id: String, _ name: String) { mutateSlab(id) { $0.name = name } }
@@ -2620,12 +2633,9 @@ final class AppModel: ObservableObject {
             let touched = added.union(modified)
             let result = IncrementalAnalysis.apply(touched: touched, removed: removed, base: base) { rel in
                 let full = root + "/" + rel
-                // Stat-first: never read a blob just to discard it (one syscall vs a 500MB read).
-                let size = ((try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? NSNumber)?.intValue ?? .max
-                guard size < 1_500_000,
-                      let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
-                      let s = String(data: data, encoding: .utf8) else { return nil }
-                return s.components(separatedBy: "\n")
+                // Stat-first (one syscall vs a 500MB read), then the shared size-gated reader.
+                let size = ((try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? NSNumber)?.intValue
+                return SourceRead.lines(fullPath: full, bytes: size)
             }
             if Task.isCancelled { return }
             let applied = await MainActor.run { () -> Bool in

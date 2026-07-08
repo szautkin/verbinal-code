@@ -42,7 +42,11 @@ final class OverlayController {
     func createGroupFromSelection(name: String, colorHex: String?) -> String {
         createGroup(name: name, members: model.selection, rule: nil, colorHex: colorHex)
     }
-    func deleteGroup(_ id: String) { model.overlay.groups.removeAll { $0.id == id }; model.overlayChanged() }
+    func deleteGroup(_ id: String) {
+        model.overlay.groups.removeAll { $0.id == id }
+        if model.activeGroupID == id { model.activeGroupID = nil }   // don't strand Move/Resize on a deleted group
+        model.overlayChanged()
+    }
     func renameGroup(_ id: String, _ name: String) { mutateGroup(id) { $0.name = name } }
     func addToGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.formUnion(ids) } }
     func removeFromGroup(_ id: String, _ ids: Set<String>) { mutateGroup(id) { $0.members.subtract(ids) } }

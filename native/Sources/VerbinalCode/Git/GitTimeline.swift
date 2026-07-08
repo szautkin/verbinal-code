@@ -50,7 +50,10 @@ enum GitTimeline {
         // waitUntilExit() deadlocks the whole pipeline.
         archive.standardOutput = pipe; archive.standardError = FileHandle.nullDevice
         tar.standardInput = pipe; tar.standardError = FileHandle.nullDevice
-        do { try archive.run(); try tar.run() } catch { try? FileManager.default.removeItem(at: dir); return nil }
+        do { try archive.run(); try tar.run() } catch {
+            if archive.isRunning { archive.terminate(); archive.waitUntilExit() }   // don't leak a spawned archive
+            try? FileManager.default.removeItem(at: dir); return nil
+        }
         archive.waitUntilExit(); tar.waitUntilExit()
         guard archive.terminationStatus == 0, tar.terminationStatus == 0 else {
             try? FileManager.default.removeItem(at: dir); return nil

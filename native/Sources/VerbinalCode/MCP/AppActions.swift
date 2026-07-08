@@ -623,7 +623,7 @@ struct AppActions {
     /// Fit the camera to the current selection (or ease home when empty) — the F key / toolbar scope button.
     func frameSelection() -> String { m.frameSelectionOrHome(); return m.selection.isEmpty ? "framed home" : "framed \(m.selection.count) selected element(s)" }
     /// Close the repository back to the empty state (File ▸ Close Repository), saving any dirty buffer first.
-    func closeRepository() -> String { m.closeRepositoryForAgent(); return "closed the repository" }
+    func closeRepository() -> String { m.closeRepositoryForAgent() }
     /// Show/hide the right-hand inspector panel (the toolbar's inspector toggle).
     func setInspectorVisible(_ on: Bool) -> String { m.inspectorVisible = on; return "inspector \(on ? "shown" : "hidden")" }
     /// Islands-only-bundles declutter (View ▸ Overlays ▸ "Islands: Bundles Only"). NOTE: while ON in

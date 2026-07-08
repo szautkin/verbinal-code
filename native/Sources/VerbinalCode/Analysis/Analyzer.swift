@@ -10,6 +10,20 @@ import Foundation
 /// progress-bar hops and the warm path's instant paint are kept *byte-equivalent* by firing AppModel-supplied
 /// callbacks at exactly the points they ran before — so the model still owns every `objectWillChange` /
 /// `sceneVersion` trigger and the off-main → @MainActor ordering is unchanged.
+/// The one size-gated source read for analysis: stat-implied via `bytes`, then read + decode only when
+/// under the cap. The 1.5MB literal + the read/decode dance were copy-pasted across the warm path, the
+/// parallel extract, and the incremental watcher reader.
+enum SourceRead {
+    static let maxAnalyzedBytes = 1_500_000
+    /// Lines of `fullPath`, or nil if it's oversize (by `bytes` when known, else by the read) or won't decode.
+    static func lines(fullPath: String, bytes: Int? = nil) -> [String]? {
+        if let b = bytes, b >= maxAnalyzedBytes { return nil }
+        guard let data = FileManager.default.contents(atPath: fullPath), data.count < maxAnalyzedBytes,
+              let content = String(data: data, encoding: .utf8) else { return nil }
+        return content.components(separatedBy: "\n")
+    }
+}
+
 enum Analyzer {
     /// The analysis maps the caller commits into the `@Published` state on the main actor.
     struct AnalysisResult: Sendable {
@@ -83,16 +97,12 @@ enum Analyzer {
         await progress(AppModel.BuildProgress(phase: .analyzing, done: 0, total: total))
         struct FileExtract { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String] }
         let extracted: [FileExtract?] = ParallelMerge.map(r.files) { f in
-            let full = readRoot + "/" + f.path
-            // Size-gate BEFORE reading — see the warm path above; ×cores parallel reads made the
-            // eager-read-then-discard shape a multi-GB transient spike on blob-heavy repos.
-            guard f.bytes < 1_500_000,
-                  let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
-                  let content = String(data: data, encoding: .utf8) else { return nil }
+            guard let lines = SourceRead.lines(fullPath: readRoot + "/" + f.path, bytes: f.bytes) else { return nil }
+            let content = lines.joined(separator: "\n")
             return FileExtract(path: f.path,
                                syms: FunctionExtractor.extract(path: f.path, content: content),
                                imps: ImportExtractor.extract(path: f.path, content: content),
-                               lines: content.components(separatedBy: "\n"))
+                               lines: lines)
         }
         if Task.isCancelled { return .cancelled }   // a newer load superseded this analysis
         for fe in extracted {                        // merge in r.files order ⇒ identical to the serial pass
@@ -170,7 +180,8 @@ enum Analyzer {
                                     callEdges: callEdges, externalRefs: externalRefs, contentsByFile: contentsByFile)
         // Persist the derived representation so the next reopen of this repo paints instantly (off-main,
         // gzipped). Skipped while time-travelling — a historical commit must not overwrite the live cache.
-        if live, let projID {
+        // Don't let a SUPERSEDED analysis clobber the warm-start cache (a newer load is in flight).
+        if live, let projID, !Task.isCancelled {
             store.save(RepoSnapshot(files: r.files, functionsByFile: result.functionsByFile,
                                     importsByFile: result.importsByFile, callEdges: result.callEdges,
                                     externalRefs: result.externalRefs), .snapshot, project: projID)

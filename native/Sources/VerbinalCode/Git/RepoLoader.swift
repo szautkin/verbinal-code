@@ -79,12 +79,17 @@ enum RepoLoader {
         "target", "coverage", "venv",
     ]
 
-    /// The repo's working-tree files (tracked + untracked-non-ignored) with size + LOC — the git-aware
-    /// membership oracle. Reused by both the initial `load` and the incremental watcher diff, so the
-    /// board's file set always matches exactly what git would report. Empty if `git` fails / the tree is
-    /// empty (callers treat empty as "no repo").
+    /// The one git listing invocation — tracked + untracked-non-ignored, NUL-delimited (never
+    /// octal-quoted). Copy-pasted in three places before.
+    static func lsFilesArgs(root: String) -> [String] {
+        ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    }
+
+    /// The repo's git-tracked working-tree files with size + LOC. NOTE: production loads go through
+    /// `loadOutcome`/`workingPaths` (which add the walk fallback); this git-only variant is retained
+    /// for the watcher-integration tests. Empty if git fails / the tree is empty.
     static func trackedFiles(root: String, maxFiles: Int = 6000) -> [FileEntry] {
-        guard let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) else {
+        guard let listing = git.run(lsFilesArgs(root: root)) else {
             return []
         }
         let rels = GitParse.nulPaths(listing)   // -z → NUL-delimited, never octal-quoted; dedup preserves order
@@ -103,7 +108,7 @@ enum RepoLoader {
     /// for a real repo (all-ignored / fresh init), the walk must not resurrect the ignored files
     /// the loader refused to show (a `.gitignore` edit used to flip the watcher into walk mode).
     static func workingPaths(root: String, maxFiles: Int = 6000) -> [String] {
-        if let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+        if let listing = git.run(lsFilesArgs(root: root)) {
             let rels = GitParse.nulPaths(listing)
             if !rels.isEmpty { return Array(rels.prefix(maxFiles)) }
             if FileManager.default.fileExists(atPath: root + "/.git") { return [] }
@@ -190,7 +195,7 @@ enum RepoLoader {
     /// The full-fidelity load: git listing when available, the walk otherwise, with walk-mode and
     /// truncation REPORTED so the UI can tell the user instead of quietly showing a partial world.
     static func loadOutcome(root: String, maxFiles: Int = 6000) -> LoadOutcome? {
-        if let listing = git.run(["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+        if let listing = git.run(lsFilesArgs(root: root)) {
             let rels = GitParse.nulPaths(listing)
             if !rels.isEmpty {
                 let files = rels.prefix(maxFiles).compactMap { statFile(root: root, path: $0) }

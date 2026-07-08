@@ -23,6 +23,10 @@ struct Persisted<Value> {
     /// keeps the coded default rather than collapsing to 0), and `Value(rawValue:)` for String enums.
     private let get: (UserDefaults) -> Value
     private let set: (UserDefaults, Value) -> Void
+    /// True when the STORED value already equals a candidate — lets the setter skip a same-value write
+    /// (no spurious objectWillChange → SwiftUI update → onSet rebuild). All convenience inits are over
+    /// Equatable types, so this is always populated.
+    private let equals: (UserDefaults, Value) -> Bool
     /// Optional post-write hook run on the enclosing model (after persist + objectWillChange).
     private let onSet: ((AppModel) -> Void)?
 
@@ -46,6 +50,7 @@ struct Persisted<Value> {
         }
         set {
             let w = instance[keyPath: storageKeyPath]
+            if w.equals(instance.defaults, newValue) { return }   // same value → no publish/persist/onSet churn
             instance.objectWillChange.send()          // was: @Published's implicit will-change
             w.set(instance.defaults, newValue)         // persist under the single canonical key
             w.onSet?(instance)                         // sceneVersion bump / camera / MCP / watch
@@ -58,6 +63,7 @@ struct Persisted<Value> {
         self.onSet = onSet
         self.get = { ($0.object(forKey: key) as? Bool) ?? wrappedValue }
         self.set = { $0.set($1, forKey: key) }
+        self.equals = { (($0.object(forKey: key) as? Bool) ?? wrappedValue) == $1 }
     }
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
         where Value == Float {
@@ -71,6 +77,11 @@ struct Persisted<Value> {
             return f.isFinite ? f : wrappedValue
         }
         self.set = { $0.set($1, forKey: key) }
+        self.equals = { d, nv in
+            guard let n = d.object(forKey: key) as? NSNumber else { return wrappedValue == nv }
+            let f = n.floatValue
+            return (f.isFinite ? f : wrappedValue) == nv
+        }
     }
     /// RawRepresentable<String> enums (NoiseDisplay / PlateShape / BackgroundStyle / MaterialFinish / LightMode).
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
@@ -78,5 +89,6 @@ struct Persisted<Value> {
         self.onSet = onSet
         self.get = { Value(rawValue: $0.string(forKey: key) ?? "") ?? wrappedValue }
         self.set = { $0.set($1.rawValue, forKey: key) }
+        self.equals = { (Value(rawValue: $0.string(forKey: key) ?? "") ?? wrappedValue) == $1 }
     }
 }

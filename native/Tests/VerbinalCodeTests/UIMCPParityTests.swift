@@ -75,6 +75,6 @@ final class UIMCPParityTests: XCTestCase {
         XCTAssertTrue(a.setBundlesOnly(true).contains("bundles only")); XCTAssertTrue(m.declutterBaseLinks)
         XCTAssertEqual(a.listDiagnostics(), "[]", "no open file → no diagnostics, not a crash")
         XCTAssertEqual(a.revealDiagnostic(), "no diagnostics in the open file")
-        XCTAssertEqual(a.closeRepository(), "closed the repository"); XCTAssertNil(m.repo)
+        XCTAssertEqual(a.closeRepository(), "repository closed"); XCTAssertNil(m.repo)
     }
 }
