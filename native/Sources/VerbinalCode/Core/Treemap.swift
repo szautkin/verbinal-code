@@ -90,8 +90,11 @@ enum TreemapLayout {
         }
         if depth > 0 { regions.append((node.path, rect, depth)) }
         let pad: Float = depth == 0 ? 0.0 : 0.12
-        let inner = rect.inset(by: pad)
-        if inner.w <= 0.001 || inner.d <= 0.001 { return }
+        var inner = rect.inset(by: pad)
+        // A tiny directory cell used to RETURN, silently dropping its whole subtree from the board.
+        // Fall back to the un-padded rect so the files still lay out (packed, but present).
+        if inner.w <= 0.001 || inner.d <= 0.001 { inner = rect }
+        if inner.w <= 0.001 || inner.d <= 0.001 { return }   // the rect itself is degenerate — nothing to place
 
         let kids = node.children.sorted {
             $0.weight != $1.weight ? $0.weight > $1.weight : $0.name < $1.name

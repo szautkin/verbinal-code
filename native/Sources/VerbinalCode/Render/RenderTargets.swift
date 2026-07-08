@@ -55,32 +55,40 @@ final class RenderTargets {
 
     init(device: MTLDevice) {
         self.device = device
-        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
-                                                          width: RenderConfig.shadowSize,
-                                                          height: RenderConfig.shadowSize, mipmapped: false)
-        sd.usage = [.renderTarget, .shaderRead]
-        sd.storageMode = .private
-        shadowMap = device.makeTexture(descriptor: sd)
+        allocateStaticIfNeeded()
+    }
 
-        let rms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
-                                                           width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
-        rms.textureType = .type2DMultisample
-        rms.sampleCount = RenderConfig.sampleCount
-        rms.usage = [.renderTarget]
-        rms.storageMode = transientStorage
-        reflectionMS = device.makeTexture(descriptor: rms)
-        let rr = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
-                                                          width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
-        rr.usage = [.renderTarget, .shaderRead]
-        rr.storageMode = .private
-        reflection = device.makeTexture(descriptor: rr)
-        let rd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
-                                                          width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
-        rd.textureType = .type2DMultisample
-        rd.sampleCount = RenderConfig.sampleCount
-        rd.usage = [.renderTarget]
-        rd.storageMode = transientStorage
-        reflectionDepthMS = device.makeTexture(descriptor: rd)
+    /// Size-INDEPENDENT targets (shadow map + planar reflection). Allocated once, but RE-tried from
+    /// ensure() when nil — a transient init-time failure used to leave them nil forever, which made
+    /// allocationsComplete unreachable and thrashed the size-dependent targets every frame.
+    private func allocateStaticIfNeeded() {
+        if shadowMap == nil {
+            let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
+                                                              width: RenderConfig.shadowSize,
+                                                              height: RenderConfig.shadowSize, mipmapped: false)
+            sd.usage = [.renderTarget, .shaderRead]; sd.storageMode = .private
+            shadowMap = device.makeTexture(descriptor: sd)
+        }
+        if reflectionMS == nil {
+            let rms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                               width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
+            rms.textureType = .type2DMultisample; rms.sampleCount = RenderConfig.sampleCount
+            rms.usage = [.renderTarget]; rms.storageMode = transientStorage
+            reflectionMS = device.makeTexture(descriptor: rms)
+        }
+        if reflection == nil {
+            let rr = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                              width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
+            rr.usage = [.renderTarget, .shaderRead]; rr.storageMode = .private
+            reflection = device.makeTexture(descriptor: rr)
+        }
+        if reflectionDepthMS == nil {
+            let rd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
+                                                              width: Self.reflectionW, height: Self.reflectionH, mipmapped: false)
+            rd.textureType = .type2DMultisample; rd.sampleCount = RenderConfig.sampleCount
+            rd.usage = [.renderTarget]; rd.storageMode = transientStorage
+            reflectionDepthMS = device.makeTexture(descriptor: rd)
+        }
     }
 
     /// True when the last ensure() got EVERY texture it asked for — the retry key. Keying the early
@@ -92,6 +100,7 @@ final class RenderTargets {
     func ensure(size newSize: CGSize) {
         let w = max(1, Int(newSize.width.rounded())), h = max(1, Int(newSize.height.rounded()))
         if allocationsComplete, Int(size.width) == w, Int(size.height) == h { return }
+        allocateStaticIfNeeded()   // self-heal a transient init failure so the size targets stop thrashing
         size = CGSize(width: w, height: h)
 
         // 4× MSAA HDR color — transient (only feeds the resolve), so memoryless on Apple-Silicon TBDR.

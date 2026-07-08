@@ -42,6 +42,7 @@ final class BoardMTKView: MTKView {
     private var didDrag = false
     private var resizing = false
     private var moveStartGround: SIMD3<Float>?
+    private var lastResizeRadius: Float?   // last on-ground radius during a resize drag — committed if the release lands over the sky
     private var rotateStart: NSPoint?                // drag origin for a plate tumble (rotate mode, or ⌥ in move mode); vertical drag drives pitch
     private var marqueeStart: NSPoint?
     private var marqueeAdditive = false              // ⇧/⌘ held at marquee-start → add to the selection; else replace
@@ -216,7 +217,9 @@ final class BoardMTKView: MTKView {
                           // returns below otherwise leave a card pinned to a now-moving box.
         // Resize mode: a slab's zone radius follows the cursor's distance from the zone centre (drag the edge).
         if resizing, let c = slabCenter, let now = groundPoint(at: p) {
-            onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), false); return
+            let r = simd_distance(SIMD2<Float>(now.x, now.z), c)
+            lastResizeRadius = r
+            onResizeDrag?(r, false); return
         }
         // Rotate mode, or move mode + ⌥: TUMBLE the active plate live — horizontal=yaw, vertical=pitch, ⇧=roll
         // (committed on release; no per-frame board rebuild while dragging).
@@ -260,8 +263,10 @@ final class BoardMTKView: MTKView {
             resizing = false
             if didDrag, let c = slabCenter, let now = groundPoint(at: p) {
                 onResizeDrag?(simd_distance(SIMD2<Float>(now.x, now.z), c), true)   // commit the new radius
+            } else if didDrag, let r = lastResizeRadius {
+                onResizeDrag?(r, true)   // released over the sky → commit the last valid radius, not drop the drag
             }
-            moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
+            lastResizeRadius = nil; moveStartGround = nil; rotateStart = nil; marqueeStart = nil; return
         }
         if slabMoving {
             slabMoving = false

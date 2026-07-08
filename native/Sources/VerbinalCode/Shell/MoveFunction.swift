@@ -54,8 +54,12 @@ enum MoveFunction {
 
         let ns = sourceText as NSString
         var moved = ns.substring(with: block)
-        while moved.hasSuffix("\n\n") { moved.removeLast() }        // the block travels tight…
-        if !moved.hasSuffix("\n") { moved += "\n" }                  // …ending in exactly one newline
+        // Strip trailing blank lines (LF or CRLF) and end in exactly one newline — `hasSuffix("\n")`
+        // is FALSE for a "\r\n"-terminated block (CRLF is one grapheme), so the old strip doubled it.
+        let mns = moved as NSString
+        var mEnd = mns.length
+        while mEnd > 0, mns.character(at: mEnd - 1) == 0x0A || mns.character(at: mEnd - 1) == 0x0D { mEnd -= 1 }
+        moved = mns.substring(to: mEnd) + "\n"                       // the block travels tight, one terminator
 
         // Remove from the source, collapsing the seam to at most ONE blank line (a clean excision,
         // not a crater of blank lines where the function lived).
@@ -65,7 +69,7 @@ enum MoveFunction {
 
         // Insert into the target with one-blank-line separation on the populated side(s).
         let target = NSMutableString(string: targetText)
-        if target.length > 0, !(target as String).hasSuffix("\n") { target.append("\n") }
+        if target.length > 0, target.character(at: target.length - 1) != 0x0A { target.append("\n") }   // CRLF-safe (utf16 last unit)
         let insertAt: Int
         switch position {
         case .end:

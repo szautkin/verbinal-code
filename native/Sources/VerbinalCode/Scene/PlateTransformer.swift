@@ -19,15 +19,17 @@ struct PlateFootprint {
         self.minX = minX; self.maxX = maxX; self.minZ = minZ; self.maxZ = maxZ
     }
     /// Membership by ORIGINAL XZ (matches the build: a glyph belongs to AT MOST one plate, decided once).
-    /// The plate's territory is its inscribed DISC, not the full bounding rectangle: the rect's CORNERS reach
-    /// into the gaps between isolated islands and grabbed a NEIGHBOUR's content on a drag ("vicinity items
-    /// moving"). The disc is the slab's own footprint — its surface boxes, underground libraries and sky beams
-    /// all sit within it — so a move/rotate carries exactly that slab's children and nothing from next door.
+    /// The plate's territory is its inscribed ELLIPSE, not the full bounding rectangle: the rect's CORNERS
+    /// reach into the gaps between isolated islands and grabbed a NEIGHBOUR's content on a drag ("vicinity
+    /// items moving"). An ellipse (vs the old inscribed CIRCLE = min-side radius) covers the FULL extent
+    /// along BOTH axes — a rect (elongated) plate's end files and a big island's corner packages sit within
+    /// it — while still excluding the four corners, so a move/rotate carries exactly that slab's children
+    /// and nothing from next door.
     func contains(_ x: Float, _ z: Float) -> Bool {
         let cx = (minX + maxX) * 0.5, cz = (minZ + maxZ) * 0.5
-        let r = min(maxX - minX, maxZ - minZ) * 0.5   // inscribed circle of the padded footprint
-        let dx = x - cx, dz = z - cz
-        return dx * dx + dz * dz <= r * r
+        let rx = max((maxX - minX) * 0.5, 1e-4), rz = max((maxZ - minZ) * 0.5, 1e-4)
+        let dx = (x - cx) / rx, dz = (z - cz) / rz
+        return dx * dx + dz * dz <= 1.0
     }
     /// The renderer's `previewBounds` tuple shape — keep the exact 4-field tuple the existing API exposes.
     var bounds: (minX: Float, maxX: Float, minZ: Float, maxZ: Float) { (minX, maxX, minZ, maxZ) }

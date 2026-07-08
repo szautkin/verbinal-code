@@ -116,9 +116,19 @@ struct CodeEditorView: NSViewRepresentable {
             let sameFile = coord.appliedPath == document.path
             coord.appliedPath = document.path
             let caret = sameFile ? min(tv.selectedRange().location, (document.text as NSString).length) : 0
-            tv.string = document.text
+            if sameFile, let ts = tv.textStorage {
+                // Apply as ONE undoable edit (save-reformat / refactor) so the earlier undo history
+                // isn't wiped — `tv.string = …` resets the undo manager wholesale.
+                let full = NSRange(location: 0, length: ts.length)
+                if tv.string != document.text, tv.shouldChangeText(in: full, replacementString: document.text) {
+                    ts.replaceCharacters(in: full, with: document.text)
+                    tv.didChangeText()
+                }
+            } else {
+                tv.string = document.text
+            }
             tv.setSelectedRange(NSRange(location: caret, length: 0))
-            coord.onBufferReplaced()
+            coord.onBufferReplaced(sameFileReplace: sameFile)
             // Pin to the top on a file switch too (not just first mount), so a previously-scrolled
             // file doesn't open mid-document. A spotlight, if set, is centered by applyForeground.
             coord.pinViewport(hasSpotlight: highlight != nil)
@@ -268,21 +278,30 @@ struct CodeEditorView: NSViewRepresentable {
 
         /// Buffer was replaced wholesale (file load / reload / save-reformat): drop stale tokens,
         /// paint plain + spotlight immediately, then re-highlight without waiting for the debounce.
-        func onBufferReplaced() {
+        func onBufferReplaced(sameFileReplace: Bool = false) {
             tokens = []
             diagnostics = []
             ruler?.diagnostics = []
             lastCenteredRange = nil
             highlightGen += 1                          // invalidate any in-flight highlight from the PRIOR buffer
-            textView?.undoManager?.removeAllActions()  // undo must NOT span buffers: replaying file A's ranges
-                                                       // against a shorter file B is an NSRangeException / corruption
+            if !sameFileReplace {
+                textView?.undoManager?.removeAllActions()  // undo must NOT span DIFFERENT files (replaying file A's
+            }                                              // ranges against file B is an NSRangeException)
+            lastAppliedSpotlight = .some(spotlight)
             applyAll()
             updateSelectionDecorations()
             runHighlight()
         }
 
-        /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens.
-        func refreshSpotlight() { applyAll() }
+        var lastAppliedSpotlight: ClosedRange<Int>??   // double-optional: distinguishes "never applied" from "applied nil"
+        /// Spotlight (or dirty/UI) changed but the buffer didn't: re-compose with cached tokens. A
+        /// no-op when the spotlight is unchanged — it used to re-color the WHOLE file O(tokens) on
+        /// every SwiftUI update (per keystroke / per caret move).
+        func refreshSpotlight() {
+            if lastAppliedSpotlight == .some(spotlight) { return }
+            lastAppliedSpotlight = .some(spotlight)
+            applyAll()
+        }
 
         /// Consume a bumped revealRequest: scroll to + select the document's reveal target — a line
         /// (with an optional in-line match to select: a search hit / a definition's name), or, with

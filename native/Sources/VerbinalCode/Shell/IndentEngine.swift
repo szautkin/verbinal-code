@@ -518,7 +518,7 @@ enum IndentEngine {
 
     /// Whether the string's LAST UTF-16 unit is a linefeed — `hasSuffix("\n")` is false for CRLF
     /// ("\r\n" is one grapheme), which silently corrupted move/duplicate on CRLF files.
-    private static func endsWithLF(_ s: String) -> Bool { s.utf16.last == 0x0A }
+    static func endsWithLF(_ s: String) -> Bool { s.utf16.last == 0x0A }   // internal: MoveFunction reuses it (CRLF-safe)
 
     /// A line block that always ends in exactly one \n (the last line of a file may lack one).
     private static func normalizedLine(_ s: String) -> String { endsWithLF(s) ? s : s + "\n" }

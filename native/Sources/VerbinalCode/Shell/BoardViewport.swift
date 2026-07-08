@@ -508,7 +508,11 @@ struct BoardViewport: NSViewRepresentable {
             coord.previewBaseDecals = coord.currentDecals
             coord.previewBaseGlows = coord.plateGlow?.glows
             coord.previewBaseSelLinks = coord.appliedSelectionID.flatMap { coord.linksBySelectable[$0] } ?? []
-            if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }   // drop the cages
+            if let dev = coord.device {
+                coord.selectionOutline?.setSegments([], device: dev)   // drop the cages — the rebuild re-applies
+                coord.commitHighlight?.setSegments([], device: dev)    // amber (History) cages don't ride the drag either
+                coord.cycleHighlight?.setSegments([], device: dev)     // magenta (diagnostics) cages likewise
+            }
         }
         renderer.updatePlatePreview(dx: dx, dz: dz, rotation: rotation)
         m.livePlateDragCenter = renderer.previewCenter + SIMD3<Float>(dx, 0, dz)   // card + tether track the island LIVE
@@ -558,8 +562,8 @@ struct BoardViewport: NSViewRepresentable {
         var module: String?
         if platesActive, let t = target {
             switch t {
-            case .file(let p):           module = ParadigmClassifier.module(of: p)
-            case .function(let f):       module = ParadigmClassifier.module(of: f.filePath)
+            case .file(let p):           module = m.baseKeyByFile[p] ?? ParadigmClassifier.module(of: p)
+            case .function(let f):       module = m.baseKeyByFile[f.filePath] ?? ParadigmClassifier.module(of: f.filePath)
             case .package(let mod, _, _): module = mod
             case .base(let id):          module = id          // bases layout: the plate key IS the base id
             case .channel:               break
