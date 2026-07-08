@@ -118,11 +118,18 @@ struct CodeEditorView: NSViewRepresentable {
             let caret = sameFile ? min(tv.selectedRange().location, (document.text as NSString).length) : 0
             if sameFile, let ts = tv.textStorage {
                 // Apply as ONE undoable edit (save-reformat / refactor) so the earlier undo history
-                // isn't wiped — `tv.string = …` resets the undo manager wholesale.
+                // isn't wiped — `tv.string = …` resets the undo manager wholesale. The delegate is
+                // detached across the edit: didChangeText() would otherwise fire textDidChange →
+                // markEdited, a re-entrant @Published write DURING this SwiftUI update pass (the
+                // "Publishing from within view updates" hazard). The document already holds this text
+                // (it initiated the change); onBufferReplaced re-establishes highlight/state below.
                 let full = NSRange(location: 0, length: ts.length)
                 if tv.string != document.text, tv.shouldChangeText(in: full, replacementString: document.text) {
+                    let savedDelegate = tv.delegate
+                    tv.delegate = nil
                     ts.replaceCharacters(in: full, with: document.text)
                     tv.didChangeText()
+                    tv.delegate = savedDelegate
                 }
             } else {
                 tv.string = document.text

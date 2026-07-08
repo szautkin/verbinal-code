@@ -20,12 +20,15 @@ public enum TokenSink {
     }
 
     /// Append an error diagnostic at `pos`, capped at `cap` so a pathological file can't flood the gutter.
-    /// The squiggle is a 1-char range clamped to the source; the gutter line is derived via `lineOf`.
+    /// The squiggle is a VISIBLE 1-char range: at/after EOF it anchors on the last character (`n-1`)
+    /// rather than a zero-width range at `n` that the gutter can't render — a diagnostic the user can't
+    /// see is a diagnostic that isn't there. Empty source → length 0 (nothing to underline).
     public static func diag(_ diags: inout [Diagnostic], at pos: Int, _ msg: String,
                             in s: [UInt16], cap: Int = 50) {
         guard diags.count < cap else { return }
         let n = s.count
-        diags.append(Diagnostic(range: NSRange(location: min(pos, n), length: pos < n ? 1 : 0),
+        let loc = pos < n ? pos : max(0, n - 1)
+        diags.append(Diagnostic(range: NSRange(location: loc, length: n == 0 ? 0 : 1),
                                 line: lineOf(pos, in: s), message: msg, severity: .error))
     }
 }
