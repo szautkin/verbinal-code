@@ -82,7 +82,10 @@ struct SceneOverlay: Codable, Equatable {
         baseColors = try c.decodeIfPresent([String: String].self, forKey: .baseColors) ?? [:]
         baseNames = try c.decodeIfPresent([String: String].self, forKey: .baseNames) ?? [:]
         baseCaptions = try c.decodeIfPresent([String: String].self, forKey: .baseCaptions) ?? [:]
-        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        // Clamp to THIS build's schema: if we load a NEWER file (dropping keys we can't decode) we must
+        // NOT re-encode it still labeled with the newer version — that version-laundering defeated the
+        // schema-newer write guard, so the older build would happily clobber the newer overlay.
+        version = min(try c.decodeIfPresent(Int.self, forKey: .version) ?? 1, Self.schemaVersion)
     }
     // Sets encode as SORTED arrays (and `.sortedKeys` orders the dictionaries) so the encoded overlay is
     // byte-deterministic — required for the committable in-repo copy, where a spurious set-order shuffle

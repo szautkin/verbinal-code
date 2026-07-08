@@ -37,6 +37,14 @@ actor GitMeta {
         return info
     }
 
+    /// Drop cached last-commit info for a repo — the whole cache is per-session and never expired, so
+    /// a commit/checkout/amend during the session showed STALE hover info forever. Called from the
+    /// watcher's structural/.git-change path and on repo switch.
+    func invalidate(root: String? = nil) {
+        if let root { cache = cache.filter { !$0.key.hasPrefix("\(root)\(GitParse.unitSeparator)") } }
+        else { cache.removeAll() }
+    }
+
     /// Shell out to `git log -1` and parse the single result line. Returns nil on
     /// any failure (git missing, non-zero exit, empty/short output).
     /// %x1f emits the 0x1F field separator; --date=short gives YYYY-MM-DD.

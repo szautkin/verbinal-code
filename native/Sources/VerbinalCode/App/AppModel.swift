@@ -2477,6 +2477,7 @@ final class AppModel: ObservableObject {
         projectStore.activate(repoRoot: r.root, name: (r.root as NSString).lastPathComponent)
         loadAuthoredState(validPaths: Set(r.files.map { $0.path }))
         if watch { history.loadCommits(root: r.root) }   // refresh the timeline on a live load
+        Task { await GitMeta.shared.invalidate() }        // new repo → drop stale hover last-commit cache
         sceneVersion += 1
         self.defaults.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
@@ -2557,6 +2558,7 @@ final class AppModel: ObservableObject {
         // merge artifact (overlay.json.orig) or editor temp would otherwise ride the code-file pipeline
         // (git ls-files + a gratuitous rebuild) for metadata that can never appear on the board.
         changed = changed.filter { $0 != RepoOverlayStore.dirName && !$0.hasPrefix(RepoOverlayStore.dirName + "/") }
+        if structural { Task { await GitMeta.shared.invalidate(root: r.root) } }   // a commit/checkout can change last-commit info
         if changed.isEmpty && !structural { return }
         let root = r.root
         let oldFiles = r.files

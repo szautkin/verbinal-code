@@ -40,6 +40,30 @@ enum RepoLoader {
             ? URL(fileURLWithPath: path).standardizedFileURL.path : nil
     }
 
+    /// Keeps the lexicographically-SMALLEST `cap` strings seen, in sorted order, in O(cap) memory —
+    /// so the truncation slice is deterministic across relaunches REGARDLESS of enumeration order
+    /// (a plain hardCap-then-sort cut its pool in filesystem-hash order past the cap). `truncated`
+    /// reports whether anything was dropped.
+    struct BoundedSmallest {
+        let cap: Int
+        private(set) var items: [String] = []
+        private(set) var truncated = false
+        mutating func offer(_ s: String) {
+            if items.count < cap {
+                items.insert(s, at: insertIndex(s)); return
+            }
+            truncated = true
+            guard let last = items.last, s < last else { return }
+            items.removeLast()
+            items.insert(s, at: insertIndex(s))
+        }
+        private func insertIndex(_ s: String) -> Int {
+            var lo = 0, hi = items.count
+            while lo < hi { let m = (lo + hi) / 2; if items[m] < s { lo = m + 1 } else { hi = m } }
+            return lo
+        }
+    }
+
     static func gitToplevel(of path: String) -> String? {
         guard let raw = git.run(["-C", path, "rev-parse", "--show-toplevel"]) else { return nil }
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -111,8 +135,7 @@ enum RepoLoader {
                                      errorHandler: { _, _ in unreadable += 1; return true }) else {
             return ([], false, 0)
         }
-        var all: [String] = []
-        let hardCap = maxFiles * 20   // bound pathological folders (collect enough to sort fairly, not 1M paths)
+        var smallest = BoundedSmallest(cap: maxFiles)   // deterministic smallest-N in O(maxFiles) memory
         for case let url as URL in en {
             let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
             if vals?.isDirectory == true {
@@ -120,12 +143,10 @@ enum RepoLoader {
                 continue
             }
             guard vals?.isRegularFile == true else { continue }
-            if all.count >= hardCap { break }
             let physical = url.resolvingSymlinksInPath().path
-            all.append(physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent)
+            smallest.offer(physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent)
         }
-        let sorted = all.sorted()
-        return (Array(sorted.prefix(maxFiles)), sorted.count > maxFiles, unreadable)
+        return (smallest.items, smallest.truncated, unreadable)
     }
 
     /// Stat one repo-relative file → size + LOC, or nil if unreadable (e.g. deleted).
@@ -153,19 +174,13 @@ enum RepoLoader {
         let base = dir.hasSuffix("/") ? dir : dir + "/"
         guard let en = fm.enumerator(at: URL(fileURLWithPath: dir),
                                      includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return [] }
-        var files: [FileEntry] = []
+        // Deterministic smallest-N (matches walk()): an enumerator-order cut picked a hash-order subset.
+        var smallest = BoundedSmallest(cap: maxFiles)
         for case let url as URL in en {
-            if files.count >= maxFiles { break }
-            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  vals.isRegularFile == true, let size = vals.fileSize else { continue }
-            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count)) : url.lastPathComponent
-            var loc = 0
-            if size < 2_000_000, let content = try? String(contentsOf: url, encoding: .utf8) {
-                loc = content.utf8.lazy.filter { $0 == 0x0A }.count
-            }
-            files.append(FileEntry(path: rel, loc: loc, bytes: size))
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            smallest.offer(url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count)) : url.lastPathComponent)
         }
-        return files
+        return smallest.items.compactMap { statFile(root: dir, path: $0) }   // statFile reuse (one LOC/dataless impl)
     }
 
     static func load(root: String, maxFiles: Int = 6000) -> RepoModel? {

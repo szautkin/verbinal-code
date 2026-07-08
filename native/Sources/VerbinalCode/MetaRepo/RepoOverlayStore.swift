@@ -6,9 +6,25 @@ import Foundation
 struct RepoMarks: Codable, Equatable {
     var sprays: [String: SprayTag] = [:]
     var fileStyles: [String: PrimitiveStyle] = [:]   // file/dir keys of legend.instanceOverrides (never functions)
+    var version: Int = 1
 
+    static let schemaVersion = 1
     static let empty = RepoMarks()
     var isEmpty: Bool { sprays.isEmpty && fileStyles.isEmpty }
+
+    enum CodingKeys: String, CodingKey { case sprays, fileStyles, version }
+    init() {}
+    init(sprays: [String: SprayTag] = [:], fileStyles: [String: PrimitiveStyle] = [:], version: Int = 1) {
+        self.sprays = sprays; self.fileStyles = fileStyles; self.version = version
+    }
+    // Tolerant decode (mirrors SceneOverlay): a marks file missing newer keys loads with defaults
+    // instead of failing (which would silently drop the user's marks); version clamps to this build.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sprays = try c.decodeIfPresent([String: SprayTag].self, forKey: .sprays) ?? [:]
+        fileStyles = try c.decodeIfPresent([String: PrimitiveStyle].self, forKey: .fileStyles) ?? [:]
+        version = min(try c.decodeIfPresent(Int.self, forKey: .version) ?? 1, Self.schemaVersion)
+    }
 }
 
 /// The **committable** half of persistence: the authored `SceneOverlay` (slabs, pins, groups, plate
@@ -117,6 +133,14 @@ final class RepoOverlayStore: @unchecked Sendable {
     /// Peek ONLY the on-disk overlay's schema version (cheap) to decide whether writing over it would
     /// discard a newer build's fields.
     private struct VersionPeek: Decodable { var version: Int? }
+    /// A shard on disk written by a NEWER schema than this build — writing over it would drop keys we
+    /// can't decode, clobbering a teammate's committed fields.
+    private func onDiskSchemaIsNewer(root: String, file: String, current: Int) -> Bool {
+        guard let data = try? Data(contentsOf: Self.url(root: root, file: file)),
+              data.count <= Self.maxShardBytes,
+              let v = (try? JSONDecoder().decode(VersionPeek.self, from: data))?.version else { return false }
+        return v > current
+    }
     private func onDiskOverlaySchemaIsNewer(root: String) -> Bool {
         guard let data = try? Data(contentsOf: Self.url(root: root, file: Self.fileName)),
               data.count <= Self.maxShardBytes,
@@ -151,9 +175,15 @@ final class RepoOverlayStore: @unchecked Sendable {
         loadShardIfExternallyChanged(RepoMarks.self, root: root, file: Self.marksFileName)
     }
     @discardableResult
-    func saveMarks(_ m: RepoMarks, root: String) -> Bool { saveShard(m, root: root, file: Self.marksFileName) }
+    func saveMarks(_ m: RepoMarks, root: String) -> Bool {
+        if onDiskSchemaIsNewer(root: root, file: Self.marksFileName, current: RepoMarks.schemaVersion) { return false }
+        return saveShard(m, root: root, file: Self.marksFileName)
+    }
     func saveMarksAsync(_ m: RepoMarks, root: String) {
-        q.async { [weak self] in _ = self?.saveShardOnQueue(m, root: root, file: Self.marksFileName) }
+        q.async { [weak self] in
+            guard let self, !self.onDiskSchemaIsNewer(root: root, file: Self.marksFileName, current: RepoMarks.schemaVersion) else { return }
+            _ = self.saveShardOnQueue(m, root: root, file: Self.marksFileName)
+        }
     }
 
     /// Turn repo storage OFF: delete our files (and the `.verbinal-code` folder if that left it empty).
