@@ -50,7 +50,9 @@ enum PyBindings {
     private static func bindsViaAssignment(_ line: String, _ name: String) -> Bool {
         guard let eq = topLevelAssign(line) else { return false }
         let lhs = (line as NSString).substring(to: eq)
-        return wholeWord(name, in: lhs, notAfterDot: true)
+        // A subscript/attribute target (d[k] = … / obj.x = …) binds NO local — d and obj are reads.
+        // identifiers(bareOnly:) drops names followed by [ . ( ; use it as the single source of truth.
+        return identifiers(in: lhs, skippingAttributes: true, bareOnly: true).contains(name)
     }
 
     /// `for name in …` / `for a, name in …` — the target list before ` in `.
@@ -190,16 +192,23 @@ enum PyBindings {
         let ns = text as NSString
         var out: [String] = []
         var i = 0
+        var bracketDepth = 0   // for bareOnly: a name INSIDE [ ] on the LHS is a subscript INDEX (a read), not a target
         func isStart(_ c: unichar) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
         func isWord(_ c: unichar) -> Bool { isStart(c) || (c >= 48 && c <= 57) }
         while i < ns.length {
-            guard isStart(ns.character(at: i)) else { i += 1; continue }
+            let c0 = ns.character(at: i)
+            if bareOnly, c0 == 0x5B || c0 == 0x28 { bracketDepth += 1; i += 1; continue }   // [ (
+            if bareOnly, c0 == 0x5D || c0 == 0x29 { bracketDepth = max(0, bracketDepth - 1); i += 1; continue }   // ] )
+            guard isStart(c0) else { i += 1; continue }
             let start = i
             while i < ns.length, isWord(ns.character(at: i)) { i += 1 }
             if skippingAttributes, start > 0, ns.character(at: start - 1) == 0x2E { continue }
-            if bareOnly, i < ns.length {
-                let next = ns.character(at: i)
-                if next == 0x2E || next == 0x5B || next == 0x28 { continue }   // . [ (
+            if bareOnly {
+                if bracketDepth > 0 { continue }   // d[k] = … → k is an index, not a binding target
+                if i < ns.length {
+                    let next = ns.character(at: i)
+                    if next == 0x2E || next == 0x5B || next == 0x28 { continue }   // d.x / d[…] / f(…) — d is a read
+                }
             }
             out.append(ns.substring(with: NSRange(location: start, length: i - start)))
         }

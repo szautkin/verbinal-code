@@ -60,8 +60,10 @@ final class PersistedTests: XCTestCase {
         let v0 = m.sceneVersion
         let fired = willChanges { m.setGlowLevel(0.123) }
 
-        XCTAssertEqual(fired, 2, "wrapper's objectWillChange + the @Published sceneVersion bump")
-        XCTAssertEqual(m.sceneVersion, v0 + 1, "onSet bumped sceneVersion")
+        // glowLevel is a pure APPEARANCE prop: it fires objectWillChange (SwiftUI update →
+        // renderer.apply) but NO LONGER bumps sceneVersion (which would rebuild the whole board).
+        XCTAssertEqual(fired, 1, "wrapper's objectWillChange only — no sceneVersion rebuild")
+        XCTAssertEqual(m.sceneVersion, v0, "an appearance slider must NOT trigger a board rebuild")
         XCTAssertEqual(UserDefaults.standard.float(forKey: "VerbinalGlow"), 0.123, accuracy: 1e-6,
                        "persisted under the exact legacy key")
         XCTAssertEqual(m.glowLevel, 0.123, accuracy: 1e-6, "getter reads the new value back")

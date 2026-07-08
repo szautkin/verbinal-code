@@ -40,7 +40,12 @@ final class WatchController {
             now: { ProcessInfo.processInfo.systemUptime },
             schedule: { delay, work in q.asyncAfter(deadline: .now() + delay, execute: work) },
             onBatch: { [weak model] batch in
-                Task { @MainActor in model?.applyRepoChanges(batch.paths, structural: batch.structural) }
+                Task { @MainActor in
+                    // A batch from THIS watcher's repo must not apply after a switch to a different
+                    // repo (it would supersede the new load and strand its progress bar).
+                    guard model?.repo?.root == root else { return }
+                    model?.applyRepoChanges(batch.paths, structural: batch.structural)
+                }
             })
         let watcher = makeWatcher()
         // bookmark: nil — AppModel already holds the repo's security scope process-wide (see holdRepoScope),

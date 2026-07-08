@@ -20,6 +20,8 @@ final class ChangeBatcher: @unchecked Sendable {
     enum Kind: Equatable { case ignore, structural, relevant }
 
     private let root: String
+    private let resolvedRoot: String   // FSEvents delivers PHYSICAL paths (/private/var); a symlinked root
+                                        // (/var/…) prefix-dropped every event — accept either form.
     private let quietWindow: TimeInterval   // flush this long after the LAST relevant event…
     private let maxWait: TimeInterval       // …but never hold a pending batch longer than this
     private let now: () -> TimeInterval
@@ -37,7 +39,10 @@ final class ChangeBatcher: @unchecked Sendable {
          now: @escaping () -> TimeInterval,
          schedule: @escaping (TimeInterval, @escaping @Sendable () -> Void) -> Void,
          onBatch: @escaping (Batch) -> Void) {
-        self.root = root.hasSuffix("/") ? String(root.dropLast()) : root
+        let r = root.hasSuffix("/") ? String(root.dropLast()) : root
+        self.root = r
+        let resolved = URL(fileURLWithPath: r).resolvingSymlinksInPath().path
+        self.resolvedRoot = resolved.hasSuffix("/") ? String(resolved.dropLast()) : resolved
         self.quietWindow = quietWindow
         self.maxWait = maxWait
         self.now = now
@@ -51,7 +56,7 @@ final class ChangeBatcher: @unchecked Sendable {
     func ingest(_ absolutePaths: [String]) {
         var changed = false
         for abs in absolutePaths {
-            guard let rel = Self.relativePath(abs, root: root) else { continue }
+            guard let rel = Self.relativePath(abs, root: root) ?? Self.relativePath(abs, root: resolvedRoot) else { continue }
             switch Self.classify(rel) {
             case .ignore:     continue
             case .structural: structural = true; changed = true

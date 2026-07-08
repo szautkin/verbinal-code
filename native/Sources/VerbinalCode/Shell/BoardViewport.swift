@@ -354,6 +354,14 @@ struct BoardViewport: NSViewRepresentable {
         bv.moveFilesMode = moveFilesMode
         bv.slabCenter = Self.activeSlabCenter(resizeMode: resizeMode, active: activePlateModule)
         bv.hasActiveGroup = activeGroupID != nil || activePlateModule != nil
+        // Appearance (lighting/material/background sliders) is a cheap uniform push — apply it whenever
+        // it differs, WITHOUT forcing a full board rebuild. The sliders used to bump sceneVersion,
+        // rebuilding the whole board (BoardScene.build) per drag tick.
+        let app = AppModel.shared.appearance
+        if context.coordinator.lastAppliedAppearance != app {
+            context.coordinator.renderer?.apply(app)
+            context.coordinator.lastAppliedAppearance = app
+        }
         applyScene(to: context.coordinator)
         let coord = context.coordinator
         // Focus: the selected file/function's links go bold+bright; everything else dims.
@@ -884,6 +892,7 @@ struct BoardViewport: NSViewRepresentable {
         var camera: Camera?
         var pickCycler = PickCycler()   // click-through depth cycling for dense clusters (same-spot repeat clicks)
         var baseplate: BaseplatePass?
+        var lastAppliedAppearance: Appearance?   // diff-guard: skip re-pushing unchanged look uniforms
         var platePreviewActive = false   // a plate is being live-dragged (instances poked in-buffer, no rebuild)
 
         /// Tear down a live plate/glyph preview WITHOUT committing (Esc, or a release over the sky):

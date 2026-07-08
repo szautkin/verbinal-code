@@ -30,8 +30,9 @@ final class EditorDocument: ObservableObject {
     private var url: URL?
     private(set) var isOversize = false                // loaded as a too-large placeholder → never savable
     private(set) var isUnreadable = false              // exists on disk but isn't UTF-8 → never savable
-    /// The buffer is a stand-in message, not the file's content — nothing may ever write it back.
-    var isPlaceholder: Bool { isOversize || isUnreadable }
+    private(set) var isReadOnly = false                // History time-travel: viewing a past commit's tree
+    /// The buffer must never be written back to disk (a placeholder message, or a past commit's tree).
+    var isPlaceholder: Bool { isOversize || isUnreadable || isReadOnly }
 
     /// Auto-save: after `autosaveDelay` of typing idle, write the RAW buffer to disk. Raw on purpose —
     /// running SourceFormatter here would eat the trailing space you just typed mid-thought; normalize
@@ -51,7 +52,7 @@ final class EditorDocument: ObservableObject {
     /// still shows the file; the Code panel shows a short placeholder instead.
     nonisolated static let maxEditableBytes = 2_000_000   // nonisolated: ProjectSearch shares this bar off-main
 
-    func load(path: String, root: String) {
+    func load(path: String, root: String, readOnly: Bool = false) {
         autosaveWork?.cancel()   // a pending idle-save from the previous file is moot (and would no-op)
         let url = URL(fileURLWithPath: root + "/" + path)
         self.path = path
@@ -59,6 +60,7 @@ final class EditorDocument: ObservableObject {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         isOversize = size >= Self.maxEditableBytes
         isUnreadable = false
+        isReadOnly = readOnly
         if isOversize {
             let kb = size / 1024
             text = "// This file is too large to open in the editor (\(kb) KB, limit \(Self.maxEditableBytes / 1024) KB).\n// Open it in your regular editor instead."
@@ -81,7 +83,7 @@ final class EditorDocument: ObservableObject {
 
     func close() {
         autosaveWork?.cancel()
-        path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; isUnreadable = false; diagnostics = []
+        path = nil; url = nil; text = ""; diskText = ""; isDirty = false; isOversize = false; isUnreadable = false; isReadOnly = false; diagnostics = []
         caret = nil
         bufferVersion += 1
     }

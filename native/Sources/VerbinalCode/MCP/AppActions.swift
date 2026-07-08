@@ -768,7 +768,8 @@ struct AppActions {
         guard q.count >= 2 else { return "query too short — pass at least 2 characters" }
         let cap = max(1, min(limit ?? 100, 500))
         let result = ProjectSearch.run(root: repo.root, paths: repo.files.map(\.path),
-                                       query: q, caseSensitive: caseSensitive, maxHits: cap)
+                                       query: q, caseSensitive: caseSensitive, maxHits: cap,
+                                       maxScanBytes: 16_000_000)   // bound the main-actor scan so a no-match query can't stall the bridge
         return json([
             "query": q,
             "totalHits": result.totalHits,
@@ -1186,7 +1187,13 @@ struct AppActions {
         guard let root = m.repo?.root else { return "no repo loaded" }
         guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
         do { try Data(content.utf8).write(to: url, options: .atomic) } catch { return "write failed: \(error.localizedDescription)" }
-        if m.document.path == path { m.document.reloadFromDisk() }
+        if m.document.path == path {
+            // Don't silently clobber the user's unsaved keystrokes with an agent's disk write.
+            if m.document.isDirty {
+                return "wrote \(content.utf8.count) bytes to \(path), but the editor has UNSAVED changes there — reload manually to see them (not auto-reloaded to protect your edits)"
+            }
+            m.document.reloadFromDisk()
+        }
         return "wrote \(content.utf8.count) bytes to \(path)"
     }
     func saveFile() -> String {

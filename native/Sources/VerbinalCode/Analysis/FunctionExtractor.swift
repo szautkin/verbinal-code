@@ -199,7 +199,7 @@ enum FunctionExtractor {
     /// + `'`/`"`/backtick), so existing callers are unchanged; `maskedLines(_:path:)` picks per extension.
     static func codeMask(_ lines: [String], slashComments: Bool = true,
                          hashComments: Bool = false, tripleStrings: Bool = false,
-                         rawStrings: Bool = false) -> [[Character]] {
+                         rawStrings: Bool = false, blankStrings: Bool = true) -> [[Character]] {
         var inStr = false, esc = false, q: Character = "\"", blockDepth = 0
         var inTriple = false, tq: Character = "\"", tEsc = false
         var rawHashes = 0   // Swift raw string #"…"# : count of leading # (0 = not in a raw string)
@@ -212,12 +212,12 @@ enum FunctionExtractor {
             while i < row.count {
                 let ch = row[i]
                 if inTriple {                                                   // """ / ''' span lines
-                    if tEsc { tEsc = false; row[i] = " "; prev = ch; i += 1; continue }       // escaped char can't close
-                    if ch == "\\" { tEsc = true; row[i] = " "; prev = ch; i += 1; continue }
+                    if tEsc { tEsc = false; if blankStrings { row[i] = " " }; prev = ch; i += 1; continue }
+                    if ch == "\\" { tEsc = true; if blankStrings { row[i] = " " }; prev = ch; i += 1; continue }
                     if ch == tq && i + 2 < row.count && row[i + 1] == tq && row[i + 2] == tq {
-                        row[i] = " "; row[i + 1] = " "; row[i + 2] = " "; inTriple = false; prev = "\0"; i += 3; continue
+                        if blankStrings { row[i] = " "; row[i + 1] = " "; row[i + 2] = " " }; inTriple = false; prev = "\0"; i += 3; continue
                     }
-                    row[i] = " "; prev = ch; i += 1; continue
+                    if blankStrings { row[i] = " " }; prev = ch; i += 1; continue
                 }
                 if blockDepth > 0 {
                     if prev == "/" && ch == "*" { blockDepth += 1; row[i] = " "; prev = "\0"; i += 1; continue }   // nested open
@@ -234,7 +234,8 @@ enum FunctionExtractor {
                 }
                 if inStr {
                     if esc { esc = false } else if ch == "\\" { esc = true } else if ch == q { inStr = false }
-                    row[i] = " "; prev = ch; i += 1; continue
+                    if blankStrings { row[i] = " " }   // keep the whole string (delimiters + content) when blankStrings=false
+                    prev = ch; i += 1; continue
                 }
                 if slashComments && ch == "/" && i + 1 < row.count && row[i + 1] == "/" {   // // line comment → EOL
                     while i < row.count { row[i] = " "; i += 1 }
@@ -256,10 +257,10 @@ enum FunctionExtractor {
                 }
                 if tripleStrings && (ch == "\"" || ch == "'") && i + 2 < row.count
                     && row[i + 1] == ch && row[i + 2] == ch {                    // """ / ''' open
-                    inTriple = true; tq = ch; row[i] = " "; row[i + 1] = " "; row[i + 2] = " "; prev = "\0"; i += 3; continue
+                    inTriple = true; tq = ch; if blankStrings { row[i] = " "; row[i + 1] = " "; row[i + 2] = " " }; prev = "\0"; i += 3; continue
                 }
                 if ch == "\"" || ch == "'" || ch == "`" {                       // string / template open
-                    inStr = true; q = ch; row[i] = " "; prev = ch; i += 1; continue
+                    inStr = true; q = ch; if blankStrings { row[i] = " " }; prev = ch; i += 1; continue
                 }
                 prev = ch; i += 1
             }

@@ -262,15 +262,18 @@ enum CallGraph {
 enum ImportExtractor {
     static func extract(path: String, content: String) -> [ImportSpec] {
         let ext = (path as NSString).pathExtension.lowercased()
-        let lines = content.components(separatedBy: .newlines)
+        let raw = content.components(separatedBy: .newlines)
 
         switch ext {
         case "swift":
-            return dedup(extractSwift(lines: lines))
+            // Mask COMMENTS (keep string content — the specifier lives in a string) so a commented-out
+            // `// import Secret` can't manufacture an import edge (the FP-free bar).
+            return dedup(extractSwift(lines: FunctionExtractor.codeMask(raw, tripleStrings: true, rawStrings: true, blankStrings: false).map { String($0) }))
         case "js", "jsx", "ts", "tsx", "mjs", "cjs":
-            return dedup(extractJSTS(content: content))
+            let masked = FunctionExtractor.codeMask(raw, blankStrings: false).map { String($0) }.joined(separator: "\n")
+            return dedup(extractJSTS(content: masked))
         case "py":
-            return dedup(extractPython(lines: lines))
+            return dedup(extractPython(lines: FunctionExtractor.codeMask(raw, slashComments: false, hashComments: true, tripleStrings: true, blankStrings: false).map { String($0) }))
         default:
             return []
         }

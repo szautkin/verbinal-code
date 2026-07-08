@@ -756,24 +756,24 @@ final class AppModel: ObservableObject {
     func plateShape(for module: String) -> PlateShape { overlay.plateShapes[module] ?? plateShape }
     // CodeWorld appearance — the backdrop the board floats in + how glossy surfaces are. User-settable
     // (View menu + MCP), persisted; the board viewport pushes them to the renderer each update.
-    @Persisted("VerbinalBackground", onSet: { $0.sceneVersion += 1 })   // re-push to the renderer + redraw
+    @Persisted("VerbinalBackground")   // appearance-only → applied via renderer.apply(), no rebuild   // re-push to the renderer + redraw
     private(set) var backgroundStyle: BackgroundStyle = .studio
     func setBackgroundStyle(_ s: BackgroundStyle) { backgroundStyle = s }
-    @Persisted("VerbinalMaterial", onSet: { $0.sceneVersion += 1 })
+    @Persisted("VerbinalMaterial")   // appearance-only → applied via renderer.apply(), no rebuild
     private(set) var materialFinish: MaterialFinish = .matte
     func setMaterialFinish(_ f: MaterialFinish) { materialFinish = f }
     // Scene lighting: headlight (follows the camera — the lit face is always toward you), studio (fixed key),
     // or flat (directional light OFF — even, shadowless, everything visible).
-    @Persisted("VerbinalLight", onSet: { $0.sceneVersion += 1 })
+    @Persisted("VerbinalLight")   // appearance-only → applied via renderer.apply(), no rebuild
     private(set) var lightMode: LightMode = .headlight
     func setLightMode(_ m: LightMode) { lightMode = m }
     // User light controls (Lighting panel) — live + persisted. `glowLevel` 0 kills all emissive bloom. The
     // Float wrapper init encodes the old `f()` helper's "unset key keeps the coded default" read.
-    @Persisted("VerbinalKeyI", onSet: { $0.sceneVersion += 1 }) private(set) var keyIntensity: Float = 3.4
-    @Persisted("VerbinalAmbI", onSet: { $0.sceneVersion += 1 }) private(set) var ambientLevel: Float = 1.0
-    @Persisted("VerbinalGlow", onSet: { $0.sceneVersion += 1 }) private(set) var glowLevel: Float = 0.5
-    @Persisted("VerbinalKeyAz", onSet: { $0.sceneVersion += 1 }) private(set) var keyAzimuthDeg: Float = 215
-    @Persisted("VerbinalKeyEl", onSet: { $0.sceneVersion += 1 }) private(set) var keyElevationDeg: Float = 42
+    @Persisted("VerbinalKeyI") private(set) var keyIntensity: Float = 3.4   // appearance-only → renderer.apply(), no rebuild
+    @Persisted("VerbinalAmbI") private(set) var ambientLevel: Float = 1.0   // appearance-only → renderer.apply(), no rebuild
+    @Persisted("VerbinalGlow") private(set) var glowLevel: Float = 0.5   // appearance-only → renderer.apply(), no rebuild
+    @Persisted("VerbinalKeyAz") private(set) var keyAzimuthDeg: Float = 215   // appearance-only → renderer.apply(), no rebuild
+    @Persisted("VerbinalKeyEl") private(set) var keyElevationDeg: Float = 42   // appearance-only → renderer.apply(), no rebuild
     func setKeyIntensity(_ v: Float)  { keyIntensity = v }
     func setAmbientLevel(_ v: Float)  { ambientLevel = v }
     func setGlowLevel(_ v: Float)     { glowLevel = v }
@@ -1397,8 +1397,12 @@ final class AppModel: ObservableObject {
         // Bindings slice #1: a Python local/param renames ONLY inside its enclosing function.
         if let scoped = semanticallyScopedRename(name, to: to, context: context, dryRun: dryRun) { return scoped }
         let openPath = document.path
+        // Only plan over files that are (a) not huge and (b) actually contain the name (cheap byte
+        // prefilter in plan()) — the reader used to pull EVERY repo file into memory on the main actor.
+        let sizeByPath = Dictionary(repo.files.map { ($0.path, $0.bytes) }, uniquingKeysWith: { a, _ in a })
         let result = RenameSymbol.plan(name: name, to: to, paths: repo.files.map(\.path)) { path in
-            self.refactorText(of: path)
+            if (sizeByPath[path] ?? 0) >= EditorDocument.maxEditableBytes, path != self.document.path { return nil }
+            return self.refactorText(of: path)
         }
         switch result {
         case .failure(let why):
@@ -1624,11 +1628,15 @@ final class AppModel: ObservableObject {
             flashInfo("Move \(name): \(why.message).")
             return "move failed: \(why.message)"
         case .success(let (_, plan)):
-            var failed: [String] = []
-            for (path, newText) in [(plan.sourcePath, plan.newSourceText), (plan.targetPath, plan.newTargetText)]
-            where !refactorWrite(path, newText) {   // the one blessed writer: confined, buffer-aware
-                failed.append(path)
+            // Target (insertion) FIRST: if it fails, the source is still intact — the old order
+            // excised the function from the source before writing the target, so a target-write
+            // failure LOST the function text from disk entirely.
+            guard refactorWrite(plan.targetPath, plan.newTargetText) else {
+                flashInfo("Move \(name): couldn't write \(plan.targetPath) — nothing moved.")
+                return "move failed: couldn't write \(plan.targetPath) (source left intact)"
             }
+            var failed: [String] = []
+            if !refactorWrite(plan.sourcePath, plan.newSourceText) { failed.append(plan.sourcePath) }
             var summary = "moved \(plan.functionName): \(plan.sourcePath) → \(plan.targetPath) at line \(plan.targetInsertLine)"
             if !failed.isEmpty { summary += " — FAILED to write: \(failed.joined(separator: ", "))" }
             flashInfo(summary.prefix(1).uppercased() + summary.dropFirst()
@@ -2407,7 +2415,13 @@ final class AppModel: ObservableObject {
             case .cancel:  selectedPath = document.path; return   // revert the selection
             }
         }
-        document.load(path: sel, root: repo.root)
+        // History time-travel: read the file from the EXTRACTED commit tree (contentRoot), not the
+        // live working tree, and mark the document read-only so a save can't target either tree.
+        if let root = contentRoot {
+            document.load(path: sel, root: root, readOnly: true)
+        } else {
+            document.load(path: sel, root: repo.root)
+        }
     }
 
     /// Show the folder chooser and load the picked repository.
