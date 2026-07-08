@@ -166,9 +166,8 @@ enum HtmlHighlighter {
                 }
                 // tag: < or </ then name, then attributes until >
                 var j = i + 1; if j < n && (s[j] == 47 || s[j] == 33 || s[j] == 63) { j += 1 }
-                let nameStart = j; while j < n && (mIsIdentCont(s[j]) || s[j] == 58) { j += 1 }
+                while j < n && (mIsIdentCont(s[j]) || s[j] == 58) { j += 1 }
                 add(i, j, .keyword)                                                       // <tag (incl. </ ! ?)
-                _ = nameStart
                 while j < n && s[j] != 62 && s[j] != 60 {                                 // attributes until > (or stray <)
                     let a = s[j]
                     if a == 34 || a == 39 { var k = j + 1; while k < n && s[k] != a && s[k] != 10 { k += 1 }; add(j, min(k + 1, n), .string); j = min(k + 1, n); continue }

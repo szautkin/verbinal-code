@@ -22,7 +22,6 @@ struct LexerHighlighter {
                                       // make a flat-lexer diagnostic false-positive-prone (a real-repo
                                       // sweep over JSX/webpack/prisma flushed out dozens of FPs); JS/TS
                                       // diagnostics need a real parser, so they're highlighting-only.
-        let stringPrefixes: Bool      // Python string-literal prefixes (f"…", rb'…') — Python only
 
         static let javascript = Grammar(
             keywords: [
@@ -38,18 +37,7 @@ struct LexerHighlighter {
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
             regexLiterals: true, backtickStrings: true, rawBacktick: false,
-            diagnostics: false, stringPrefixes: false)   // JS/TS: highlighting-only (see `diagnostics`)
-
-        static let python = Grammar(
-            keywords: [
-                "False", "None", "True", "and", "as", "assert", "async", "await", "break", "case",
-                "class", "continue", "def", "del", "elif", "else", "except", "finally", "for",
-                "from", "global", "if", "import", "in", "is", "lambda", "match", "nonlocal", "not",
-                "or", "pass", "raise", "return", "try", "while", "with", "yield",
-            ],
-            lineComment: "#", blockComment: nil, tripleQuotes: true,
-            regexLiterals: false, backtickStrings: false, rawBacktick: false,
-            diagnostics: false, stringPrefixes: true)
+            diagnostics: false)   // JS/TS: highlighting-only (see `diagnostics`)
 
         static let java = Grammar(
             keywords: [
@@ -64,7 +52,7 @@ struct LexerHighlighter {
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: true,
             regexLiterals: false, backtickStrings: false, rawBacktick: false,
-            diagnostics: true, stringPrefixes: false)
+            diagnostics: true)
 
         static let go = Grammar(
             keywords: [
@@ -79,7 +67,7 @@ struct LexerHighlighter {
             ],
             lineComment: "//", blockComment: ("/*", "*/"), tripleQuotes: false,
             regexLiterals: false, backtickStrings: true, rawBacktick: true,
-            diagnostics: true, stringPrefixes: false)
+            diagnostics: true)
     }
 
     let grammar: Grammar
@@ -142,15 +130,6 @@ struct LexerHighlighter {
                     add(i, j, .attribute); i = j
                 } else { i += 1 }
                 prevDot = false; regexOK = false; continue
-            }
-            // Python string prefix (f"…", rb'…', etc.): keep the prefix inside the string token.
-            if grammar.stringPrefixes, isPrefixLetter(c) {
-                var k = i, p = 0
-                while k < n && p < 2 && isPrefixLetter(s[k]) { k += 1; p += 1 }
-                if k < n && (s[k] == 34 || s[k] == 39) {
-                    let (end, _) = scanStringEnd(s, n, start: k, quote: s[k])
-                    add(i, end, .string); i = end; prevDot = false; regexOK = false; continue
-                }
             }
             if c == 34 || c == 39 || (grammar.backtickStrings && c == 96) {   // " ' `
                 let (end, terminated) = scanStringEnd(s, n, start: i, quote: c)
@@ -318,8 +297,4 @@ struct LexerHighlighter {
     private func isIdentStart(_ c: UInt16) -> Bool { LexChars.isIdentStart(c) || c == 36 }
     private func isIdentCont(_ c: UInt16) -> Bool { isIdentStart(c) || (c >= 48 && c <= 57) }
     private func isNumberChar(_ c: UInt16) -> Bool { LexChars.isNumberChar(c) }
-    // Python string-literal prefix letters: r R b B u U f F.
-    private func isPrefixLetter(_ c: UInt16) -> Bool {
-        c == 114 || c == 82 || c == 98 || c == 66 || c == 117 || c == 85 || c == 102 || c == 70
-    }
 }
