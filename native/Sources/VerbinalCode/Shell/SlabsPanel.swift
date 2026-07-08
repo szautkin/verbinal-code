@@ -250,7 +250,10 @@ private struct SlabRow: View {
         .padding(.vertical, 3).padding(.horizontal, 4)
         .background(SlabsPanel.rowHighlight(active))   // selected on the board → its row lights up here
         .id(slab.id)                                   // scroll-to target for the board-click focus
-        .onAppear { name = slab.name; contains = slab.rule?.query ?? ""; under = slab.rule?.under ?? "" }
+        .onAppear { name = slab.name; contains = slab.rule?.query ?? "" ; under = slab.rule?.under ?? "" }
+        .onChange(of: slab.name) { _, n in name = n }   // an external rename (island card / MCP) refreshes the field
+        .onChange(of: slab.rule?.query) { _, q in contains = q ?? "" }
+        .onChange(of: slab.rule?.under) { _, u in under = u ?? "" }
     }
 
     private func ruleField(_ label: String, _ text: Binding<String>, _ hint: String) -> some View {
@@ -338,6 +341,8 @@ private struct DefaultIslandRow: View {
             name = model.overlay.baseNames[base.id] ?? ""
             caption = model.overlay.baseCaptions[base.id] ?? ""
         }
+        .onChange(of: model.overlay.baseNames[base.id]) { _, n in name = n ?? "" }        // external rename refreshes
+        .onChange(of: model.overlay.baseCaptions[base.id]) { _, c in caption = c ?? "" }
     }
 }
 

@@ -824,7 +824,7 @@ struct BoardViewport: NSViewRepresentable {
         coord.renderer?.apply(AppModel.shared.appearance)   // all renderer-bound look settings as one value
         // On a watcher rebuild, send the "little developers" to visit the changed files (consumed once).
         if AppModel.shared.showPeople, !AppModel.shared.lastChangedFiles.isEmpty {
-            coord.renderer?.spawnPeople(forFiles: AppModel.shared.lastChangedFiles, in: board, mode: viewMode)
+            coord.renderer?.spawnPeople(forFiles: AppModel.shared.lastChangedFiles, in: board)
             AppModel.shared.lastChangedFiles = []
         }
         coord.linksBySelectable = board.linksBySelectable

@@ -169,9 +169,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// Spawn the transient "little developer" minifigs at `files` using the freshly-built board's geometry
     /// (called right after `setScene` on a watcher rebuild). No-op when `files` is empty.
-    func spawnPeople(forFiles files: [String], in board: BuiltBoard, mode: ViewMode,
+    func spawnPeople(forFiles files: [String], in board: BuiltBoard,
                      now: CFTimeInterval = CACurrentMediaTime()) {
-        people.spawn(forFiles: files, in: board, mode: mode, now: now)
+        people.spawn(forFiles: files, in: board, now: now)
     }
 
     /// Send a devnion to walk to + inspect the box for `id` (an MCP read pointer — "agent is reading X").

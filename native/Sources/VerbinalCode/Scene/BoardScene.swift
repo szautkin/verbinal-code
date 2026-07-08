@@ -203,7 +203,8 @@ enum BoardScene {
 
         func finish(request: BoardBuildRequest, layout: LayoutPlan) -> BuiltBoard {
             // Tag segments by kind (range-based — avoids threading a kind through every emit site).
-            let callsEnd = afterCalls >= afterExternal ? afterCalls : segments.count
+            assert(afterCalls >= afterExternal)   // afterCalls is set to segments.count after every append
+            let callsEnd = afterCalls
             let segmentsByKind: [LinkKind: [LineSeg]] = [
                 .imports:  Array(segments[0..<afterImports]),
                 .external: Array(segments[afterImports..<afterExternal]),
@@ -710,7 +711,7 @@ enum BoardScene {
         // NOT buried here; their relationships live on the surface (links/flows).
         var external: [String: Bool] = [:]
         var importers: [String: [String]] = [:]
-        for (file, imps) in importsByFile {
+        for (file, imps) in importsByFile.sorted(by: { $0.key < $1.key }) {   // deterministic emission order
             for imp in imps where imp.isExternal {
                 external[imp.module] = true
                 importers[imp.module, default: []].append(file)
@@ -798,7 +799,7 @@ enum BoardScene {
         // lookup miss in the island layouts and the whole underground tier silently vanished there.
         var external: [String: Bool] = [:]
         var byModule: [String: [String: [String]]] = [:]   // importing plate → package → its importing files
-        for (file, imps) in importsByFile {
+        for (file, imps) in importsByFile.sorted(by: { $0.key < $1.key }) {   // deterministic emission order
             let mod = plateKeyOf(file)
             for imp in imps where imp.isExternal {
                 external[imp.module] = true
@@ -1118,7 +1119,7 @@ enum BoardScene {
             }
             dispatchBeams { mod, ch in anchorAt["\(mod)|\(ch.rawValue)"] }
         } else {
-            let usedChannels = showSky ? Set(externalRefs.map { $0.channel }) : []
+            let usedChannels = showSky ? Set(externalRefs.map { $0.channel }).sorted(by: { $0.rawValue < $1.rawValue }) : []
             var anchorPos: [ExternalChannel: SIMD3<Float>] = [:]
             for ch in usedChannels {
                 let p = Glossary.skyAnchorPosition(ch)

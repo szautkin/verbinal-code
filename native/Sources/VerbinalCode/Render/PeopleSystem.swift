@@ -104,7 +104,7 @@ final class PeopleSystem {
     /// 1 developer per 5 changed files, clamped to [1, 8] (0 when nothing changed).
     static func count(forChanged n: Int) -> Int { n <= 0 ? 0 : min(8, max(1, Int((Double(n) / 5.0).rounded()))) }
 
-    func spawn(forFiles files: [String], in board: BuiltBoard, mode: ViewMode, now: CFTimeInterval) {
+    func spawn(forFiles files: [String], in board: BuiltBoard, now: CFTimeInterval) {
         let n = Self.count(forChanged: files.count)
         people.removeAll { $0.kind == .popIn }
         guard n > 0 else { return }
@@ -137,8 +137,8 @@ final class PeopleSystem {
 
     /// Ensure `n` ambient walkers exist (roaming random board boxes); 0 winds them down.
     func setWanderers(_ n: Int, now: CFTimeInterval) {
-        guard !boardTargets.isEmpty else { return }
-        let want = min(n, 4)
+        // No roam targets → remove any existing walkers (the early return left them floating forever).
+        let want = boardTargets.isEmpty ? 0 : min(n, 4)
         var have = walkerCount
         while have < want, people.count < maxPeople { addWalker(now: now, target: nil); have += 1 }
         if have > want {
@@ -151,7 +151,7 @@ final class PeopleSystem {
     }
 
     /// Send a walker to inspect the file/function box nearest `boxCenter` (the MCP "agent is reading X"
-    /// pointer): reuse the closest idle walker, or add one. It dwells longer there.
+    /// pointer): reuse the closest walker (any state — a redirect is fine), or add one. It dwells longer there.
     func walkerVisit(boxCenter: SIMD2<Float>, half: Float, y: Float, module: String, now: CFTimeInterval) {
         if let i = people.indices.filter({ people[$0].kind == .walker })
             .min(by: { simd_distance(people[$0].pos, boxCenter) < simd_distance(people[$1].pos, boxCenter) }) {

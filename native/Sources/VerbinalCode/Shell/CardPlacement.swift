@@ -109,7 +109,7 @@ struct TetherLine: View {
                                        startPoint: UnitPoint(x: from.x == to.x ? 0.5 : (from.x < to.x ? 0 : 1),
                                                              y: from.y == to.y ? 0.5 : (from.y < to.y ? 0 : 1)),
                                        endPoint: UnitPoint(x: from.x == to.x ? 0.5 : (from.x < to.x ? 1 : 0),
-                                                           y: from.y == to.y ? 0.5 : (from.y < to.y ? 0 : 1))),
+                                                           y: from.y == to.y ? 0.5 : (from.y < to.y ? 1 : 0))),   // INVERSE of startPoint.y — a vertical tether must gradient
                         lineWidth: 1.5)
             Circle().fill(tint).frame(width: 7, height: 7)
                 .shadow(color: tint.opacity(0.9), radius: 6)

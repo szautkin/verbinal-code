@@ -99,7 +99,7 @@ struct ContentView: View {
                                       if hoveredTarget?.hoverID == target.hoverID { return }   // already shown: keep
                                       if target.hoverID == closedID { return }                 // suppressed after close
                                       // Reschedule on every move so the card only appears once the
-                                      // cursor has been still on this box ~250ms (not while sweeping).
+                                      // cursor has been still on this box for Self.cardShowDelay (not while sweeping).
                                       scheduleShow(target, point)
                                   } else {
                                       cancelShow()                         // left the box before it showed
@@ -124,7 +124,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, 10).allowsHitTesting(false)
                 rtsHUD   // selection-count + active-tool-mode pills (always know what's selected / what mode)
-                MinimapView(model: model)   // RTS minimap — archipelago geography + the camera frustum; click/drag to move
+                MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(12)
                 if model.repo != nil, !model.controlHintsSeen {
@@ -240,7 +240,7 @@ struct ContentView: View {
             .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
     }
 
-    // The single card: appears (fading in) once the cursor is still on a box ~250ms, then sticks —
+    // The single card: appears (fading in) once the cursor is still on a box for Self.cardShowDelay, then sticks —
     // anchored to that box — interactive (spray) with a close button, until the cursor is away from
     // both box and card for 350ms, or you close it. It does NOT chase the cursor box-to-box.
     /// The base-island info card, ANCHORED IN 3-D: it floats above its island and TRACKS it as the camera

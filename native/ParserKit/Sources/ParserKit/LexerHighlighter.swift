@@ -114,7 +114,7 @@ struct LexerHighlighter {
                 let terminated = j < n
                 let end = terminated ? j + close.count : n
                 add(i, end, .comment)
-                if grammar.diagnostics && !terminated && diags.count < 50 { diags.append(diagAt(i, s, "unterminated block comment")) }
+                if grammar.diagnostics && !terminated { emitDiag(&diags, i, s, "unterminated block comment") }
                 i = end; prevDot = false; continue
             }
             if grammar.regexLiterals, c == 47, regexOK,                      // JS/TS regex literal
@@ -135,7 +135,7 @@ struct LexerHighlighter {
                 let (end, terminated) = scanStringEnd(s, n, start: i, quote: c)
                 add(i, end, .string)
                 if grammar.diagnostics && !terminated && diags.count < 50 {
-                    diags.append(diagAt(i, s, "unterminated string literal"))
+                    emitDiag(&diags, i, s, "unterminated string literal")
                 }
                 i = end; prevDot = false; regexOK = false; continue
             }
@@ -163,14 +163,14 @@ struct LexerHighlighter {
                 } else if c == 41 || c == 93 || c == 125 {           // ) ] }
                     let open: UInt16 = c == 41 ? 40 : (c == 93 ? 91 : 123)
                     if brackets.last?.open == open { brackets.removeLast() }
-                    else if diags.count < 50 { diags.append(bracketDiag(c, i, s, closing: true)) }
+                    else { emitBracketDiag(&diags, c, i, s, closing: true) }
                 }
             }
             prevDot = (c == 46)                  // `.` → next identifier is a member
             regexOK = !(c == 41 || c == 93)      // a regex can't follow `)` or `]` (those end a value)
             i += 1
         }
-        for b in brackets where diags.count < 50 { diags.append(bracketDiag(b.open, b.pos, s, closing: false)) }
+        for b in brackets { emitBracketDiag(&diags, b.open, b.pos, s, closing: false) }
         return HighlightResult(tokens: tokens, diagnostics: diags)
     }
 
@@ -252,16 +252,14 @@ struct LexerHighlighter {
         return min(j, n)
     }
 
-    private func diagAt(_ pos: Int, _ s: [UInt16], _ message: String) -> Diagnostic {
-        var line = 1, k = 0
-        while k < pos && k < s.count { if s[k] == 10 { line += 1 }; k += 1 }
-        return Diagnostic(range: NSRange(location: min(pos, max(0, s.count - 1)), length: 1), line: line,
-                          message: message, severity: .error)
+    /// Append a diagnostic via the shared TokenSink (one cap-50 + line calc + EOF contract for all backends).
+    private func emitDiag(_ diags: inout [Diagnostic], _ pos: Int, _ s: [UInt16], _ message: String) {
+        TokenSink.diag(&diags, at: pos, message, in: s)
     }
 
-    private func bracketDiag(_ ch: UInt16, _ pos: Int, _ s: [UInt16], closing: Bool) -> Diagnostic {
+    private func emitBracketDiag(_ diags: inout [Diagnostic], _ ch: UInt16, _ pos: Int, _ s: [UInt16], closing: Bool) {
         let c = Character(UnicodeScalar(ch) ?? " ")
-        return diagAt(pos, s, closing ? "unbalanced '\(c)'" : "unclosed '\(c)'")
+        emitDiag(&diags, pos, s, closing ? "unbalanced '\(c)'" : "unclosed '\(c)'")
     }
 
     /// JS/TS keywords after which a `/` begins a regex literal (an expression position).

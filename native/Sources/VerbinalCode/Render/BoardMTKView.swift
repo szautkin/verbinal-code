@@ -359,13 +359,21 @@ final class BoardMTKView: MTKView {
     // Right button: a click pops the contextual menu; a drag pans (so both gestures coexist).
     var buildContextMenu: ((SIMD3<Float>, SIMD3<Float>) -> NSMenu?)?   // world ray → menu (built by the viewport)
     private var didRightDrag = false
+    private var rightDownPoint: NSPoint?
     override func rightMouseDown(with event: NSEvent) {
         didRightDrag = false
+        rightDownPoint = convert(event.locationInWindow, from: nil)
         dragVelKind = nil; dragVel = .zero
         camera.cancelCoast()
     }
     override func rightMouseDragged(with event: NSEvent) {
-        didRightDrag = true
+        // 4pt Manhattan deadzone: a right-CLICK with a pixel of hand jitter must still open the menu,
+        // not register as a pan-drag that swallows it.
+        if !didRightDrag, let start = rightDownPoint {
+            let p = convert(event.locationInWindow, from: nil)
+            if abs(p.x - start.x) + abs(p.y - start.y) < 4 { return }
+            didRightDrag = true
+        }
         let dx = Float(event.deltaX), dy = Float(event.deltaY)
         camera.pan(dx: dx, dy: dy); trackFlick(event, dx: dx, dy: dy, kind: .pan)
         onCameraMove?()

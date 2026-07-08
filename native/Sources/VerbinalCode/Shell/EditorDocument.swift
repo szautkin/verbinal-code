@@ -169,8 +169,10 @@ final class EditorDocument: ObservableObject {
         guard let url else { return false }
         // STAT FIRST: this runs on every autosave tick and every ⌘S — re-reading the whole file on
         // the main actor each time beachballs on iCloud/SMB volumes. The full content compare only
-        // runs when size or mtime moved (covers touch-without-change).
-        if let stamp = diskStamp, statStamp(url) == stamp { return false }
+        // runs when size or mtime moved (covers touch-without-change). Only trust the short-circuit
+        // when we CAN stat (a nil stat can't confirm "unchanged"), so a same-second overwrite we can't
+        // verify falls through to the authoritative content compare below.
+        if let stamp = diskStamp, let now = statStamp(url), now == stamp { return false }
         guard let onDisk = try? String(contentsOf: url, encoding: .utf8) else {
             return FileManager.default.fileExists(atPath: url.path)
         }

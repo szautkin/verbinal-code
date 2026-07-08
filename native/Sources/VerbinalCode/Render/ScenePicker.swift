@@ -15,6 +15,7 @@ struct ScenePicker {
     init(picks: [PickEntry]) {
         self.picks = picks
         self.aabbs = picks.map { ($0.mn, $0.mx) }
+        assert(picks.count == aabbs.count)   // the `i < picks.count` guards below rely on this — they can't actually decouple
         var idx: [String: [Int]] = [:]
         for (i, p) in picks.enumerated() { idx[NodeID.of(p.target), default: []].append(i) }
         self.pickIndexByID = idx
@@ -100,11 +101,17 @@ struct ScenePicker {
     func pickNear(origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> HoverTarget? {
         let grow = SIMD3<Float>(repeating: inflate)
         var best: (t: Float, target: HoverTarget)?
-        for i in 0..<picks.count where !picks[i].backdrop && picks[i].obb == nil {
-            if let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0 - grow, mx: aabbs[i].1 + grow),
-               best == nil || t < best!.t {
-                best = (t, picks[i].target)
+        for i in 0..<picks.count where !picks[i].backdrop {
+            let t: Float?
+            if let obb = picks[i].obb {
+                // Rotated pick: push the ray into the plate's local frame and test its TRUE box (same as
+                // pickIndex), so the near-miss assist works on tumbled plates too (they were excluded).
+                let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
+                t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn - grow, mx: obb.mx + grow)
+            } else {
+                t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0 - grow, mx: aabbs[i].1 + grow)
             }
+            if let t, best == nil || t < best!.t { best = (t, picks[i].target) }
         }
         return best?.target
     }

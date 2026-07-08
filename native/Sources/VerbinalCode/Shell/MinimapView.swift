@@ -64,6 +64,7 @@ struct MinimapProjection: Equatable {
 /// Shown only when there's an archipelago to navigate (≥2 islands). Redraws on a 30 Hz timeline so the
 /// frustum tracks live camera motion without touching the render loop.
 struct MinimapView: View {
+    var onScrub: () -> Void = {}
     @ObservedObject var model: AppModel
     var side: CGFloat = 168
 
@@ -109,6 +110,7 @@ struct MinimapView: View {
                 .onChanged { v in   // press = jump, drag = scrub (the RTS-instant minimap command)
                     let w = proj.toWorld(v.location)
                     model.boardCamera?.setTargetXZ(x: w.x, z: w.y)
+                    onScrub()   // moving the view must clear pinned/hover cards, like a viewport drag
                 }
         )
         .help("Minimap — click or drag to move the view")

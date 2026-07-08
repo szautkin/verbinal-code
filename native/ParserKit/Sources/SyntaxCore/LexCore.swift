@@ -239,11 +239,14 @@ public enum LexCore {
             }
             // 10 — identifier (+ optional prefix matcher) → classifyWord
             if LexChars.isIdentStart(c) {
-                var j = i
-                while j < n && LexChars.isIdentCont(s[j]) { j += 1 }
+                // Try the raw-string prefix matcher FIRST (C++/Rust): when it matches it scans the
+                // whole literal itself, so scanning the identifier here first would double-scan +
+                // double-allocate the word. When it declines (nil) we do the normal scan below.
                 if let ip = profile.identPrefixMatcher, let ni = ip(s, n, i, sink) {
                     i = ni; prevDot = false; continue
                 }
+                var j = i
+                while j < n && LexChars.isIdentCont(s[j]) { j += 1 }
                 let word = String(utf16CodeUnits: Array(s[i..<j]), count: j - i)
                 sink.add(i, j, LexChars.classifyWord(word, prevDot: prevDot, keywords: profile.keywords))
                 i = j; prevDot = false; continue

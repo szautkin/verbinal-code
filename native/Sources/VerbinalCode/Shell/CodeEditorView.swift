@@ -250,7 +250,11 @@ struct CodeEditorView: NSViewRepresentable {
             lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: ns.length))
             let sel = tv.selectedRange()
             let pos = IndentEngine.lineCol(text: tv.string, caret: sel.location)
-            document.setCaret(line: pos.line, col: pos.col)
+            // Defer the @Published caret publish out of the synchronous delegate callback — when that
+            // callback fires from updateNSView's setSelectedRange, publishing mid-update warns ("Publishing
+            // changes from within view updates"). A tick later is visually identical.
+            let d = document, l = pos.line, c = pos.col
+            DispatchQueue.main.async { d.setCaret(line: l, col: c) }
             guard sel.length == 0 else { return }
             let line = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
             lm.addTemporaryAttribute(.backgroundColor, value: SyntaxTheme.currentLineBand, forCharacterRange: line)

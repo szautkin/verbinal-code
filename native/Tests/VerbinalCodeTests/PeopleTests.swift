@@ -58,7 +58,7 @@ final class PeopleTests: XCTestCase {
         }
         let board = BuiltBoard(instancesByClass: [.prism: []], picks: picks, fileRegions: [], dirRegions: [])
 
-        people.spawn(forFiles: files, in: board, mode: .file, now: 0)
+        people.spawn(forFiles: files, in: board, now: 0)
         XCTAssertEqual(people.spawnedCount, 2, "10 changed files → 2 developers")
 
         for i in 0..<people.spawnedCount {
@@ -87,7 +87,7 @@ final class PeopleTests: XCTestCase {
         let picks = [PickEntry(shape: .prism, local: 0, count: 1,
                                mn: SIMD3<Float>(-1, 5, -1), mx: SIMD3<Float>(1, 6.5, 1), target: .file("core/a.swift"))]
         let board = BuiltBoard(instancesByClass: [.prism: []], picks: picks, fileRegions: [], dirRegions: [])
-        people.spawn(forFiles: ["core/a.swift"], in: board, mode: .file, now: 0)
+        people.spawn(forFiles: ["core/a.swift"], in: board, now: 0)
         XCTAssertGreaterThanOrEqual(people.spawnedCount, 1, "a developer popped in")
         XCTAssertEqual(people.spawnedPosition(0).y, 5, accuracy: 0.001, "feet on the plate surface (y=5), not the void")
     }
@@ -129,7 +129,7 @@ final class PeopleTests: XCTestCase {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
         let people = try XCTUnwrap(PeopleSystem(device: device, ringSize: 3))
         people.spawn(forFiles: [], in: BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: []),
-                     mode: .file, now: 0)
+                     now: 0)
         XCTAssertEqual(people.spawnedCount, 0)
     }
 }

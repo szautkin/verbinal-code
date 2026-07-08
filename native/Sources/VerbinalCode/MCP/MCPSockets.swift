@@ -174,6 +174,7 @@ public final class SocketServer: @unchecked Sendable {
         queue.async { [weak self] in self?.acceptLoop(fd: fd) }
     }
 
+    static let maxConnections = 64   // ceiling on concurrent MCP clients (each = one blocking-read worker)
     private func acceptLoop(fd: Int32) {
         while true {
             stateLock.lock(); let isStopped = stopped; stateLock.unlock()
@@ -186,8 +187,13 @@ public final class SocketServer: @unchecked Sendable {
             // (even if it's still buffered in `connections`), and prune entries a consumer already finished.
             stateLock.lock()
             if stopped { stateLock.unlock(); _ = Darwin.close(cfd); return }
-            let transport = SocketTransport(connectedFD: cfd)
             accepted.removeAll { $0.isClosed }
+            // Cap live connections so a runaway client can't thread-storm the app (each parks a
+            // blocking-read worker). Drop the freshly-accepted fd past the ceiling and keep listening.
+            if accepted.count >= Self.maxConnections {
+                stateLock.unlock(); _ = Darwin.close(cfd); continue
+            }
+            let transport = SocketTransport(connectedFD: cfd)
             accepted.append(transport)
             stateLock.unlock()
             // acceptLoop is the single owner that starts the transport — the consumer (`MCPServer.serve`)

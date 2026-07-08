@@ -85,6 +85,11 @@ final class EditorTextView: NSTextView {
 
     override func insertTab(_ sender: Any?) {
         guard !hasMarkedText() else { super.insertTab(sender); return }
+        if isMultiSelection {   // Tab at EVERY caret, like typing — don't collapse the multi-caret session
+            let unit = IndentEngine.indentUnit(for: string)
+            multiReplace(selectedRanges.map(\.rangeValue), with: (activeMultiSession?.text ?? "") + unit)
+            return
+        }
         let sel = selectedRange()
         if isMultiline(sel) {
             apply(IndentEngine.shift(text: string, selection: sel, outdent: false))

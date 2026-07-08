@@ -59,10 +59,15 @@ EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Conten
 SIGN_INFO="$(codesign -dvv "$APP" 2>&1)"
 [[ "$SIGN_INFO" == *"Executable="*"Contents/MacOS/$EXEC_NAME"* ]] \
   || { echo "✗ signature did not wrap Contents/MacOS/$EXEC_NAME" >&2; exit 1; }
-ENTITLEMENTS="$(codesign -d --entitlements :- "$APP/Contents/MacOS/$EXEC_NAME" 2>/dev/null || true)"
-[[ "$ENTITLEMENTS" == *"app-sandbox"* ]] \
-  || { echo "✗ app-sandbox entitlement NOT attached to the binary" >&2; exit 1; }
-echo "  signed with: $IDENTITY (launchable; sandbox entitlement verified on the binary)"
+# Assert the entitlement VALUE is true, not merely that the key is present — a <false/> or a comment
+# containing "app-sandbox" would pass a substring test on an app that isn't actually sandboxed.
+ENT_PLIST="$(mktemp -t verbinal-ent).plist"
+codesign -d --entitlements "$ENT_PLIST" --xml "$APP/Contents/MacOS/$EXEC_NAME" 2>/dev/null || true
+SANDBOX_VALUE="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$ENT_PLIST" 2>/dev/null || echo missing)"
+rm -f "$ENT_PLIST"
+[[ "$SANDBOX_VALUE" == "true" ]] \
+  || { echo "✗ app-sandbox entitlement is '$SANDBOX_VALUE' (must be true) on the binary" >&2; exit 1; }
+echo "  signed with: $IDENTITY (launchable; app-sandbox=true verified on the binary)"
 
 if $MAS; then
   [[ "$IDENTITY" != "-" ]] || { echo "--mas needs IDENTITY (Apple Distribution cert)" >&2; exit 1; }

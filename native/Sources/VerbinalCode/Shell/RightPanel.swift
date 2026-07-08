@@ -26,7 +26,7 @@ struct RightPanel: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .labelStyle(.iconOnly)   // 7 tabs — icon-only so they all fit the panel (text labels overflowed/hid Slabs)
+            .labelStyle(.iconOnly)   // 8 tabs — icon-only so they all fit the panel (text labels overflowed/hid Slabs)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
 
