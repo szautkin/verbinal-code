@@ -217,6 +217,21 @@ struct LexerHighlighter {
             while j < n { if s[j] == 96 { return (j + 1, true) }; j += 1 }
             return (n, false)
         }
+        // JS/TS template literal: `${…}` is CODE that can itself contain nested `…` templates, so a
+        // flat "close on the next backtick" mis-terminated at the inner backtick.
+        if quote == 96 {
+            var j = start + 1
+            while j < n {
+                let ch = s[j]
+                if ch == 92 { j += 2; continue }                              // escape
+                if ch == 96 { return (j + 1, true) }                          // closed
+                if ch == 36 && j + 1 < n && s[j + 1] == 123 {                 // ${ … } substitution
+                    j = Self.scanTemplateSubst(s, n, j + 2, depth: 0); continue
+                }
+                j += 1
+            }
+            return (min(j, n), false)
+        }
         var j = start + 1
         while j < n {
             let ch = s[j]
@@ -226,6 +241,36 @@ struct LexerHighlighter {
             j += 1
         }
         return (min(j, n), false)                             // EOF without a close
+    }
+
+    /// Consume a template `${…}` substitution starting just after `${`, returning the index past its
+    /// closing `}`. Brace-aware, recursing into nested strings/templates (depth-capped at 16 so a
+    /// pathological input can't blow the stack — a hostile-input soundness guard).
+    static func scanTemplateSubst(_ s: [UInt16], _ n: Int, _ start: Int, depth: Int) -> Int {
+        guard depth < 16 else { var j = start; while j < n && s[j] != 125 { j += 1 }; return min(j + 1, n) }
+        var j = start, braces = 1
+        while j < n {
+            let ch = s[j]
+            if ch == 123 { braces += 1; j += 1; continue }
+            if ch == 125 { braces -= 1; j += 1; if braces == 0 { return j }; continue }
+            if ch == 96 {                                                     // nested template
+                j += 1
+                while j < n {
+                    if s[j] == 92 { j += 2; continue }
+                    if s[j] == 96 { j += 1; break }
+                    if s[j] == 36 && j + 1 < n && s[j + 1] == 123 { j = scanTemplateSubst(s, n, j + 2, depth: depth + 1); continue }
+                    j += 1
+                }
+                continue
+            }
+            if ch == 34 || ch == 39 {                                        // nested quote
+                let q = ch; j += 1
+                while j < n { if s[j] == 92 { j += 2; continue }; if s[j] == q || s[j] == 10 { j += 1; break }; j += 1 }
+                continue
+            }
+            j += 1
+        }
+        return min(j, n)
     }
 
     private func diagAt(_ pos: Int, _ s: [UInt16], _ message: String) -> Diagnostic {

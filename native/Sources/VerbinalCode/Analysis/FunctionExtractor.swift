@@ -198,9 +198,11 @@ enum FunctionExtractor {
     /// Flags select the language's comment/string styles. Defaults are the JS/TS set (C-style `//` `/* */`
     /// + `'`/`"`/backtick), so existing callers are unchanged; `maskedLines(_:path:)` picks per extension.
     static func codeMask(_ lines: [String], slashComments: Bool = true,
-                         hashComments: Bool = false, tripleStrings: Bool = false) -> [[Character]] {
-        var inStr = false, esc = false, q: Character = "\"", inBlock = false
-        var inTriple = false, tq: Character = "\""
+                         hashComments: Bool = false, tripleStrings: Bool = false,
+                         rawStrings: Bool = false) -> [[Character]] {
+        var inStr = false, esc = false, q: Character = "\"", blockDepth = 0
+        var inTriple = false, tq: Character = "\"", tEsc = false
+        var rawHashes = 0   // Swift raw string #"…"# : count of leading # (0 = not in a raw string)
         var out: [[Character]] = []
         out.reserveCapacity(lines.count)
         for line in lines {
@@ -210,16 +212,25 @@ enum FunctionExtractor {
             while i < row.count {
                 let ch = row[i]
                 if inTriple {                                                   // """ / ''' span lines
+                    if tEsc { tEsc = false; row[i] = " "; prev = ch; i += 1; continue }       // escaped char can't close
+                    if ch == "\\" { tEsc = true; row[i] = " "; prev = ch; i += 1; continue }
                     if ch == tq && i + 2 < row.count && row[i + 1] == tq && row[i + 2] == tq {
                         row[i] = " "; row[i + 1] = " "; row[i + 2] = " "; inTriple = false; prev = "\0"; i += 3; continue
                     }
                     row[i] = " "; prev = ch; i += 1; continue
                 }
-                if inBlock {
+                if blockDepth > 0 {
+                    if prev == "/" && ch == "*" { blockDepth += 1; row[i] = " "; prev = "\0"; i += 1; continue }   // nested open
                     let ended = (prev == "*" && ch == "/")
                     row[i] = " "; prev = ended ? "\0" : ch; i += 1
-                    if ended { inBlock = false }
+                    if ended { blockDepth -= 1 }
                     continue
+                }
+                if rawHashes > 0 {                                              // Swift raw string #"…"#
+                    if ch == "\"", i + rawHashes < row.count, (1...rawHashes).allSatisfy({ row[i + $0] == "#" }) {
+                        for k in 0...rawHashes { row[i + k] = " " }; rawHashes = 0; prev = "\0"; i += rawHashes + 1; continue
+                    }
+                    row[i] = " "; prev = ch; i += 1; continue
                 }
                 if inStr {
                     if esc { esc = false } else if ch == "\\" { esc = true } else if ch == q { inStr = false }
@@ -234,7 +245,14 @@ enum FunctionExtractor {
                     break
                 }
                 if slashComments && ch == "/" && i + 1 < row.count && row[i + 1] == "*" {    // /* block comment open
-                    inBlock = true; row[i] = " "; row[i + 1] = " "; prev = "\0"; i += 2; continue
+                    blockDepth = 1; row[i] = " "; row[i + 1] = " "; prev = "\0"; i += 2; continue
+                }
+                if rawStrings, ch == "#" {   // Swift raw string open: one-or-more # then a quote (#"…"# / ##"…"##)
+                    var h = 0; while i + h < row.count && row[i + h] == "#" { h += 1 }
+                    if i + h < row.count && row[i + h] == "\"" {
+                        rawHashes = h
+                        for k in 0...h { row[i + k] = " " }; prev = "\0"; i += h + 1; continue
+                    }
                 }
                 if tripleStrings && (ch == "\"" || ch == "'") && i + 2 < row.count
                     && row[i + 1] == ch && row[i + 2] == ch {                    // """ / ''' open
@@ -260,7 +278,7 @@ enum FunctionExtractor {
         case "py":
             return codeMask(lines, slashComments: false, hashComments: true, tripleStrings: true).map { String($0) }
         case "swift":
-            return codeMask(lines, tripleStrings: true).map { String($0) }       // Swift has """ multi-line strings
+            return codeMask(lines, tripleStrings: true, rawStrings: true).map { String($0) }   // Swift: """ + #"…"# raw strings
         default:
             return codeMask(lines).map { String($0) }                            // js/ts/jsx/… → C-style + backtick
         }

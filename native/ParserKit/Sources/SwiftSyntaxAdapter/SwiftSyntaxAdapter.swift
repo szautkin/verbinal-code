@@ -40,7 +40,10 @@ public enum SwiftSyntaxAdapter {
             let hi = node.endPositionBeforeTrailingTrivia.utf8Offset
             // Empty/MISSING nodes report a zero-width span; nudge to 1 char so a squiggle is visible,
             // then clamp into the source bounds (a diagnostic at EOF must not overrun the text end).
-            let raw = map.nsRange(lo, max(lo + 1, hi)) ?? NSRange(location: 0, length: 0)
+            // Widen in UTF-16 SPACE after converting lo — mapping (lo, lo+1) as BYTES lands off a
+            // scalar boundary before a multibyte char, returned nil, and jumped the squiggle to file
+            // start. Fall back to a zero-width at lo (clampedDiagnostic widens it), never to 0.
+            let raw = map.nsRange(lo, hi) ?? map.utf16(lo).map { NSRange(location: $0, length: 0) } ?? NSRange(location: min(lo, max(0, len)), length: 0)
             let line = converter.location(for: d.position).line
             diagnostics.append(SyntaxCore.Diagnostic(range: clampedDiagnostic(raw, len: len),
                                                      line: line, message: d.message, severity: .error))

@@ -107,8 +107,9 @@ enum RubyHighlighter {
                 while j < n { if s[j] == 92 && q != 39 { j += 2; continue }; if s[j] == q { j += 1; break }; j += 1 }
                 add(i, min(j, n), .string); i = min(j, n); prevDot = false; continue
             }
-            if c == 37, i + 1 < n, isPercentLiteral(s[i + 1]) {                            // %w[…] %q(…) %r{…} etc.
-                let end = scanPercentLiteral(s, n, i); add(i, end, .string); i = end; prevDot = false; continue
+            if c == 37, i + 1 < n, isPercentLiteral(s[i + 1]), !percentFollowsValue(s, i) {   // %w[…] %q(…) — `x%w` after a value is MODULO
+                let end = scanPercentLiteral(s, n, i)
+                if end > i + 1 { add(i, end, .string); i = end; prevDot = false; continue }
             }
             if c == 58, i + 1 < n, scIsIdentStart(s[i + 1]) {                              // :symbol
                 var j = i + 1; while j < n && scIsIdentCont(s[j]) { j += 1 }; if j < n && (s[j] == 63 || s[j] == 33) { j += 1 }
@@ -131,15 +132,28 @@ enum RubyHighlighter {
         return HighlightResult(tokens: tokens, diagnostics: [])
     }
 
+    /// `%` is MODULO (not a %-literal) when the previous non-space char closes a value —
+    /// identifier/digit or a closing bracket — so `x%w`, `count%2`, `arr[i]%n` stay operators.
+    private static func percentFollowsValue(_ s: [UInt16], _ at: Int) -> Bool {
+        var j = at - 1
+        while j >= 0, s[j] == 32 || s[j] == 9 { j -= 1 }
+        guard j >= 0 else { return false }
+        let p = s[j]
+        return scIsIdentCont(p) || p == 41 || p == 93 || p == 125   // ident/digit, ) ] }
+    }
+
     private static func isPercentLiteral(_ c: UInt16) -> Bool {
-        let l: Set<UInt16> = [119, 87, 105, 73, 113, 81, 114, 115, 88]   // w W i I q Q r s X(no) — type letters
+        let l: Set<UInt16> = [119, 87, 105, 73, 113, 81, 114, 115]   // w W i I q Q r s — type letters (88 'X' dropped)
         return l.contains(c) || c == 40 || c == 91 || c == 123 || c == 60 || c == 47 || c == 33
     }
     private static func scanPercentLiteral(_ s: [UInt16], _ n: Int, _ start: Int) -> Int {
         var i = start + 1
         if i < n && scIsIdentStart(s[i]) { i += 1 }                      // optional type letter
-        guard i < n else { return n }
+        guard i < n else { return start + 1 }
         let open = s[i]
+        // The delimiter must be a non-identifier char (Ruby's own rule): `%interval` / `x%w y` are
+        // MODULO, not literals — declining here (return start+1) leaves `%` as an operator.
+        if scIsIdentCont(open) || open == 32 || open == 9 { return start + 1 }
         let close: UInt16 = open == 40 ? 41 : (open == 91 ? 93 : (open == 123 ? 125 : (open == 60 ? 62 : open)))
         i += 1; var depth = 1
         while i < n {

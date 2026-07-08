@@ -40,6 +40,20 @@ final class LexerHighlighterTests: XCTestCase {
                           "code after `EOT);` must tokenize normally, not be swallowed into the heredoc string")
     }
 
+    /// Ruby `%` after a value is MODULO, not a percent-literal that swallows the rest of the file.
+    func testRubyPercentModuloVsLiteral() {
+        XCTAssertNotEqual(kind(of: "interval", in: "x = count%interval", .ruby), .string,
+                          "`%interval` after a value is modulo — not a %-literal")
+        XCTAssertEqual(kind(of: "%w[a b]", in: "arr = %w[a b]", .ruby), .string, "a real %w literal still scans")
+    }
+
+    /// JS nested template literals: the inner backtick inside ${...} must not close the outer template.
+    func testJSNestedTemplateLiterals() {
+        let src = "const s = `outer ${`inner`} tail`; const after = 1;"
+        XCTAssertEqual(kind(of: "after", in: src, .javascript), .identifier,
+                       "code after the nested template must tokenize normally, not stay inside a string")
+    }
+
     func testTypeScriptBlockComment() {
         let src = "/* doc */ interface Repo { id: number }"
         XCTAssertEqual(kind(of: "/* doc */", in: src, .typescript), .comment)
