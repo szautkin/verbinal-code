@@ -162,6 +162,49 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0, "group-outline scene rendered blank")
     }
 
+    /// Tracer bullet for DecalPass: BOTH draw branches (flat spray tag + camera-facing billboard
+    /// label) actually rasterize on the GPU — the pass had zero snapshot coverage, so a broken
+    /// pipeline would have shipped silently as "no decals anywhere".
+    @MainActor
+    func testDecalsRenderOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let decals = try DecalPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        renderer.setOverlays([decals])
+        renderer.setScene(syntheticBoard())
+
+        // A solid 8×8 white texture — decal content is irrelevant, only that the quad rasterizes.
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
+        td.usage = [.shaderRead]; td.storageMode = .shared
+        let white = try XCTUnwrap(device.makeTexture(descriptor: td))
+        var px = [UInt8](repeating: 255, count: 8 * 8 * 4)
+        white.replace(region: MTLRegionMake2D(0, 0, 8, 8), mipmapLevel: 0, withBytes: &px, bytesPerRow: 8 * 4)
+
+        camera.target = SIMD3<Float>(0, 1.5, 0); camera.distance = 30; camera.elevation = 0.9; camera.azimuth = 0.7
+        let w = 640, h = 480
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+
+        func render() -> Int {
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+            return savePNG(tex, to: "/tmp/verbinal-decals.png")
+        }
+        decals.setDecals([])
+        let bare = render()
+        var flat = matrix_identity_float4x4          // 6×6 flat tag above the board centre
+        flat.columns.0.x = 6; flat.columns.2.z = 6
+        flat.columns.3 = SIMD4<Float>(0, 6, 0, 1)
+        decals.setDecals([DecalPass.Decal(model: flat, texture: white)])
+        let withFlat = render()
+        XCTAssertNotEqual(withFlat, bare, "the FLAT decal branch changed pixels")
+        decals.setDecals([DecalPass.Decal(model: flat, texture: white, billboard: true)])
+        let withBillboard = render()
+        XCTAssertNotEqual(withBillboard, bare, "the BILLBOARD decal branch changed pixels")
+    }
+
     /// Phase 3: moving a group relocates its files on the board (writes /tmp/verbinal-group-move.png —
     /// the app/ files are pushed +9 in X, leaving a gap where they were).
     @MainActor

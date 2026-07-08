@@ -523,7 +523,8 @@ struct BoardViewport: NSViewRepresentable {
                 // package/box face — matches the rebuild, which bakes the same plate quaternion into the decal.
                 // (DecalPass.Decal is a Render-layer type, so the membership test rides via foot.contains here
                 // rather than a PlateRide overload, but it's the SAME footprint as the links/glows.)
-                return foot.contains(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture) : d
+                // billboard: PROPAGATED — the rubber-band used to reset it, which would flatten a billboard decal mid-drag.
+                return foot.contains(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture, billboard: d.billboard) : d
             })
         }
         // The plate's light-pool AND its contact shadow ride too (both are separate per-plate overlays, not

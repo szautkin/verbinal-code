@@ -84,13 +84,17 @@ final class BaseplatePass: ScenePass {
             // Shared rotated-Poisson PCF core with the ground's +y offset (0.02) and a wider disk (radius 2.2)
             // → a softer ground penumbra than the solids. Same taps/texel/bias as before, byte-for-byte.
             float sh = pcfShadow(in.worldPos, float3(0.0, 0.02, 0.0), u, shadowMap, 2.2);   // 1 lit → 0 shadowed
-            color *= mix(0.45, 1.0, sh);                          // soft ground shadow (clean look — anchors without a black blob)
+            // Scaled by the key's intensity (lightColor.w): FLAT mode has no directional key, so the
+            // ground must be shadowless too — the solids already kill key+shadow there, and the plate
+            // shadow lingering alone broke the "clean, shadowless" contract. w>=1 in studio/headlight
+            // keeps this byte-identical to the unconditional multiply.
+            color *= mix(1.0, mix(0.45, 1.0, sh), saturate(u.lightColor.w));
 
             // Glassy sheen: reflect the sky gradient, stronger at grazing angles (fresnel) — a dark wet
             // floor that lifts the near-black base with sky light instead of muddy grey.
             float3 Vv = normalize(u.cameraPos.xyz - in.worldPos);
             float ry = clamp(Vv.y, 0.0, 1.0);                     // up-ness of the view (flat ground normal = +y)
-            float3 skyRefl = mix(pow(max(u.skyHorizon.rgb, 0.0), 2.2), pow(max(u.skyZenith.rgb, 0.0), 2.2), ry);
+            float3 skyRefl = mix(u.skyHorizon.rgb, u.skyZenith.rgb, ry);   // uniforms arrive LINEAR
             color += skyRefl * pow(1.0 - ry, 4.0) * 0.5;          // grazing → glassy horizon reflection
 
             // Planar reflection of the bright boxes/beacons (rendered mirrored about y=0 at low res → soft).
@@ -102,7 +106,7 @@ final class BaseplatePass: ScenePass {
 
             // Recede into atmosphere: the far ground blends into the horizon color (meets the sky), plus the
             // same height haze as the geometry so tones match. Camera-independent (works at any ortho zoom).
-            float3 horizon = pow(max(u.fogColor.rgb, 0.0), 2.2);
+            float3 horizon = u.fogColor.rgb;   // linear
             color = mix(color, horizon, smoothstep(0.55, 1.0, rn) * 0.9);
             float hfog = clamp((u.fogParams.x - in.worldPos.y) * u.fogParams.y, 0.0, u.fogColor.w);
             color = mix(color, horizon, hfog);
@@ -125,10 +129,7 @@ final class BaseplatePass: ScenePass {
         desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
-        let depthDesc = MTLDepthStencilDescriptor()
-        depthDesc.depthCompareFunction = .less
-        depthDesc.isDepthWriteEnabled = true
-        guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .less, write: true) else {
             throw RenderPassError.build
         }
         self.depthState = ds

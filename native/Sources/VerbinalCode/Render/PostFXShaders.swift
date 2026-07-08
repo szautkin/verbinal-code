@@ -1,6 +1,6 @@
 // Inline MSL for the post-process chain (fullscreen-triangle passes). Compiled at runtime by each
 // pass, matching the project's existing inline-MSL convention (Shaders.swift / the overlay passes).
-// A2 ships the fullscreen-triangle vertex + the ACES tonemap composite. SSAO/blur/bloom land later.
+// The fullscreen-triangle vertex + the AgX tonemap composite, SSAO + its blur, and the bloom chain.
 let postFXShaderSource = """
 #include <metal_stdlib>
 using namespace metal;
@@ -145,6 +145,7 @@ struct SSAOUniforms {
     float4 params;    // x=radius, y=bias, z=intensity, w=power
     float4 params2;   // x=screenW, y=screenH
 };
+static_assert(sizeof(SSAOUniforms) == \(MemoryLayout<SSAOPass.Uniforms>.stride), "SSAOUniforms vs SSAOPass.Uniforms layout drift");
 
 inline float3 ssao_viewPos(float2 uv, float depth, float4x4 invProj) {
     float4 clip = float4(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0, depth, 1.0);
@@ -205,5 +206,40 @@ fragment float ssao_blur_frag(FSOut in [[stage_in]],
         for (int dx = -2; dx <= 2; dx++)
             sum += aoTex.sample(s, in.uv + float2(dx, dy) * texel).r;
     return sum / 25.0;
+}
+
+
+// ---- Tilt-shift depth of field (rides the shared fullscreen vertex + ssao_viewPos) ----
+
+struct DoFUniforms { float4x4 invProj; float4 params; float4 params2; };
+static_assert(sizeof(DoFUniforms) == \(MemoryLayout<DoFPass.Uniforms>.stride), "DoFUniforms vs DoFPass.Uniforms layout drift");
+
+fragment float4 dof_frag(FSOut in [[stage_in]],
+                         texture2d<float> hdr [[texture(0)]],
+                         depth2d<float> depthTex [[texture(1)]],
+                         constant DoFUniforms& u [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    constexpr sampler ds(filter::nearest, address::clamp_to_edge);
+    float depth = depthTex.sample(ds, in.uv);
+    // positive distance from the camera (RH looks down -z) — the SSAO reconstruction, negated z.
+    float dist = (depth >= 1.0) ? 1e6 : -ssao_viewPos(in.uv, depth, u.invProj).z;
+    float coc = saturate(abs(dist - u.params.x) / max(u.params.y, 1e-3));
+    float radius = coc * u.params.z;
+    if (radius < 0.6) return float4(hdr.sample(s, in.uv).rgb, 1.0);           // in focus → sharp
+    float2 texel = 1.0 / max(u.params2.xy, float2(1.0));
+    float rnd = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+    const int K = 24;
+    float3 sum = hdr.sample(s, in.uv).rgb; float wsum = 1.0;
+    for (int i = 0; i < K; i++) {
+        float t = (float(i) + 0.5) / float(K);
+        float ang = float(i) * 2.3999632 + rnd;                              // golden-angle disk
+        float2 suv = in.uv + float2(cos(ang), sin(ang)) * sqrt(t) * radius * texel;
+        float sd = depthTex.sample(ds, suv);
+        float sdist = (sd >= 1.0) ? 1e6 : -ssao_viewPos(suv, sd, u.invProj).z;
+        float scoc = saturate(abs(sdist - u.params.x) / max(u.params.y, 1e-3));
+        float w = max(scoc, 0.04);             // a blurred tap contributes; a sharp foreground tap barely bleeds
+        sum += hdr.sample(s, suv).rgb * w; wsum += w;
+    }
+    return float4(sum / wsum, 1.0);
 }
 """

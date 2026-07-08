@@ -65,17 +65,36 @@ static inline float vnoise(float3 x) {
 //   fogParams.x = haze-top height (0 fog above it) · fogParams.y = density per unit below · fogColor.w = max fog
 static inline float3 applyFog(float3 rgb, float3 worldPos, constant Uniforms& u) {
     float fog = clamp((u.fogParams.x - worldPos.y) * u.fogParams.y, 0.0, u.fogColor.w);
-    return mix(rgb, pow(max(u.fogColor.rgb, 0.0), 2.2), fog);
+    return mix(rgb, u.fogColor.rgb, fog);   // fogColor arrives LINEAR (CPU pows once)
 }
 
 // Fill + rim: a cool shadowless diffuse fill so key-shadow sides aren't crushed, plus a fresnel
 // back-glow that lifts silhouette edges off the dark sky — the studio 3-point look.
 static inline float3 fillAndRim(float3 albedo, float3 N, float ndv, float metalness, constant Uniforms& u) {
     float3 Lf = normalize(-u.fillLightDir.xyz);
-    float3 fillRad = pow(max(u.fillLightColor.rgb, 0.0), 2.2) * u.fillLightColor.w;
+    float3 fillRad = u.fillLightColor.rgb * u.fillLightColor.w;   // linear
     float3 fill = albedo * (1.0 / PI) * max(dot(N, Lf), 0.0) * fillRad * (1.0 - metalness);
-    float3 rim = pow(max(u.rimParams.rgb, 0.0), 2.2) * (pow(1.0 - ndv, 3.5) * u.rimParams.w * (1.0 - metalness));
+    float3 rim = u.rimParams.rgb * (pow(1.0 - ndv, 3.5) * u.rimParams.w * (1.0 - metalness));
     return fill + rim;
+}
+
+// Cook-Torrance GGX single-scatter specular lobe — THE shared BRDF core (solids' fmain + the
+// devnions' person_fragment carried byte-identical copies). Expression order preserved exactly.
+// `F` is returned via out-param — both callers reuse the Fresnel term for their diffuse weight.
+static inline float3 ggxSpec(float3 F0, float roughness, float ndl, float ndv, float ndh, float vdh,
+                             thread float3& F) {
+    float a = roughness * roughness, a2 = a * a;
+    float dn = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI * dn * dn);
+    float kg = (roughness + 1.0); kg = kg * kg / 8.0;
+    float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
+    F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
+    return (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+}
+
+// Unit-quad corner decode for a 4-vertex triangle strip — the billboard passes' vertex_id → (±1, ±1).
+static inline float2 quadCorner(uint vid) {
+    return float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
 }
 
 // Camera-facing billboard basis: the screen-aligned right/up for a quad anchored at `center`, returned via

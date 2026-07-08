@@ -45,6 +45,7 @@ final class DustPass: ScenePass {
         \(sharedUniformsMSL)
         \(sharedHelpersMSL)   // billboardCorner (+ unused PCF/fog/noise/fill, dead-stripped)
         struct Mote { float4 base; float4 seed; };
+        static_assert(sizeof(Mote) == \(MemoryLayout<Mote>.stride), "Mote layout drift (MSL vs Swift)");
         struct VOut { float4 position [[position]]; float2 uv; float bright; };
 
         vertex VOut dust_vtx(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -59,7 +60,7 @@ final class DustPass: ScenePass {
             p.z += cos(time * 0.12 + m.seed.w * 6.283) * (0.4 + m.seed.z);
             // Camera-facing quad. `toCam` is kept for the distance fade below; billboardCorner builds the
             // screen-aligned basis (incl. the overhead-camera NaN-guard) from the mote's world position.
-            float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
+            float2 corner = quadCorner(vid);
             float3 toCam = u.cameraPos.xyz - p;
             float3 right, up;
             billboardCorner(p, u.cameraPos.xyz, right, up);
@@ -96,10 +97,8 @@ final class DustPass: ScenePass {
         d.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: d)
 
-        let dd = MTLDepthStencilDescriptor()
-        dd.depthCompareFunction = .less     // occluded by geometry…
-        dd.isDepthWriteEnabled = false      // …but motes don't occlude each other
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
+        // Occluded by geometry… but motes don't occlude each other.
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .less, write: false) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

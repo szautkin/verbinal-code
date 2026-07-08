@@ -29,14 +29,22 @@ final class ShadowGateTests: XCTestCase {
                                                   hasPeople: false, poseChanged: true))
     }
 
-    /// `auxDirty` (geometry/scene/light/drag/resize) re-renders the shadow in EVERY mode, even with
-    /// no pose change.
-    func testAuxDirtyRendersShadowInEveryMode() {
-        for mode in LightMode.allCases {
+    /// `auxDirty` (geometry/scene/light/drag/resize) re-renders the shadow in every SHADOWED mode.
+    /// `.flat` is the exception by design: nothing samples the map there (solids scale the key to 0,
+    /// the baseplate scales the ground shadow by lightColor.w == 0), so flat NEVER spends a shadow
+    /// pass — leaving flat re-renders via the lightMode didSet → auxDirty.
+    func testAuxDirtyRendersShadowInEveryShadowedMode() {
+        for mode in LightMode.allCases where mode != .flat {
             XCTAssertTrue(Renderer.shouldRenderShadow(lightMode: mode, auxDirty: true, revealing: false,
                                                       hasPeople: false, poseChanged: false),
                           "auxDirty must force a shadow re-render in \(mode)")
         }
+    }
+
+    /// Flat mode never renders the shadow map, whatever else is dirty — the whole pass is skipped.
+    func testFlatNeverRendersShadow() {
+        XCTAssertFalse(Renderer.shouldRenderShadow(lightMode: .flat, auxDirty: true, revealing: true,
+                                                   hasPeople: true, poseChanged: true))
     }
 
     /// During the reveal animation the shadow must re-render every frame, regardless of mode/pose.

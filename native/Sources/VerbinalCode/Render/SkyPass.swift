@@ -23,10 +23,10 @@ final class SkyPass {
             return o;
         }
         fragment float4 sky_frag(FSOut in [[stage_in]], constant Uniforms& u [[buffer(1)]]) {
-            // Authored sRGB stops → linear (the composite re-encodes sRGB after ACES).
-            float3 zen = pow(max(u.skyZenith.rgb,  0.0), 2.2);
-            float3 hor = pow(max(u.skyHorizon.rgb, 0.0), 2.2);
-            float3 gnd = pow(max(u.skyGround.rgb,  0.0), 2.2);
+            // Authored sRGB stops → linear (the composite re-encodes sRGB after AgX).
+            float3 zen = u.skyZenith.rgb;    // uniforms arrive LINEAR (CPU pows once)
+            float3 hor = u.skyHorizon.rgb;
+            float3 gnd = u.skyGround.rgb;
             float y = in.uv.y;                       // 0 top → 1 bottom
             float hb = 0.60;                         // horizon band sits ~60% down
             float up = smoothstep(hb, 0.0, y);       // 1 toward the top (zenith)
@@ -46,10 +46,8 @@ final class SkyPass {
         desc.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
-        let dd = MTLDepthStencilDescriptor()
-        dd.depthCompareFunction = .always     // always draw the background…
-        dd.isDepthWriteEnabled = false        // …without touching depth, so geometry draws over it
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
+        // Always draw the background… without touching depth, so geometry draws over it.
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .always, write: false) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

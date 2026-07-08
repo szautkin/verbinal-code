@@ -15,7 +15,7 @@ enum RenderPassError: Error { case build }
 /// pipeline's `rasterSampleCount` must match this value or pipeline creation fails.
 enum RenderConfig {
     static let sampleCount = 4
-    /// Offscreen scene render target — float HDR so PBR highlights, bloom, and ACES tonemapping have
+    /// Offscreen scene render target — float HDR so PBR highlights, bloom, and AgX tonemapping have
     /// headroom above 1.0 (an 8-bit target clips and reads "plastic"). The main + overlay pipelines
     /// render into this; the composite pass tonemaps it down to `drawableFormat`.
     static let hdrFormat: MTLPixelFormat = .rgba16Float
@@ -119,10 +119,9 @@ final class MetalContext {
         pesd.rasterSampleCount = 1
         self.personShadowPipeline = try device.makeRenderPipelineState(descriptor: pesd)
 
-        let dsd = MTLDepthStencilDescriptor()
-        dsd.depthCompareFunction = .less
-        dsd.isDepthWriteEnabled = true
-        guard let ds = device.makeDepthStencilState(descriptor: dsd) else { throw MetalError.noDepthState }
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .less, write: true) else {
+            throw MetalError.noDepthState
+        }
         self.depthState = ds
 
         func upload(_ mesh: (vertices: [GPUVertex], indices: [UInt16])) throws -> MeshBuffers {
@@ -165,6 +164,16 @@ final class MetalContext {
     /// Build a fullscreen-triangle pipeline from the shared post-FX library: the common `fullscreen_vtx`
     /// + the named fragment, single-sample, into `format`. Collapses the ~5 hand-rolled descriptor blocks
     /// the composite/bloom/SSAO passes each duplicated.
+    /// THE depth-stencil factory — this three-line descriptor dance was hand-rolled in nine passes
+    /// (the classic DRY drift risk: one pass flips a flag, eight don't). nil on device failure.
+    static func makeDepthState(device: MTLDevice, compare: MTLCompareFunction,
+                               write: Bool) -> MTLDepthStencilState? {
+        let d = MTLDepthStencilDescriptor()
+        d.depthCompareFunction = compare
+        d.isDepthWriteEnabled = write
+        return device.makeDepthStencilState(descriptor: d)
+    }
+
     func fullscreenPipeline(fragment: String, format: MTLPixelFormat,
                             blend: FullscreenBlend = .opaque) throws -> MTLRenderPipelineState {
         guard let ffn = postFXLibrary.makeFunction(name: fragment) else { throw RenderPassError.build }

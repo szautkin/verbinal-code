@@ -53,10 +53,7 @@ final class RegionLinePass: ScenePass {
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
         // Lines sit just above the plate; don't fight depth (lessEqual, no write).
-        let depthDesc = MTLDepthStencilDescriptor()
-        depthDesc.depthCompareFunction = .lessEqual
-        depthDesc.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .lessEqual, write: false) else {
             throw RenderPassError.build
         }
         self.depthState = ds

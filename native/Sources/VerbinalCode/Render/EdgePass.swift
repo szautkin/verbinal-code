@@ -40,7 +40,7 @@ final class EdgePass: ScenePass {
         self.device = device
         self.softGlow = softGlow
 
-        // Inline MSL. `U` mirrors the shared uniform struct; we bind the whole buffer and
+        // Inline MSL. Binds the shared Uniforms (sharedUniformsMSL); reads only viewProj and cameraPos and
         // read only `viewProj` and `cameraPos`. The ribbon is widened in the vertex stage.
         let source = """
         #include <metal_stdlib>
@@ -48,6 +48,7 @@ final class EdgePass: ScenePass {
 
         \(sharedUniformsMSL)
         struct VIn { float4 position; float4 dirSide; float4 color; };
+        static_assert(sizeof(VIn) == \(MemoryLayout<EdgeVertex>.stride), "VIn vs EdgeVertex layout drift");
         struct VOut { float4 position [[position]]; float3 color; float side; };
 
         vertex VOut edge_vertex(uint vid [[vertex_id]],
@@ -116,10 +117,7 @@ final class EdgePass: ScenePass {
 
         // Edges layer over geometry but must not occlude one another, so we test against
         // existing depth (lessEqual) without writing back.
-        let depthDesc = MTLDepthStencilDescriptor()
-        depthDesc.depthCompareFunction = .lessEqual
-        depthDesc.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: depthDesc) else {
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .lessEqual, write: false) else {
             throw RenderPassError.build
         }
         self.depthState = ds

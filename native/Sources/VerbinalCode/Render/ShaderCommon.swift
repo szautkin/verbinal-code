@@ -11,6 +11,8 @@ struct Uniforms {
     float4 lightDir;       // xyz = direction the key light travels
     float4 cameraPos;
     float4x4 lightViewProj;
+    // NOTE: every COLOR below arrives LINEAR-light (the CPU linearizes the authored sRGB once
+    // in buildUniforms) — shaders must NOT pow(…, 2.2) them again.
     float4 skyColor;       // hemispheric ambient — up
     float4 groundColor;    // hemispheric ambient — down
     float4 lightColor;     // rgb + intensity(w)

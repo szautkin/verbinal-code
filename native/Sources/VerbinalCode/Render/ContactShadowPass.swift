@@ -25,14 +25,16 @@ final class ContactShadowPass: ScenePass {
         #include <metal_stdlib>
         using namespace metal;
         \(sharedUniformsMSL)
+        \(sharedHelpersMSL)   // quadCorner (rest dead-stripped)
         struct Disc { float4 posRadius; float4 params; };   // params: x = drop, y = radiusScale, z = strength
+        static_assert(sizeof(Disc) == 2 * \(MemoryLayout<SIMD4<Float>>.stride), "Disc vs the hand-packed SIMD4 pair layout drift");
         struct VOut { float4 position [[position]]; float2 uv; float strength; };
         vertex VOut cshadow_vtx(uint vid [[vertex_id]], uint iid [[instance_id]],
                                 device const Disc* discs [[buffer(0)]], constant Uniforms& u [[buffer(1)]]) {
             Disc d = discs[iid];
             float3 c = d.posRadius.xyz; float r = d.posRadius.w * d.params.y;
             c.y -= d.params.x;                                   // drop to the haze layer below the plate
-            float2 corner = float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
+            float2 corner = quadCorner(vid);
             float3 world = float3(c.x + corner.x * r, c.y, c.z + corner.y * r);   // GROUND-aligned (XZ) quad
             VOut o; o.position = u.viewProj * float4(world, 1.0); o.uv = corner; o.strength = d.params.z;
             return o;
@@ -61,10 +63,8 @@ final class ContactShadowPass: ScenePass {
         d.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: d)
 
-        let dd = MTLDepthStencilDescriptor()
-        dd.depthCompareFunction = .lessEqual   // occluded by nearer solids; darkens only the open haze
-        dd.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
+        // Occluded by nearer solids; darkens only the open haze.
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .lessEqual, write: false) else { throw RenderPassError.build }
         self.depthState = ds
     }
 

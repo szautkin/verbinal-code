@@ -36,6 +36,7 @@ final class DecalPass: ScenePass {
         \(sharedUniformsMSL)
         \(sharedHelpersMSL)   // billboardCorner (+ unused PCF/fog/noise/fill, dead-stripped)
         struct VIn { float2 pos; float2 uv; };
+        static_assert(sizeof(VIn) == \(MemoryLayout<QuadVertex>.stride), "VIn vs QuadVertex layout drift");
         struct VOut { float4 position [[position]]; float2 uv; };
 
         vertex VOut decal_vertex(uint vid [[vertex_id]],
@@ -88,17 +89,11 @@ final class DecalPass: ScenePass {
         ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         self.pipeline = try device.makeRenderPipelineState(descriptor: desc)
 
-        let dd = MTLDepthStencilDescriptor()
-        dd.depthCompareFunction = .lessEqual
-        dd.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: dd) else { throw RenderPassError.build }
+        guard let ds = MetalContext.makeDepthState(device: device, compare: .lessEqual, write: false) else { throw RenderPassError.build }
         self.depthState = ds
         // Billboard labels (package names) draw on top, like map pins — never occluded by the geometry they
         // identify (the resistor body that used to hide its own bottom-cap label).
-        let nd = MTLDepthStencilDescriptor()
-        nd.depthCompareFunction = .always
-        nd.isDepthWriteEnabled = false
-        guard let nds = device.makeDepthStencilState(descriptor: nd) else { throw RenderPassError.build }
+        guard let nds = MetalContext.makeDepthState(device: device, compare: .always, write: false) else { throw RenderPassError.build }
         self.noDepthState = nds
 
         // Unit quad on XZ, centered at origin, with UVs (two triangles, 6 verts). v increases with

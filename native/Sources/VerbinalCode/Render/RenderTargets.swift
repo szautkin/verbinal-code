@@ -30,6 +30,17 @@ final class RenderTargets {
     // Depth-of-field output (full-res HDR) — the scene with a tilt-shift focal blur, fed into bloom.
     private(set) var hdrDof: MTLTexture?
 
+    /// Allocate the DoF target on demand (first frame with cinematicDoF on at the current size).
+    func ensureDoF() {
+        guard hdrDof == nil, size.width > 0 else { return }
+        let dof = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
+                                                           width: Int(size.width), height: Int(size.height),
+                                                           mipmapped: false)
+        dof.usage = [.renderTarget, .shaderRead]
+        dof.storageMode = .private
+        hdrDof = device.makeTexture(descriptor: dof)
+    }
+
     // Directional-light shadow map — size-independent, allocated once.
     private(set) var shadowMap: MTLTexture?
 
@@ -72,10 +83,15 @@ final class RenderTargets {
         reflectionDepthMS = device.makeTexture(descriptor: rd)
     }
 
+    /// True when the last ensure() got EVERY texture it asked for — the retry key. Keying the early
+    /// return on hdrColor alone meant a partial failure (memory pressure eating sceneDepth/bloom)
+    /// never retried at that size: SSAO/bloom silently stayed off forever.
+    private var allocationsComplete = false
+
     /// (Re)allocate for `size` (pixels). No-op when the size is unchanged. Safe to call every frame.
     func ensure(size newSize: CGSize) {
         let w = max(1, Int(newSize.width.rounded())), h = max(1, Int(newSize.height.rounded()))
-        if hdrColor != nil, Int(size.width) == w, Int(size.height) == h { return }
+        if allocationsComplete, Int(size.width) == w, Int(size.height) == h { return }
         size = CGSize(width: w, height: h)
 
         // 4× MSAA HDR color — transient (only feeds the resolve), so memoryless on Apple-Silicon TBDR.
@@ -94,12 +110,9 @@ final class RenderTargets {
         res.storageMode = .private
         hdrColor = device.makeTexture(descriptor: res)
 
-        // DoF output — full-res HDR (the focal-blurred scene), then bloom + composite read it.
-        let dof = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.hdrFormat,
-                                                           width: w, height: h, mipmapped: false)
-        dof.usage = [.renderTarget, .shaderRead]
-        dof.storageMode = .private
-        hdrDof = device.makeTexture(descriptor: dof)
+        // DoF output — allocated LAZILY via ensureDoF(): cinematic DoF defaults off, and a full-res
+        // RGBA16F target (~28MB at Retina 2560x1440) shouldn't sit in VRAM for a beauty-shot toggle.
+        hdrDof = nil
 
         // 4× MSAA depth — transient (never read after the pass), memoryless.
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.depthFormat,
@@ -117,9 +130,14 @@ final class RenderTargets {
         sd.storageMode = .private
         sceneDepth = device.makeTexture(descriptor: sd)
 
-        // AO + its blur (R8). Sampled by the main pass to modulate ambient.
+        // AO + its blur (R8) at HALF RESOLUTION: AO only modulates the ambient term and is box-blurred
+        // right after, so it's low-frequency by nature — half-res cuts the heaviest per-orbit-frame aux
+        // pass (21 depth samples + hemisphere ALU per pixel, then a 25-tap blur) ~4x on every GPU. The
+        // main pass upsamples via its linear UV sampler; the reflection pass set the low-res precedent.
         func ao() -> MTLTexture? {
-            let a = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: w, height: h, mipmapped: false)
+            let a = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm,
+                                                             width: max(1, w / 2), height: max(1, h / 2),
+                                                             mipmapped: false)
             a.usage = [.renderTarget, .shaderRead]
             a.storageMode = .private
             return device.makeTexture(descriptor: a)
@@ -139,6 +157,12 @@ final class RenderTargets {
             if mw <= 2 || mh <= 2 { break }
         }
         bloomMips = mips
+        // The retry key: every allocation above must have landed (bloom's count varies with size —
+        // "non-empty" is its success test; hdrDof is deliberately lazy and excluded).
+        allocationsComplete = hdrColorMS != nil && hdrColor != nil && depthMS != nil
+            && sceneDepth != nil && aoRaw != nil && aoBlur != nil
+            && shadowMap != nil && reflectionMS != nil && reflection != nil && reflectionDepthMS != nil
+            && !bloomMips.isEmpty
     }
 
     /// Half-resolution bloom size (pixels).

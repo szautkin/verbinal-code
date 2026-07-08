@@ -1,6 +1,6 @@
 import Metal
 
-/// Final fullscreen pass: tonemap (ACES) the resolved HDR scene into the sRGB destination (the live
+/// Final fullscreen pass: tonemap (AgX) the resolved HDR scene into the sRGB destination (the live
 /// drawable, or the snapshot harness's offscreen texture). The only pass that writes display pixels.
 /// Bloom is added into this in A6.
 final class CompositePass {

@@ -76,7 +76,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var peopleEnabled = true                    // mirrors AppModel.showPeople (set by BoardViewport)
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
     private var keepWalkersUntil: CFTimeInterval = 0    // an MCP read keeps walkers around briefly
-    private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement
+    private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement (az/el/dist)
+    private var lastCamTarget = SIMD3<Float>(repeating: .greatestFiniteMagnitude)  // target tracked componentwise — summing x+y+z let a compensating pan alias to "unchanged" (stale SSAO/reflection)
     private var lastDrawTime: Double?   // per-frame dt for framerate-independent eases (clamped in draw)
     private var auxDirty = true                  // shadow/SSAO/reflection need a re-render (scene/drag/resize changed geometry)
     private var lastDrawSize = CGSize.zero       // detect drawable resize (→ aux targets reallocated)
@@ -100,7 +101,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var fillDir = SIMD3<Float>(0.55, -0.35, 0.50)        // cool fill direction (camera-relative in headlight)
     private var lightViewProj = matrix_identity_float4x4
     private var shadowMN = SIMD3<Float>(-12, 0, -12), shadowMX = SIMD3<Float>(12, 8, 12)   // cached surface bounds
-    var lightMode: LightMode = .headlight   // user "Lighting" — a camera headlight is the default (always-lit face)
+    var lightMode: LightMode = .headlight {   // user "Lighting" — a camera headlight is the default (always-lit face)
+        // A mode switch re-aims the key (headlight↔studio) or re-enters shadow use (flat→any), so the
+        // map must re-render even on a static camera — without this, studio→headlight kept the OLD
+        // direction's shadows, and leaving flat showed whatever staleness accrued while flat skipped
+        // every shadow pass.
+        didSet { if oldValue != lightMode { auxDirty = true } }
+    }
     // User light controls (Lighting panel). All live-adjustable + persisted.
     var keyIntensity: Float = 3.4      // key brightness
     var ambientLevel: Float = 1.0      // ambient/fill brightness (× the hemisphere)
@@ -135,7 +142,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         self.composite = try CompositePass(context: context, drawableFormat: RenderConfig.drawableFormat)
         self.ssao = try SSAOPass(context: context)
         self.bloom = try BloomPass(context: context)
-        self.dof = try DoFPass(device: context.device)
+        self.dof = try DoFPass(context: context)
         self.sky = try SkyPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         self.dust = try DustPass(device: context.device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
         guard let ppl = PeopleSystem(device: context.device, ringSize: maxInFlight) else { throw MetalError.noBuffer }
@@ -780,10 +787,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
         // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
         // board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
-        let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance,
-                                camera.target.x + camera.target.y + camera.target.z)
-        let poseChanged = pose != lastCamPose
-        if poseChanged { lastCamPose = pose; lastActivity = now }
+        let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance, 0)
+        let poseChanged = pose != lastCamPose || camera.target != lastCamTarget
+        if poseChanged { lastCamPose = pose; lastCamTarget = camera.target; lastActivity = now }
         if size != lastDrawSize { lastDrawSize = size; auxDirty = true }   // resize reallocated the aux targets
         let idle = now - lastActivity > 6.0
         people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? 3 : 0, now: now)
@@ -821,7 +827,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// drag/resize all fold into `auxDirty` — those re-render the shadow in every mode.
     nonisolated static func shouldRenderShadow(lightMode: LightMode, auxDirty: Bool, revealing: Bool,
                                                hasPeople: Bool, poseChanged: Bool) -> Bool {
-        auxDirty || revealing || hasPeople || (lightMode == .headlight && poseChanged)
+        // FLAT mode: the solids scale the key (and its shadow) to zero and the baseplate scales the
+        // ground shadow by lightColor.w == 0 — nothing meaningfully samples the map, so never spend
+        // a shadow pass on it.
+        if lightMode == .flat { return false }
+        return auxDirty || revealing || hasPeople || (lightMode == .headlight && poseChanged)
     }
 
     /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the
@@ -831,10 +841,19 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// there — see `draw`). When a gate is false that pass is SKIPPED and last frame's persistent texture
     /// is reused — the Metal best-practice idle-state saving. The snapshot harness passes neither (both
     /// default true) so snapshots always render every pass.
+    private var loggedBlackFrame = false   // one log per missing-targets transition, not 60/s
     func renderFrame(into dest: RenderDestination, commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer,
                      mirrorUniformBuffer mbuf: MTLBuffer, slot: Int, renderAux: Bool = true, renderShadow: Bool = true) {
         guard let hdrColorMS = targets.hdrColorMS, let hdrColor = targets.hdrColor,
-              let depthMS = targets.depthMS else { return }
+              let depthMS = targets.depthMS else {
+            // A permanently BLACK board with zero diagnostics is the worst failure shape — say it once.
+            if !loggedBlackFrame {
+                loggedBlackFrame = true
+                FileHandle.standardError.write(Data("[verbinal] renderFrame: HDR targets missing at \(Int(targets.size.width))x\(Int(targets.size.height)) — frame dropped (GPU memory pressure?)\n".utf8))
+            }
+            return
+        }
+        loggedBlackFrame = false
 
         // P0 — shadow map: solids only, depth-only, from the light's POV. (Skipped when static — reused.)
         if renderShadow { encodeShadowPass(commandBuffer: cmd, uniformBuffer: ubuf) }
@@ -853,6 +872,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // P4.5 — tilt-shift DoF: a CINEMATIC effect (beauty shots), OFF by default in the live app — when
         // you're inspecting code the whole view must be sharp, not blurred through a film lens.
         var scene = hdrColor
+        if cinematicDoF { targets.ensureDoF() }   // lazy: the RGBA16F target exists only while the toggle is on
         if cinematicDoF, let dofTex = targets.hdrDof, let sceneDepth = targets.sceneDepth {
             // Focus slightly IN FRONT of the orbit target (on the near face of what you're looking at, not
             // its centre) and keep a wide sharp band, so the hero subject is tack-sharp and only the far/
@@ -906,8 +926,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             encodePrepass(into: enc, uniformBuffer: ubuf)
             enc.endEncoding()
         }
+        // `size` = the AO TARGET's size (half-res), not the drawable's: the shader derives its texel
+        // steps and blur radius from it, so they must match the grid actually being rendered.
         ssao.encode(commandBuffer: cmd, depth: sceneDepth, aoRaw: aoRaw, aoBlur: aoBlur,
-                    proj: camera.projection(aspect: aspect), size: targets.size)
+                    proj: camera.projection(aspect: aspect),
+                    size: CGSize(width: aoRaw.width, height: aoRaw.height))
     }
 
     /// P3.5 — planar reflection: solids mirrored about y=0 into a low-res target the glassy baseplate
@@ -1004,8 +1027,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat,
                                                             width: w, height: h, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead]
-        desc.storageMode = .shared
+        // `.shared` TEXTURES exist only on Apple GPUs — on Intel/AMD Macs makeTexture returns nil and
+        // every capture/export silently failed. `.managed` there, with an explicit blit-synchronize
+        // below before the CPU read.
+        let appleGPU = context.device.supportsFamily(.apple2)
+        desc.storageMode = appleGPU ? .shared : .managed
         guard let tex = context.device.makeTexture(descriptor: desc) else { return nil }
+        // DRAIN the in-flight frames before renderFrameForTest overwrites slot-0 buffers: up to
+        // maxInFlight live frames can still be EXECUTING on the GPU (the CPU-side @MainActor
+        // serialization does not drain the queue), and one of any 3 consecutive frames reads slot 0 —
+        // a capture used to hand that frame torn snapshot uniforms (wrong aspect, jumped pose).
+        for _ in 0..<maxInFlight { _ = semaphore.wait(timeout: .distantFuture) }
+        defer { for _ in 0..<maxInFlight { semaphore.signal() } }
         // Advance the time-based animations (camera flight / eased zoom / rebuild morph) before rendering:
         // when the window isn't drawing (hidden, occluded, App Nap — the headless MCP case), `draw` never
         // runs, so without this a camera_frame would hang mid-flight and a rebuild morph would show STALE
@@ -1015,9 +1048,19 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         camera.advanceAnimations(now: now)
         advanceMorph(now: now)
         onFrameTick?()   // same upkeep the live draw does (atlas-label flip) — a capture is a frame too
-        renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
-        // (The next on-screen draw re-ensures the view-sized targets, so capturing at a different size
-        // costs one reallocation on the following frame — imperceptible for an explicit capture.)
+        renderFrameForTest(into: tex, size: CGSize(width: w, height: h), peopleNow: now)
+        // A capture at a size ≠ the window reallocated the aux targets (AO/depth); the next live draw
+        // re-ensures the VIEW size — fresh, UNRENDERED textures — and a static camera would then show
+        // broken ambient occlusion until something else dirtied the aux passes. One re-render is cheap.
+        auxDirty = true
+        if !appleGPU {   // managed texture: pull the GPU's bytes into CPU-visible storage before reading
+            if let cmd = context.queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() {
+                blit.synchronize(resource: tex)
+                blit.endEncoding()
+                cmd.commit()
+                cmd.waitUntilCompleted()
+            }
+        }
         return ImageExport.pngData(from: tex)
     }
 
@@ -1159,30 +1202,37 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // shadows"): a soft warm key over a strong, bright hemispheric ambient + lifted ground bounce, so no
         // face crushes to black. The ambient + sky/fog come from the user's chosen BACKGROUND environment.
         let env = backgroundStyle.environment
+        // sRGB-authored → LINEAR once, here. CONTRACT: every COLOR in GPUUniforms is linear-light —
+        // the shaders used to pow(x, 2.2) these per fragment (~21 scalar pows in the dominant
+        // full-screen shader, plus sky/baseplate/fog/fill/rim). Intensities/flags in .w untouched.
+        func lin(_ c: SIMD3<Float>) -> SIMD3<Float> {
+            SIMD3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2))
+        }
         if lightMode == .flat {   // no key → the ambient IS the light; use BRIGHT even hemisphere colours
-            u.skyColor = SIMD4<Float>(RenderTuning.flatSky, 1)
-            u.groundColor = SIMD4<Float>(RenderTuning.flatGround, 1)
+            u.skyColor = SIMD4<Float>(lin(RenderTuning.flatSky), 1)
+            u.groundColor = SIMD4<Float>(lin(RenderTuning.flatGround), 1)
         } else {
-            u.skyColor = SIMD4<Float>(env.ambientSky.x, env.ambientSky.y, env.ambientSky.z, 1)
-            u.groundColor = SIMD4<Float>(env.ambientGround.x, env.ambientGround.y, env.ambientGround.z, 1)
+            u.skyColor = SIMD4<Float>(lin(env.ambientSky), 1)
+            u.groundColor = SIMD4<Float>(lin(env.ambientGround), 1)
         }
         // Flat mode = directional key OFF (no shadows), everything carried by the bright even ambient above.
         let key: Float = (lightMode == .flat) ? 0.0 : keyIntensity
-        u.lightColor = SIMD4<Float>(RenderTuning.keyColor, key)        // warm key (rgb) + USER intensity(w); 0 in flat
+        u.lightColor = SIMD4<Float>(lin(RenderTuning.keyColor), key)   // warm key (rgb, linear) + USER intensity(w); 0 in flat
         u.params0 = SIMD4<Float>(frameTime, RenderTuning.shadowBias, 0, focusDim)   // time, shadowBias, reflFlag(set per-pass), focusDim
         u.focusRect = focusRect
         u.params1 = SIMD4<Float>(Float(targets.size.width), Float(targets.size.height), riseHeight, riseDuration)
         // Atmosphere from the chosen BACKGROUND: gradient backdrop + light fog tinted to the horizon band so
         // the far edge softens into the environment (not a black void). User-settable (View ▸ Background).
-        u.skyZenith  = SIMD4<Float>(env.zenith.x,  env.zenith.y,  env.zenith.z,  1)
-        u.skyHorizon = SIMD4<Float>(env.horizon.x, env.horizon.y, env.horizon.z, 1)
-        u.skyGround  = SIMD4<Float>(env.ground.x,  env.ground.y,  env.ground.z,  1)
-        u.fogColor   = SIMD4<Float>(env.horizon.x, env.horizon.y, env.horizon.z, env.fogMax)   // rgb ≈ horizon, w = MAX fog
+        u.skyZenith  = SIMD4<Float>(lin(env.zenith), 1)
+        u.skyHorizon = SIMD4<Float>(lin(env.horizon), 1)
+        u.skyGround  = SIMD4<Float>(lin(env.ground), 1)
+        u.fogColor   = SIMD4<Float>(lin(env.horizon), env.fogMax)   // rgb ≈ horizon (linear), w = MAX fog
         u.fogParams  = SIMD4<Float>(RenderTuning.fogHazeTop, RenderTuning.fogDensity, 0, 0)    // x = haze-top height, y = density/unit below
         // 3-point: a cool shadowless fill at ~15% of the key (lifts the dark side without flattening) + rim.
         u.fillLightDir   = SIMD4<Float>(fillDir.x, fillDir.y, fillDir.z, 0)   // camera-relative in headlight
-        u.fillLightColor = SIMD4<Float>(RenderTuning.fillColor, (lightMode == .flat) ? 0.0 : RenderTuning.fillIntensity)   // off in flat
-        u.rimParams      = RenderTuning.rimParams                     // barely-there rim — it lit up cylinder edges into a "glow"
+        u.fillLightColor = SIMD4<Float>(lin(RenderTuning.fillColor), (lightMode == .flat) ? 0.0 : RenderTuning.fillIntensity)   // off in flat
+        u.rimParams      = SIMD4<Float>(lin(SIMD3(RenderTuning.rimParams.x, RenderTuning.rimParams.y, RenderTuning.rimParams.z)),
+                                        RenderTuning.rimParams.w)     // barely-there rim — it lit up cylinder edges into a "glow"
         // x = sheen; y = USER ambient level; z = USER glow level (emissive multiplier — 0 kills all bloom);
         // w = command-flash start in SCENE time (params0.x's clock) — far negative when no flash is live.
         let flashAt: Float = flashEnd > 0 ? Float(flashStart - sceneSetTime) : -1e6

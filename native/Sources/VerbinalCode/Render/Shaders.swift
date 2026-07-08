@@ -6,6 +6,7 @@ let shaderSource = """
 using namespace metal;
 
 struct VertexIn { float3 position; float3 normal; };
+static_assert(sizeof(VertexIn) == \(MemoryLayout<GPUVertex>.stride), "VertexIn vs GPUVertex layout drift");
 struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
                   float roughness; float metalness; float appearDelay; float emissive; float pad1; };
 \(sharedUniformsMSL)
@@ -149,14 +150,9 @@ fragment float4 fmain(VOut in [[stage_in]],
 
     float3 F0 = mix(float3(0.04), albedo, metalness);
 
-    // Cook-Torrance GGX specular.
-    float a = roughness * roughness, a2 = a * a;
-    float dn = ndh * ndh * (a2 - 1.0) + 1.0;
-    float D = a2 / (PI * dn * dn);
-    float kg = (roughness + 1.0); kg = kg * kg / 8.0;
-    float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
-    float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
-    float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+    // Cook-Torrance GGX specular — the shared core (ggxSpec); F comes back for the diffuse weight.
+    float3 F;
+    float3 spec = ggxSpec(F0, roughness, ndl, ndv, ndh, vdh, F);
     // Multiscatter energy compensation (Fdez-Agüera): single-scatter GGX loses energy to masking at high
     // roughness, so rough metals/dielectrics render too dark. Add back the multi-bounce lobe.
     float Ess = 1.0 - 0.33 * roughness;
@@ -177,7 +173,7 @@ fragment float4 fmain(VOut in [[stage_in]],
 
     float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
     shadow = mix(0.25, 1.0, shadow);   // a REAL low shadow gives form (a cool fill, not black, keeps it readable)
-    float3 lightRad = pow(u.lightColor.rgb, 2.2) * u.lightColor.w;
+    float3 lightRad = u.lightColor.rgb * u.lightColor.w;   // uniforms arrive LINEAR (CPU pows once)
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
 
     // Ambient: hemispheric sky/ground + a cheap fresnel sky-reflection ("satin IBL"). AO darkens it.
@@ -186,8 +182,8 @@ fragment float4 fmain(VOut in [[stage_in]],
     constexpr sampler aoSamp(filter::linear, address::clamp_to_edge);
     float ao = reflPass ? 1.0 : aoTex.sample(aoSamp, in.position.xy / max(u.params1.xy, float2(1.0))).r;
     ao = mix(1.0, ao, 0.9);   // AO at near-full strength → real contact darkening seats the boxes (the "form" win)
-    float3 sky = pow(u.skyColor.rgb, 2.2);
-    float3 ground = pow(u.groundColor.rgb, 2.2);
+    float3 sky = u.skyColor.rgb;
+    float3 ground = u.groundColor.rgb;
     float3 ambColor = mix(ground, sky, N.y * 0.5 + 0.5);
     float3 ambDiffuse = albedo * ambColor * (1.0 - metalness) * ao;
     float3 R = reflect(-V, N);
@@ -239,7 +235,7 @@ fragment float4 fmain(VOut in [[stage_in]],
         rgb = mix(rgb, c, 0.4 * k); rgb += c * 0.35 * k;
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
-    rgb = mix(pow(max(u.skyGround.rgb, 0.0), 2.2), rgb, in.reveal);   // fade in toward the sky bottom (linearized)
+    rgb = mix(u.skyGround.rgb, rgb, in.reveal);   // fade in toward the sky bottom (uniform is linear)
     return float4(rgb, in.color.a);
 }
 
@@ -366,21 +362,16 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
     float ndl = max(dot(N, L), 0.0), ndv = max(dot(N, V), 1e-4), ndh = max(dot(N, H), 0.0), vdh = max(dot(V, H), 0.0);
 
     float3 F0 = mix(float3(0.04), albedo, metalness);
-    float a = roughness * roughness, a2 = a * a;
-    float dn = ndh * ndh * (a2 - 1.0) + 1.0;
-    float D = a2 / (PI * dn * dn);
-    float kg = (roughness + 1.0); kg = kg * kg / 8.0;
-    float G = (ndv / (ndv * (1.0 - kg) + kg)) * (ndl / (ndl * (1.0 - kg) + kg));
-    float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
-    float3 spec = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+    float3 F;
+    float3 spec = ggxSpec(F0, roughness, ndl, ndv, ndh, vdh, F);   // the shared GGX core
     float3 diffuse = (1.0 - F) * (1.0 - metalness) * albedo / PI;
 
     float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
     shadow = mix(0.25, 1.0, shadow);   // a REAL low shadow gives form (a cool fill, not black, keeps it readable)
-    float3 lightRad = pow(u.lightColor.rgb, 2.2) * u.lightColor.w;
+    float3 lightRad = u.lightColor.rgb * u.lightColor.w;   // uniforms arrive LINEAR (CPU pows once)
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
 
-    float3 sky = pow(u.skyColor.rgb, 2.2), ground = pow(u.groundColor.rgb, 2.2);
+    float3 sky = u.skyColor.rgb, ground = u.groundColor.rgb;
     float3 ambDiffuse = albedo * mix(ground, sky, N.y * 0.5 + 0.5) * (1.0 - metalness);
     float3 R = reflect(-V, N);
     float3 skyRefl = mix(ground, sky, R.y * 0.5 + 0.5) * (1.3 - 0.8 * roughness);
