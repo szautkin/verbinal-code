@@ -139,10 +139,15 @@ struct CodeGraph: Sendable {
         for top in FileTree.build(from: repo.files) { walk(top, parent: nil) }
 
         // Dependency edges, deduplicated with a count weight.
-        var weights: [String: GraphEdge] = [:]   // "from|to|kind" → edge (weight accumulated)
+        // The dedup key is a STRUCT, not the interpolated "from|to|kind" string it used to be: that allocated
+        // one fresh String per edge, which on a repo-scale graph is millions of heap allocations (gigabytes)
+        // spent purely to index a dictionary. It is also a correctness fix — a path containing "|" could
+        // previously collide two distinct edges onto one key.
+        struct EdgeKey: Hashable { let from: String; let to: String; let kind: EdgeKind }
+        var weights: [EdgeKey: GraphEdge] = [:]
         func addEdge(_ from: String, _ to: String, _ kind: EdgeKind) {
             guard nodes[from] != nil, nodes[to] != nil else { return }   // skip dangling endpoints
-            let key = "\(from)|\(to)|\(kind.rawValue)"
+            let key = EdgeKey(from: from, to: to, kind: kind)
             if let e = weights[key] { weights[key] = GraphEdge(from: from, to: to, kind: kind, weight: e.weight + 1) }
             else { weights[key] = GraphEdge(from: from, to: to, kind: kind, weight: 1) }
         }

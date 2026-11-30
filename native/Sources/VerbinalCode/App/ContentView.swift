@@ -151,6 +151,11 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .transition(.opacity)
                 }
+                if model.isRepoTruncated {
+                    TruncatedRepoBanner(model: model)
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .transition(.opacity)
+                }
                 if let et = editTarget {
                     VStack {
                         HStack {

@@ -270,10 +270,10 @@ final class CodeGraphTests: XCTestCase {
             refs.append(ExternalRef(functionID: fn.id, channel: c, outbound: outbound))
         }
         if fn.kind == .event || fn.kind == .entry { add(.userEvent, false) }
-        if anyOf(["URLSession","URLRequest","dataTask","fetch(","https://","http://","NWConnection","Socket","WebSocket","axios"]) { add(.network, true) }
-        if anyOf(["FileManager","Data(contentsOf",".write(to","FileHandle","UserDefaults","fopen","open(","SQLite","CoreData","fs."]) { add(.storage, true) }
-        if anyOf(["print(","NSLog","os_log","console.log","Logger(","logger.","os.Logger"]) { add(.console, true) }
-        if anyOf(["Timer(","asyncAfter","setTimeout(","setInterval(","DispatchSource.makeTimerSource","sleep("]) { add(.timer, true) }
+        if anyOf(["URLSession","URLRequest","dataTask","fetch(","https://","http://","NWConnection","Socket","WebSocket","axios","TcpStream","TcpListener","UdpSocket","reqwest","tokio::net"]) { add(.network, true) }
+        if anyOf(["FileManager","Data(contentsOf",".write(to","FileHandle","UserDefaults","fopen","open(","SQLite","CoreData","fs.","std::fs","File::open","File::create","OpenOptions","read_to_string"]) { add(.storage, true) }
+        if anyOf(["print(","NSLog","os_log","console.log","Logger(","logger.","os.Logger","println!","print!","eprintln!","dbg!"]) { add(.console, true) }
+        if anyOf(["Timer(","asyncAfter","setTimeout(","setInterval(","DispatchSource.makeTimerSource","sleep(","thread::sleep","tokio::time"]) { add(.timer, true) }
         return refs
     }
 
@@ -383,6 +383,22 @@ final class CodeGraphTests: XCTestCase {
         XCTAssertFalse(py.joined().contains("http://"), "single-quote string + triple-quote docstring blanked")
         XCTAssertFalse(py.joined().contains("open("), "docstring blanked")
         XCTAssertTrue(py[4].contains("x // 2"), "Python // is floor division, NOT a comment — must survive")
+    }
+
+    func testMaskedLinesIsLanguageAwareForRust() {
+        let rs = FunctionExtractor.maskedLines([
+            "fn f<'a>(s: &'a str) {",
+            "    callee();",
+            "    let t = r#\"callee() println!(\"x\")\"#;",
+            "    let u = \"https://example.com\";",
+            "    // File::open(",
+            "}",
+        ], path: "main.rs")
+        XCTAssertTrue(rs[1].contains("callee()"), "real call kept")
+        XCTAssertTrue(rs[0].contains("'a"), "lifetime ticks survive (not treated as char literals)")
+        XCTAssertFalse(rs.joined().contains("println!"), "raw string blanked")
+        XCTAssertFalse(rs.joined().contains("https://"), "multiline-capable \" string blanked")
+        XCTAssertFalse(rs.joined().contains("File::open"), "// comment blanked")
     }
 
     // MARK: - Parallel analyze: determinism + serial equivalence

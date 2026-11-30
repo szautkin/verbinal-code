@@ -16,7 +16,12 @@ enum RepoLoader {
         let viaWalk: Bool          // git couldn't list (no CLT / not a repo) — filesystem walk used
         let truncated: Bool        // the folder has MORE than maxFiles; the board shows the first slice
         var unreadableDirs: Int = 0   // permission-denied subtrees the walk could not enter
+        var totalFiles: Int = 0       // files the repo ACTUALLY has — so a truncated load can name the real size
     }
+
+    /// `maxFiles` value meaning "no cap — load the whole repo". The walk switches to a sort-once strategy
+    /// for it (see `walk`), and the UI's "Show all N files" action passes it.
+    static let noFileLimit = Int.max
 
     /// Resolve a repo root from `--repo <path>`, `VERBINAL_REPO`, then the cwd.
     /// Explicit paths (flag/env) fall back to the literal directory when git can't resolve a
@@ -127,7 +132,7 @@ enum RepoLoader {
     /// enumerator order picked a filesystem-hash-order subset (review catch: creating unrelated
     /// files silently SWAPPED which files the board showed, and the watcher flapped membership on
     /// every tick). Permission-denied subtrees are counted, not swallowed.
-    static func walk(root: String, maxFiles: Int = 6000) -> (paths: [String], truncated: Bool, unreadableDirs: Int) {
+    static func walk(root: String, maxFiles: Int = 6000) -> (paths: [String], truncated: Bool, unreadableDirs: Int, total: Int) {
         let fm = FileManager.default
         // The enumerator hands back PHYSICAL paths (/private/var/…) even when root came in through a
         // symlink (/var/… — every macOS temp dir does this): relativize against the resolved root.
@@ -138,9 +143,16 @@ enum RepoLoader {
                                      includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
                                      options: [.skipsHiddenFiles],
                                      errorHandler: { _, _ in unreadable += 1; return true }) else {
-            return ([], false, 0)
+            return ([], false, 0, 0)
         }
-        var smallest = BoundedSmallest(cap: maxFiles)   // deterministic smallest-N in O(maxFiles) memory
+        // UNLIMITED collects into a flat array and sorts once (O(n log n)). `BoundedSmallest` keeps its
+        // sorted window by INSERTING into an array — O(n) per file — which is the right trade at cap 6000
+        // but becomes O(n²) with no cap: a half-million-file folder would never finish.
+        let unlimited = maxFiles == noFileLimit
+        var smallest = BoundedSmallest(cap: unlimited ? 0 : maxFiles)
+        var all: [String] = []
+        var total = 0   // files SEEN, not kept — a truncated load still has to name the folder's real size
+        if unlimited { all.reserveCapacity(1 << 16) }
         for case let url as URL in en {
             let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
             if vals?.isDirectory == true {
@@ -149,23 +161,38 @@ enum RepoLoader {
             }
             guard vals?.isRegularFile == true else { continue }
             let physical = url.resolvingSymlinksInPath().path
-            smallest.offer(physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent)
+            let rel = physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent
+            total += 1
+            if unlimited { all.append(rel) } else { smallest.offer(rel) }
         }
-        return (smallest.items, smallest.truncated, unreadable)
+        if unlimited { return (all.sorted(), false, unreadable, total) }
+        return (smallest.items, smallest.truncated, unreadable, total)
     }
 
     /// Stat one repo-relative file → size + LOC, or nil if unreadable (e.g. deleted).
+    /// Size + LOC for one repo-relative file, or nil if it can't be statted (e.g. deleted mid-load).
+    ///
+    /// ONE `lstat` supplies both facts this needs. It replaces two Foundation calls that ran for every file
+    /// in the repo — `attributesOfItem` (which builds a ~15-key NSDictionary to hand back a single Int) and a
+    /// `.ubiquitousItemDownloadingStatusKey` resource query — and it is a faithful swap, not just a faster
+    /// one: `attributesOfItem` is itself lstat-shaped (it reports the link, not its target), and `SF_DATALESS`
+    /// is the kernel's own dataless flag, so it covers evicted iCloud files *and* other dataless providers
+    /// the iCloud-specific key missed. Measured over 20k Chromium files: metadata 183 ms → 13 ms, whole
+    /// function 496 ms → 174 ms, with a byte-identical Σloc.
+    ///
+    /// The line count deliberately still goes through `String(…, encoding: .utf8)`. Counting 0x0A on the raw
+    /// bytes instead is only ~10% faster and is NOT equivalent — a file that is text but not valid UTF-8
+    /// currently scores 0 and would start reporting a real line count, changing box heights on real repos.
     static func statFile(root: String, path: String) -> FileEntry? {
         let full = root + "/" + path
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: full),
-              let size = (attrs[.size] as? NSNumber)?.intValue else { return nil }
+        var st = Darwin.stat()
+        guard lstat(full, &st) == 0 else { return nil }
+        let size = Int(st.st_size)
         var loc = 0
         // Dataless iCloud files (evicted, ☁️ in Finder) must not be force-downloaded just to count
         // lines — on a 6000-file evicted repo that turns "open folder" into a full-repo download.
         // They join the board with loc 0; content fills in lazily once the file is materialized.
-        let url = URL(fileURLWithPath: full)
-        let isDataless = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))
-            .flatMap(\.ubiquitousItemDownloadingStatus).map { $0 != .current } ?? false
+        let isDataless = (st.st_flags & UInt32(SF_DATALESS)) != 0
         if size < 2_000_000, !isDataless, let content = try? String(contentsOfFile: full, encoding: .utf8) {
             loc = content.utf8.lazy.filter { $0 == 0x0A }.count
         }
@@ -194,14 +221,15 @@ enum RepoLoader {
 
     /// The full-fidelity load: git listing when available, the walk otherwise, with walk-mode and
     /// truncation REPORTED so the UI can tell the user instead of quietly showing a partial world.
-    static func loadOutcome(root: String, maxFiles: Int = 6000) -> LoadOutcome? {
+    static func loadOutcome(root: String, maxFiles: Int = 6000,
+                            onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) -> LoadOutcome? {
         if let listing = git.run(lsFilesArgs(root: root)) {
             let rels = GitParse.nulPaths(listing)
             if !rels.isEmpty {
-                let files = rels.prefix(maxFiles).compactMap { statFile(root: root, path: $0) }
+                let files = statFiles(root: root, paths: Array(rels.prefix(maxFiles)), onProgress: onProgress)
                 guard !files.isEmpty else { return nil }
                 return LoadOutcome(model: RepoModel(root: root, files: files),
-                                   viaWalk: false, truncated: rels.count > maxFiles)
+                                   viaWalk: false, truncated: rels.count > maxFiles, totalFiles: rels.count)
             }
             // git ANSWERED but listed nothing: a fresh `git init` / all-ignored repo. Report that
             // truthfully (the caller's "nothing to show yet" alert) rather than walking around git —
@@ -210,13 +238,44 @@ enum RepoLoader {
         }
         // No git (clean Mac) or not a repo → the folder itself is the world.
         let walked = walk(root: root, maxFiles: maxFiles)
-        let files = walked.paths.compactMap { statFile(root: root, path: $0) }
+        let files = statFiles(root: root, paths: walked.paths, onProgress: onProgress)
         guard !files.isEmpty else { return nil }
         #if DEBUG
         FileHandle.standardError.write(Data("[verbinal] walk-mode root=\(root) files=\(files.count)\n".utf8))
         #endif
         return LoadOutcome(model: RepoModel(root: root, files: files),
                            viaWalk: true, truncated: walked.truncated,
-                           unreadableDirs: walked.unreadableDirs)
+                           unreadableDirs: walked.unreadableDirs, totalFiles: walked.total)
     }
+
+    /// Stat many files across cores, preserving `paths` order. `statFile` reads each file to count lines, so
+    /// this is the dominant cost of opening a repo — ~12 s per 100k files serially. `ParallelMerge.map` is the
+    /// same deterministic, order-preserving primitive the analyzer uses, so the result is byte-identical to
+    /// the serial walk; unreadable files still drop out.
+    static func statFiles(root: String, paths: [String],
+                          onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) -> [FileEntry] {
+        guard let onProgress, paths.count > progressSliceMin else {
+            return ParallelMerge.map(paths) { statFile(root: root, path: $0) }.compactMap { $0 }
+        }
+        // Sliced so the "Reading repository" bar ADVANCES instead of spinning for the ~19 s a half-million
+        // file checkout takes. Slices are taken and concatenated in order, so the result is identical to the
+        // single-map path above.
+        let effectiveSlices = min(progressSlices, max(1, paths.count / 100))   // keep slices worth parallelising
+        let sliceSize = max(1, (paths.count + effectiveSlices - 1) / effectiveSlices)
+        var out: [FileEntry] = []
+        out.reserveCapacity(paths.count)
+        var start = 0
+        while start < paths.count {
+            let end = min(paths.count, start + sliceSize)
+            out.append(contentsOf: ParallelMerge.map(Array(paths[start..<end])) { statFile(root: root, path: $0) }
+                .compactMap { $0 })
+            start = end
+            onProgress(start, paths.count)
+        }
+        return out
+    }
+
+    /// Slice count for the reading bar, and the size below which slicing is not worth the barriers.
+    private static let progressSlices = 40
+    private static let progressSliceMin = 400
 }

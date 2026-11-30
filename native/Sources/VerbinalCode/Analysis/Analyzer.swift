@@ -15,16 +15,71 @@ import Foundation
 /// parallel extract, and the incremental watcher reader.
 enum SourceRead {
     static let maxAnalyzedBytes = 1_500_000
-    /// Lines of `fullPath`, or nil if it's oversize (by `bytes` when known, else by the read) or won't decode.
-    static func lines(fullPath: String, bytes: Int? = nil) -> [String]? {
+    /// Raw text of `fullPath`, or nil if it's oversize (by `bytes` when known, else by the read) or won't
+    /// decode. Callers that only feed the extractors should use THIS and never split: one `[String]` per
+    /// file costs a separate heap allocation per line, which is the dominant cost of analysing a huge repo.
+    static func content(fullPath: String, bytes: Int? = nil) -> String? {
         if let b = bytes, b >= maxAnalyzedBytes { return nil }
         guard let data = FileManager.default.contents(atPath: fullPath), data.count < maxAnalyzedBytes,
-              let content = String(data: data, encoding: .utf8) else { return nil }
-        return content.components(separatedBy: "\n")
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return text
+    }
+
+    /// Lines of `fullPath`, or nil if it's oversize (by `bytes` when known, else by the read) or won't decode.
+    static func lines(fullPath: String, bytes: Int? = nil) -> [String]? {
+        content(fullPath: fullPath, bytes: bytes)?.components(separatedBy: "\n")
     }
 }
 
 enum Analyzer {
+    /// Above this file count the whole-repo call graph is skipped — see the SCALE GATE note in `run`. Matches
+    /// `AppModel.aggregateAboveFiles`: the same judgement ("this checkout is a federation, not a project")
+    /// drives both aggregating the board and declining to name-match calls across it.
+    static let maxCallGraphFiles = 60_000
+
+    /// How many slices each parallel band is reported in. ~40 gives a bar that visibly advances a couple of
+    /// times a second on a huge repo without the barriers costing measurable throughput.
+    static let progressSlices = 40
+    /// Fewest items a slice may carry. Each item here is a file read + parse, so ~100 per slice keeps every
+    /// core busy while still giving a small repo a handful of beats.
+    static let minItemsPerSlice = 100
+
+    /// `ParallelMerge.map` over `inputs`, but in slices, awaiting `report(done)` between them so the bar MOVES
+    /// during the work instead of jumping when it finishes. A single whole-band `map` is why "Analyzing files"
+    /// sat at 6% for 34 s on a 506k-file checkout and then snapped to 50%.
+    ///
+    /// The result is identical to one `ParallelMerge.map`: slices are taken in order, each slice is itself
+    /// order-preserving, and they are concatenated in order — so determinism is unchanged. `transform` must
+    /// stay pure of the others (same contract as `map`), since slicing only changes *when* work runs, never
+    /// what it depends on. Cancellation is honoured at slice boundaries, which also makes a superseded load
+    /// bail in a fraction of a band instead of after the whole one.
+    static func mapReporting<In: Sendable, Out: Sendable>(
+        _ inputs: [In],
+        slices: Int = progressSlices,
+        report: (Int) async -> Void,
+        _ transform: @Sendable (In) -> Out
+    ) async -> [Out]? {
+        let n = inputs.count
+        guard n > 0 else { return [] }
+        // Never slice so finely that a slice stops parallelising: `ParallelMerge.map` runs serially below
+        // `minParallel`, so blindly cutting a 200-file repo into 40 pieces would trade a smooth bar for a
+        // fully serial analysis. Below `minItemsPerSlice` items we take one slice — byte-identical to the
+        // old single `map`, just with one beat.
+        let effectiveSlices = min(slices, max(1, n / minItemsPerSlice))
+        let sliceSize = max(1, (n + effectiveSlices - 1) / effectiveSlices)
+        var out: [Out] = []
+        out.reserveCapacity(n)
+        var start = 0
+        while start < n {
+            if Task.isCancelled { return nil }
+            let end = min(n, start + sliceSize)
+            out.append(contentsOf: ParallelMerge.map(Array(inputs[start..<end]), transform))
+            start = end
+            await report(out.count)
+        }
+        return out
+    }
+
     /// The analysis maps the caller commits into the `@Published` state on the main actor.
     struct AnalysisResult: Sendable {
         var functionsByFile: [String: [FunctionSymbol]]
@@ -58,6 +113,7 @@ enum Analyzer {
     ///     valid snapshot the caller assigns into the maps + bumps `sceneVersion` for.
     static func run(repo r: RepoModel, readRoot: String, live: Bool, freshOnly: Bool,
                     projID: String?, store: MetaRepoStore,
+                    maxCallGraphFiles: Int = Analyzer.maxCallGraphFiles,
                     progress: @Sendable (AppModel.BuildProgress) async -> Void,
                     paintWarm: @Sendable (RepoSnapshot) async -> Void) async -> Outcome {
         // Warm fast-path: a valid persisted snapshot paints the board instantly, skipping the heavy
@@ -66,17 +122,26 @@ enum Analyzer {
         if live, !freshOnly, let projID, let snap = store.load(RepoSnapshot.self, .snapshot, project: projID),
            snap.isValid(for: r) {
             await paintWarm(snap)
+            // Refill the watcher's source cache WITHIN the byte budget as we go, rather than reading the
+            // whole repo and trimming afterwards: on a 506k-file checkout the untrimmed map is several GB of
+            // `[String]` built only to be thrown away, read one file at a time. Once the budget is spent we
+            // stop reading entirely — a cache miss re-reads from disk by contract
+            // (`IncrementalAnalysis.maskedMap`). `r.files` is already in deterministic order from the loader,
+            // so the retained prefix is stable across runs.
             var warm: [String: [String]] = [:]
+            var warmBytes = 0
             for f in r.files {
                 if Task.isCancelled { return .cancelled }
-                let full = readRoot + "/" + f.path
+                if warmBytes >= AppModel.maxCachedTotalBytes { break }
                 // Size-gate BEFORE reading (f.bytes was statted at load): the old order read a
                 // 500MB blob into memory just to discard it — and force-downloaded dataless
                 // iCloud files it was about to reject.
-                if f.bytes < 1_500_000,
-                   let data = FileManager.default.contents(atPath: full), data.count < 1_500_000,
+                guard f.bytes < SourceRead.maxAnalyzedBytes, f.bytes <= AppModel.maxCachedFileBytes else { continue }
+                if let data = FileManager.default.contents(atPath: readRoot + "/" + f.path),
+                   data.count < SourceRead.maxAnalyzedBytes,
                    let s = String(data: data, encoding: .utf8) {
                     warm[f.path] = s.components(separatedBy: "\n")
+                    warmBytes += data.count
                 }
             }
             return .warm(contents: warm)
@@ -85,7 +150,24 @@ enum Analyzer {
         var functionsByFile: [String: [FunctionSymbol]] = [:]
         var importsByFile: [String: [ImportSpec]] = [:]
         var contentsByFile: [String: [String]] = [:]
-        let total = r.files.count
+        // Only files SOME extractor handles are worth opening. Everything else — .md, .json, .java, .png,
+        // .sha1, generated data — is read, UTF-8 decoded and thrown away for nothing: 63% of a Chromium
+        // checkout, ~3 GB of text. Skipping them changes no output at all (both extractors return [] for
+        // them, and `contentsByFile` only retains files WITH functions), it just stops the work.
+        //
+        // The predicate comes from each extractor's OWN dispatch (`handles(path:)`), never a list copied
+        // here — a language added to either one widens this automatically, instead of its files silently
+        // never being read again.
+        let analyzable = r.files.filter { FunctionExtractor.handles(path: $0.path) || ImportExtractor.handles(path: $0.path) }
+        // The bar counts the files actually being opened. Counting all of them would race through the
+        // skipped 63% and then crawl — a dishonest bar in the other direction.
+        let total = analyzable.count
+        // Decided up front so EVERY progress beat carries it: with the call graph gated off, the bar must
+        // spend the linking band on the work that replaces it rather than jumping over it.
+        let skipCallGraph = r.files.count > maxCallGraphFiles
+        func beat(_ phase: AppModel.BuildProgress.Phase, _ done: Int, _ of: Int) -> AppModel.BuildProgress {
+            AppModel.BuildProgress(phase: phase, done: done, total: of, linkingSkipped: skipCallGraph)
+        }
         // EXTRACT — embarrassingly parallel: each file's read + FunctionExtractor + ImportExtractor +
         // line-split is pure of the others. Fan out across cores, then merge in `r.files` order. The supersede
         // (`Task.isCancelled`) check brackets the region — `concurrentPerform` can't be cancelled mid-flight,
@@ -94,24 +176,31 @@ enum Analyzer {
         // brackets the band (0 → total): the region now finishes in a fraction of the old serial time, so the
         // intermediate every-16-files beats it used to emit would just flicker past.
         if Task.isCancelled { return .cancelled }
-        await progress(AppModel.BuildProgress(phase: .analyzing, done: 0, total: total))
-        struct FileExtract { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String] }
-        let extracted: [FileExtract?] = ParallelMerge.map(r.files) { f in
-            guard let lines = SourceRead.lines(fullPath: readRoot + "/" + f.path, bytes: f.bytes) else { return nil }
-            let content = lines.joined(separator: "\n")
-            return FileExtract(path: f.path,
-                               syms: FunctionExtractor.extract(path: f.path, content: content),
+        await progress(beat(.analyzing, 0, total))
+        struct FileExtract { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String]? }
+        let extracted: [FileExtract?]? = await mapReporting(analyzable, report: { done in
+            await progress(beat(.analyzing, done, total))
+        }) { f in
+            // Read ONCE as text. The old code split every file into `[String]` and then joined it back to
+            // feed the extractors — two full copies of the whole repo, per file.
+            guard let content = SourceRead.content(fullPath: readRoot + "/" + f.path, bytes: f.bytes) else { return nil }
+            let syms = FunctionExtractor.extract(path: f.path, content: content)
+            // Split into lines ONLY when something downstream actually reads them: the masked body scans
+            // (call edges + effects) run over files WITH functions, and the watcher cache re-reads a miss
+            // from disk by contract (`IncrementalAnalysis.maskedMap`). On a 506k-file checkout just 6% of
+            // files yield functions, so retaining all of them held the entire tree's source as one heap
+            // allocation per line — tens of GB — to serve a 6% need.
+            return FileExtract(path: f.path, syms: syms,
                                imps: ImportExtractor.extract(path: f.path, content: content),
-                               lines: lines)
+                               lines: syms.isEmpty ? nil : content.components(separatedBy: "\n"))
         }
-        if Task.isCancelled { return .cancelled }   // a newer load superseded this analysis
-        for fe in extracted {                        // merge in r.files order ⇒ identical to the serial pass
+        guard let extracted else { return .cancelled }   // a newer load superseded this analysis
+        for fe in extracted {                        // `filter` preserves r.files order ⇒ same merge as before
             guard let fe else { continue }
             if !fe.syms.isEmpty { functionsByFile[fe.path] = fe.syms }
             if !fe.imps.isEmpty { importsByFile[fe.path] = fe.imps }
-            contentsByFile[fe.path] = fe.lines
+            if let lines = fe.lines { contentsByFile[fe.path] = lines }
         }
-        await progress(AppModel.BuildProgress(phase: .analyzing, done: total, total: total))
 
         // Strings/comments blanked, once per file with functions — the body scans below (call edges +
         // effects) run on THIS, not raw source, so a token inside a string or comment ("https://…",
@@ -122,9 +211,12 @@ enum Analyzer {
         if Task.isCancelled { return .cancelled }
         let maskKeys = functionsByFile.keys.sorted()
         let rawContents = contentsByFile          // immutable snapshot for the concurrent reads (CoW, O(1))
-        let maskedSlices = ParallelMerge.map(maskKeys) { key in
+        await progress(beat(.masking, 0, max(1, maskKeys.count)))
+        guard let maskedSlices = await mapReporting(maskKeys, report: { done in
+            await progress(beat(.masking, done, max(1, maskKeys.count)))
+        }, { key in
             FunctionExtractor.maskedLines(rawContents[key] ?? [], path: key)
-        }
+        }) else { return .cancelled }
         var maskedByFile: [String: [String]] = [:]
         maskedByFile.reserveCapacity(maskKeys.count)
         for (k, key) in maskKeys.enumerated() { maskedByFile[key] = maskedSlices[k] }
@@ -137,31 +229,48 @@ enum Analyzer {
         // treats edges as a set). Index is built once (a serial reduction, ~ms); cancellation + progress
         // bracket the parallel region since `concurrentPerform` can't be cancelled or report progress mid-flight.
         let fileCount = functionsByFile.count
-        await progress(AppModel.BuildProgress(phase: .linking, done: 0, total: fileCount))
-        let index = CallGraph.buildIndex(functionsByFile: functionsByFile)
+        await progress(beat(.linking, 0, fileCount))
+        // SCALE GATE — above `maxCallGraphFiles` the whole-repo call graph is not built at all.
+        //
+        // It is not merely expensive, it is meaningless at that size. A repo this large is a federation of
+        // unrelated projects, so name matching mostly links things that merely share a word: a 506k-file
+        // Chromium checkout has 14,941 definitions of `test` and 14,925 of `clone`. Even with
+        // `CallGraph.maxCrossFileFanOut` applied it still yields ~10M edges, and measured end to end those
+        // edges cost ~22 s to produce and then pushed `CodeGraph.build` from 4.4 s to 627 s and clustering
+        // from 4.9 s to 219 s — not because either is superlinear (both measure linear in isolation) but
+        // because the resulting working set no longer fits, and the machine spends its time paging.
+        //
+        // Structure at this scale comes from imports instead, which `BaseClustering` already prefers
+        // (`useImports`); the call graph belongs to a single subsystem, once you enter one.
+        // See arc-dec/megarepo-tiered-analysis-plan.md.
+        let index = skipCallGraph ? CallGraph.Index(symbolsByName: [:], qualifyingNames: [])
+                                  : CallGraph.buildIndex(functionsByFile: functionsByFile)
         if Task.isCancelled { return .cancelled }
         // Immutable snapshots so the concurrent closures capture stable `let`s (neither map is mutated past
         // here; CoW makes the bind O(1)). Shared by the edges and effects fan-outs below.
         let fns = functionsByFile, masked = maskedByFile
-        let edgeKeys = fns.keys.sorted()
-        let edgeSlices = ParallelMerge.map(edgeKeys) { key -> [CallEdge] in
+        let edgeKeys = skipCallGraph ? [] : fns.keys.sorted()
+        guard let edgeSlices = await mapReporting(edgeKeys, report: { done in
+            await progress(beat(.linking, done, max(1, edgeKeys.count)))
+        }, { key -> [CallEdge] in
             var e = CallGraph.edges(forFile: key, symbols: fns[key] ?? [],
                                     contentsByFile: masked, index: index)
             e.sort { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
             return e
-        }
-        if Task.isCancelled { return .cancelled }
+        }) else { return .cancelled }
         let callEdges: [CallEdge] = edgeSlices.flatMap { $0 }
-        await progress(AppModel.BuildProgress(phase: .linking, done: fileCount, total: fileCount))
+        await progress(beat(.linking, fileCount, fileCount))
 
         // I/O classification — also per file, its own (smaller) band. Each function's classification depends
         // only on its own masked body, so the same stable-key fan-out + key-order concat applies; within a
         // file the refs stay in symbol order (as the serial inner loop emitted them), so the whole array is
         // deterministic and a multiset-match to serial.
-        await progress(AppModel.BuildProgress(phase: .effects, done: 0, total: fileCount))
+        await progress(beat(.effects, 0, fileCount))
         if Task.isCancelled { return .cancelled }
         let effectKeys = fns.keys.sorted()
-        let refSlices = ParallelMerge.map(effectKeys) { key -> [ExternalRef] in
+        let refSlicesOpt = await mapReporting(effectKeys, report: { done in
+            await progress(beat(.effects, done, max(1, effectKeys.count)))
+        }) { key -> [ExternalRef] in
             let lines = masked[key] ?? []
             var refs: [ExternalRef] = []
             for s in fns[key] ?? [] {
@@ -171,10 +280,10 @@ enum Analyzer {
             }
             return refs
         }
-        if Task.isCancelled { return .cancelled }
+        guard let refSlices = refSlicesOpt else { return .cancelled }
         let externalRefs: [ExternalRef] = refSlices.flatMap { $0 }
-        await progress(AppModel.BuildProgress(phase: .effects, done: fileCount, total: fileCount))
-        await progress(AppModel.BuildProgress(phase: .composing))
+        await progress(beat(.effects, fileCount, fileCount))
+        await progress(beat(.composing, 1, 1))
 
         let result = AnalysisResult(functionsByFile: functionsByFile, importsByFile: importsByFile,
                                     callEdges: callEdges, externalRefs: externalRefs, contentsByFile: contentsByFile)

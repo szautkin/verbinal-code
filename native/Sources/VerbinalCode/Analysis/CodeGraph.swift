@@ -104,6 +104,12 @@ enum CallGraph {
         let qualifyingNames: Set<String>
     }
 
+    /// How many same-named definitions a CROSS-FILE call may fan out to before the name stops identifying a
+    /// callee at all. Chosen from a measured sweep (`CallGraphBlowUpTests`): the cost curve is flat between 8
+    /// and 64 on every repo tried, because nearly all of the blow-up comes from a handful of ubiquitous names,
+    /// so the exact value barely matters — what matters is that there IS one. Same-file resolution is exempt.
+    static let maxCrossFileFanOut = 32
+
     static func buildIndex(functionsByFile: [String: [FunctionSymbol]]) -> Index {
         // Index every known function by name for quick lookup.
         var symbolsByName: [String: [FunctionSymbol]] = [:]
@@ -191,12 +197,23 @@ enum CallGraph {
             for name in calledNames(in: body, qualifyingNames: index.qualifyingNames) {
                 guard let targets = index.symbolsByName[name] else { continue }
 
-                // Prefer same-file targets; otherwise link to ALL targets of that name (the over-linking
-                // approximation documented on `CallGraph` — confident-only consumers gate it out via
-                // `confidentEdges`; the visual arcs keep the full set).
+                // Prefer same-file targets — that resolution is unambiguous, so it is never capped.
                 let sameFile = targets.filter { $0.filePath == fn.filePath }
-                let resolved = sameFile.isEmpty ? targets : sameFile
-                for target in resolved where target.id != fn.id {
+                if !sameFile.isEmpty {
+                    for target in sameFile where target.id != fn.id {
+                        edges.insert(CallEdge(fromID: fn.id, toID: target.id))
+                    }
+                    continue
+                }
+                // Otherwise link to ALL targets of that name — the over-linking approximation documented on
+                // `CallGraph` — but ONLY while the name still identifies something. Past `maxCrossFileFanOut`
+                // definitions the name is a common verb, not a callee: `test` has 14,941 definitions in a
+                // Chromium checkout and `clone` 14,925, so one call site emitted ~15k edges and the whole-repo
+                // graph reached ~137M edges / 10 GB before the process was killed. Those edges carry no
+                // information (they say "one of fifteen thousand"), and they swamp the real ones — capping
+                // cuts a TS/React repo's call edges by ~84% while costing a well-structured repo ~7%.
+                guard targets.count <= maxCrossFileFanOut else { continue }
+                for target in targets where target.id != fn.id {
                     edges.insert(CallEdge(fromID: fn.id, toID: target.id))
                 }
             }
@@ -262,24 +279,70 @@ enum CallGraph {
 
 /// Extracts import declarations using language-specific line patterns.
 enum ImportExtractor {
-    static func extract(path: String, content: String) -> [ImportSpec] {
+    /// The import syntax a file's extension selects, or nil when no extractor handles it. ONE switch, so
+    /// `extract` and `handles(path:)` can never drift — a newly-supported language widens both at once, and
+    /// in particular cannot be silently dropped from the set of files the analyzer bothers to read.
+    enum Kind {
+        case swift, jsts, python, rust, cFamily
+    }
+
+    static func kind(forPath path: String) -> Kind? {
         let ext = (path as NSString).pathExtension.lowercased()
+        switch ext {
+        case "swift":                                    return .swift
+        case "js", "jsx", "ts", "tsx", "mjs", "cjs":     return .jsts
+        case "py":                                       return .python
+        case "rs":                                       return .rust
+        default:                                         return isCLike(ext) ? .cFamily : nil
+        }
+    }
+
+    /// Whether this file's imports are extractable at all — the analyzer uses it to avoid reading and
+    /// decoding files nothing will look at (63% of a Chromium checkout).
+    static func handles(path: String) -> Bool { kind(forPath: path) != nil }
+
+    static func extract(path: String, content: String) -> [ImportSpec] {
+        guard let kind = kind(forPath: path) else { return [] }
         let raw = content.components(separatedBy: .newlines)
 
-        switch ext {
-        case "swift":
+        switch kind {
+        case .swift:
             // Mask COMMENTS (keep string content — the specifier lives in a string) so a commented-out
             // `// import Secret` can't manufacture an import edge (the FP-free bar).
             return dedup(extractSwift(lines: FunctionExtractor.codeMask(raw, tripleStrings: true, rawStrings: true, blankStrings: false).map { String($0) }))
-        case "js", "jsx", "ts", "tsx", "mjs", "cjs":
+        case .jsts:
             let masked = FunctionExtractor.codeMask(raw, blankStrings: false).map { String($0) }.joined(separator: "\n")
             return dedup(extractJSTS(content: masked))
-        case "py":
+        case .python:
             return dedup(extractPython(lines: FunctionExtractor.codeMask(raw, slashComments: false, hashComments: true, tripleStrings: true, blankStrings: false).map { String($0) }))
-        default:
-            return []
+        case .rust:
+            // Blank strings AND comments. Unlike JS/Python, a Rust `use` path is never quoted —
+            // keeping string text lets prose like `use close_fits_tab (it takes a tabIndex…)`
+            // inside a JSON/error message manufacture a fake crates.io package.
+            return dedup(extractRust(lines: FunctionExtractor.codeMask(raw, rustLiterals: true).map { String($0) }))
+        case .cFamily:
+            // Mask COMMENTS, keep string text (the quoted spec IS a string, as in JS/TS) — but ALSO blank
+            // C++ raw strings, which span lines and can hold a verbatim `#include` (codegen/shader test
+            // fixtures); that is the one place string text could manufacture an edge. Same reasoning as the
+            // Rust `r#"…"#` case above.
+            //
+            // Done in ONE pass over the raw UTF-8 rather than through `codeMask`: see `extractCScanning`.
+            // `extractC(lines:)` remains as the readable reference the differential tests diff against.
+            return dedup(extractCScanning(content))
         }
     }
+
+    /// Extensions whose imports are preprocessor `#include` / `#import` directives. Wider than ParserKit's
+    /// `Language.detect` C/C++ set: ObjC/ObjC++ (`.m` / `.mm`) have no highlighter yet, but they use the very
+    /// same directive, and they are a large share of an Apple-platform or Chromium checkout.
+    static func isCLike(_ ext: String) -> Bool { cLikeExtensions.contains(ext) }
+
+    private static let cLikeExtensions: Set<String> = [
+        "c", "h",                                             // C
+        "cc", "cpp", "cxx", "c++", "hpp", "hh", "hxx",        // C++
+        "ipp", "tpp", "inl", "cppm", "ixx",                   // C++ inline/template/module units
+        "m", "mm",                                            // ObjC / ObjC++
+    ]
 
     private static func extractSwift(lines: [String]) -> [ImportSpec] {
         var specs: [ImportSpec] = []
@@ -337,6 +400,340 @@ enum ImportExtractor {
         return specs
     }
 
+    /// `use serde::Serialize` / `use std::fs` → external crate/stdlib. `use crate::` / `super::` / `self::`
+    /// are in-crate (not buried). A `use foo::` whose `foo` was declared `mod foo` in THIS file is a
+    /// sibling submodule / `pub use` re-export (e.g. `pub mod auth_service; pub use auth_service::Auth`),
+    /// not a crates.io package — those were incorrectly buried as foundations. `extern crate foo` is
+    /// external. `mod foo;` itself is a module decl, not a library.
+    private static func extractRust(lines: [String]) -> [ImportSpec] {
+        let localMods = rustDeclaredModules(lines)
+        var specs: [ImportSpec] = []
+        for line in lines {
+            if let spec = rustExternCrate(line) { specs.append(spec); continue }
+            if let spec = rustUse(line, localMods: localMods) { specs.append(spec) }
+        }
+        return specs
+    }
+
+    /// Identifiers declared `mod NAME` / `pub mod NAME` / `pub(…) mod NAME` in this file.
+    private static func rustDeclaredModules(_ lines: [String]) -> Set<String> {
+        var names = Set<String>()
+        for line in lines {
+            var i = line.startIndex
+            skipSpace(line, &i)
+            if takeWord(line, &i, "pub") {
+                skipSpace(line, &i)
+                if i < line.endIndex, line[i] == "(" {
+                    var depth = 0
+                    while i < line.endIndex {
+                        let ch = line[i]
+                        if ch == "(" { depth += 1 }
+                        else if ch == ")" { depth -= 1; i = line.index(after: i); if depth == 0 { break }; continue }
+                        i = line.index(after: i)
+                    }
+                    skipSpace(line, &i)
+                }
+            }
+            guard takeWord(line, &i, "mod") else { continue }
+            skipSpace(line, &i)
+            if let name = takeIdent(line, &i) { names.insert(name) }
+        }
+        return names
+    }
+
+    private static func rustExternCrate(_ line: String) -> ImportSpec? {
+        var i = line.startIndex
+        skipSpace(line, &i)
+        guard takeWord(line, &i, "extern") else { return nil }
+        skipSpace(line, &i)
+        guard takeWord(line, &i, "crate") else { return nil }
+        skipSpace(line, &i)
+        guard let name = takeIdent(line, &i) else { return nil }
+        return ImportSpec(module: name, isExternal: true)
+    }
+
+    private static func rustUse(_ line: String, localMods: Set<String>) -> ImportSpec? {
+        var i = line.startIndex
+        skipSpace(line, &i)
+        if takeWord(line, &i, "pub") {
+            skipSpace(line, &i)
+            if i < line.endIndex, line[i] == "(" {
+                var depth = 0
+                while i < line.endIndex {
+                    let ch = line[i]
+                    if ch == "(" { depth += 1 }
+                    else if ch == ")" { depth -= 1; i = line.index(after: i); if depth == 0 { break }; continue }
+                    i = line.index(after: i)
+                }
+            }
+            skipSpace(line, &i)
+        }
+        guard takeWord(line, &i, "use") else { return nil }
+        skipSpace(line, &i)
+        if i < line.endIndex, line[i] == ":" {
+            let j = line.index(after: i)
+            if j < line.endIndex, line[j] == ":" { i = line.index(after: j); skipSpace(line, &i) }
+        }
+        guard let name = takeIdent(line, &i) else { return nil }
+        skipSpace(line, &i)
+        // A real `use` continues with `::`, `{`, `*`, `;`, or `as`. Prose (`use close_fits_tab (`)
+        // and a bare word at EOL inside a string must not become a package.
+        let okTail: Bool = {
+            guard i < line.endIndex else { return true }   // `use foo` wrapping to the next line
+            let ch = line[i]
+            if ch == ":" || ch == ";" || ch == "{" || ch == "*" { return true }
+            return takeWord(line, &i, "as")
+        }()
+        guard okTail else { return nil }
+        let inCrate = name == "crate" || name == "super" || name == "self" || localMods.contains(name)
+        return ImportSpec(module: name, isExternal: !inCrate)
+    }
+
+    /// `#include <vector>` / `#include "base/logging.h"`, plus ObjC's `#import`. The SPELLING is the
+    /// project-vs-library signal, and it is the preprocessor's own rule rather than a heuristic: angle
+    /// brackets search the build's include path (a library), quotes search the includer's own directory
+    /// first (project-local). So `<…>` → external, `"…"` → internal — no guessing needed.
+    ///
+    /// The two forms are NAMED differently on purpose, because they feed different consumers:
+    ///   • angle → the top path component (`<gtest/gtest.h>` → `gtest`), because externals become package
+    ///     resistors in the basement and the library is the useful unit — one per library, not one per
+    ///     header. A directory-less `<stdio.h>` keeps its header name, which IS its library identity.
+    ///   • quoted → the FULL spec verbatim, because `BaseClustering.resolveInternalImport` resolves exactly
+    ///     that string against the repo to produce the file→file edge.
+    ///
+    /// An include inside `#if`/`#ifdef` is kept: a platform-conditional `#include <windows.h>` is a real
+    /// declared dependency, not a phantom. `#include FOO_HEADER` (a macro) names no file, so it is skipped.
+    /// REFERENCE implementation, kept for the differential tests to diff `extractCScanning` against. The
+    /// shipping path is the byte scanner; this is the readable statement of the same rules.
+    static func extractC(lines: [String]) -> [ImportSpec] {
+        var specs: [ImportSpec] = []
+        for line in lines {
+            var i = line.startIndex
+            skipSpace(line, &i)
+            guard i < line.endIndex, line[i] == "#" else { continue }   // cheap gate: only a directive includes
+            i = line.index(after: i)
+            skipSpace(line, &i)                                         // `#   include` is legal
+            guard takeWord(line, &i, "include") || takeWord(line, &i, "import") else { continue }
+            skipSpace(line, &i)
+            guard i < line.endIndex else { continue }
+            let open = line[i]
+            guard open == "<" || open == "\"" else { continue }         // macro form → no file named
+            let close: Character = open == "<" ? ">" : "\""
+            i = line.index(after: i)
+            let start = i
+            while i < line.endIndex, line[i] != close { i = line.index(after: i) }
+            guard i < line.endIndex else { continue }                   // unterminated → not an include
+            let spec = String(line[start..<i])
+            guard !spec.isEmpty else { continue }
+            specs.append(open == "<" ? ImportSpec(module: cIncludeLibrary(spec), isExternal: true)
+                                     : ImportSpec(module: spec, isExternal: false))
+        }
+        return specs
+    }
+
+    /// The reference C route the shipping scanner is diffed against: mask via `codeMask`, then scan lines.
+    static func extractCReference(_ content: String) -> [ImportSpec] {
+        let raw = content.components(separatedBy: .newlines)
+        return dedup(extractC(lines: FunctionExtractor.codeMask(raw, blankStrings: false,
+                                                                cppRawStrings: true).map { String($0) }))
+    }
+
+    /// The `#include` scan, in ONE pass over the raw UTF-8 — the shipping path.
+    ///
+    /// The readable route (`components(separatedBy:)` → `codeMask` → `map { String($0) }`) builds THREE full
+    /// representations of every file, the middle one a `[[Character]]` at 16 bytes per grapheme plus an array
+    /// per line, all to find lines that begin with `#`. Measured over 8,000 Chromium C files: 614 ms total, of
+    /// which `codeMask` alone was 510 ms (83%). At 141k C-family files that dominates the extract stage, and
+    /// the transient allocation dominates its memory.
+    ///
+    /// Scanning BYTES is exactly equivalent here: every delimiter this tracks (`/ * " ' ` # < > \ ( ) R`,
+    /// newline) is ASCII, and a UTF-8 continuation byte is never ASCII — so a multi-byte character can never
+    /// be mistaken for one, nor split across a match. Only the include spec itself is ever materialised.
+    ///
+    /// The state machine mirrors `codeMask(blankStrings: false, cppRawStrings: true)` exactly, including its
+    /// quirks, because equivalence is what matters: block comments NEST (C's do not, but `codeMask` treats
+    /// them that way), a backtick opens a string that spans lines, and `'`/`"` reset at end of line.
+    /// `ImportExtractorCDifferentialTests` diffs this against the reference over real C/C++ corpora.
+    static func extractCScanning(_ content: String) -> [ImportSpec] {
+        var text = content
+        var specs: [ImportSpec] = []
+        text.withUTF8 { buf in
+            let n = buf.count
+            var i = 0
+            var blockDepth = 0
+            var rawDelim: [UInt8]?          // inside R"delim( … )delim"
+            var strQuote: UInt8?            // inside ' " or `
+            var esc = false
+            var lineHasContent = false      // any non-space byte seen on this line yet
+            var prevIsIdent = false         // for the raw-string opener's left boundary
+
+            while i < n {
+                let b = buf[i]
+                if b == 0x0A {                                   // newline
+                    // `codeMask` ends a ' or " string at EOL; a backtick one spans lines. Block comments and
+                    // raw strings are unaffected.
+                    if blockDepth == 0, rawDelim == nil, let q = strQuote, q != 0x60 { strQuote = nil; esc = false }
+                    lineHasContent = false; prevIsIdent = false
+                    i += 1
+                    continue
+                }
+                if let delim = rawDelim {
+                    if b == 0x29, rawStringCloses(buf, at: i, delim: delim) {
+                        rawDelim = nil; i += delim.count + 2
+                    } else {
+                        i += 1
+                    }
+                    continue
+                }
+                if blockDepth > 0 {
+                    if b == 0x2F, i + 1 < n, buf[i + 1] == 0x2A { blockDepth += 1; i += 2; continue }   // nested /*
+                    if b == 0x2A, i + 1 < n, buf[i + 1] == 0x2F { blockDepth -= 1; i += 2; continue }   // */
+                    i += 1
+                    continue
+                }
+                // A line-start directive counts even INSIDE a string. That is not an oversight: with
+                // `blankStrings: false` the reference keeps string text in the mask, so `extractC` sees it and
+                // cannot tell it was quoted. String state below exists only to stop `"/* not a comment */"`
+                // from opening a comment — it never hides text. (Reachable at a line start only for the
+                // backtick, the one quote `codeMask` lets span lines.)
+                if b == 0x23, !lineHasContent {                                      // # first on the line
+                    if let hit = parseInclude(buf, at: i) {
+                        specs.append(hit.spec)
+                        i = hit.next
+                    } else {
+                        i += 1
+                    }
+                    lineHasContent = true; prevIsIdent = false
+                    continue
+                }
+                if let q = strQuote {
+                    if esc { esc = false } else if b == 0x5C { esc = true } else if b == q { strQuote = nil }
+                    if b != 0x20 && b != 0x09 { lineHasContent = true }
+                    i += 1
+                    continue
+                }
+                // ---- code ----
+                if b == 0x20 || b == 0x09 { i += 1; continue }                       // leading space/tab
+                if b == 0x2F, i + 1 < n, buf[i + 1] == 0x2F {                        // // → end of line
+                    while i < n, buf[i] != 0x0A { i += 1 }
+                    continue
+                }
+                if b == 0x2F, i + 1 < n, buf[i + 1] == 0x2A {                        // /*
+                    blockDepth = 1; i += 2; lineHasContent = true; prevIsIdent = false
+                    continue
+                }
+                if !prevIsIdent, let raw = rawStringOpen(buf, at: i) {               // R"delim(
+                    rawDelim = raw.delim; i += raw.length; lineHasContent = true; prevIsIdent = false
+                    continue
+                }
+                if b == 0x22 || b == 0x27 || b == 0x60 {                             // " ' `
+                    strQuote = b; i += 1; lineHasContent = true; prevIsIdent = false
+                    continue
+                }
+                lineHasContent = true
+                prevIsIdent = isIdentByte(b)
+                i += 1
+            }
+        }
+        return specs
+    }
+
+    @inline(__always) private static func isIdentByte(_ b: UInt8) -> Bool {
+        (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x5F || b >= 0x80
+    }
+
+    /// `#` at `i` → the include it names and the index just past its closing delimiter, or nil when the line
+    /// is some other directive, a macro form (`#include FOO`), or unterminated.
+    private static func parseInclude(_ buf: UnsafeBufferPointer<UInt8>, at start: Int)
+        -> (spec: ImportSpec, next: Int)? {
+        let n = buf.count
+        var i = start + 1
+        while i < n, buf[i] == 0x20 || buf[i] == 0x09 { i += 1 }     // `#   include` is legal
+        func word(_ w: StaticString) -> Bool {
+            let len = w.utf8CodeUnitCount
+            guard i + len <= n else { return false }
+            let p = w.utf8Start
+            for k in 0..<len where buf[i + k] != p[k] { return false }
+            if i + len < n, isIdentByte(buf[i + len]) { return false }   // reject `includes`
+            i += len
+            return true
+        }
+        guard word("include") || word("import") else { return nil }
+        while i < n, buf[i] == 0x20 || buf[i] == 0x09 { i += 1 }
+        guard i < n else { return nil }
+        let open = buf[i]
+        guard open == 0x3C || open == 0x22 else { return nil }        // `<` or `"`; else a macro form
+        let close: UInt8 = open == 0x3C ? 0x3E : 0x22
+        i += 1
+        let specStart = i
+        while i < n, buf[i] != close, buf[i] != 0x0A { i += 1 }
+        guard i < n, buf[i] == close, i > specStart else { return nil }   // unterminated / empty
+        let spec = String(decoding: UnsafeBufferPointer(rebasing: buf[specStart..<i]), as: UTF8.self)
+        let isAngle = open == 0x3C
+        return (isAngle ? ImportSpec(module: cIncludeLibrary(spec), isExternal: true)
+                        : ImportSpec(module: spec, isExternal: false), i + 1)
+    }
+
+    /// C++ raw-string opener at `i` — optional `L`/`u8`/`u`/`U`, then `R"`, the delimiter, then `(`.
+    /// Mirrors `FunctionExtractor.cppRawStringOpen` over bytes.
+    private static func rawStringOpen(_ buf: UnsafeBufferPointer<UInt8>, at i: Int) -> (delim: [UInt8], length: Int)? {
+        let n = buf.count
+        var j = i
+        if j < n, buf[j] == 0x4C || buf[j] == 0x75 || buf[j] == 0x55 {          // L u U
+            if buf[j] == 0x75, j + 1 < n, buf[j + 1] == 0x38 { j += 2 } else { j += 1 }   // u8
+        }
+        guard j + 1 < n, buf[j] == 0x52, buf[j + 1] == 0x22 else { return nil }  // R"
+        j += 2
+        var delim: [UInt8] = []
+        while j < n, buf[j] != 0x28 {                                            // up to `(`
+            let c = buf[j]
+            guard delim.count < 16, c != 0x20, c != 0x09, c != 0x29, c != 0x5C, c != 0x0A else { return nil }
+            delim.append(c); j += 1
+        }
+        guard j < n else { return nil }
+        return (delim, j - i + 1)
+    }
+
+    /// Whether the `)` at `i` begins this raw string's terminator — `)` + the delimiter + `"`.
+    private static func rawStringCloses(_ buf: UnsafeBufferPointer<UInt8>, at i: Int, delim: [UInt8]) -> Bool {
+        let quote = i + delim.count + 1
+        guard quote < buf.count, buf[quote] == 0x22 else { return false }
+        for (k, c) in delim.enumerated() where buf[i + 1 + k] != c { return false }
+        return true
+    }
+
+    /// The library an angle include names: its first path component (`gtest/gtest.h` → `gtest`), or the whole
+    /// spec when there is no directory (`stdio.h`, `vector`). The spec is otherwise kept verbatim — stripping
+    /// `.h` to prettify would merge `<foo.h>` and `<foo>`, which are genuinely different headers in C++.
+    private static func cIncludeLibrary(_ spec: String) -> String {
+        guard let slash = spec.firstIndex(of: "/") else { return spec }
+        let top = String(spec[spec.startIndex..<slash])
+        // `</usr/include/x.h>` or `<../x.h>` names no library — keep the spec rather than invent one.
+        return (top.isEmpty || top == "." || top == "..") ? spec : top
+    }
+
+    private static func skipSpace(_ line: String, _ i: inout String.Index) {
+        while i < line.endIndex, line[i] == " " || line[i] == "\t" { i = line.index(after: i) }
+    }
+
+    private static func takeWord(_ line: String, _ i: inout String.Index, _ word: String) -> Bool {
+        guard line[i...].hasPrefix(word) else { return false }
+        let after = line.index(i, offsetBy: word.count)
+        if after < line.endIndex, IdentifierText.isIdentChar(line[after]) { return false }
+        i = after
+        return true
+    }
+
+    private static func takeIdent(_ line: String, _ i: inout String.Index) -> String? {
+        var name = String()
+        while i < line.endIndex {
+            let ch = line[i]
+            if IdentifierText.isIdentChar(ch) { name.append(ch); i = line.index(after: i) }
+            else { break }
+        }
+        return name.isEmpty ? nil : name
+    }
+
     /// Returns the top-level package component (before the first `.`),
     /// preserving a leading-dot prefix that signals a relative import.
     private static func topLevelPackage(_ raw: String) -> String? {
@@ -382,13 +779,17 @@ enum ExternalClassifier {
 
     private static let networkTokens = tokens(["URLSession", "URLRequest", "dataTask", "fetch(",
                                                "https://", "http://", "NWConnection", "Socket",
-                                               "WebSocket", "axios"])
+                                               "WebSocket", "axios",
+                                               "TcpStream", "TcpListener", "UdpSocket", "reqwest", "tokio::net"])
     private static let storageTokens = tokens(["FileManager", "Data(contentsOf", ".write(to", "FileHandle",
-                                               "UserDefaults", "fopen", "open(", "SQLite", "CoreData", "fs."])
+                                               "UserDefaults", "fopen", "open(", "SQLite", "CoreData", "fs.",
+                                               "std::fs", "File::open", "File::create", "OpenOptions", "read_to_string"])
     private static let consoleTokens = tokens(["print(", "NSLog", "os_log", "console.log",
-                                               "Logger(", "logger.", "os.Logger"])
+                                               "Logger(", "logger.", "os.Logger",
+                                               "println!", "print!", "eprintln!", "dbg!"])
     private static let timerTokens   = tokens(["Timer(", "asyncAfter", "setTimeout(", "setInterval(",
-                                               "DispatchSource.makeTimerSource", "sleep("])
+                                               "DispatchSource.makeTimerSource", "sleep(",
+                                               "thread::sleep", "tokio::time"])
 
     private static func tokens(_ ts: [String]) -> [Token] { ts.map { Token(bytes: Array($0.utf8), string: $0) } }
 

@@ -278,7 +278,7 @@ enum BaseClustering {
         }
         for e in g.edges where e.kind == .imports {   // resolve "../foo" → target file; vendor imports ignored
             guard let importer = g.node(e.from)?.path, let pkg = g.node(e.to), pkg.detail == "internal",
-                  let target = Self.resolveRelativeImport(importer: importer, spec: pkg.name, known: knownFiles),
+                  let target = Self.resolveInternalImport(importer: importer, spec: pkg.name, known: knownFiles),
                   target != importer else { continue }
             importDirected.append((importer, target, e.weight))
             importCoupling[importer < target ? importer + "\t" + target : target + "\t" + importer, default: 0] += e.weight
@@ -303,12 +303,41 @@ enum BaseClustering {
         }.sorted { ($0.from, $0.to) < ($1.from, $1.to) }
     }
 
-    /// Resolve a relative JS/TS import spec (`"../../store/slices/x"`) against the importing file's directory
-    /// into a known repo-relative file path, trying the usual extension / index-barrel resolutions. Returns
-    /// nil for non-relative specs or ones that don't land on a file we know.
-    static func resolveRelativeImport(importer: String, spec: String, known: Set<String>) -> String? {
-        guard spec.hasPrefix(".") else { return nil }   // only relative specs resolve to in-repo files
-        var parts = importer.split(separator: "/").dropLast().map(String.init)   // the importer's directory
+    /// Resolve an INTERNAL import spec to a known repo-relative file path. Returns nil for a spec that doesn't
+    /// land on a file we know — `fileEdges` then drops it, so an unresolvable import never invents an edge.
+    ///
+    /// The search is per language, because "internal" is spelled differently in each:
+    ///   • JS/TS — a relative spec (`"../../store/slices/x"`) against the importer's directory, trying the
+    ///     usual extension / index-barrel resolutions.
+    ///   • C/C++/ObjC — a quoted `#include`. The preprocessor searches the includer's OWN directory first,
+    ///     then the build's include path; for a checkout that second search is overwhelmingly the repo root
+    ///     (`-I.`), which is how `#include "base/logging.h"` resolves from anywhere in Chromium. A C spec
+    ///     carries its own extension, so there is nothing to append.
+    ///
+    /// Dispatching on the importer's language matters for soundness: resolving non-relative specs against the
+    /// repo root UNCONDITIONALLY would let a JS `import "react"` bind to a stray root-level `react.js`.
+    static func resolveInternalImport(importer: String, spec: String, known: Set<String>) -> String? {
+        let importerDir = importer.split(separator: "/").dropLast().map(String.init)
+        if ImportExtractor.isCLike(fileExtension(importer)) {
+            if let hit = joined(importerDir, spec), known.contains(hit) { return hit }   // "…" → includer's dir
+            if let hit = joined([], spec), known.contains(hit) { return hit }            // include path → repo root
+            return nil
+        }
+        guard spec.hasPrefix(".") else { return nil }   // JS/TS: only relative specs resolve to in-repo files
+        guard let base = joined(importerDir, spec) else { return nil }
+        for ext in ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"] {
+            let cand = base + ext
+            if known.contains(cand) { return cand }
+        }
+        return nil
+    }
+
+    /// `spec`'s segments appended to `base`, folding `.` and `..`. A `..` that would climb above the repo root
+    /// CLAMPS rather than failing — long-standing JS behaviour this keeps byte-identical. (For a C include
+    /// that could in principle bind `"../x.h"` to a root-level `x.h`, which needs both an include escaping the
+    /// checkout and a same-named root file to go wrong.) Returns nil when nothing is left to name a file.
+    private static func joined(_ base: [String], _ spec: String) -> String? {
+        var parts = base
         for seg in spec.split(separator: "/") {
             switch seg {
             case ".":  continue
@@ -316,12 +345,13 @@ enum BaseClustering {
             default:   parts.append(String(seg))
             }
         }
-        let base = parts.joined(separator: "/")
-        guard !base.isEmpty else { return nil }
-        for ext in ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"] {
-            let cand = base + ext
-            if known.contains(cand) { return cand }
-        }
-        return nil
+        let path = parts.joined(separator: "/")
+        return path.isEmpty ? nil : path
+    }
+
+    private static func fileExtension(_ path: String) -> String {
+        guard let dot = path.lastIndex(of: ".") else { return "" }
+        if let slash = path.lastIndex(of: "/"), slash > dot { return "" }   // the dot belongs to a parent dir
+        return String(path[path.index(after: dot)...]).lowercased()
     }
 }

@@ -83,6 +83,16 @@ struct Persisted<Value> {
             return (f.isFinite ? f : wrappedValue) == nv
         }
     }
+    init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
+        where Value == Int {
+        self.onSet = onSet
+        // Same read-side sanitization as Float: an absent OR wrong-typed key falls back to the CODED
+        // default rather than to `integer(forKey:)`'s 0 — for a file limit, 0 means "no cap", so a
+        // corrupted value collapsing to 0 would silently turn a giant repo into a whole-repo load.
+        self.get = { ($0.object(forKey: key) as? NSNumber).map(\.intValue) ?? wrappedValue }
+        self.set = { $0.set($1, forKey: key) }
+        self.equals = { d, nv in ((d.object(forKey: key) as? NSNumber).map(\.intValue) ?? wrappedValue) == nv }
+    }
     /// RawRepresentable<String> enums (NoiseDisplay / PlateShape / BackgroundStyle / MaterialFinish / LightMode).
     init(wrappedValue: Value, _ key: String, onSet: ((AppModel) -> Void)? = nil)
         where Value: RawRepresentable, Value.RawValue == String {

@@ -23,7 +23,16 @@ struct RepoSnapshot: Codable, Equatable, Sendable {
     ///      a prose string (e.g. a metadata description) no longer invents a phantom function.
     ///   6: JS/TS/Py — `function NAME(` / `def NAME(` require the `(` to actually follow the name, so the
     ///      keyword in JSX TEXT (not a string, so unmasked — e.g. "…every function sized by…") is not a decl.
-    static let analyzerVersion = 6
+    ///   7: Rust — `.rs` files get `fn` glyphs, `use`/`extern crate` foundations, and I/O sky channels
+    ///      (`println!`, fs, net, sleep). Prior snapshots left Rust as file boxes only.
+    ///   8: Rust — `use foo::` is internal when this file declared `mod foo` (sibling `pub use` re-exports
+    ///      like `pub use auth_service::Auth` are not crates.io packages).
+    ///   9: Rust — import scan blanks strings (crate paths are never quoted) and requires a real `use`
+    ///      tail (`::` `{` `*` `;` `as`), so prose like `use close_fits_tab (` is not a package.
+    ///  10: C/C++/ObjC — `#include` / `#import` become import edges (angle = library, quote = project file);
+    ///      and a cross-file call past `CallGraph.maxCrossFileFanOut` same-named definitions emits no edge.
+    ///      A v9 snapshot has no C imports and uncapped call edges.
+    static let analyzerVersion = 10
 
     var schema: Int = MetaSchema.current
     var analyzer: Int = RepoSnapshot.analyzerVersion

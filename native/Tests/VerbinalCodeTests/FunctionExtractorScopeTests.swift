@@ -1,7 +1,7 @@
 import XCTest
 @testable import VerbinalCode
 
-/// Pins FunctionExtractor's DELIBERATE language scope (Swift / JS-TS / Python) so a regression — or a
+/// Pins FunctionExtractor's DELIBERATE language scope (Swift / JS-TS / Python / Rust) so a regression — or a
 /// future extractor that widens it — is visible. Repos in other languages currently render file boxes but
 /// no function glyphs/cards/call-graph; routing them through ParserKit is a tracked follow-up, not a bug.
 final class FunctionExtractorScopeTests: XCTestCase {
@@ -11,6 +11,7 @@ final class FunctionExtractorScopeTests: XCTestCase {
         XCTAssertEqual(FunctionExtractor.extract(path: "a.ts", content: "function foo() {\n}\n").map(\.name), ["foo"])
         XCTAssertEqual(FunctionExtractor.extract(path: "a.tsx", content: "function Foo() {\n  return null\n}\n").map(\.name), ["Foo"])
         XCTAssertEqual(FunctionExtractor.extract(path: "a.py", content: "def foo():\n    return 1\n").map(\.name), ["foo"])
+        XCTAssertEqual(FunctionExtractor.extract(path: "a.rs", content: "fn foo() {\n}\n").map(\.name), ["foo"])
     }
 
     /// The id is keyed on an occurrence index, not startLine — so a line shift (blank line inserted above)
@@ -36,7 +37,7 @@ final class FunctionExtractorScopeTests: XCTestCase {
         // Each carries swift/js/py-looking syntax, so an empty result proves it's the LANGUAGE gate (by
         // extension) returning [], not the content.
         let body = "func foo() {}\nfunction foo() {}\ndef foo():\n    pass\n"
-        for path in ["a.go", "a.rs", "a.java", "a.cpp", "a.c", "a.cs", "a.kt", "a.rb", "a.php", "README.md"] {
+        for path in ["a.go", "a.java", "a.cpp", "a.c", "a.cs", "a.kt", "a.rb", "a.php", "README.md"] {
             XCTAssertTrue(FunctionExtractor.extract(path: path, content: body).isEmpty,
                           "\(path) is out of the extractor's deliberate scope → no functions")
         }

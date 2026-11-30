@@ -55,15 +55,35 @@ final class AppModel: ObservableObject {
     /// Memory cap for the retained line cache: files above ~512KB of source aren't kept (the
     /// incremental path re-reads misses from disk). Without this, 6000 near-cap files could pin
     /// multi-GB of Strings for the watcher's convenience.
-    nonisolated static func trimmedContentsCache(_ c: [String: [String]]) -> [String: [String]] {
-        c.filter { entry in
-            var bytes = 0
-            for l in entry.value {
+    /// Largest single file kept in the watcher/display source cache.
+    nonisolated static let maxCachedFileBytes = 524_288
+    /// TOTAL budget for that cache. The per-file cap alone is no bound at all on a mega-repo — source files
+    /// are individually small, so half a million of them were all "small enough" and the cache grew to tens
+    /// of GB. A miss is free: `IncrementalAnalysis.maskedMap` re-reads from disk by contract.
+    nonisolated static let maxCachedTotalBytes = 256 * 1_024 * 1_024
+
+    /// The limits are parameters so tests can exercise the admission rules with small budgets instead of
+    /// allocating a quarter of a gigabyte; production always uses the defaults.
+    nonisolated static func trimmedContentsCache(_ c: [String: [String]],
+                                                 maxFileBytes: Int = maxCachedFileBytes,
+                                                 totalBudget: Int = maxCachedTotalBytes) -> [String: [String]] {
+        var out: [String: [String]] = [:]
+        var total = 0
+        // Sorted admission order ⇒ the retained set is identical run to run (a dictionary's own order is not).
+        for path in c.keys.sorted() {
+            guard let lines = c[path] else { continue }
+            var bytes = 0, oversize = false
+            for l in lines {
                 bytes += l.utf8.count + 1
-                if bytes > 524_288 { return false }
+                if bytes > maxFileBytes { oversize = true; break }
             }
-            return true
+            if oversize { continue }
+            // Skip, don't stop: a later small file still fits the remaining budget.
+            if total + bytes > totalBudget { continue }
+            out[path] = lines
+            total += bytes
         }
+        return out
     }
     @Published var sceneVersion = 0 {
         didSet {
@@ -103,6 +123,7 @@ final class AppModel: ObservableObject {
         enum Phase: String {
             case reading   = "Reading repository"
             case analyzing = "Analyzing files"
+            case masking   = "Preparing source"
             case linking   = "Resolving call graph"
             case effects   = "Classifying I/O"
             case composing = "Composing board"
@@ -110,30 +131,45 @@ final class AppModel: ObservableObject {
         var phase: Phase
         var done: Int = 0
         var total: Int = 0
+        /// This run skips the call graph (the scale gate in `Analyzer.run`). The linking band is then handed
+        /// to `effects`, so the bar advances through work that is actually happening instead of leaping 35%
+        /// over a phase that never runs.
+        var linkingSkipped: Bool = false
 
         // Each phase owns a fixed band of the overall bar, so the bar is *monotonic* (it never fills
         // then drops back) and the heavy call-graph / I/O work occupies real, *moving* bands instead
         // of freezing at ~96%. Within a phase, done/total interpolates inside that phase's band.
-        private static func band(_ p: Phase) -> (lo: Double, hi: Double) {
+        private static func band(_ p: Phase, _ linkingSkipped: Bool) -> (lo: Double, hi: Double) {
             switch p {
             case .reading:   return (0.00, 0.06)
-            case .analyzing: return (0.06, 0.50)
+            case .analyzing: return (0.06, 0.42)
+            case .masking:   return (0.42, 0.50)
             case .linking:   return (0.50, 0.85)
-            case .effects:   return (0.85, 0.97)
+            case .effects:   return linkingSkipped ? (0.50, 0.97) : (0.85, 0.97)
             case .composing: return (0.97, 1.00)
             }
         }
         var fraction: Double {
             if phase == .composing { return 1.0 }            // momentary final beat — show a full bar
-            let b = Self.band(phase)
+            let b = Self.band(phase, linkingSkipped)
             let within = total > 0 ? min(1, Double(done) / Double(total)) : 0
             return b.lo + (b.hi - b.lo) * within
         }
-        // Only the repo file-walk is genuinely uncountable (no total without pre-walking) → spinner.
-        // Every other phase is determinate and drives the linear bar.
-        var isIndeterminate: Bool { phase == .reading }
+        // A determinate `reading` (the loader reports statted-file counts) drives the bar like any other
+        // phase; only a load that cannot count its files yet falls back to the spinner.
+        var isIndeterminate: Bool { phase == .reading && total == 0 }
     }
     @Published var buildProgress: BuildProgress?
+
+    /// Publish a progress beat for load `gen`, never letting the bar move BACKWARDS. Beats reach the main
+    /// actor from several places (the loader's worker threads hop per slice; the analyzer awaits per slice),
+    /// so two can land out of order — and a bar that stutters backwards reads as broken even when the work
+    /// behind it is fine. A superseded load's beats are dropped outright.
+    func publishProgress(_ p: BuildProgress, gen: Int) {
+        guard gen == loadGen else { return }
+        if let current = buildProgress, p.fraction < current.fraction { return }
+        buildProgress = p
+    }
     /// Don't hide the build-progress bar before this time — a minimum-visibility floor so a FAST operation
     /// (e.g. ⌘R Re-analyze of a small repo) still shows a readable "working…" bar instead of an invisible
     /// flicker. Only the explicit re-analyze sets it; normal loads clear instantly.
@@ -681,15 +717,53 @@ final class AppModel: ObservableObject {
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
     @Published private(set) var collapsedBases: Set<String> = []
     func setBaseCollapsed(_ base: String, _ collapsed: Bool) {
-        if collapsed { collapsedBases.insert(base) } else { collapsedBases.remove(base) }
+        if autoAggregating {
+            // Everything is collapsed by default here, so the state worth keeping is the set of islands the
+            // user opened — otherwise expanding one would be silently undone by the next rebuild.
+            if collapsed { expandedBases.remove(base) } else { expandedBases.insert(base) }
+        } else if collapsed {
+            collapsedBases.insert(base)
+        } else {
+            collapsedBases.remove(base)
+        }
         sceneVersion += 1
     }
     func collapseAllBases(_ on: Bool) {
         collapsedBases = on ? Set(basePartition.bases.map { $0.id }) : []
+        expandedBases = []
         sceneVersion += 1
     }
+
+    // MARK: auto-aggregation for whole-repo loads
+    //
+    // Past this many files the archipelago builds as bare slabs — ONE instance per island instead of one per
+    // file. A whole-repo Chromium load is ~507k files ≈ 700k glyphs, each far below a pixel at any camera
+    // distance that fits the repo, so the per-file detail costs GBs and shows nothing. Aggregating first and
+    // expanding the island you care about is the legible order.
+    //
+    // It is a DEFAULT, not a clamp: turn `aggregateHugeRepos` off to render every glyph and see where the
+    // machine actually gives out. `RepoScaleProbeTests` is the measured ladder behind the threshold.
+    static let aggregateAboveFiles = 60_000
+    @Persisted("VerbinalAggregateHuge", onSet: { $0.sceneVersion += 1 }) var aggregateHugeRepos = true
+
+    /// Whether the board is currently aggregating islands because the repo is huge.
+    var autoAggregating: Bool {
+        basesMode && aggregateHugeRepos && (repo?.files.count ?? 0) > Self.aggregateAboveFiles
+    }
+    /// Islands explicitly opened while auto-aggregation is on (it inverts the meaning of the collapse verb:
+    /// everything starts collapsed, so what the user records is what they EXPANDED).
+    @Published private(set) var expandedBases: Set<String> = []
+
     /// The collapsed set fed to the build (empty unless basesMode, so it's inert in every other layout).
-    var collapsedBasesForBuild: Set<String> { basesMode ? collapsedBases : [] }
+    var collapsedBasesForBuild: Set<String> {
+        guard basesMode else { return [] }
+        guard autoAggregating else { return collapsedBases }
+        // Keys must come from the EFFECTIVE partition, not `basePartition`: the build tests
+        // `collapsedBases.contains(baseOf[file])` and `baseOf` is `effectivePartition.keyByFile`. With any
+        // user slab in play the two key spaces diverge, and collapsing base ids would silently miss every
+        // slab — the island would keep emitting one glyph per file, which is exactly what aggregation is for.
+        return Set(effectivePartition.keyByFile.values).subtracting(expandedBases)
+    }
 
     // Skip directories: drop a dir's files from the board / graph / clustering (e.g. non-code dirs that would
     // otherwise become islands). Persisted per-repo in the overlay; the raw Files tree still shows them.
@@ -948,6 +1022,43 @@ final class AppModel: ObservableObject {
     // mechanism) — no longer stored on AppModel. The init params + the `WatcherFactory` typealias stay.
 
     private let lastRepoKey = "VerbinalLastRepo"
+
+    // MARK: file limit — "Show all" for huge repos
+    //
+    // Opening a folder shows its first `fileLimit` files (lexicographically, so the slice is stable across
+    // relaunches). The cap exists because the load stat-reads every file to count lines; it is a DEFAULT,
+    // not a ceiling, and `showAllFiles()` lifts it for the open repo. Measured on a 506,894-file Chromium
+    // checkout: the whole-repo load is minutes and multiple GB resident, so the cap stays on by default and
+    // the user opts in — see `RepoScaleProbeTests` for the ladder these numbers come from.
+    @Persisted("VerbinalFileLimit") private(set) var fileLimit = 6000
+
+    /// Files the open repo actually contains — `> repo.files.count` exactly when the load was truncated.
+    @Published private(set) var repoTotalFiles = 0
+    /// How many files the cap left off the board (0 when everything is shown).
+    var omittedFileCount: Int { max(0, repoTotalFiles - (repo?.files.count ?? 0)) }
+    /// Drives the persistent "showing N of M" banner + its Show-all button.
+    var isRepoTruncated: Bool { omittedFileCount > 0 }
+
+    /// The cap to hand `RepoLoader` — `fileLimit` 0 means "no cap".
+    var effectiveFileLimit: Int { fileLimit <= 0 ? RepoLoader.noFileLimit : fileLimit }
+
+    /// Lift the cap for good and reload the open repo, so the board shows every file. Heavy by design on a
+    /// giant checkout; `BoardLayout` collapses islands to slabs past `collapseAllThreshold` so the result is
+    /// still navigable (aggregate first, expand what you care about).
+    func showAllFiles() {
+        guard fileLimit != 0 else { return }
+        fileLimit = 0
+        guard let root = repo?.root else { return }
+        load(root: root)
+    }
+
+    /// Restore the default cap and reload (the way back from a whole-repo load).
+    func limitFiles(to n: Int = 6000) {
+        guard fileLimit != n else { return }
+        fileLimit = n
+        guard let root = repo?.root else { return }
+        load(root: root)
+    }
     // `loadGen` is the single cross-cluster supersede counter (load / history time-travel / analyze /
     // applyRepoChanges); kept ON AppModel, but `internal` so HistoryController can bump/read it through
     // `model` without changing the supersede semantics. `analysisTask` / `setRepo` are likewise reachable.
@@ -1021,8 +1132,16 @@ final class AppModel: ObservableObject {
         holdRepoScope(root)       // hold the security scope BEFORE git reads it (sandboxed .app build)
         loadGen += 1; let gen = loadGen   // join the supersede protocol so a stale load can't win
         buildProgress = BuildProgress(phase: .reading)
+        let cap = effectiveFileLimit   // read on the main actor; the detached load must not touch the model
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let r = RepoLoader.loadOutcome(root: root)
+            let model = self   // captured once as a `let`, so the progress closure stays @Sendable
+            let r = RepoLoader.loadOutcome(root: root, maxFiles: cap, onProgress: { done, fileTotal in
+                // Fire-and-forget hops from the loader's worker threads; `publishProgress` drops any beat
+                // that would move the bar backwards, so an out-of-order arrival can't make it stutter.
+                Task { @MainActor in
+                    model?.publishProgress(BuildProgress(phase: .reading, done: done, total: fileTotal), gen: gen)
+                }
+            })
             await self?.finishLoading(r, root: root, gen: gen, interactive: interactive)
         }
     }
@@ -1043,7 +1162,10 @@ final class AppModel: ObservableObject {
                              ? "Opened as a plain folder (not a git repository) — the History timeline is unavailable."
                              : "Opened without git — the History timeline needs the Xcode Command Line Tools (xcode-select --install).")
             }
-            if r.truncated { notes.append("Large folder: showing the first \(r.model.files.count) files.") }
+            repoTotalFiles = max(r.totalFiles, r.model.files.count)
+            if r.truncated {
+                notes.append("Large folder: showing \(r.model.files.count.formatted()) of \(repoTotalFiles.formatted()) files — use Show all to load every file.")
+            }
             if r.unreadableDirs > 0 {
                 notes.append("\(r.unreadableDirs) folder(s) couldn't be read (permissions) and aren't shown.")
             }
@@ -1782,7 +1904,7 @@ final class AppModel: ObservableObject {
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
-        commits = []; clearCommitSelection(); collapsedBases = []   // history + collapse state belong to the CLOSED repo
+        commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         defaults.removeObject(forKey: lastRepoKey)   // an explicit close shouldn't auto-reopen on relaunch
         sceneVersion += 1
     }

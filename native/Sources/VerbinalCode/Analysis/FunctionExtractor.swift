@@ -14,6 +14,7 @@ enum FunctionExtractor {
         case .swift:        syms = extractSwift(path: relPath, content: content)
         case .jsts(let jsx): syms = extractJSTS(path: relPath, content: content, jsx: jsx)
         case .python:       syms = extractPython(path: relPath, content: content)
+        case .rust:         syms = extractRust(path: relPath, content: content)
         case .none:         return []
         }
         // Assign each function its occurrence index among same-named functions in this file (document
@@ -33,7 +34,17 @@ enum FunctionExtractor {
         case swift
         case jsts(jsx: Bool)   // jsx == true for .jsx / .tsx
         case python
+        case rust
         case none
+    }
+
+    /// Whether this file's functions are extractable at all. Derived from the SAME `language(forPath:)`
+    /// switch `extract` dispatches on, so adding a language widens it automatically — the analyzer uses it
+    /// to decide whether a file is worth reading, and a stale duplicate list here would silently stop a
+    /// newly-supported language from ever being read.
+    static func handles(path: String) -> Bool {
+        if case .none = language(forPath: path) { return false }
+        return true
     }
 
     private static func language(forPath path: String) -> Language {
@@ -46,8 +57,10 @@ enum FunctionExtractor {
             return .jsts(jsx: false)
         case "py":
             return .python
+        case "rs":
+            return .rust
         default:
-            // Deliberate scope: only Swift / JS-TS / Python get function extraction today. Go, Rust, Java,
+            // Deliberate scope: Swift / JS-TS / Python / Rust get function extraction. Go, Java,
             // C/C++, C#, Kotlin, Ruby, PHP, … open with file boxes but NO function glyphs/cards/call-graph
             // (the widest gap vs ParserKit's ~20 highlighter languages); routing them through ParserKit is a
             // tracked follow-up. `FunctionExtractorScopeTests` pins this set so a regression is detectable.
@@ -197,12 +210,21 @@ enum FunctionExtractor {
     /// balanced, so blanking them never unbalances a body match. (Regex literals are NOT special-cased.)
     /// Flags select the language's comment/string styles. Defaults are the JS/TS set (C-style `//` `/* */`
     /// + `'`/`"`/backtick), so existing callers are unchanged; `maskedLines(_:path:)` picks per extension.
+    /// `rustLiterals` adds Rust's multiline `"…"`, `'a` lifetimes vs `'x'` chars, and `r#"…"#` / `b"` / `c"`
+    /// raw/byte strings — required so a `}` inside a raw string cannot desync a `fn` body span.
+    /// `cppRawStrings` adds C++ `R"delim( … )delim"`, which spans lines and can hold verbatim source —
+    /// including a line that looks exactly like an `#include`. Those spans are blanked even when
+    /// `blankStrings` is false, because the C import scan must KEEP ordinary string text (the include's
+    /// spec is quoted) while still never reading a raw string's contents as code.
     static func codeMask(_ lines: [String], slashComments: Bool = true,
                          hashComments: Bool = false, tripleStrings: Bool = false,
-                         rawStrings: Bool = false, blankStrings: Bool = true) -> [[Character]] {
+                         rawStrings: Bool = false, blankStrings: Bool = true,
+                         rustLiterals: Bool = false, cppRawStrings: Bool = false) -> [[Character]] {
         var inStr = false, esc = false, q: Character = "\"", blockDepth = 0
         var inTriple = false, tq: Character = "\"", tEsc = false
         var rawHashes = 0   // Swift raw string #"…"# : count of leading # (0 = not in a raw string)
+        var rustRawHashes = -1   // Rust r#"…"# hash count while inside; -1 = not in a raw string
+        var cppRawDelim: [Character]?   // C++ R"delim(…)delim" delimiter while inside; nil = not in one
         var out: [[Character]] = []
         out.reserveCapacity(lines.count)
         for line in lines {
@@ -232,6 +254,25 @@ enum FunctionExtractor {
                     }
                     row[i] = " "; prev = ch; i += 1; continue
                 }
+                if rustRawHashes >= 0 {                                      // Rust r#"…"# / r"…" (spans lines)
+                    if ch == "\"" {
+                        var m = 0
+                        while m < rustRawHashes, i + 1 + m < row.count, row[i + 1 + m] == "#" { m += 1 }
+                        if m == rustRawHashes {
+                            if blankStrings { row[i] = " "; for k in 0..<m { row[i + 1 + k] = " " } }
+                            rustRawHashes = -1; prev = "\0"; i += 1 + m; continue
+                        }
+                    }
+                    if blankStrings { row[i] = " " }; prev = ch; i += 1; continue
+                }
+                if let delim = cppRawDelim {                                 // C++ R"delim(…)delim" (spans lines)
+                    if ch == ")", cppRawStringCloses(row, at: i, delim: delim) {
+                        let len = delim.count + 2                            // ')' + delim + '"'
+                        for k in 0..<len { row[i + k] = " " }
+                        cppRawDelim = nil; prev = "\0"; i += len; continue
+                    }
+                    row[i] = " "; prev = ch; i += 1; continue                // blanked regardless of blankStrings
+                }
                 if inStr {
                     if esc { esc = false } else if ch == "\\" { esc = true } else if ch == q { inStr = false }
                     if blankStrings { row[i] = " " }   // keep the whole string (delimiters + content) when blankStrings=false
@@ -259,15 +300,91 @@ enum FunctionExtractor {
                     && row[i + 1] == ch && row[i + 2] == ch {                    // """ / ''' open
                     inTriple = true; tq = ch; if blankStrings { row[i] = " "; row[i + 1] = " "; row[i + 2] = " " }; prev = "\0"; i += 3; continue
                 }
-                if ch == "\"" || ch == "'" || ch == "`" {                       // string / template open
+                if rustLiterals, !IdentifierText.isIdentChar(prev), let raw = rustRawStringOpen(row, at: i) {
+                    if blankStrings { for k in 0..<raw.length { row[i + k] = " " } }
+                    rustRawHashes = raw.hashes; prev = "\0"; i += raw.length; continue
+                }
+                if rustLiterals && ch == "'" && isRustLifetime(row, at: i) {
+                    prev = ch; i += 1; continue                               // leave `'a` as code — not a char
+                }
+                if rustLiterals && (ch == "\"" || ch == "'") {                // Rust: no backtick strings
+                    inStr = true; q = ch; if blankStrings { row[i] = " " }; prev = ch; i += 1; continue
+                }
+                if cppRawStrings, !IdentifierText.isIdentChar(prev), let raw = cppRawStringOpen(row, at: i) {
+                    for k in 0..<raw.length { row[i + k] = " " }
+                    cppRawDelim = raw.delim; prev = "\0"; i += raw.length; continue
+                }
+                if !rustLiterals && (ch == "\"" || ch == "'" || ch == "`") {   // string / template open
                     inStr = true; q = ch; if blankStrings { row[i] = " " }; prev = ch; i += 1; continue
                 }
                 prev = ch; i += 1
             }
-            if inStr && q != "`" { inStr = false; esc = false }                 // ' and " do not cross newlines
+            // JS/TS: ' and " do not cross newlines (backticks do). Rust: " spans lines; chars do not.
+            if inStr {
+                if rustLiterals && q == "\"" { /* keep */ }
+                else if q == "`" { /* keep */ }
+                else { inStr = false; esc = false }
+            }
             out.append(row)
         }
         return out
+    }
+
+    /// Rust raw-string opener at `i`: `r`/`br`/`cr` + `#*` + `"`. Returns the hash count and the consumed
+    /// length (prefix + hashes + opening quote). `r#ident` with no `"` is a raw identifier, not a string.
+    private static func rustRawStringOpen(_ row: [Character], at i: Int) -> (hashes: Int, length: Int)? {
+        func match(_ prefix: [Character]) -> (hashes: Int, length: Int)? {
+            guard i + prefix.count <= row.count else { return nil }
+            for k in 0..<prefix.count where row[i + k] != prefix[k] { return nil }
+            var j = i + prefix.count
+            var hashes = 0
+            while j < row.count && row[j] == "#" { hashes += 1; j += 1 }
+            guard j < row.count, row[j] == "\"" else { return nil }
+            return (hashes, j - i + 1)
+        }
+        return match(["c", "r"]) ?? match(["b", "r"]) ?? match(["r"])
+    }
+
+    /// C++ raw-string opener at `i`: an optional encoding prefix (`L` / `u8` / `u` / `U`) + `R"` + the
+    /// delimiter + `(`. Returns the delimiter and the consumed length. Per [lex.string] the delimiter is at
+    /// most 16 characters and excludes whitespace, `(`, `)` and `\` — rejecting those keeps a stray `R"` in
+    /// ordinary text from swallowing the rest of the file.
+    private static func cppRawStringOpen(_ row: [Character], at i: Int) -> (delim: [Character], length: Int)? {
+        var j = i
+        if j < row.count, row[j] == "L" || row[j] == "u" || row[j] == "U" {   // encoding prefix
+            if row[j] == "u", j + 1 < row.count, row[j + 1] == "8" { j += 2 } else { j += 1 }
+        }
+        guard j + 1 < row.count, row[j] == "R", row[j + 1] == "\"" else { return nil }
+        j += 2
+        var delim: [Character] = []
+        while j < row.count, row[j] != "(" {
+            let ch = row[j]
+            guard delim.count < 16, ch != " ", ch != "\t", ch != ")", ch != "\\" else { return nil }
+            delim.append(ch); j += 1
+        }
+        guard j < row.count else { return nil }   // no `(` on this line → not a raw string
+        return (delim, j - i + 1)
+    }
+
+    /// Whether the `)` at `i` begins this raw string's terminator — `)` + the exact delimiter + `"`.
+    private static func cppRawStringCloses(_ row: [Character], at i: Int, delim: [Character]) -> Bool {
+        let quote = i + delim.count + 1
+        guard quote < row.count, row[quote] == "\"" else { return false }
+        for (k, c) in delim.enumerated() where row[i + 1 + k] != c { return false }
+        return true
+    }
+
+    /// `'a` / `'static` / `'outer:` is a lifetime/label, not a char. `'x'` / `'{'` is a char (the ident-start
+    /// byte is immediately closed by `'`). Same disambiguation as ParserKit's RustHighlighter.
+    private static func isRustLifetime(_ row: [Character], at i: Int) -> Bool {
+        guard i + 1 < row.count else { return false }
+        let n = row[i + 1]
+        let isLifeStart = n == "_"
+            || (n >= "a" && n <= "z")
+            || (n >= "A" && n <= "Z")
+        guard isLifeStart else { return false }
+        let closedByTick = i + 2 < row.count && row[i + 2] == "'"
+        return !closedByTick
     }
 
     /// Source with strings + comments blanked to spaces (line/column structure + length preserved) for the
@@ -280,6 +397,8 @@ enum FunctionExtractor {
             return codeMask(lines, slashComments: false, hashComments: true, tripleStrings: true).map { String($0) }
         case "swift":
             return codeMask(lines, tripleStrings: true, rawStrings: true).map { String($0) }   // Swift: """ + #"…"# raw strings
+        case "rs":
+            return codeMask(lines, rustLiterals: true).map { String($0) }
         default:
             return codeMask(lines).map { String($0) }                            // js/ts/jsx/… → C-style + backtick
         }
@@ -636,6 +755,113 @@ enum FunctionExtractor {
     private static func pythonKind(name: String, body: String) -> FunctionKind {
         if name == "main" || body.contains("if __name__") { return .entry }
         if body.contains("yield ") { return .generator }
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.handlerVerbs, requireUppercaseAfter: false) { return .event }
+        if matchesPrefixPattern(name, prefixes: RoleLexicon.factoryVerbs, requireUppercaseAfter: false) {
+            return .factory
+        }
+        return .impure
+    }
+
+    // MARK: - Rust
+
+    private static func extractRust(path: String, content: String) -> [FunctionSymbol] {
+        let lines = content.components(separatedBy: "\n")
+        let mask = codeMask(lines, rustLiterals: true)
+        let maskedLines = mask.map { String($0) }
+        var symbols: [FunctionSymbol] = []
+
+        for idx in lines.indices {
+            guard let name = rustFnName(maskedLines[idx]) else { continue }
+            guard let end = rustFunctionEnd(mask: mask, headerIndex: idx) else { continue }
+            var header = maskedLines[idx]
+            if idx > 0 {
+                let prev = maskedLines[idx - 1].trimmingCharacters(in: .whitespaces)
+                if !prev.isEmpty { header = prev + " " + header }
+            }
+            let kind = rustKind(name: name)
+            symbols.append(FunctionSymbol(name: name, filePath: path, startLine: idx + 1,
+                                           endLine: end, kind: kind,
+                                           isAsync: tokenPresent(header, "async"),
+                                           isExported: tokenPresent(header, "pub")))
+        }
+        return symbols
+    }
+
+    /// Whole-word `fn NAME` (optional `r#` raw ident). `fn(` with no name is a function-pointer type, not a decl.
+    private static func rustFnName(_ line: String) -> String? {
+        var search = line.startIndex
+        while search < line.endIndex {
+            guard let r = line.range(of: "fn", range: search..<line.endIndex) else { return nil }
+            search = r.upperBound
+            guard isWordBoundaryBefore(line, r.lowerBound) else { continue }
+            if r.upperBound < line.endIndex, IdentifierText.isIdentChar(line[r.upperBound]) { continue }
+            var idx = r.upperBound
+            while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" { idx = line.index(after: idx) }
+            // Optional raw ident `r#match`.
+            if idx < line.endIndex, line[idx] == "r" {
+                let afterR = line.index(after: idx)
+                if afterR < line.endIndex, line[afterR] == "#" {
+                    idx = line.index(after: afterR)
+                }
+            }
+            var name = String()
+            while idx < line.endIndex {
+                let ch = line[idx]
+                if IdentifierText.isIdentChar(ch) { name.append(ch); idx = line.index(after: idx) }
+                else { break }
+            }
+            if !name.isEmpty { return name }
+        }
+        return nil
+    }
+
+    /// 1-based end line of the `{…}` body, or nil if the item is a `;` signature (trait/extern, no body).
+    /// Starts at the `fn` keyword so a same-line `impl Foo { fn bar() {} }` does not grab the impl's `{`.
+    /// `->` is skipped so the `>` is not treated as an angle-bracket close.
+    private static func rustFunctionEnd(mask: [[Character]], headerIndex: Int) -> Int? {
+        guard headerIndex < mask.count else { return nil }
+        let header = String(mask[headerIndex])
+        guard let fnRange = rustFnKeywordRange(header) else { return nil }
+        var depth = 0
+        var line = headerIndex
+        var col = header.distance(from: header.startIndex, to: fnRange.upperBound)
+        while line < mask.count {
+            let row = mask[line]
+            while col < row.count {
+                let ch = row[col]
+                if ch == "-", col + 1 < row.count, row[col + 1] == ">" {
+                    col += 2; continue
+                }
+                switch ch {
+                case "(", "[", "<": depth += 1
+                case ")", "]", ">": if depth > 0 { depth -= 1 }
+                case "{" where depth == 0:
+                    return matchClose(mask, fromLine: line, fromCol: col, open: "{", close: "}").line + 1
+                case ";" where depth == 0:
+                    return nil
+                default: break
+                }
+                col += 1
+            }
+            line += 1; col = 0
+        }
+        return nil
+    }
+
+    private static func rustFnKeywordRange(_ line: String) -> Range<String.Index>? {
+        var search = line.startIndex
+        while search < line.endIndex {
+            guard let r = line.range(of: "fn", range: search..<line.endIndex) else { return nil }
+            search = r.upperBound
+            guard isWordBoundaryBefore(line, r.lowerBound) else { continue }
+            if r.upperBound < line.endIndex, IdentifierText.isIdentChar(line[r.upperBound]) { continue }
+            return r
+        }
+        return nil
+    }
+
+    private static func rustKind(name: String) -> FunctionKind {
+        if name == "main" { return .entry }
         if matchesPrefixPattern(name, prefixes: RoleLexicon.handlerVerbs, requireUppercaseAfter: false) { return .event }
         if matchesPrefixPattern(name, prefixes: RoleLexicon.factoryVerbs, requireUppercaseAfter: false) {
             return .factory

@@ -165,10 +165,10 @@ final class BaseClusteringTests: XCTestCase {
     /// E1 — the relative-import resolver handles `.`/`..`, extension inference, and index barrels.
     func testResolveRelativeImport() {
         let known: Set<String> = ["src/store/api.ts", "src/store/index.ts", "src/util/x.tsx"]
-        XCTAssertEqual(BaseClustering.resolveRelativeImport(importer: "src/roles/guardian/home.ts", spec: "../../store/api", known: known), "src/store/api.ts")
-        XCTAssertEqual(BaseClustering.resolveRelativeImport(importer: "src/a/b/c.ts", spec: "../../util/x", known: known), "src/util/x.tsx")
-        XCTAssertEqual(BaseClustering.resolveRelativeImport(importer: "src/x/y.ts", spec: "../store", known: known), "src/store/index.ts")  // barrel
-        XCTAssertNil(BaseClustering.resolveRelativeImport(importer: "src/a.ts", spec: "react", known: known), "non-relative → nil")
-        XCTAssertNil(BaseClustering.resolveRelativeImport(importer: "src/a.ts", spec: "./missing", known: known))
+        XCTAssertEqual(BaseClustering.resolveInternalImport(importer: "src/roles/guardian/home.ts", spec: "../../store/api", known: known), "src/store/api.ts")
+        XCTAssertEqual(BaseClustering.resolveInternalImport(importer: "src/a/b/c.ts", spec: "../../util/x", known: known), "src/util/x.tsx")
+        XCTAssertEqual(BaseClustering.resolveInternalImport(importer: "src/x/y.ts", spec: "../store", known: known), "src/store/index.ts")  // barrel
+        XCTAssertNil(BaseClustering.resolveInternalImport(importer: "src/a.ts", spec: "react", known: known), "non-relative → nil")
+        XCTAssertNil(BaseClustering.resolveInternalImport(importer: "src/a.ts", spec: "./missing", known: known))
     }
 }

@@ -9,7 +9,7 @@ final class BuildProgressTests: XCTestCase {
     typealias BP = AppModel.BuildProgress
 
     // The order the analyzer actually emits phases in.
-    private let order: [BP.Phase] = [.reading, .analyzing, .linking, .effects, .composing]
+    private let order: [BP.Phase] = [.reading, .analyzing, .masking, .linking, .effects, .composing]
 
     /// No phase's band overlaps the next: the bar only ever moves forward as phases advance.
     func testPhaseBandsAreMonotonic() {
@@ -29,7 +29,10 @@ final class BuildProgressTests: XCTestCase {
         for phase in [BP.Phase.analyzing, .linking, .effects] {
             let a = BP(phase: phase, done: 10, total: 100).fraction
             let b = BP(phase: phase, done: 90, total: 100).fraction
-            let want: [BP.Phase: (Double, Double)] = [.analyzing: (0.104, 0.456), .linking: (0.535, 0.815), .effects: (0.862, 0.958)]
+            // `analyzing` narrowed from 0.06–0.50 to 0.06–0.42 when `masking` was given its own band
+            // (0.42–0.50): the masked-source build is thousands of files on a big repo and used to happen
+            // silently inside the analyzing band's final jump.
+            let want: [BP.Phase: (Double, Double)] = [.analyzing: (0.096, 0.384), .linking: (0.535, 0.815), .effects: (0.862, 0.958)]
             XCTAssertEqual(a, want[phase]!.0, accuracy: 1e-9, "\(phase) at 10%")
             XCTAssertEqual(b, want[phase]!.1, accuracy: 1e-9, "\(phase) at 90%")
         }
@@ -39,12 +42,15 @@ final class BuildProgressTests: XCTestCase {
     func testBoundsAndIndeterminacy() {
         for phase in order {
             let f = BP(phase: phase, done: 50, total: 100).fraction
-            let atHalf: [BP.Phase: Double] = [.reading: 0.03, .analyzing: 0.28, .linking: 0.675, .effects: 0.91, .composing: 1.0]
+            let atHalf: [BP.Phase: Double] = [.reading: 0.03, .analyzing: 0.24, .masking: 0.46,
+                                              .linking: 0.675, .effects: 0.91, .composing: 1.0]
             XCTAssertEqual(f, atHalf[phase]!, accuracy: 1e-9, "\(phase) at done=50/total=100")
         }
         XCTAssertEqual(BP(phase: .composing, done: 0, total: 0).fraction, 1.0, accuracy: 0.0001)
         XCTAssertTrue(BP(phase: .reading, done: 0, total: 0).isIndeterminate)
-        for phase in [BP.Phase.analyzing, .linking, .effects, .composing] {
+        // `reading` is determinate once the loader can count files (it reports statted-file counts now).
+        XCTAssertFalse(BP(phase: .reading, done: 1, total: 10).isIndeterminate)
+        for phase in [BP.Phase.analyzing, .masking, .linking, .effects, .composing] {
             XCTAssertFalse(BP(phase: phase, done: 0, total: 10).isIndeterminate, "\(phase) drives the linear bar")
         }
     }
