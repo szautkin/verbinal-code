@@ -773,7 +773,8 @@ struct BoardViewport: NSViewRepresentable {
             baseLinks: AppModel.shared.baseLinksForBuild, collapsedBases: AppModel.shared.collapsedBasesForBuild,
             hubBases: AppModel.shared.hubBasesForBuild, dimmedBases: AppModel.shared.dimmedBasesForBuild,
             focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
-            rotations: AppModel.shared.plateRotations, mode: viewMode)
+            rotations: AppModel.shared.plateRotations, mode: viewMode,
+            globalTreemap: AppModel.shared.globalTreemap)   // the same once-per-file-list treemap the offsets used
         coord.buildingVersion = v
         Self.buildQueue.async {
             let board = BoardScene.build(request)

@@ -20,6 +20,18 @@ struct Memoized<Value> {
     }
 }
 
+/// `Memoized`, keyed by any `Equatable` value instead of a version counter — for caches whose real inputs are
+/// narrower than a counter that bumps for unrelated reasons.
+struct KeyedMemo<Key: Equatable, Value> {
+    private var cache: (key: Key, value: Value)?
+    mutating func value(for key: Key, _ compute: () -> Value) -> Value {
+        if let c = cache, c.key == key { return c.value }
+        let v = compute()
+        cache = (key, v)
+        return v
+    }
+}
+
 // Shared app state both the board and the tree read. A singleton so the menu (⌘O) and
 // the empty-state button can reach the same instance the views observe.
 @MainActor
@@ -940,13 +952,28 @@ final class AppModel: ObservableObject {
     var plateRotations: [String: simd_quatf] {
         (platesEnabled || galaxyMode || basesMode) ? overlay.plateRotations.mapValues { simd_quatf(stored: $0) } : [:]
     }
-    private var displayRepoMemo = Memoized<RepoModel?>()
+    /// Everything the board's FILE LIST depends on — and nothing else: the repo + its analysis
+    /// (`analysisVersion`, bumped by every repo load and every skip edit), the two skip-override sets, and the
+    /// noise display. `displayRepo` and `globalTreemap` are memoized on this rather than on `sceneVersion`,
+    /// which bumps for selection, overlay and collapse edits that never change the file list — on a
+    /// 506,894-file checkout each of those re-filtered every file and re-ran the whole-board treemap.
+    struct LayoutInputs: Equatable {
+        let analysisVersion: Int
+        let excludedDirs: Set<String>
+        let includedDirs: Set<String>
+        let noiseDisplay: NoiseDisplay
+    }
+    var layoutInputs: LayoutInputs {
+        LayoutInputs(analysisVersion: analysisVersion, excludedDirs: overlay.excludedDirs,
+                     includedDirs: overlay.includedDirs, noiseDisplay: noiseDisplay)
+    }
+    private var displayRepoMemo = KeyedMemo<LayoutInputs, RepoModel?>()
     /// The repo as the BOARD lays it out: low-signal files shrunk or hidden per `noiseDisplay`. ALL layout
     /// (BoardScene's treemap + plate / galaxy / onion offsets) reads this, so positions stay consistent; the
-    /// Files panel / tree / LOC readouts use the real `repo`. Memoized by sceneVersion (a no-op vs `repo`
+    /// Files panel / tree / LOC readouts use the real `repo`. Memoized on `layoutInputs` (a no-op vs `repo`
     /// when the mode is `.real`).
     var displayRepo: RepoModel? {
-        displayRepoMemo.value(at: sceneVersion) {
+        displayRepoMemo.value(for: layoutInputs) {
             analysisRepo.map { base in   // skipped dirs already removed; noiseDisplay shrinks/hides on top
                 switch noiseDisplay {
                 case .real:   return base
@@ -955,6 +982,12 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+    private var globalTreemapMemo = KeyedMemo<LayoutInputs, GlobalTreemap?>()
+    /// The whole-board treemap of `displayRepo`, computed once per file list and shared by the offsets below
+    /// and the off-main scene build (`BoardBuildRequest.globalTreemap`).
+    var globalTreemap: GlobalTreemap? {
+        globalTreemapMemo.value(for: layoutInputs) { displayRepo.map(GlobalTreemap.init(repo:)) }
     }
 
     // CodeWorld History — the commit timeline (right-panel tab). Selecting a commit shows its affected
@@ -2353,8 +2386,8 @@ final class AppModel: ObservableObject {
         memberOffsetsMemo.value(at: sceneVersion) {
             var offs: [String: SIMD2<Float>] = [:]
             // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
-            let centers: [String: SIMD2<Float>] = (overlay.groups.contains { $0.scatter != 0 } && displayRepo != nil)
-                ? Self.treemapCenters(repo: displayRepo!) : [:]
+            let centers: [String: SIMD2<Float>] = overlay.groups.contains { $0.scatter != 0 }
+                ? (globalTreemap?.centers ?? [:]) : [:]
             for g in overlay.groups where g.dx != 0 || g.dz != 0 || g.scatter != 0 {
                 let translate = SIMD2<Float>(g.dx, g.dz)
                 let files = Set(groupMembers(g.id).compactMap { Self.fileOfNode($0) })
@@ -2375,11 +2408,12 @@ final class AppModel: ObservableObject {
             // Spatial layout modes (galaxy wins over grid plates): relocate every file into its module's plate;
             // composes additively with any group nudges above. Layout-only — boxes / links / picks / highlights /
             // walkers all follow the offset, no renderer change.
+            let treeCenters = globalTreemap?.centers   // computed once per file list, not per scene change
             let plates = galaxyMode
-                ? Self.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs)
+                ? BoardLayout.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs, centers: treeCenters)
                 : basesMode
-                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile, slabZones: slabZonesForBuild)   // EFFECTIVE: slab files pack into the slab's free zone (centre/radius), auto-bases cluster by content
-                    : (platesEnabled ? Self.plateFileOffsets(repo: displayRepo) : nil)
+                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile, slabZones: slabZonesForBuild, centers: treeCenters)   // EFFECTIVE: slab files pack into the slab's free zone (centre/radius), auto-bases cluster by content
+                    : (platesEnabled ? BoardLayout.plateFileOffsets(repo: displayRepo, centers: treeCenters) : nil)
             if let plates {
                 for (f, o) in plates { offs[f, default: .zero] += o }
             }

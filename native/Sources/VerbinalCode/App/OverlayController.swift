@@ -59,7 +59,7 @@ final class OverlayController {
     /// Idempotent — offsets are computed from the un-offset treemap, not the current arrangement.
     func applyOnionLayout(spacing: Float) {
         guard let repo = model.repo else { return }
-        let centers = AppModel.treemapCenters(repo: model.displayRepo ?? repo)
+        let centers = model.globalTreemap?.centers ?? AppModel.treemapCenters(repo: repo)
         let golden = 2.39996323   // ~137.5° — spreads same-radius rings so clusters don't stack
         for (i, g) in model.overlay.groups.enumerated() {
             let pts = groupMembers(g.id).compactMap { AppModel.fileOfNode($0).flatMap { centers[$0] } }

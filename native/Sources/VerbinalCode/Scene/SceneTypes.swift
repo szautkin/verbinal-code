@@ -129,6 +129,8 @@ struct BoardBuildRequest {
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var mode: ViewMode
+    var globalTreemap: GlobalTreemap? = nil               // the repo-wide treemap, precomputed once per file list;
+                                                         // used only if it `matches` `repo`, else computed here
 }
 
 // The renderable board: instances grouped by shape class (one draw call each), the pick

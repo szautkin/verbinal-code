@@ -10,11 +10,7 @@ enum BoardLayout {
     /// File path → its (un-offset) treemap centre on the board — the deterministic base layout the onion
     /// arranger computes ring offsets against.
     nonisolated static func treemapCenters(repo: RepoModel) -> [String: SIMD2<Float>] {
-        let b = Glossary.boardSize
-        let (cells, _) = TreemapLayout.compute(files: repo.files, rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
-        var out: [String: SIMD2<Float>] = [:]
-        for (file, r) in cells { out[file.path] = SIMD2<Float>(r.centerX, r.centerZ) }
-        return out
+        GlobalTreemap(repo: repo).centers
     }
 
     /// File-path → XZ offset that relocates each file from its global treemap spot into its MODULE's plate.
@@ -23,7 +19,7 @@ enum BoardLayout {
     /// is "spatial separation, not one plate but many" carried entirely by the offsets seam — so the
     /// renderer, picks, highlights and walkers all follow with no scene/renderer change. Deterministic
     /// (modules sorted). Returns nil when there's nothing to separate (≤1 module).
-    nonisolated static func plateFileOffsets(repo: RepoModel?) -> [String: SIMD2<Float>]? {
+    nonisolated static func plateFileOffsets(repo: RepoModel?, centers: [String: SIMD2<Float>]? = nil) -> [String: SIMD2<Float>]? {
         guard let repo, repo.files.count > 1 else { return nil }
         var byModule: [String: [FileEntry]] = [:]
         for f in repo.files {
@@ -32,7 +28,7 @@ enum BoardLayout {
         }
         guard byModule.count > 1 else { return nil }   // one module → no separation to do
 
-        let global = Self.treemapCenters(repo: repo)
+        let global = centers ?? Self.treemapCenters(repo: repo)   // the cached `GlobalTreemap` when the caller has one
         let b = Glossary.boardSize * 1.6   // give the separated plates more total room than a single board
         // 1) lay out the MODULES as weighted pseudo-cells (area ∝ total LOC), sorted for determinism.
         let modulePseudo = byModule.keys.sorted().map { mod in
@@ -63,7 +59,8 @@ enum BoardLayout {
     /// `BoardScene`'s `plateKeyOf` fallback so the slab and the offsets agree). Deterministic (bases sorted);
     /// wider inter-island gap than plates so the islands read as genuinely separated. nil if ≤1 base.
     nonisolated static func baseFileOffsets(repo: RepoModel?, baseByFile: [String: String],
-                                            slabZones: [String: SlabZone] = [:]) -> [String: SIMD2<Float>]? {
+                                            slabZones: [String: SlabZone] = [:],
+                                            centers: [String: SIMD2<Float>]? = nil) -> [String: SIMD2<Float>]? {
         guard let repo, repo.files.count > 1 else { return nil }
         var byBase: [String: [FileEntry]] = [:]
         for f in repo.files {
@@ -72,7 +69,7 @@ enum BoardLayout {
         }
         guard byBase.count > 1 || !slabZones.isEmpty else { return nil }   // one base, no slabs → nothing to separate
 
-        let global = Self.treemapCenters(repo: repo)
+        let global = centers ?? Self.treemapCenters(repo: repo)   // the cached `GlobalTreemap` when the caller has one
         var offs: [String: SIMD2<Float>] = [:]
 
         // Slab keys with an explicit free-zone: their files pack into a DISC at the zone centre — the
@@ -170,11 +167,12 @@ enum BoardLayout {
     /// Volatility-Galaxy XZ offsets (§6 / "Volatility Galaxy") from the shared smooth spiral placement.
     /// Reuses the offsets seam (deterministic; nil for ≤1 module).
     nonisolated static func galaxyFileOffsets(repo: RepoModel?, functionsByFile: [String: [FunctionSymbol]],
-                                              externalRefs: [ExternalRef]) -> [String: SIMD2<Float>]? {
+                                              externalRefs: [ExternalRef],
+                                              centers: [String: SIMD2<Float>]? = nil) -> [String: SIMD2<Float>]? {
         guard let repo, repo.files.count > 1 else { return nil }
         let placement = Self.galaxyPlacement(repo: repo, functionsByFile: functionsByFile, externalRefs: externalRefs)
         guard placement.count > 1 else { return nil }
-        let global = Self.treemapCenters(repo: repo)
+        let global = centers ?? Self.treemapCenters(repo: repo)   // the cached `GlobalTreemap` when the caller has one
         var byModule: [String: [FileEntry]] = [:]
         for f in repo.files {
             let top = f.path.contains("/") ? String(f.path.prefix(while: { $0 != "/" })) : "·root"

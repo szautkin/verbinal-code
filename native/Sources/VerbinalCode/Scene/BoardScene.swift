@@ -92,7 +92,8 @@ enum BoardScene {
         let board = Glossary.boardSize
         let depth = Glossary.undergroundDepth
         let boardRect = Rect(x: -board / 2, z: -board / 2, w: board, d: board)
-        let (fileCells, dirRegions) = TreemapLayout.compute(files: r.repo.files, rect: boardRect)
+        let (fileCells, dirRegions) = r.globalTreemap.flatMap { $0.matches(r.repo) ? ($0.cells, $0.regions) : nil }
+            ?? TreemapLayout.compute(files: r.repo.files, rect: boardRect)
         // Hidden tiers aren't emitted. Cross-tier links auto-skip: their endpoint positions only exist
         // when both endpoints' tiers are emitted (a riser needs its file; a beam needs its function).
         let showSky = r.visibleTiers.contains(.sky)

@@ -153,3 +153,36 @@ enum TreemapLayout {
         return rects
     }
 }
+
+/// The repo-wide squarified treemap every board layout starts from — one cell per file over the board square,
+/// plus the directory regions. A pure function of the file list.
+///
+/// It used to be recomputed on EVERY scene change, twice: once on the main actor for the island / plate offsets
+/// (`BoardLayout.treemapCenters` — 88% of `memberFileOffsets`, 1.3 s on a 506,894-file checkout) and again
+/// off-main for the scene (`BoardScene.computeLayout` — 53% of the build). Selection, overlay edits and island
+/// collapse never change it, so `AppModel` computes it once per file list and hands the same value to both.
+struct GlobalTreemap {
+    /// The file list this was computed from — what `matches` compares against.
+    let files: [FileEntry]
+    let cells: [(FileEntry, Rect)]
+    let regions: [(String, Rect, Int)]
+    let centers: [String: SIMD2<Float>]
+
+    init(repo: RepoModel) {
+        let b = Glossary.boardSize
+        let (cells, regions) = TreemapLayout.compute(files: repo.files, rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
+        var centers: [String: SIMD2<Float>] = [:]
+        centers.reserveCapacity(cells.count)
+        for (file, r) in cells { centers[file.path] = SIMD2<Float>(r.centerX, r.centerZ) }
+        self.files = repo.files
+        self.cells = cells
+        self.regions = regions
+        self.centers = centers
+    }
+
+    /// Whether this treemap was computed from exactly `repo`'s file list (same paths and weights, same order) —
+    /// the guard a consumer handed a cached value checks before trusting it over computing its own.
+    /// O(1) in the normal case: `AppModel` hands the SAME memoized file array to both sides, and `Array ==`
+    /// returns at once for a shared buffer; any other array is compared element by element.
+    func matches(_ repo: RepoModel) -> Bool { files == repo.files }
+}
