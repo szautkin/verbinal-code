@@ -39,6 +39,7 @@ struct ContentView: View {
         HSplitView {
             ZStack(alignment: .topLeading) {
                 BoardViewport(repo: model.displayRepo,   // low-signal files shrunk/hidden per noiseDisplay
+                              skeleton: model.skeleton,   // a load's Tier 0 preview, shown until the real board lands
                               functionsByFile: model.functionsByFile,
                               importsByFile: model.importsByFile,
                               callEdges: model.callEdges,

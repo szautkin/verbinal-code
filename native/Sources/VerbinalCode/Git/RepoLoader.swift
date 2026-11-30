@@ -121,6 +121,15 @@ enum RepoLoader {
         return walk(root: root, maxFiles: maxFiles).paths
     }
 
+    /// Tier 0: the repo's TRACKED files with their index-recorded sizes, from git's index alone — no working-tree
+    /// walk (the `--others` untracked scan is 3.6 s of the 4.4 s Chromium listing) and no file reads. nil when
+    /// this is not a git repo, git fails, or the index output is not in the expected shape. It is a PREVIEW of
+    /// the load, not a substitute: untracked files and current sizes arrive with the full `loadOutcome`.
+    static func indexEntries(root: String) -> [(path: String, size: Int)]? {
+        guard let raw = git.run(["-C", root, "ls-files", "-z", "--debug"]), !raw.isEmpty else { return nil }
+        return GitParse.indexEntries(raw)
+    }
+
     /// Legacy name — the watcher's cheap membership oracle (now walk-capable). `maxFiles` has NO default on
     /// purpose: it must be the cap the board was loaded with (`AppModel.effectiveFileLimit`), and a silent
     /// 6000 default is exactly how "Show all" got undone by the next save.

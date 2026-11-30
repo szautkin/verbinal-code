@@ -182,11 +182,26 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
    `find_callers` / `find_cycles` / `highlight_cycles` replies state the gate instead of answering from an
    empty graph; `get_repo_summary` reports `callGraph: built | off`. The live watcher now honours the gate
    too (it could rebuild the whole-repo graph on a save) and reloads in full when a batch crosses it.
-5. Tier 0 skeleton from the listing; split "show all files" (cheap, geometry) from "analyze all files".
-6. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
-7. Git co-change coupling as the Tier-1 ribbon source.
-8. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
-9. Recursive worlds.
+5. ~~Tier 0 skeleton from the listing~~ — **landed** (2026-11-30), in two steps, each measured on Chromium first:
+   - *A federation's islands come from structure.* Imports never move a Chromium island (100% of files on the
+     same island with or without them, and by bytes vs LOC — the 52 top-level folders fill the island cap),
+     yet every analysis change paid 3.7 s `CodeGraph.build` + 11.2 s clustering **on the main actor**. Past
+     `aggregateAboveFiles`, islands now come from `BaseClustering.structural` (the same split/prune core as
+     `cluster`, over a `DirectoryIndex`) and links from imports resolved without a graph: 3.5 s, identical bases
+     and identical 565 links (`StructuralPartitionRealRepoTests`).
+   - *Tier 0 paint.* `git ls-files -z --debug` gives every indexed path with its size in 0.26 s (the listing
+     was 4.4 s, 3.6 s of it the untracked `--others` scan). `RepoSkeleton` partitions that with the same
+     `structural` and builds a slab-only board from stand-ins, BESIDE the full load: preview at 2.6 s, real
+     repo at 15.4 s (not delayed), same islands (`Tier0RealRepoTests`).
+   - Still per-file at this tier (the next increment): the island layout is 1.5 s of main-thread work per
+     scene change (`memberFileOffsets` over all 506,894 files) and the aggregated `BoardScene.build` 4.2 s
+     off-main — for islands that are collapsed and draw no files. The full load still reads every file for
+     LOC (~13 s) and whole-repo analysis still runs after it.
+6. Collapsed islands skip per-file geometry: layout and scene build priced per ISLAND until one is expanded.
+7. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
+8. Git co-change coupling as the Tier-1 ribbon source.
+9. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
+10. Recursive worlds.
 
 ## 8. Open questions
 
@@ -195,5 +210,5 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
   dependencies (GN `deps`, `Cargo.toml`, `package.json`) and nowhere else.
 - **History depth** for co-change: how many commits before the signal saturates? Needs measuring.
 - **Persistence**: Tier 1 results are stable across sessions — do they belong in the MetaRepo snapshot?
-- **Cap value 32** is measured-but-arbitrary. If scoped resolution lands (increment 8), multiplicity drops
+- **Cap value 32** is measured-but-arbitrary. If scoped resolution lands (increment 9), multiplicity drops
   inside a subsystem and the cap may become nearly inert — which would be the healthy outcome.

@@ -7,6 +7,9 @@ import AppKit
 // to show all three tiers (underground / surface / sky). Reports click/hover targets up.
 struct BoardViewport: NSViewRepresentable {
     let repo: RepoModel?
+    /// A load's Tier 0 preview (`RepoSkeleton`): while set, the board shows its prebuilt islands instead of
+    /// building `repo` — which during the preview is still the PREVIOUS repo, or nil.
+    var skeleton: RepoSkeleton? = nil
     let functionsByFile: [String: [FunctionSymbol]]
     let importsByFile: [String: [ImportSpec]]
     let callEdges: [CallEdge]
@@ -741,6 +744,12 @@ struct BoardViewport: NSViewRepresentable {
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1; coord.appliedVersion = v
             applyBuiltBoard(board, to: coord); return
         }
+        if let sk = skeleton {                       // Tier 0: the preview is already built — apply it as is
+            coord.buildingVersion = -1                 // and drop any build still running for the previous repo
+            coord.appliedVersion = v
+            applyBuiltBoard(sk.board, to: coord)
+            return
+        }
         if coord.buildingVersion == v { return }   // a build for this version is already in flight
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
         guard let repo = repo else {                // empty board — no heavy build, apply straight away
@@ -868,9 +877,12 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedLinkSig = nil       // re-feed the visible links against the rebuilt scene
         AppModel.shared.livePlateDragCenter = nil   // rebuild landed → focusPoint(id) is now the moved position; the card hands off from the held drag-centre to it with no jump
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
-        // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection.
-        if let r = repo, coord.appliedRepoRoot != r.root, let cam = coord.camera {
-            coord.appliedRepoRoot = r.root
+        // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection. A Tier 0
+        // preview frames under its own key, so it is framed even when it previews the repo already on screen
+        // (Show all: a 506,894-file world in a 6,000-file camera), and the real board frames again after it.
+        let frameKey = skeleton.map { "tier0:" + $0.root } ?? repo?.root
+        if let key = frameKey, coord.appliedRepoRoot != key, let cam = coord.camera {
+            coord.appliedRepoRoot = key
             let box = Self.sceneBox(board)
             cam.elevation = 0.5                     // pose BEFORE the fit — the fit reads azimuth/elevation
             cam.azimuth = 0.7

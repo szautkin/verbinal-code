@@ -8,12 +8,20 @@ struct RepoScaleNotices: View {
     @ObservedObject var model: AppModel
 
     /// Whether any notice applies — the caller mounts the stack only then.
-    static func isShowing(_ model: AppModel) -> Bool { model.isRepoTruncated || model.callGraphOff }
+    static func isShowing(_ model: AppModel) -> Bool {
+        model.skeleton != nil || model.isRepoTruncated || model.callGraphOff
+    }
 
     var body: some View {
         VStack(spacing: 6) {
-            if model.isRepoTruncated { TruncatedRepoBanner(model: model) }
-            if model.callGraphOff { CallGraphOffBanner(model: model) }
+            // A Tier 0 preview is on screen: the other notices describe the PREVIOUS repo (still loaded behind
+            // it), so only the preview's own notice shows until the real board lands.
+            if let sk = model.skeleton {
+                SkeletonPreviewBanner(skeleton: sk)
+            } else {
+                if model.isRepoTruncated { TruncatedRepoBanner(model: model) }
+                if model.callGraphOff { CallGraphOffBanner(model: model) }
+            }
         }
         .padding(.top, model.mcpInfo == nil ? 56 : 96)   // clear the info banner when both are up
     }
@@ -63,6 +71,22 @@ struct CallGraphOffBanner: View {
         }
         .scaleNoticeCapsule()
         .help(model.callGraphOffNote)
+    }
+}
+
+/// The board is a Tier 0 preview (`RepoSkeleton`): islands from git's index, sized by bytes, while the full load
+/// reads the files. Says what it is, so slabs without files or links read as "not yet", not as the result.
+struct SkeletonPreviewBanner: View {
+    let skeleton: RepoSkeleton
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.dashed").foregroundStyle(.orange)
+            Text("Preview from git's index · \(skeleton.partition.bases.count) islands, \(skeleton.fileCount.formatted()) files · reading…")
+                .font(.system(size: 11, design: .monospaced))
+        }
+        .scaleNoticeCapsule()
+        .help("The island map is drawn from git's index before any file is read, sized by each island's share of the repo's bytes. Files, links and line counts arrive when the load finishes.")
     }
 }
 

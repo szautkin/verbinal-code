@@ -45,6 +45,53 @@ enum GitParse {
         }
     }
 
+    /// `git ls-files -z --debug` → each indexed path with the SIZE git's index recorded for it (the stat data
+    /// from the last index refresh — the working-tree size for every file not modified since). One git call,
+    /// no per-file syscalls: 0.26 s for Chromium's 506,894 entries, where `lstat`-ing them took 3.6 s.
+    ///
+    /// The format is fixed by git: the NUL-terminated path, then exactly five debug lines —
+    /// `  ctime: …`, `  mtime: …`, `  dev: …\tino: …`, `  uid: …\tgid: …`, `  size: N\tflags: F`. Parsing is
+    /// STRICT: anything else (an older or newer git that prints a different block) returns nil, so the caller
+    /// falls back to the normal load instead of mis-reading sizes. Duplicate paths (a conflicted file's index
+    /// stages) are kept once, first wins — as `nulPaths` does.
+    static func indexEntries(_ raw: String) -> [(path: String, size: Int)]? {
+        var raw = raw
+        return raw.withUTF8 { buf -> [(path: String, size: Int)]? in
+            let ctime = Array("  ctime: ".utf8), size = Array("  size: ".utf8)
+            func starts(_ prefix: [UInt8], at i: Int) -> Bool {
+                guard i + prefix.count <= buf.count else { return false }
+                for k in 0..<prefix.count where buf[i + k] != prefix[k] { return false }
+                return true
+            }
+            var out: [(path: String, size: Int)] = []
+            var seen = Set<String>()
+            var i = 0
+            while i < buf.count {
+                var j = i
+                while j < buf.count, buf[j] != 0 { j += 1 }
+                guard j < buf.count, j > i else { return nil }                       // a path, NUL-terminated
+                let path = String(decoding: UnsafeBufferPointer(rebasing: buf[i..<j]), as: UTF8.self)
+                i = j + 1
+                guard starts(ctime, at: i) else { return nil }
+                for _ in 0..<4 {                                                      // ctime, mtime, dev/ino, uid/gid
+                    while i < buf.count, buf[i] != 0x0A { i += 1 }
+                    guard i < buf.count else { return nil }
+                    i += 1
+                }
+                guard starts(size, at: i) else { return nil }
+                i += size.count
+                var value = 0, digits = 0
+                while i < buf.count, buf[i] >= 0x30, buf[i] <= 0x39 { value = value * 10 + Int(buf[i] - 0x30); i += 1; digits += 1 }
+                guard digits > 0 else { return nil }
+                while i < buf.count, buf[i] != 0x0A { i += 1 }                       // the rest: "\tflags: F"
+                guard i < buf.count else { return nil }
+                i += 1
+                if seen.insert(path).inserted { out.append((path, value)) }
+            }
+            return out
+        }
+    }
+
     static func nulPaths(_ raw: String) -> [String] {
         var seen = Set<String>(); var out: [String] = []
         for p in raw.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) where seen.insert(p).inserted { out.append(p) }

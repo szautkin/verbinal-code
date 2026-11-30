@@ -389,7 +389,7 @@ final class AppModel: ObservableObject {
     /// become islands, so a legitimately-named nested dir (`src/components/build/…`) is never touched. This list
     /// holds the NON-dot names; every dot-directory (`.github`, `.husky`, `.venv`, …) is skipped by the rule in
     /// `isDefaultSkipName` without being enumerated. A repo can SHOW any of these via `overlay.includedDirs`.
-    static let defaultSkipDirs: Set<String> = [
+    nonisolated static let defaultSkipDirs: Set<String> = [
         // vendored / dependencies
         "node_modules", "bower_components", "jspm_packages", "vendor", "Pods", "Carthage",
         // build / generated output
@@ -401,25 +401,25 @@ final class AppModel: ObservableObject {
     ]
     /// Whether a TOP-LEVEL directory NAME is hidden by the built-in default policy: any dot-directory, or a name
     /// in `defaultSkipDirs`. (Pure policy — the per-repo `includedDirs` override is applied by the callers.)
-    static func isDefaultSkipName(_ dir: String) -> Bool {
+    nonisolated static func isDefaultSkipName(_ dir: String) -> Bool {
         guard !dir.isEmpty else { return false }
         return dir.hasPrefix(".") || defaultSkipDirs.contains(dir)
-    }
-    /// True if `path`'s top-level dir is hidden by the default policy and the repo hasn't overridden it. Only
-    /// applies to paths INSIDE a directory (a root-level file like `.gitignore` is kept — it's not an island).
-    private func isDefaultSkipped(_ path: String) -> Bool {
-        guard let slash = path.firstIndex(of: "/") else { return false }
-        let top = String(path[..<slash])
-        return Self.isDefaultSkipName(top) && !overlay.includedDirs.contains(top)
     }
     /// True if `path` is dropped from the board / code graph / clustering — either it lives under a directory the
     /// user explicitly skipped (`overlay.excludedDirs`, self + everything beneath), or its top-level dir is a
     /// built-in default-skip (dot-dir / vendored / build, see `defaultSkipDirs`) the repo hasn't un-hidden. The
     /// raw `repo` (Files tree) is unaffected.
     func isFileExcluded(_ path: String) -> Bool {
-        if !overlay.excludedDirs.isEmpty,
-           overlay.excludedDirs.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return true }
-        return isDefaultSkipped(path)
+        Self.isExcluded(path, excludedDirs: overlay.excludedDirs, includedDirs: overlay.includedDirs)
+    }
+    /// The exclusion rule as a pure function of the repo's two override sets — so work OFF the main actor (the
+    /// Tier 0 skeleton) skips exactly what the board skips. An explicit user skip wins; otherwise a path
+    /// inside a default-skipped top-level dir is hidden unless the repo un-hid that dir.
+    nonisolated static func isExcluded(_ path: String, excludedDirs: Set<String>, includedDirs: Set<String>) -> Bool {
+        if !excludedDirs.isEmpty, excludedDirs.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return true }
+        guard let slash = path.firstIndex(of: "/") else { return false }
+        let top = String(path[..<slash])
+        return isDefaultSkipName(top) && !includedDirs.contains(top)
     }
     /// True if the given TOP-LEVEL directory is currently hidden from the archipelago — by an explicit user skip
     /// OR by the default policy (unless the repo un-hid it). Drives the panel's hidden/visible state.
@@ -1072,6 +1072,27 @@ final class AppModel: ObservableObject {
             + "\(Self.defaultFileLimit.formatted()) files to get call links back."
     }
 
+    // MARK: Tier 0 — the shape before the load
+    //
+    // A load that will put a FEDERATION on the board (past `aggregateAboveFiles`) first paints its islands from
+    // git's index (`RepoSkeleton`), then carries on with the full load; `setRepo` replaces the preview with the
+    // real board. Nothing else reads the preview: it is a picture of what is coming, not a repo.
+    @Published private(set) var skeleton: RepoSkeleton?
+
+    /// Show a load's Tier 0 preview — unless a newer load already superseded it.
+    func showSkeleton(_ sk: RepoSkeleton, gen: Int) {
+        guard gen == loadGen else { return }
+        skeleton = sk
+        animateNextReveal = true   // the preview rises in like a fresh board
+        sceneVersion += 1
+    }
+
+    /// Whether a load with this cap and this many indexed files paints a Tier 0 preview first: only when the
+    /// board it ends in is a federation. Below that the full load is quick and the preview would only flash.
+    nonisolated static func paintsSkeleton(indexedFiles: Int, fileCap: Int, threshold: Int) -> Bool {
+        min(indexedFiles, fileCap) > threshold
+    }
+
     /// Files the open repo actually contains — `> repo.files.count` exactly when the load was truncated.
     @Published private(set) var repoTotalFiles = 0
     /// How many files the cap left off the board (0 when everything is shown).
@@ -1173,8 +1194,26 @@ final class AppModel: ObservableObject {
         loadGen += 1; let gen = loadGen   // join the supersede protocol so a stale load can't win
         buildProgress = BuildProgress(phase: .reading)
         let cap = effectiveFileLimit   // read on the main actor; the detached load must not touch the model
+        let threshold = Self.aggregateAboveFiles
+        let shape = plateShape
+        // The repo's own skip overrides apply only when reloading THAT repo (e.g. Show all); a different repo's
+        // overlay is not loaded yet, so its preview follows the default skip policy alone.
+        let excluded = switchingRepo ? [] : overlay.excludedDirs
+        let included = switchingRepo ? [] : overlay.includedDirs
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self   // captured once as a `let`, so the progress closure stays @Sendable
+            // Tier 0, BESIDE the full load (not before it — in series it delayed the real board by its own ~2 s):
+            // one cheap git call decides whether this load ends in a federation, and if so its islands are painted
+            // now instead of after the multi-second load. A preview that lands after the real repo is dropped by
+            // `showSkeleton`'s gen check (`setRepo` bumps `loadGen`), and one still building is cancelled below.
+            let preview: Task<Void, Never>? = cap <= threshold ? nil : Task.detached(priority: .userInitiated) {
+                guard let entries = RepoLoader.indexEntries(root: root),
+                      Self.paintsSkeleton(indexedFiles: entries.count, fileCap: cap, threshold: threshold) else { return }
+                let sk = RepoSkeleton.build(root: root, entries: Array(entries.prefix(cap)), plateShape: shape,
+                                            isExcluded: { Self.isExcluded($0, excludedDirs: excluded, includedDirs: included) })
+                if Task.isCancelled { return }
+                await model?.showSkeleton(sk, gen: gen)
+            }
             let r = RepoLoader.loadOutcome(root: root, maxFiles: cap, onProgress: { done, fileTotal in
                 // Fire-and-forget hops from the loader's worker threads; `publishProgress` drops any beat
                 // that would move the bar backwards, so an out-of-order arrival can't make it stutter.
@@ -1182,6 +1221,7 @@ final class AppModel: ObservableObject {
                     model?.publishProgress(BuildProgress(phase: .reading, done: done, total: fileTotal), gen: gen)
                 }
             })
+            preview?.cancel()   // the real repo is here (or the load failed) — a preview landing now would only flash
             await self?.finishLoading(r, root: root, gen: gen, interactive: interactive)
         }
     }
@@ -1192,6 +1232,7 @@ final class AppModel: ObservableObject {
     private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int, interactive: Bool = true) {
         guard gen == loadGen else { return }   // a newer load (or applyRepoChanges) superseded this one
         buildProgress = nil
+        if skeleton != nil, r == nil { skeleton = nil; sceneVersion += 1 }   // a failed load drops its preview too
         if let r {
             setRepo(r.model)
             // Be straight about what's on screen: a git-less walk shows the folder (no history/
@@ -1948,6 +1989,7 @@ final class AppModel: ObservableObject {
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
         commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
+        skeleton = nil
         defaults.removeObject(forKey: lastRepoKey)   // an explicit close shouldn't auto-reopen on relaunch
         sceneVersion += 1
     }
@@ -2654,6 +2696,7 @@ final class AppModel: ObservableObject {
         cancelPendingRename()   // a stale preview must not survive into a different repo/commit view
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
+        skeleton = nil   // the real board replaces the Tier 0 preview
         repo = r
         tree = FileTree.build(from: r.files)
         selectedPath = nil
