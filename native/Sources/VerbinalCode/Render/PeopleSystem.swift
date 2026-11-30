@@ -40,6 +40,11 @@ final class PeopleSystem {
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
     private let maxPeople = 12
+    /// Idle roam cap — the renderer asks for `idleWandererCount`; this is the hard ceiling so a busy
+    /// MCP-read burst can't flood the board.
+    static let maxWanderers = 8
+    /// How many stroll the board once the camera has been still a few seconds.
+    static let idleWandererCount = 6
     private var ring: [MTLBuffer] = []
     private var people: [Person] = []
     private var currentBuffer: MTLBuffer?
@@ -55,9 +60,12 @@ final class PeopleSystem {
     private var boardModule: [String] = []          // module per target → a walker roams WITHIN its plate
 
     private let exitFade: Float = 0.8
-    private let figureHeight: Float = 0.45
-    private let walkSpeed: Float = 1.3              // world units / sec
-    private let arriveRadius: Float = 0.45
+    /// World height of a rest-pose minifig. File boxes start at `Glossary.minFileHeight` (1.4); at 0.45 they
+    /// vanished from orbit. 1.7 reads as a chunky minifig among the smallest buildings, still dwarfed by
+    /// the 8u max files.
+    private let figureHeight: Float = 1.7
+    private let walkSpeed: Float = 2.4              // world units / sec — motion is what the eye catches
+    private let arriveRadius: Float = 0.85
 
     var hasPeople: Bool { !people.isEmpty }
     private var walkerCount: Int { people.lazy.filter { $0.kind == .walker }.count }
@@ -138,7 +146,7 @@ final class PeopleSystem {
     /// Ensure `n` ambient walkers exist (roaming random board boxes); 0 winds them down.
     func setWanderers(_ n: Int, now: CFTimeInterval) {
         // No roam targets → remove any existing walkers (the early return left them floating forever).
-        let want = boardTargets.isEmpty ? 0 : min(n, 4)
+        let want = boardTargets.isEmpty ? 0 : min(n, Self.maxWanderers)
         var have = walkerCount
         while have < want, people.count < maxPeople { addWalker(now: now, target: nil); have += 1 }
         if have > want {
@@ -309,7 +317,7 @@ final class PeopleSystem {
         if simd_length(outward) < 0.001 { outward = SIMD2(0, -1) }
         let ang = atan2(outward.x, outward.y) + (seed - 0.5) * 0.9
         let dir = SIMD2(sin(ang), cos(ang))
-        let stand = center + dir * (half + 0.35)
+        let stand = center + dir * (half + figureHeight * 0.55)   // street-side, not hugging the box
         let toBox = center - stand
         return (stand, atan2(toBox.x, toBox.y))
     }
@@ -325,10 +333,11 @@ final class PeopleSystem {
     }
     static let skins: [SIMD4<Float>] = [SIMD4(0.96, 0.80, 0.69, 1), SIMD4(0.86, 0.66, 0.52, 1),
                                         SIMD4(0.62, 0.45, 0.34, 1), SIMD4(0.45, 0.32, 0.24, 1)]
-    static let cloths: [SIMD4<Float>] = [SIMD4(0.30, 0.42, 0.78, 1), SIMD4(0.78, 0.34, 0.40, 1),
-                                         SIMD4(0.34, 0.60, 0.44, 1), SIMD4(0.55, 0.45, 0.70, 1),
-                                         SIMD4(0.85, 0.62, 0.28, 1), SIMD4(0.36, 0.39, 0.45, 1)]
-    // Laptop-screen tint — kept BELOW 1 (was 1.7–2.0 HDR, which bloomed a roaming devnion into a sun-blob).
-    static let glows: [SIMD4<Float>] = [SIMD4(0.20, 0.62, 0.78, 1), SIMD4(0.22, 0.72, 0.38, 1),
-                                        SIMD4(0.78, 0.52, 0.22, 1), SIMD4(0.55, 0.34, 0.78, 1)]
+    static let cloths: [SIMD4<Float>] = [SIMD4(0.18, 0.48, 0.98, 1), SIMD4(0.95, 0.22, 0.38, 1),
+                                         SIMD4(0.12, 0.78, 0.48, 1), SIMD4(0.72, 0.28, 0.92, 1),
+                                         SIMD4(0.98, 0.72, 0.12, 1), SIMD4(0.08, 0.82, 0.88, 1)]
+    // Laptop-screen tint — kept around 1 (1.7–2.0 HDR bloomed a roaming devnion into a sun-blob). Saturated
+    // enough that the screen reads from orbit without blowing the bloom.
+    static let glows: [SIMD4<Float>] = [SIMD4(0.35, 0.85, 1.00, 1), SIMD4(0.30, 0.95, 0.50, 1),
+                                        SIMD4(1.00, 0.70, 0.28, 1), SIMD4(0.80, 0.45, 1.00, 1)]
 }

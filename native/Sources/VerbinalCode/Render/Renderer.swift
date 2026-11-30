@@ -786,14 +786,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
-        // Idle wandering: when the camera + scene have been still a few seconds, a few devnions stroll the
-        // board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
+        // Idle wandering: when the camera + scene have been still ~4s, a handful of chunky minifigs
+        // stroll the board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
         let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance, 0)
         let poseChanged = pose != lastCamPose || camera.target != lastCamTarget
         if poseChanged { lastCamPose = pose; lastCamTarget = camera.target; lastActivity = now }
         if size != lastDrawSize { lastDrawSize = size; auxDirty = true }   // resize reallocated the aux targets
-        let idle = now - lastActivity > 6.0
-        people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? 3 : 0, now: now)
+        let idle = now - lastActivity > 4.0
+        people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? PeopleSystem.idleWandererCount : 0, now: now)
         people.update(now: now)
         people.writeInstances(slot: frameIndex, now: now)
         // Skip the auxiliary passes when nothing affecting them moved — the idle-state GPU saving.

@@ -119,8 +119,15 @@ final class PeopleTests: XCTestCase {
         people.setWanderers(0, now: 2.0)
         XCTAssertEqual(people.walkerCountForTest, 0, "not idle → wanderers wound down")
 
+        people.setWanderers(20, now: 3.0)
+        XCTAssertEqual(people.walkerCountForTest, PeopleSystem.maxWanderers,
+                       "idle roam is capped so a request of 20 doesn't flood the board")
+
+        people.setWanderers(0, now: 3.1)
+        XCTAssertEqual(people.walkerCountForTest, 0)
+
         // An agent-read visit with no walkers present spawns one heading to that box.
-        people.walkerVisit(boxCenter: SIMD2(6, 0), half: 1, y: 0, module: "·root", now: 2.0)
+        people.walkerVisit(boxCenter: SIMD2(6, 0), half: 1, y: 0, module: "·root", now: 3.2)
         XCTAssertEqual(people.walkerCountForTest, 1)
     }
 

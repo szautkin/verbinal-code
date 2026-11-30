@@ -16,7 +16,7 @@ struct PersonVertex {           // stride 48 (16-aligned), matches MSL `PersonVe
 }
 
 struct PersonInstance {         // stride 144, matches MSL `PersonInstance` (see the trailing pad)
-    var model: simd_float4x4    // places on the ground, faces the file, base-scales to ~0.4u
+    var model: simd_float4x4    // places on the ground, faces the file, base-scales to ~1.7u
     var skin: SIMD4<Float>      // head/hands tone
     var cloth: SIMD4<Float>     // hoodie / legs tone
     var glow: SIMD4<Float>      // laptop-screen emissive (rgb may exceed 1 → blooms)

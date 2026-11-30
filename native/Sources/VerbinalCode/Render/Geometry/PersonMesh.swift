@@ -5,7 +5,7 @@ import simd
 /// it (typing hands, head bob, sway, entrance/exit) with no skeletal rig.
 ///
 /// Canonical convention: feet on the ground at y=0, facing **+Z** (toward the file it visits), head top
-/// near y≈1.0. The instance matrix scales it down (~0.4u) and rotates it to face the file. Footprint
+/// near y≈1.0. The instance matrix scales it to ~1.7u and rotates it to face the file. Footprint
 /// stays within x,z ∈ roughly [-0.18, 0.36] (the laptop reaches forward).
 enum PersonMesh {
 

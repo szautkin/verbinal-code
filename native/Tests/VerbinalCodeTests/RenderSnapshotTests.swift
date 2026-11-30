@@ -598,7 +598,7 @@ final class RenderSnapshotTests: XCTestCase {
         renderer.setScene(board)
         renderer.spawnTestPerson(at: SIMD3<Float>(8, 0, 0), yaw: 0, now: 0)   // in the open, facing +Z
 
-        camera.target = SIMD3<Float>(8, 0.26, 0.05); camera.distance = 1.9; camera.elevation = 0.32; camera.azimuth = 0.4
+        camera.target = SIMD3<Float>(8, 0.85, 0.12); camera.distance = 5.0; camera.elevation = 0.32; camera.azimuth = 0.4
 
         let w = 900, h = 760
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)

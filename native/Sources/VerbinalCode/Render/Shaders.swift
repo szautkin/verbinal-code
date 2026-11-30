@@ -243,7 +243,7 @@ fragment float4 fmain(VOut in [[stage_in]],
 
 struct PersonVertexIn { float3 position; float3 normal; float part; };
 struct PersonInstance {
-    float4x4 model;          // ground placement, faces the file, base scale (~0.4u)
+    float4x4 model;          // ground placement, faces the file, base scale (~1.7u)
     float4 skin; float4 cloth; float4 glow;
     float age; float phase; float lifetime; float seed;
     float gait; float walkPhase; float pad0; float pad1;
@@ -380,9 +380,11 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
 
     // The laptop throws a soft tinted glow onto whatever faces it — the dev's front (face, chest, hands)
     // catches a little screen-light, the "coder lit by their monitor" detail.
-    float3 fill = in.screenGlow * 0.085 * saturate(N.z);
+    float3 fill = in.screenGlow * 0.18 * saturate(N.z);
     float3 pe = in.emissive / (1.0 + in.emissive * 0.6) * u.appearance.z;   // soft-knee + user glow level → no sun-blob
-    float3 rgb = ambient + direct + pe + fill + fillAndRim(albedo, N, ndv, metalness, u);
+    // Extra coloured rim (laptop tint) so a minifig silhouette pops against grey file boxes from orbit.
+    float3 popRim = in.screenGlow * (pow(1.0 - ndv, 2.2) * 0.55);
+    float3 rgb = ambient + direct + pe + fill + fillAndRim(albedo, N, ndv, metalness, u) + popRim;
     rgb = applyFog(rgb, in.worldPos, u);                  // atmospheric perspective
     return float4(rgb, in.alpha);
 }
