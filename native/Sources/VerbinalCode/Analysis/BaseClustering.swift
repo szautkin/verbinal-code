@@ -102,8 +102,8 @@ enum BaseClustering {
         let locByFile = Dictionary(uniqueKeysWithValues: fileNodes.compactMap { n in n.path.map { ($0, n.loc) } })
         let allFiles = locByFile.keys.sorted()
         guard !allFiles.isEmpty else { return .empty }
-        let totalLOC = max(1, locByFile.values.reduce(0, +))
-        let bigLOC = Double(totalLOC) * o.bigShare
+        let index = DirectoryIndex(files: allFiles, weight: locByFile)
+        let bigLOC = Double(index.totalWeight) * o.bigShare
 
         // ---- File→file coupling from the call graph (function node `.path` = its file) ---------
         // Undirected `coupling` drives the split/decoupling test; `directed` drives hub inbound/outbound
@@ -174,39 +174,58 @@ enum BaseClustering {
             guard total > 0 else { return true }   // no non-hub coupling evidence → split by directory structure
             return Double(cross) <= o.coupleThreshold * Double(total)
         }
-        func childDirs(_ dir: String) -> [String] {
-            g.children(of: NodeID.dir(dir)).filter { $0.kind == .folder }.compactMap { $0.path }.sorted()
-        }
 
-        // ---- Assign every file to the deepest base dir that contains it ------------------------
-        let rootBaseID = "base:·root"
-        func owner(_ file: String, _ dirs: Set<String>) -> String {
-            var best: String? = nil
-            for d in dirs where under(file, d) { if best == nil || d.count > best!.count { best = d } }
-            return best.map { "base:" + $0 } ?? rootBaseID
-        }
-        func locByBaseDir(_ dirs: Set<String>) -> [String: Int] {
-            var loc: [String: Int] = [:]
-            for f in allFiles { loc[owner(f, dirs), default: 0] += locByFile[f] ?? 0 }
-            return loc
-        }
+        let baseDirs = splitAndPrune(index, hubSet: hubSet, options: o, childrenDecoupled: childrenDecoupled)
+        let (bases, baseByFile) = materialize(allFiles, weight: locByFile, index: index, baseDirs: baseDirs, hubSet: hubSet)
+        return BasePartition(bases: bases, links: bundleLinks(directed, assignment: baseByFile), baseByFile: baseByFile)
+    }
 
-        // ---- Build the partition: SPLIT THE BIGGEST base until we have `maxBases` islands -------
-        // Start from the top-level folders, then repeatedly take the LARGEST base that is splittable (big
-        // enough, not a hub, has ≥2 still-unsplit child dirs, children not extremely interwoven) and add its
-        // child directories (the parent stays for its direct-file remainder). Growing the count by splitting
-        // biggest-first yields a balanced partition of the N largest cohesive units — and never collapses a
-        // parent by stripping its children (the old remove-smallest cap's bug). For a layered app this
-        // surfaces the top layers as islands; the deep feature folders inside them appear on LOD expand.
-        let topDirs = g.roots.filter { $0.kind == .folder }.compactMap { $0.path }.sorted()
-        var baseDirs = Set(topDirs)
-        let maxBases = o.maxBases ?? max(12, min(24, allFiles.count / 40))
-        let minSplitLOC = Double(totalLOC) * o.minSplitShare
+    /// The **structure-only** partition: the same split-biggest / prune-tiny directory clustering as `cluster`,
+    /// over file paths + weights alone — no code graph, so no coupling and no hubs, and `links` is empty
+    /// (callers bundle their own edges onto it with `bundleLinks`).
+    ///
+    /// It IS `cluster` on an edge-free graph, by construction: both run `splitAndPrune` + `materialize`, and
+    /// with no edges `cluster` has no hubs and finds every directory decoupled — exactly the two inputs this
+    /// passes. What it skips is the per-file graph: on a 506,894-file Chromium checkout `cluster` costs 3.7 s of
+    /// `CodeGraph.build` plus 11.2 s of clustering, and yields the very partition this computes from the
+    /// listing (100% of files on the same island — imports never move a top-level folder once the island cap
+    /// is reached by the top level alone). Huge repos and the Tier 0 skeleton use this.
+    static func structural(files: [(path: String, weight: Int)], options o: Options = .default) -> BasePartition {
+        var weightByFile: [String: Int] = [:]
+        weightByFile.reserveCapacity(files.count)
+        for f in files where weightByFile[f.path] == nil { weightByFile[f.path] = f.weight }
+        let allFiles = weightByFile.keys.sorted()
+        guard !allFiles.isEmpty else { return .empty }
+        let index = DirectoryIndex(files: allFiles, weight: weightByFile)
+        let baseDirs = splitAndPrune(index, hubSet: [], options: o, childrenDecoupled: { _ in true })
+        let (bases, baseByFile) = materialize(allFiles, weight: weightByFile, index: index, baseDirs: baseDirs, hubSet: [])
+        return BasePartition(bases: bases, links: [], baseByFile: baseByFile)
+    }
+
+    static let rootBaseID = "base:·root"
+
+    /// Build the partition: SPLIT THE BIGGEST base until we have `maxBases` islands, then prune tiny ones.
+    ///
+    /// Start from the top-level folders, then repeatedly take the LARGEST base that is splittable (big enough,
+    /// not a hub, has ≥2 still-unsplit child dirs, children not extremely interwoven) and add its child
+    /// directories (the parent stays for its direct-file remainder). Growing the count by splitting
+    /// biggest-first yields a balanced partition of the N largest cohesive units — and never collapses a
+    /// parent by stripping its children (the old remove-smallest cap's bug). For a layered app this surfaces
+    /// the top layers as islands; the deep feature folders inside them appear on LOD expand. Then bases below
+    /// `minShare` are pruned (their files fall to the nearest enclosing base); top-level dirs are never pruned.
+    ///
+    /// Every candidate partition is priced from the `DirectoryIndex` totals, never by re-walking the files.
+    private static func splitAndPrune(_ index: DirectoryIndex, hubSet: Set<String>, options o: Options,
+                                      childrenDecoupled: (String) -> Bool) -> Set<String> {
+        let topDirs = Set(index.topDirs)
+        var baseDirs = topDirs
+        let maxBases = o.maxBases ?? max(12, min(24, index.fileCount / 40))
+        let minSplitLOC = Double(index.totalWeight) * o.minSplitShare
         while true {
-            let loc = locByBaseDir(baseDirs)
+            let loc = index.ownedWeight(baseDirs)
             if loc.values.filter({ $0 > 0 }).count >= maxBases { break }
             let splittable = baseDirs.filter { d in
-                let kids = childDirs(d)
+                let kids = index.children(of: d)
                 return !hubSet.contains(d) && kids.count >= 2 && !Set(kids).isSubset(of: baseDirs)
                     && Double(loc["base:" + d] ?? 0) >= minSplitLOC && childrenDecoupled(d)
             }
@@ -214,33 +233,38 @@ enum BaseClustering {
                 let la = loc["base:" + $0] ?? 0, lb = loc["base:" + $1] ?? 0
                 return la != lb ? la > lb : $0 < $1       // biggest loc first; ties by path asc (deterministic)
             }).first else { break }
-            baseDirs.formUnion(childDirs(B))
+            baseDirs.formUnion(index.children(of: B))
         }
 
         // ---- Prune tiny bases (their files fall to the nearest enclosing base) -----------------
         var removable = true
         while removable {
             removable = false
-            let loc = locByBaseDir(baseDirs)
+            let loc = index.ownedWeight(baseDirs)
             let small = baseDirs.filter { d -> Bool in
                 guard !topDirs.contains(d) else { return false }   // top-level dirs are the safety net
                 let l = loc["base:" + d] ?? 0
-                return l > 0 && Double(l) < Double(totalLOC) * o.minShare
+                return l > 0 && Double(l) < Double(index.totalWeight) * o.minShare
             }
             guard let pick = small.min(by: { (loc["base:" + $0] ?? 0, $0) < (loc["base:" + $1] ?? 0, $1) }) else { continue }
             baseDirs.remove(pick); removable = true
         }
+        return baseDirs
+    }
 
-        // ---- Materialize bases ----------------------------------------------------------------
+    /// Assign every file to the deepest base dir that contains it (else the root catch-all) and build the
+    /// `Base` values — sorted, with each one's origin (hub > top-level seed > split-from-parent > catch-all).
+    private static func materialize(_ allFiles: [String], weight: [String: Int], index: DirectoryIndex,
+                                    baseDirs: Set<String>, hubSet: Set<String>) -> ([Base], [String: String]) {
         var filesByBase: [String: [String]] = [:]
         var baseByFile: [String: String] = [:]
+        baseByFile.reserveCapacity(allFiles.count)
         for f in allFiles {
-            let oid = owner(f, baseDirs)
+            let oid = DirectoryIndex.owner(of: f, in: baseDirs)
             filesByBase[oid, default: []].append(f)
             baseByFile[f] = oid
         }
-        // Why each surviving base dir became an island — hub > top-level seed > split-from-parent (the
-        // split-biggest loop broke a big folder out of its parent) > the loose-root catch-all.
+        let topDirs = Set(index.topDirs)
         func originOf(_ dir: String?) -> BaseOrigin {
             guard let dir else { return .rootCatchAll }
             if hubSet.contains(dir) { return .hub }
@@ -252,14 +276,12 @@ enum BaseClustering {
         var bases: [Base] = filesByBase.map { (bid, files) in
             let dir = bid == rootBaseID ? nil : String(bid.dropFirst("base:".count))
             let name = dir.map { String($0.split(separator: "/").last ?? Substring($0)) } ?? "·root"
-            let loc = files.reduce(0) { $0 + (locByFile[$1] ?? 0) }
+            let loc = files.reduce(0) { $0 + (weight[$1] ?? 0) }
             return Base(id: bid, name: name, rootPath: dir, files: files.sorted(), loc: loc,
                         isHub: dir.map { hubSet.contains($0) } ?? false, origin: originOf(dir))
         }
         bases.sort { $0.id < $1.id }
-
-        let links = bundleLinks(directed, assignment: baseByFile)
-        return BasePartition(bases: bases, links: links, baseByFile: baseByFile)
+        return (bases, baseByFile)
     }
 
     /// Directed file→file dependency edges (imports preferred — the clean module-dependency truth — falling
@@ -285,6 +307,35 @@ enum BaseClustering {
         }
         let useImports = !importDirected.isEmpty
         return (useImports ? importDirected : callDirected, useImports ? importCoupling : callCoupling)
+    }
+
+    /// Directed file→file IMPORT edges resolved straight from `importsByFile` — the import branch of `fileEdges`
+    /// without building a `CodeGraph` first. Huge repos need only these (their partition is structural and the
+    /// call graph is gated off), and on Chromium the graph build alone is 3.7 s of main-thread work.
+    ///
+    /// Same edges as the graph route: one per (importer, internal module) with weight = how many times the
+    /// file spells that import (the graph's dedup count), importers restricted to `knownFiles`, self-imports
+    /// dropped. One deliberate difference: each spec's own `isExternal` decides internal-vs-external, where the
+    /// graph labels a module by whichever spec of that name it met FIRST (dictionary order) — the two only
+    /// disagree when one module name is imported both ways, and then the per-spec answer is the true one.
+    static func importEdges(_ importsByFile: [String: [ImportSpec]],
+                            knownFiles: Set<String>) -> [(from: String, to: String, w: Int)] {
+        var out: [(from: String, to: String, w: Int)] = []
+        for importer in importsByFile.keys.sorted() where knownFiles.contains(importer) {
+            let context = Importer(importer)
+            var count: [String: Int] = [:]
+            var order: [String] = []
+            for imp in importsByFile[importer] ?? [] where !imp.isExternal {
+                if count[imp.module] == nil { order.append(imp.module) }
+                count[imp.module, default: 0] += 1
+            }
+            for module in order {
+                guard let target = resolveInternalImport(module, from: context, known: knownFiles),
+                      target != importer else { continue }
+                out.append((importer, target, count[module] ?? 1))
+            }
+        }
+        return out
     }
 
     /// Bundle directed file→file edges into inter-island links for ANY file→key `assignment` (one fat edge
@@ -317,14 +368,38 @@ enum BaseClustering {
     /// Dispatching on the importer's language matters for soundness: resolving non-relative specs against the
     /// repo root UNCONDITIONALLY would let a JS `import "react"` bind to a stray root-level `react.js`.
     static func resolveInternalImport(importer: String, spec: String, known: Set<String>) -> String? {
-        let importerDir = importer.split(separator: "/").dropLast().map(String.init)
-        if ImportExtractor.isCLike(fileExtension(importer)) {
-            if let hit = joined(importerDir, spec), known.contains(hit) { return hit }   // "…" → includer's dir
-            if let hit = joined([], spec), known.contains(hit) { return hit }            // include path → repo root
+        resolveInternalImport(spec, from: Importer(importer), known: known)
+    }
+
+    /// What resolution needs to know about an importing file, computed ONCE per file rather than once per
+    /// spec — Chromium resolves 1.17M includes from 163k files, and re-splitting the importer's path for each
+    /// one was most of the cost.
+    struct Importer {
+        let dir: [String]          // the importer's directory components
+        let dirPrefix: String      // `dir` joined + "/" ("" at the repo root)
+        let isCLike: Bool
+        init(_ path: String) {
+            dir = path.split(separator: "/").dropLast().map(String.init)
+            dirPrefix = dir.isEmpty ? "" : dir.joined(separator: "/") + "/"
+            isCLike = ImportExtractor.isCLike(BaseClustering.fileExtension(path))
+        }
+    }
+
+    static func resolveInternalImport(_ spec: String, from importer: Importer, known: Set<String>) -> String? {
+        if importer.isCLike {
+            // A plain spec (no `.`/`..`/empty segment) normalizes to itself, so the two candidates are plain
+            // concatenations; anything else takes the general `joined`. Same answers either way.
+            if isPlainRelativePath(spec) {
+                let local = importer.dirPrefix + spec
+                if known.contains(local) { return local }                                 // "…" → includer's dir
+                return known.contains(spec) ? spec : nil                                  // include path → repo root
+            }
+            if let hit = joined(importer.dir, spec), known.contains(hit) { return hit }
+            if let hit = joined([], spec), known.contains(hit) { return hit }
             return nil
         }
         guard spec.hasPrefix(".") else { return nil }   // JS/TS: only relative specs resolve to in-repo files
-        guard let base = joined(importerDir, spec) else { return nil }
+        guard let base = joined(importer.dir, spec) else { return nil }
         for ext in ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"] {
             let cand = base + ext
             if known.contains(cand) { return cand }
@@ -349,7 +424,17 @@ enum BaseClustering {
         return path.isEmpty ? nil : path
     }
 
-    private static func fileExtension(_ path: String) -> String {
+    /// Whether `spec` is a path `joined` would leave untouched: non-empty, no leading/trailing `/`, no empty,
+    /// `.` or `..` segment.
+    static func isPlainRelativePath(_ spec: String) -> Bool {
+        guard !spec.isEmpty, spec.first != "/", spec.last != "/" else { return false }
+        for seg in spec.split(separator: "/", omittingEmptySubsequences: false) where seg.isEmpty || seg == "." || seg == ".." {
+            return false
+        }
+        return true
+    }
+
+    static func fileExtension(_ path: String) -> String {
         guard let dot = path.lastIndex(of: ".") else { return "" }
         if let slash = path.lastIndex(of: "/"), slash > dot { return "" }   // the dot belongs to a parent dir
         return String(path[path.index(after: dot)...]).lowercased()

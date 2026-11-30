@@ -449,15 +449,32 @@ final class AppModel: ObservableObject {
     /// Cached + rebuilt with analysis; consumed by the archipelago layout and the `*_bases` MCP tools.
     private var basesMemo = Memoized<BasePartition>()
     var basePartition: BasePartition {
-        basesMemo.value(at: analysisVersion) { BaseClustering.cluster(codeGraph) }   // clustering is analysis-only — the slab OVERLAY is applied in effectivePartition
+        basesMemo.value(at: analysisVersion) {   // clustering is analysis-only — the slab OVERLAY is applied in effectivePartition
+            guard usesStructuralPartition, let r = analysisRepo else { return BaseClustering.cluster(codeGraph) }
+            let p = BaseClustering.structural(files: r.files.map { (path: $0.path, weight: $0.loc) })
+            return BasePartition(bases: p.bases, links: BaseClustering.bundleLinks(directedFileEdges, assignment: p.baseByFile),
+                                 baseByFile: p.baseByFile)
+        }
     }
+    /// Whether the open repo is a FEDERATION (past `aggregateAboveFiles`), whose islands come from its directory
+    /// structure alone (`BaseClustering.structural`) rather than coupling-aware `cluster`. Measured on a
+    /// 506,894-file Chromium checkout: identical partition (every file on the same island — the top-level
+    /// folders alone fill the island cap, so imports never get to move one), for 1.9 s instead of 3.7 s of
+    /// `CodeGraph.build` + 11.2 s of clustering — work this model does on the MAIN actor, after every analysis
+    /// change. Imports still matter there: they become the links between islands (`directedFileEdges`).
+    var usesStructuralPartition: Bool { (repo?.files.count ?? 0) > Self.aggregateAboveFiles }
     private var fileEdgesMemo = Memoized<[(from: String, to: String, w: Int)]>()
     /// Directed file→file dependency edges — ANALYSIS-only (graph + base file set), so cached on
     /// analysisVersion. `effectivePartition` reuses this instead of recomputing the graph-wide edges on every
-    /// overlay edit (it was ~150 ms/edit on a big repo).
+    /// overlay edit (it was ~150 ms/edit on a big repo). A federation resolves its imports directly (no
+    /// `CodeGraph` — its call graph is gated off, so imports are the only edges it has); its known files come
+    /// from `analysisRepo`, which is exactly the structural partition's file set.
     private var directedFileEdges: [(from: String, to: String, w: Int)] {
         fileEdgesMemo.value(at: analysisVersion) {
-            BaseClustering.fileEdges(codeGraph, knownFiles: Set(basePartition.baseByFile.keys)).directed
+            if usesStructuralPartition {
+                return BaseClustering.importEdges(importsByFile, knownFiles: Set(analysisRepo?.files.map(\.path) ?? []))
+            }
+            return BaseClustering.fileEdges(codeGraph, knownFiles: Set(basePartition.baseByFile.keys)).directed
         }
     }
 
