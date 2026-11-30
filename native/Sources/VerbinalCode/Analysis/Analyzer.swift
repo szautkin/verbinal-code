@@ -37,6 +37,11 @@ enum Analyzer {
     /// drives both aggregating the board and declining to name-match calls across it.
     static let maxCallGraphFiles = 60_000
 
+    /// THE scale-gate predicate. One definition, because three places must agree on it: the full analysis
+    /// (`run`), the live watcher (`AppModel.applyRepoChanges` → `IncrementalAnalysis.apply`), and every surface
+    /// that has to SAY the graph is off rather than present an empty one as an answer (`AppModel.callGraphOff`).
+    static func skipsCallGraph(fileCount: Int, limit: Int = maxCallGraphFiles) -> Bool { fileCount > limit }
+
     /// How many slices each parallel band is reported in. ~40 gives a bar that visibly advances a couple of
     /// times a second on a huge repo without the barriers costing measurable throughput.
     static let progressSlices = 40
@@ -164,7 +169,7 @@ enum Analyzer {
         let total = analyzable.count
         // Decided up front so EVERY progress beat carries it: with the call graph gated off, the bar must
         // spend the linking band on the work that replaces it rather than jumping over it.
-        let skipCallGraph = r.files.count > maxCallGraphFiles
+        let skipCallGraph = skipsCallGraph(fileCount: r.files.count, limit: maxCallGraphFiles)
         func beat(_ phase: AppModel.BuildProgress.Phase, _ done: Int, _ of: Int) -> AppModel.BuildProgress {
             AppModel.BuildProgress(phase: phase, done: done, total: of, linkingSkipped: skipCallGraph)
         }

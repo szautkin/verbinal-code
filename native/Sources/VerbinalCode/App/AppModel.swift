@@ -1030,7 +1030,30 @@ final class AppModel: ObservableObject {
     // not a ceiling, and `showAllFiles()` lifts it for the open repo. Measured on a 506,894-file Chromium
     // checkout: the whole-repo load is minutes and multiple GB resident, so the cap stays on by default and
     // the user opts in — see `RepoScaleProbeTests` for the ladder these numbers come from.
-    @Persisted("VerbinalFileLimit") private(set) var fileLimit = 6000
+    nonisolated static let defaultFileLimit = 6000
+    @Persisted("VerbinalFileLimit") private(set) var fileLimit = AppModel.defaultFileLimit
+
+    // MARK: call-graph scale gate — say it, don't just show nothing
+    //
+    // Past `Analyzer.maxCallGraphFiles` the whole-repo call graph is not built (see the SCALE GATE note in
+    // `Analyzer.run`). An empty graph is then NOT a finding — "no callers", "no cycles" and a board without
+    // arcs would all read as facts about the code. Every call-derived surface checks `callGraphOff` and
+    // states the gate instead: the board banner, Find Callers, and the MCP callers / cycles / summary tools.
+
+    /// The gate threshold this model analyses with. Production never changes it; it is a stored property only
+    /// so tests can drive the gated state end-to-end on a handful of files.
+    var callGraphFileLimit = Analyzer.maxCallGraphFiles
+    /// Whether the open repo is past the call-graph scale gate. Derived from the loaded file count with the
+    /// SAME predicate the analyzer and the watcher use, so it is true from the moment the repo loads — the
+    /// decision is made up front, not discovered when the analysis finishes.
+    var callGraphOff: Bool { Analyzer.skipsCallGraph(fileCount: repo?.files.count ?? 0, limit: callGraphFileLimit) }
+    /// The one sentence every surface uses to state the gate (toast, MCP replies).
+    var callGraphOffNote: String {
+        "Call graph is off for this repo: \((repo?.files.count ?? 0).formatted()) files is over the "
+            + "\(callGraphFileLimit.formatted())-file limit, where matching calls by name mostly links unrelated "
+            + "code. Islands are linked by imports instead. Limit the board to "
+            + "\(Self.defaultFileLimit.formatted()) files to get call links back."
+    }
 
     /// Files the open repo actually contains — `> repo.files.count` exactly when the load was truncated.
     @Published private(set) var repoTotalFiles = 0
@@ -1053,7 +1076,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Restore the default cap and reload (the way back from a whole-repo load).
-    func limitFiles(to n: Int = 6000) {
+    func limitFiles(to n: Int = AppModel.defaultFileLimit) {
         guard fileLimit != n else { return }
         fileLimit = n
         guard let root = repo?.root else { return }
@@ -1812,6 +1835,9 @@ final class AppModel: ObservableObject {
     }
 
     func findCallers(named name: String, from path: String?) {
+        // Gate first: past it, ANY callers answer — including "none" — would be a statement about a graph
+        // that was never built.
+        guard !callGraphOff else { flashInfo(callGraphOffNote); return }
         guard let r = callers(of: name, from: path) else {
             flashInfo("No definition of “\(name)” found to trace callers.")
             return
@@ -2641,6 +2667,7 @@ final class AppModel: ObservableObject {
         let freshOnly = forceFreshAnalysis; forceFreshAnalysis = false   // reanalyze() one-shot: skip the warm cache
         let projID = projectStore.current?.id
         let store = projectStore.fileStore
+        let callGraphLimit = callGraphFileLimit   // read on the main actor — the detached run must not touch the model
         // The heavy computation (parse loop, masked build, call graph, I/O scan, warm-snapshot fast path,
         // snapshot read/write) now lives in the non-@MainActor `Analyzer`, returning a value. This model
         // keeps the supersede gate (`loadGen`), the @Published maps, and the @MainActor commit. The
@@ -2650,6 +2677,7 @@ final class AppModel: ObservableObject {
         analysisTask = Task.detached(priority: .userInitiated) {
             let outcome = await Analyzer.run(
                 repo: r, readRoot: readRoot, live: live, freshOnly: freshOnly, projID: projID, store: store,
+                maxCallGraphFiles: callGraphLimit,
                 progress: { p in
                     await MainActor.run { if gen == self.loadGen { self.buildProgress = p } }
                 },
@@ -2713,6 +2741,11 @@ final class AppModel: ObservableObject {
         let oldFiles = r.files
         let store = projectStore.fileStore
         let projID = projectStore.current?.id
+        // Read on the main actor — the detached batch must not touch the model. The watcher has to list the
+        // repo with the SAME cap the load used: listing at the 6000 default after "Show all" made every save
+        // look like ~500k deletions, which tripped the full-reload fallback and shrank the board back.
+        let fileCap = effectiveFileLimit
+        let callGraphLimit = callGraphFileLimit
         let base = IncrementalAnalysis.Result(functionsByFile: functionsByFile, importsByFile: importsByFile,
                                               contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs)
         analysisTask?.cancel()
@@ -2721,7 +2754,7 @@ final class AppModel: ObservableObject {
         analysisTask = Task.detached(priority: .utility) {
             // Cheap membership (git ls-files only) + reuse cached FileEntry for unchanged files — re-stat /
             // re-read LOC ONLY for the changed + added files (was re-reading the whole working tree per save).
-            let paths = RepoLoader.trackedPaths(root: root)
+            let paths = RepoLoader.trackedPaths(root: root, maxFiles: fileCap)
             if Task.isCancelled || paths.isEmpty { return }
             let oldByPath = Dictionary(oldFiles.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
             let current: [FileEntry] = paths.compactMap { path in
@@ -2735,8 +2768,12 @@ final class AppModel: ObservableObject {
             let added = currentPaths.subtracting(oldPaths)
             let modified = changed.intersection(currentPaths).subtracting(added)
 
-            // Fallback: branch switch / ignore change, or a burst too large to patch cheaply → full reload.
-            if structural || added.count + removed.count + modified.count > 200 {
+            // Fallback: branch switch / ignore change, a burst too large to patch cheaply, or a batch that
+            // moves the repo across the call-graph gate → full reload.
+            if Self.watcherNeedsFullReload(structural: structural,
+                                           changedCount: added.count + removed.count + modified.count,
+                                           oldFileCount: oldFiles.count, newFileCount: current.count,
+                                           callGraphLimit: callGraphLimit) {
                 await MainActor.run {
                     guard gen == self.loadGen else { return }
                     let fresh = RepoModel(root: root, files: current)
@@ -2753,7 +2790,9 @@ final class AppModel: ObservableObject {
             }
 
             let touched = added.union(modified)
-            let result = IncrementalAnalysis.apply(touched: touched, removed: removed, base: base) { rel in
+            let buildCallGraph = !Analyzer.skipsCallGraph(fileCount: current.count, limit: callGraphLimit)
+            let result = IncrementalAnalysis.apply(touched: touched, removed: removed, base: base,
+                                                   buildCallGraph: buildCallGraph) { rel in
                 let full = root + "/" + rel
                 // Stat-first (one syscall vs a 500MB read), then the shared size-gated reader.
                 let size = ((try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? NSNumber)?.intValue
@@ -2784,6 +2823,19 @@ final class AppModel: ObservableObject {
                                         externalRefs: result.externalRefs), .snapshot, project: projID)
             }
         }
+    }
+
+    /// Whether a watcher batch must fall back to a full reload instead of being patched in place. Besides the
+    /// structural / too-big cases, a batch that carries the repo ACROSS the call-graph gate must reload: the
+    /// patch can only splice edges for the touched files, so going under the gate would leave every
+    /// untouched file without edges (a partial graph), and going over it would keep a graph the full
+    /// analysis would not build. Pure, so the decision is unit-tested without a watcher.
+    nonisolated static func watcherNeedsFullReload(structural: Bool, changedCount: Int,
+                                                   oldFileCount: Int, newFileCount: Int,
+                                                   callGraphLimit: Int) -> Bool {
+        if structural || changedCount > 200 { return true }
+        return Analyzer.skipsCallGraph(fileCount: oldFileCount, limit: callGraphLimit)
+            != Analyzer.skipsCallGraph(fileCount: newFileCount, limit: callGraphLimit)
     }
 
     /// Drop selection / focus that pointed at files no longer present (e.g. deleted on disk). File-less

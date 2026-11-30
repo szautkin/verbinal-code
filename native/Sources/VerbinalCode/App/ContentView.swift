@@ -151,8 +151,8 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .transition(.opacity)
                 }
-                if model.isRepoTruncated {
-                    TruncatedRepoBanner(model: model)
+                if RepoScaleNotices.isShowing(model) {
+                    RepoScaleNotices(model: model)
                         .frame(maxWidth: .infinity, alignment: .top)
                         .transition(.opacity)
                 }

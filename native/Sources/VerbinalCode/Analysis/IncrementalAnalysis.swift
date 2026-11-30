@@ -22,7 +22,12 @@ enum IncrementalAnalysis {
     ///   - removed: files deleted (dropped from every map).
     ///   - base: the current cached analysis to patch.
     ///   - readLines: source lines for a repo-relative path, or nil if unreadable (treated as empty).
+    ///   - buildCallGraph: false when the repo is past the scale gate (`Analyzer.skipsCallGraph`). The full
+    ///     analysis built no call graph for it, so the watcher must not grow one either: splicing would show
+    ///     arcs from just the edited file (a partial graph that reads as the whole truth), and the rebuild
+    ///     branch would run the very whole-repo `CallGraph.extract` the gate exists to prevent — on a save.
     static func apply(touched: Set<String>, removed: Set<String>, base: Result,
+                      buildCallGraph: Bool = true,
                       readLines: (String) -> [String]?) -> Result {
         var fbf = base.functionsByFile, ibf = base.importsByFile, cbf = base.contentsByFile
 
@@ -58,7 +63,9 @@ enum IncrementalAnalysis {
         let maskedTouched = maskedMap(touched)   // masked source for the touched files' body scans
 
         let callEdges: [CallEdge]
-        if oldIDs == newIDs {
+        if !buildCallGraph {
+            callEdges = []   // gated off — see `buildCallGraph`
+        } else if oldIDs == newIDs {
             // Only bodies changed → recompute just the touched files' outgoing edges; everyone else's are
             // unaffected (their bodies didn't change and their targets keep the same ids).
             let index = CallGraph.buildIndex(functionsByFile: fbf)

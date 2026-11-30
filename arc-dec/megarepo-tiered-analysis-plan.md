@@ -177,13 +177,16 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
 1. ~~Fan-out cap + struct edge key~~ — **landed**; removes the crash.
 2. ~~Source-cache retention + total byte budget~~ — **landed**; 30 GB -> 1 GB.
 3. ~~Scale gate on the whole-repo call graph~~ — **landed**; 890 s -> 75 s.
-4. Surface the gate in the UI: the board must SAY that call arcs are off until you enter a subsystem,
-   rather than silently showing none.
-3. Tier 0 skeleton from the listing; split "show all files" (cheap, geometry) from "analyze all files".
-4. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
-5. Git co-change coupling as the Tier-1 ribbon source.
-6. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
-7. Recursive worlds.
+4. ~~Surface the gate in the UI~~ — **landed**: a persistent board banner ("Call links off past 60,000
+   files · islands linked by imports", with Limit to 6,000 files); Find Callers and the MCP
+   `find_callers` / `find_cycles` / `highlight_cycles` replies state the gate instead of answering from an
+   empty graph; `get_repo_summary` reports `callGraph: built | off`. The live watcher now honours the gate
+   too (it could rebuild the whole-repo graph on a save) and reloads in full when a batch crosses it.
+5. Tier 0 skeleton from the listing; split "show all files" (cheap, geometry) from "analyze all files".
+6. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
+7. Git co-change coupling as the Tier-1 ribbon source.
+8. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
+9. Recursive worlds.
 
 ## 8. Open questions
 
@@ -192,5 +195,5 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
   dependencies (GN `deps`, `Cargo.toml`, `package.json`) and nowhere else.
 - **History depth** for co-change: how many commits before the signal saturates? Needs measuring.
 - **Persistence**: Tier 1 results are stable across sessions — do they belong in the MetaRepo snapshot?
-- **Cap value 32** is measured-but-arbitrary. If scoped resolution lands (increment 6), multiplicity drops
+- **Cap value 32** is measured-but-arbitrary. If scoped resolution lands (increment 8), multiplicity drops
   inside a subsystem and the cap may become nearly inert — which would be the healthy outcome.

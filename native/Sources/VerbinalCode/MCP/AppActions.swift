@@ -99,9 +99,13 @@ struct AppActions {
         return json(m.functionsByFile.mapValues { $0.count })
     }
     func repoSummary() -> String {
-        json(["files": m.repo?.files.count ?? 0,
-              "functions": m.functionsByFile.values.reduce(0) { $0 + $1.count },
-              "packages": Set(m.importsByFile.values.flatMap { $0.map { $0.module } }).count])
+        var o: [String: Any] = ["files": m.repo?.files.count ?? 0,
+                                "functions": m.functionsByFile.values.reduce(0) { $0 + $1.count },
+                                "packages": Set(m.importsByFile.values.flatMap { $0.map { $0.module } }).count,
+                                "callGraph": m.callGraphOff ? "off" : "built",
+                                "callEdges": m.callEdges.count]
+        if m.callGraphOff { o["callGraphNote"] = m.callGraphOffNote }
+        return json(o)
     }
     /// Resolve `path` under `root` and CONFINE it to the repo — reject absolute paths, `..` traversal, and
     /// symlink escapes. MCP tools are driven by a prompt-injectable agent, so without this `read_file`
@@ -501,6 +505,9 @@ struct AppActions {
     /// Dependency cycles in the open repo — call-graph SCCs at file + function level. JSON with each cyclic
     /// group (sorted, for determinism) + counts; empty lists for an acyclic repo.
     func findCycles() -> String {
+        // Plain text, not `{"fileCycleCount": 0}`: past the gate there is no graph to be acyclic, and a zero
+        // count is exactly what an agent would read as "this repo has no dependency cycles".
+        guard !m.callGraphOff else { return m.callGraphOffNote }
         let fileCycles = CycleDetection.fileCycles(callEdges: m.callEdges)
             .map { $0.sorted() }.sorted { ($0.first ?? "") < ($1.first ?? "") }
         let fnCycles = CycleDetection.functionCycles(callEdges: m.callEdges)
@@ -516,6 +523,7 @@ struct AppActions {
     /// Toggle the magenta dependency-cycle overlay on the 3D board.
     func setHighlightCycles(_ on: Bool) -> String {
         m.setHighlightCycles(on)
+        if on && m.callGraphOff { return "cycle highlight on, but it can outline nothing — " + m.callGraphOffNote }
         let n = m.cycleFiles.count
         return on ? "highlighting \(n) file\(n == 1 ? "" : "s") in dependency cycles" : "cycle highlight off"
     }
@@ -652,6 +660,7 @@ struct AppActions {
 
     /// The ⌃⌘K data as a query — the SAME call-graph walk the editor uses (AppModel.callers).
     func findCallersOf(_ name: String, from path: String?) -> String {
+        guard !m.callGraphOff else { return m.callGraphOffNote }   // gate first — see AppModel.findCallers
         guard let r = m.callers(of: name, from: path) else {
             return "no definition of \(name) in the analyzed repo — see find_definitions"
         }

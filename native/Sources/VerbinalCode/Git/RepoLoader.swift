@@ -121,8 +121,10 @@ enum RepoLoader {
         return walk(root: root, maxFiles: maxFiles).paths
     }
 
-    /// Legacy name — the watcher's cheap membership oracle (now walk-capable).
-    static func trackedPaths(root: String, maxFiles: Int = 6000) -> [String] {
+    /// Legacy name — the watcher's cheap membership oracle (now walk-capable). `maxFiles` has NO default on
+    /// purpose: it must be the cap the board was loaded with (`AppModel.effectiveFileLimit`), and a silent
+    /// 6000 default is exactly how "Show all" got undone by the next save.
+    static func trackedPaths(root: String, maxFiles: Int) -> [String] {
         workingPaths(root: root, maxFiles: maxFiles)
     }
 

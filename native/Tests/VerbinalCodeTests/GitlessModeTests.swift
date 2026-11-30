@@ -54,7 +54,7 @@ final class GitlessModeTests: XCTestCase {
         XCTAssertEqual(outcome.model.files.first { $0.path == "src/app.py" }?.loc, 1, "LOC still counted")
 
         // The watcher's membership oracle rides the same fallback.
-        XCTAssertEqual(RepoLoader.trackedPaths(root: root).sorted(),
+        XCTAssertEqual(RepoLoader.trackedPaths(root: root, maxFiles: AppModel.defaultFileLimit).sorted(),
                        ["README.md", "src/app.py", "src/util.py"])
     }
 
