@@ -7,6 +7,7 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+.cursor/
 
 # Node (for when the web viewer app lands here)
 node_modules/
