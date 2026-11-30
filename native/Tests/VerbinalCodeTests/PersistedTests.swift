@@ -79,6 +79,10 @@ final class PersistedTests: XCTestCase {
             else { UserDefaults.standard.removeObject(forKey: "VerbinalPlateShape") }
         }
 
+        // Start from a known NON-target value. `.octagon` is the coded default, so on a machine whose defaults
+        // never stored this key (a fresh CI runner) the setter below was a same-value no-op — no write, no
+        // notification — and the test only passed where an earlier run had left "rect" behind.
+        m.setPlateShape(.rect)
         let v0 = m.sceneVersion
         let fired = willChanges { m.setPlateShape(.octagon) }
 

@@ -515,7 +515,13 @@ final class RenderSnapshotTests: XCTestCase {
         }
         func diff(_ a: [UInt8], _ b: [UInt8]) -> Int { zip(a, b).reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) } }
         let base0 = grab(1000), base59 = grab(1000.59)
-        renderer.flashIsland("base:x")                     // flash phase origin ≈ scene-time 1000
+        // The flash's phase origin is WALL-clock — `flashStart - sceneSetTime`, both `CACurrentMediaTime()` — so
+        // every millisecond spent rendering the baselines above pushed it later in scene time. On a fast GPU
+        // that was ~50 ms and harmless; on a CI runner's virtual GPU (pipeline warm-up on the first frames) it
+        // was hundreds, and the "late" frame landed mid-pulse. Re-seat the scene clock right before flashing
+        // so the origin is scene-time 1000 to within microseconds, whatever the GPU.
+        renderer.setScene(board, animate: false)
+        renderer.flashIsland("base:x")                     // flash phase origin = scene-time 1000 (+µs)
         let pop = grab(1000), late = grab(1000.59)
         let dPop = diff(pop, base0), dLate = diff(late, base59)
         XCTAssertGreaterThan(dPop, 1000, "at phase 0 the pulse visibly pops (many changed bytes)")
