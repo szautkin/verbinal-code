@@ -44,7 +44,7 @@ final class SweepHighFixTests: XCTestCase {
         let (m, root) = try repo(["a.py": "x = 1\n"], "close-gen")
         defer { try? FileManager.default.removeItem(atPath: root) }
         let g0 = m.loadGen
-        m.closeRepositoryForAgent()
+        _ = m.closeRepositoryForAgent()
         XCTAssertGreaterThan(m.loadGen, g0, "teardown supersedes every in-flight load")
         XCTAssertNil(m.repo)
     }

@@ -59,7 +59,7 @@ final class UIMCPParityTests: XCTestCase {
         m.document.markEdited("new content\n")
         XCTAssertTrue(m.document.isDirty)
 
-        m.closeRepositoryForAgent()            // agent-safe close: no modal, saves first
+        _ = m.closeRepositoryForAgent()        // agent-safe close: no modal, saves first
         XCTAssertNil(m.repo, "session torn down")
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "new content\n",
                        "the dirty buffer was saved to disk before close — not silently discarded")

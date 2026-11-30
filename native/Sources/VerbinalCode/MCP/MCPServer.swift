@@ -89,13 +89,21 @@ enum MCPSidecar {
     }
 
     /// Atomically write the socket path (single line + newline) into `dir` for the bridge to read.
-    static func write(socketPath: String, inDir dir: URL) {
+    /// Returns whether the write landed — an App Group container can exist yet refuse an unentitled
+    /// process (macOS's group-container protection), so a write there can fail outright.
+    @discardableResult
+    static func write(socketPath: String, inDir dir: URL) -> Bool {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? Data((socketPath + "\n").utf8).write(to: dir.appendingPathComponent(fileName), options: .atomic)
+        do {
+            try Data((socketPath + "\n").utf8).write(to: dir.appendingPathComponent(fileName), options: .atomic)
+            return true
+        } catch { return false }
     }
-    /// Convenience: write into the first host candidate (same-process flows / tests).
+    /// Convenience: write into the first host candidate that ACCEPTS the write (same-process flows / tests).
+    /// Falls through exactly like the server's bind loop — taking `.first` blindly wrote into a protected
+    /// App Group container, failed silently, and left `read()` with nothing to find.
     static func write(socketPath: String) {
-        if let dir = hostCandidates().first { write(socketPath: socketPath, inDir: dir) }
+        for dir in hostCandidates() where write(socketPath: socketPath, inDir: dir) { return }
     }
 
     /// Read the socket path the running app last wrote, probing `directories` in order (tests pass an
