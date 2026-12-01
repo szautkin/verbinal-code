@@ -20,6 +20,7 @@ struct MCPSettingsView: View {
                 header
                 enableSection
                 if model.mcpEnabled {
+                    GroupBox("Connected assistants") { ConnectedAssistantsList().padding(6) }
                     claudeDesktopSection
                     claudeCodeSection
                     verifySection

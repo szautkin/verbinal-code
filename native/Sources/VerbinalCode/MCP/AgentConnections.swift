@@ -1,0 +1,86 @@
+import Foundation
+
+/// Every assistant connected right now — one entry per bridge connection: which client, how it connected, who its
+/// bridge is, how many calls, the last one. The one list Settings ▸ AI Agent and the toolbar show, and the person can
+/// close any of them (the bridge is told to end, so its client does not quietly reconnect). Ported from Verbinal's
+/// AssistantConnections (plan: dev_info/agent-transparency-plan.md, A1).
+@MainActor
+final class AgentConnections: ObservableObject {
+    static let shared = AgentConnections()
+
+    struct Connection: Identifiable, Equatable {
+        let id: UUID
+        let since: Date
+        /// As the client names itself in `initialize`: "claude-ai 0.1.0".
+        var client: String?
+        var protocolVersion: String?
+        /// Who its bridge is, from the bridge's introduction; nil for a client that connected without one.
+        var relay: RelayIdentity?
+        /// The bridge's secret, kept only as its SHA-256: a reconnection after a restart is the same bridge.
+        var relayFingerprint: String?
+        var calls = 0
+        var lastCall: Date?
+        var lastTool: String?
+
+        /// "Claude", "claude-ai 0.1.0", or the bridge's parent app — the best name the connection gives.
+        var title: String { client ?? relay?.parentName ?? "An unnamed client" }
+    }
+
+    @Published private(set) var connections: [Connection] = []
+    private var transports: [UUID: any MCPTransport] = [:]
+
+    func opened(_ transport: any MCPTransport, at now: Date = Date()) -> UUID {
+        let id = UUID()
+        transports[id] = transport
+        connections.append(Connection(id: id, since: now))
+        return id
+    }
+
+    /// The bridge's introduction: who it is, and its secret's fingerprint.
+    func introduced(_ id: UUID, params: [String: Any]?) {
+        update(id) {
+            $0.relay = AgentSession.relayIdentity(introduction: params)
+            $0.relayFingerprint = AgentSession.relayFingerprint(introduction: params)
+        }
+    }
+
+    /// The client's `initialize`: its name and version, and the MCP version it speaks.
+    func initialized(_ id: UUID, params: [String: Any]?) {
+        let info = params?["clientInfo"] as? [String: Any]
+        let name = (info?["name"] as? String).map { n in [n, info?["version"] as? String].compactMap { $0 }.joined(separator: " ") }
+        update(id) {
+            if let name, !name.isEmpty { $0.client = String(name.prefix(80)) }
+            $0.protocolVersion = params?["protocolVersion"] as? String
+        }
+    }
+
+    func called(_ id: UUID, tool: String, at now: Date = Date()) {
+        update(id) { $0.calls += 1; $0.lastCall = now; $0.lastTool = tool }
+    }
+
+    /// The connection ended (the bridge hung up, or the app closed it).
+    func closed(_ id: UUID) {
+        transports[id] = nil
+        connections.removeAll { $0.id == id }
+    }
+
+    func connection(_ id: UUID) -> Connection? { connections.first { $0.id == id } }
+
+    /// The person closes a connection: its bridge is told why, answers what it holds, and exits — its client sees the
+    /// server end rather than a silent reconnect.
+    func close(_ id: UUID, reason: String) async {
+        guard let transport = transports[id] else { return }
+        try? await transport.send(AgentSession.relayClose(reason: reason))
+        await transport.close()
+        closed(id)
+    }
+
+    func closeAll(reason: String) async {
+        for id in connections.map(\.id) { await close(id, reason: reason) }
+    }
+
+    private func update(_ id: UUID, _ change: (inout Connection) -> Void) {
+        guard let i = connections.firstIndex(where: { $0.id == id }) else { return }
+        change(&connections[i])
+    }
+}

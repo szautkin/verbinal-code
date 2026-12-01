@@ -168,7 +168,13 @@ enum MCPServerIdentity {
 final class MCPServer {
     private let tools: [VerbinalTool]
     private let byName: [String: VerbinalTool]
-    init(tools: [VerbinalTool]) { self.tools = tools; self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a }) }
+    /// Who is connected — the registry Settings ▸ AI Agent and the toolbar show. `nonisolated` so the off-main
+    /// serve loop can reach it (it is main-actor isolated itself, so every touch hops there).
+    nonisolated let agents: AgentConnections
+    init(tools: [VerbinalTool], agents: AgentConnections? = nil) {
+        self.tools = tools; self.agents = agents ?? .shared
+        self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+    }
 
     /// General description handed to the MCP client at `initialize` (clients surface it to the model as
     /// server instructions) — the protocol-level overview of what Verbinal Code is and how to drive it.
@@ -199,7 +205,9 @@ final class MCPServer {
     /// log those to stderr (the same channel the rest of the lifecycle uses) so a protocol bug is
     /// debuggable instead of silently dropping the connection.
     nonisolated func serve(on transport: MCPTransport) async {
-        do { for try await frame in transport.incoming { if let resp = await handle(frame) { try? await transport.send(resp) } } }
+        let connection = await agents.opened(transport)
+        defer { Task { @MainActor [agents] in agents.closed(connection) } }
+        do { for try await frame in transport.incoming { if let resp = await route(frame, from: connection) { try? await transport.send(resp) } } }
         catch let error as MCPTransportError {
             switch error {
             case .closed: break                                     // peer hung up while we were mid-stream
@@ -209,6 +217,21 @@ final class MCPServer {
         }
         catch { FileHandle.standardError.write(Data("[mcp] connection dropped — \(error.localizedDescription)\n".utf8)) }
         await transport.close()
+    }
+
+    /// One frame from a connection: what the connection says about itself (the bridge's introduction, the client's
+    /// `initialize`, each call) goes to the registry; the request itself to `handle`.
+    func route(_ frame: Data, from connection: UUID) -> Data? {
+        if let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any], let method = obj["method"] as? String {
+            let params = obj["params"] as? [String: Any]
+            switch method {
+            case AgentSession.relayNotification: agents.introduced(connection, params: params); return nil
+            case "initialize": agents.initialized(connection, params: params)
+            case "tools/call": if let name = params?["name"] as? String { agents.called(connection, tool: name) }
+            default: break
+            }
+        }
+        return handle(frame)
     }
 
     /// Pure request→response (testable). Returns nil for notifications.
@@ -228,7 +251,7 @@ final class MCPServer {
             return reply(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2024-11-05",
                               "serverInfo": serverInfo,
                               "instructions": Self.instructions,
-                              "capabilities": ["tools": ["listChanged": false]]])
+                              "capabilities": ["tools": ["listChanged": true]]])   // the bridge reports a change after the app restarts
         case "notifications/initialized", "initialized": return nil
         case "ping": return reply(id, [:])
         case "tools/list":
@@ -251,7 +274,7 @@ final class MCPServer {
             }
             let text = tool.invoke(args)
             return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
-        default: return errorReply(id, -32601, "Method not found: \(method)")
+        default: return id == nil ? nil : errorReply(id, -32601, "Method not found: \(method)")   // a notification gets no reply
         }
     }
 
@@ -359,6 +382,9 @@ final class MCPServerService {
         FileHandle.standardError.write(Data("[mcp] server start failed — \(lastError ?? "")\n".utf8))
     }
     func stop() {
+        // Every connected assistant's bridge is told why and ends — no silent reconnect after the person turned agents off.
+        let agents = mcpServer.agents
+        Task { await agents.closeAll(reason: "The person turned off AI agents in Verbinal Code.") }
         loopTask?.cancel(); loopTask = nil
         server?.stop(); server = nil
         if let dir = hostDir { try? FileManager.default.removeItem(at: dir.appendingPathComponent(MCPSidecar.fileName)) }
@@ -398,38 +424,39 @@ enum MCPStdioBridge {
         exit(0)
     }
 
+    /// What an assistant reads while the app can't be reached: what to open, and that nothing needs reconnecting.
+    static let notRunningMessage = "Verbinal Code is not running, or its AI-agent connection is off. Ask the person to open Verbinal Code and turn on Settings ▸ AI Agent ▸ Allow external AI agents. This connection resumes by itself — there is no need to reconnect."
+
+    /// Where the tool list the app gave last is kept: the socket's host places, in the same order.
+    static var manifestURLs: [URL] { MCPSidecar.hostCandidates().map { $0.appendingPathComponent("mcp-tools.json") } }
+
     private static func run() async {
         let stdio = StdioTransport()
-        // The app may be mid-launch, or a stale sidecar may be getting rewritten — poll briefly rather
-        // than failing on the first miss.
-        guard let socket = await connectToApp(timeout: 3) else {
-            FileHandle.standardError.write(Data(noServerHint().utf8))
-            return
+        let identity = RelayIdentity.current()
+        let configuration = ResilientBridge.Configuration(
+            serverVersion: identity.version, notRunningMessage: notRunningMessage,
+            instructions: AgentSession.instructions, identity: identity)
+        var warned = false
+        let bridge = ResilientBridge(
+            client: stdio,
+            connect: { await connectOnce() },
+            manifest: .init(urls: manifestURLs), configuration: configuration,
+            log: { line in
+                FileHandle.standardError.write(Data("[mcp] \(line)\n".utf8))
+            })
+        // The app may be mid-launch; the bridge looks again by itself. Say once, in the client's log, what to open.
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !warned, MCPSidecar.read() == nil { warned = true; FileHandle.standardError.write(Data(noServerHint().utf8)) }
         }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                do { for try await frame in stdio.incoming { try? await socket.send(frame) } } catch {}
-                await socket.close()
-            }
-            group.addTask {
-                do { for try await frame in socket.incoming { try? await stdio.send(frame) } } catch {}
-                await stdio.close()
-            }
-        }
+        await bridge.run()
     }
 
-    /// Resolve the sidecar and connect to the running app's socket, retrying briefly. Returns a started
-    /// transport, or nil after `timeout` (app not running / MCP disabled / stale socket).
-    private static func connectToApp(timeout: TimeInterval) async -> SocketTransport? {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
-            if let path = MCPSidecar.read() {
-                let socket = SocketTransport.client(socketPath: path)
-                if (try? await socket.start()) != nil { return socket }
-            }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-        } while Date() < deadline
-        return nil
+    /// One attempt to reach the running app's socket; nil when it isn't there (not running, agents off, stale socket).
+    private static func connectOnce() async -> SocketTransport? {
+        guard let path = MCPSidecar.read() else { return nil }
+        let socket = SocketTransport.client(socketPath: path)
+        return (try? await socket.start()) != nil ? socket : nil
     }
 
     /// Actionable stderr hint (surfaces in the MCP client's logs) for the common failure: this bridge
