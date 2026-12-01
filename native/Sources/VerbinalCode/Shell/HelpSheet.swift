@@ -25,7 +25,7 @@ struct HelpSheet: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             // The legal footer: who/what/under which license — with the AS-IS terms one hover away.
-            Text("\(AppInfo.name) \(AppInfo.version)  ·  \(AppInfo.copyright)  ·  MPL-2.0")
+            Text("\(AppInfo.name) \(AppInfo.current.display)  ·  \(AppInfo.copyright)  ·  MPL-2.0")
                 .font(.caption2).foregroundStyle(.secondary)
                 .help(AppInfo.asIsNotice)
         }

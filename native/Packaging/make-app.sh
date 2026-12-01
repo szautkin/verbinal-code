@@ -41,6 +41,25 @@ cp "$BIN" "$APP/Contents/MacOS/VerbinalCode"
 cp Info.plist.template "$APP/Contents/Info.plist"
 cp PrivacyInfo.xcprivacy "$APP/Contents/Resources/PrivacyInfo.xcprivacy"
 
+# Version — automatic, nothing to hand-edit here. The marketing version has ONE home, AppInfo.marketingVersion
+# (the same constant unpackaged runs show in About). The build number is the git commit count, so every upload is
+# higher than the last (BUILD_NUMBER=… overrides, e.g. after a history rewrite). The commit is stamped too, so a
+# store build names the exact source it came from — which is why --mas refuses uncommitted changes.
+VERSION="$(sed -nE 's/^[[:space:]]*static let marketingVersion = "([0-9]+(\.[0-9]+){0,2})".*/\1/p' "$NATIVE/Sources/VerbinalCode/App/AppInfo.swift")"
+[[ -n "$VERSION" ]] || { echo "✗ could not read AppInfo.marketingVersion" >&2; exit 1; }
+BUILD="${BUILD_NUMBER:-$(git -C "$NATIVE" rev-list --count HEAD)}"
+[[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "✗ build number '$BUILD' must be a whole number" >&2; exit 1; }
+COMMIT="$(git -C "$NATIVE" rev-parse --short=10 HEAD)"
+if [[ -n "$(git -C "$NATIVE" status --porcelain)" ]]; then
+  if $MAS && [[ "${ALLOW_DIRTY:-0}" != "1" ]]; then
+    echo "✗ --mas with uncommitted changes: commit first, so build $BUILD names its exact source (or ALLOW_DIRTY=1)" >&2; exit 1
+  fi
+  COMMIT="$COMMIT-dirty"
+fi
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $BUILD" \
+  -c "Add :VerbinalGitCommit string $COMMIT" "$APP/Contents/Info.plist"
+echo "  version $VERSION (build $BUILD) from $COMMIT"
+
 # The app icon, generated from the ONE source (AppIcon.appiconset) at every build — never a stale binary blob:
 #   • VerbinalCode.icns via iconutil, which packs every size including ic10 (512@2x = 1024 px); App Store upload
 #     rejects an icns without it (ITMS-90236), and the committed one once lacked it;

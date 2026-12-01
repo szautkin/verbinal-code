@@ -349,13 +349,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The standard About panel, fed explicitly (a bare SPM binary has no bundle plist to read):
-    /// name, version, the family icon, and the legal notices — MPL-2.0 + the AS-IS/no-liability terms.
+    /// The standard About panel, fed explicitly (a bare SPM binary has no bundle plist to read): name,
+    /// "Version 0.0.1 (build)" from `AppInfo.current` (the packaged app's own stamped plist), the commit it was
+    /// built from, the family icon, and the legal notices — MPL-2.0 + the AS-IS/no-liability terms.
     @MainActor @objc private func showAbout() {
         let credits = NSMutableAttributedString()
         credits.append(NSAttributedString(
             string: "A live 3-D map of your repository — files, functions, dependencies — with an MCP surface for AI agents.\n\n",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]))
+        if let commit = AppInfo.current.commit {
+            credits.append(NSAttributedString(
+                string: "Built from commit \(commit)\n\n",
+                attributes: [.font: NSFont.monospacedSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]))
+        }
         credits.append(NSAttributedString(
             string: AppInfo.licenseLine + "\n\n",
             attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.labelColor]))
@@ -367,8 +373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.tertiaryLabelColor]))
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: AppInfo.name,
-            .applicationVersion: AppInfo.version,
-            .version: "",
+            .applicationVersion: AppInfo.current.marketing,
+            .version: AppInfo.current.build,                  // the panel shows "Version 0.0.1 (build)"
             .credits: credits,
             NSApplication.AboutPanelOptionKey(rawValue: "Copyright"): AppInfo.copyright,
         ]

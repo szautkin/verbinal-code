@@ -103,4 +103,5 @@ qualifies. They live on verbinal.com, next to Verbinal Thought's (repo `verbinal
 
 ## Version
 
-1.0.0 (build 1) — matches Info.plist.template. Bump `CFBundleVersion` per upload.
+0.0.1 — set in ONE place, `AppInfo.marketingVersion`. The build number is automatic (`make-app.sh` stamps the git
+commit count, so each upload is higher; `BUILD_NUMBER=` overrides) and About shows "Version 0.0.1 (build)" + the commit.

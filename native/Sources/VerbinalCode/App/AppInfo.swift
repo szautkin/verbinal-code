@@ -1,11 +1,26 @@
 import Foundation
 
 /// The app's identity + legal notices — ONE source for the About panel, the Help sheet's footer,
-/// and anywhere else that names the app. (A bare SPM binary has no bundle Info.plist to read these
-/// from; the signed .app's plist should be kept in sync with `version`.)
+/// and anywhere else that names the app.
 enum AppInfo {
     static let name = "Verbinal Code"
-    static let version = "0.1.0"
+    /// The marketing version — its ONE home: bump it here per release. `make-app.sh` reads this line and stamps
+    /// it into the packaged Info.plist (CFBundleShortVersionString) beside the AUTOMATIC build number (the git
+    /// commit count) and the commit itself. `AppInfoTests` pins the line's shape the script's pattern expects.
+    static let marketingVersion = "0.0.1"
+
+    /// What THIS running copy is. The packaged app reads its own Info.plist — exactly what was stamped and
+    /// shipped; a bare SwiftPM/Xcode run has no bundle plist, so it reports `marketingVersion`, build "dev".
+    struct Version: Equatable {
+        let marketing: String, build: String, commit: String?
+        var display: String { "\(marketing) (\(build))" }
+    }
+    static func version(info: [String: Any]?) -> Version {
+        Version(marketing: info?["CFBundleShortVersionString"] as? String ?? marketingVersion,
+                build: info?["CFBundleVersion"] as? String ?? "dev",
+                commit: info?["VerbinalGitCommit"] as? String)
+    }
+    static let current = version(info: Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.infoDictionary : nil)
     static let copyright = "© 2026 Serhii Zautkin"
     static let licenseLine = "Open source under the Mozilla Public License 2.0 — see the LICENSE file."
     /// MPL-2.0 §6–7 in one breath: the AS-IS disclaimer + no-liability terms surfaced to the user.
