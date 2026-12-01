@@ -206,8 +206,16 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
    aggregated build (off-main) 1,461 → 276 ms; analysis landing (main) ~15 s → 2.4 s (links only).
    - Still on the main actor, once per load: the cold layout (5 s — structural partition, file-list filter,
      treemap, offsets) after the repo is set, and the 2.4 s import resolution when analysis lands.
-7. Per-load layout off the main actor: compute the structural partition, treemap and offsets in the load task,
-   and resolve import links in the analyzer, publishing values the memos adopt.
+7. ~~Per-load layout off the main actor~~ — **landed** (2026-11-30). The load (and each watcher batch) builds a
+   `LayoutSeed` — Files tree, skip-filtered + noise-adjusted file lists, whole-board treemap, structural islands,
+   island offsets — and the analysis task resolves the import links (`FederationLinks`); `AppModel` adopts them
+   into its memos only on an exact match (same file array, the repo's real skip overrides — peeked without
+   activating the project at launch/switch — and noise display), else computes as before. Also found: island
+   positions were summed in Dictionary order (per-instance iteration → last-bit nondeterminism) — now sorted.
+   Measured with a main-actor heartbeat over a whole Chromium open (`MainThreadStallRealRepoTests`): worst
+   main-actor stall **5,009 ms → 118 ms**. Trade-off: the real repo now lands at ~20 s instead of ~15.6 s (the
+   seed is built before `setRepo`), with the Tier 0 preview interactive throughout instead of a frozen UI.
+   - Known limit: a watcher batch on a federation waits for its seed (~4 s, off-main) before the board updates.
 8. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
 9. Git co-change coupling as the Tier-1 ribbon source.
 10. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.

@@ -99,7 +99,10 @@ enum BoardLayout {
         let plateR: [String: Float] = Dictionary(uniqueKeysWithValues: autoKeys.map { key in
             (key, BoardScene.discPlateRadius(byBase[key]!.map { ($0.path, $0.loc) }, unitArea: unit))
         })
-        let totalPlateArea = plateR.values.reduce(Float(0)) { $0 + .pi * $1 * $1 }
+        // Summed in SORTED key order, not `plateR.values` order: a Dictionary's iteration order is per-instance,
+        // so the float sum — and with it the board size and every island's position — could differ in the last
+        // bits between two computations of the same layout (caught comparing a seeded model with a computed one).
+        let totalPlateArea = autoKeys.reduce(Float(0)) { acc, key in let r = plateR[key] ?? 0; return acc + .pi * r * r }
         let b = max(Glossary.boardSize, 2.1 * sqrt(totalPlateArea))
         // 1) lay out the BASES as weighted pseudo-cells (area ∝ each island's PLATE area — the exact
         //    non-overlap metric), sorted for determinism.

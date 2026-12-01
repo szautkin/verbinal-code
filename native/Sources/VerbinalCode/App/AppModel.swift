@@ -18,6 +18,8 @@ struct Memoized<Value> {
         cache = (version, v)
         return v
     }
+    /// Install a value computed elsewhere (off the main actor) for `version`, so the next read is a hit.
+    mutating func seed(at version: Int, _ value: Value) { cache = (version, value) }
 }
 
 /// `Memoized`, keyed by any `Equatable` value instead of a version counter — for caches whose real inputs are
@@ -30,6 +32,10 @@ struct KeyedMemo<Key: Equatable, Value> {
         cache = (key, v)
         return v
     }
+    /// Install a value computed elsewhere (off the main actor) for `key`, so the next read is a hit.
+    mutating func seed(_ key: Key, _ value: Value) { cache = (key, value) }
+    /// The cached value if it was computed for `key` — never computes.
+    func peek(_ key: Key) -> Value? { cache.flatMap { $0.key == key ? $0.value : nil } }
 }
 
 // Shared app state both the board and the tree read. A singleton so the menu (⌘O) and
@@ -446,9 +452,21 @@ final class AppModel: ObservableObject {
     /// clustering so they honour the exclusions (user + default) without coupling to the lock/generated display
     /// mode. Returns the repo unchanged when nothing is excluded (the common case once a repo has no junk dirs).
     var analysisRepo: RepoModel? {
-        guard let repo else { return nil }
-        let kept = repo.files.filter { !isFileExcluded($0.path) }
+        repo.map { Self.analysisRepo(of: $0, excludedDirs: overlay.excludedDirs, includedDirs: overlay.includedDirs) }
+    }
+    /// `analysisRepo` as a pure function of the repo and its skip overrides — so the load task can derive it
+    /// off the main actor (`LayoutSeed`) with exactly the board's rule.
+    nonisolated static func analysisRepo(of repo: RepoModel, excludedDirs: Set<String>, includedDirs: Set<String>) -> RepoModel {
+        let kept = repo.files.filter { !isExcluded($0.path, excludedDirs: excludedDirs, includedDirs: includedDirs) }
         return kept.count == repo.files.count ? repo : RepoModel(root: repo.root, files: kept)
+    }
+    /// `displayRepo` as a pure function of the analysis repo and the noise display (see `displayRepo`).
+    nonisolated static func displayRepo(of base: RepoModel, noise: NoiseDisplay) -> RepoModel {
+        switch noise {
+        case .real:   return base
+        case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))
+        case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal(path: $0.path, loc: $0.loc) })
+        }
     }
 
     private var graphMemo = Memoized<CodeGraph>()
@@ -491,6 +509,7 @@ final class AppModel: ObservableObject {
     private var directedFileEdges: [(from: String, to: String, w: Int)] {
         fileEdgesMemo.value(at: analysisVersion) {
             if usesStructuralPartition {
+                guard !importsByFile.isEmpty else { return [] }   // no imports yet — skip hashing every path to learn that
                 return BaseClustering.importEdges(importsByFile, knownFiles: Set(analysisRepo?.files.map(\.path) ?? []))
             }
             return BaseClustering.fileEdges(codeGraph, knownFiles: Set(basePartition.baseByFile.keys)).directed
@@ -729,7 +748,7 @@ final class AppModel: ObservableObject {
     /// bbox), so an empty slab is still visible and its files pack inside. An unplaced/legacy slab (no centre)
     /// falls on a deterministic golden-angle ring so it's visible and not stacked until the user moves it.
     var slabZonesForBuild: [String: SlabZone] {
-        guard basesMode else { return [:] }
+        guard basesMode, overlay.slabs.contains(where: \.enabled) else { return [:] }   // no slabs → no zones (and no partition work to find that out)
         var z: [String: SlabZone] = [:]
         let counts = effectivePartition.slabFileCount
         for (i, s) in slabsOrdered.enumerated() where s.enabled {
@@ -981,14 +1000,44 @@ final class AppModel: ObservableObject {
     /// when the mode is `.real`).
     var displayRepo: RepoModel? {
         displayRepoMemo.value(for: layoutInputs) {
-            analysisRepo.map { base in   // skipped dirs already removed; noiseDisplay shrinks/hides on top
-                switch noiseDisplay {
-                case .real:   return base
-                case .shrunk: return RepoModel(root: base.root, files: FileSignal.dampened(base.files, true))
-                case .hidden: return RepoModel(root: base.root, files: base.files.filter { !FileSignal.isLowSignal(path: $0.path, loc: $0.loc) })
-                }
-            }
+            analysisRepo.map { Self.displayRepo(of: $0, noise: noiseDisplay) }   // skipped dirs removed; noise shrinks/hides on top
         }
+    }
+    /// Install a federation's import links resolved off the main actor — the values `directedFileEdges` and
+    /// `basePartition` would compute for the CURRENT analysis — provided the file list (and so the structural
+    /// partition they were bundled over) is still the one they were resolved for. Call after the analysis maps.
+    func seedFederationLinks(_ links: FederationLinks, resolvedFor inputs: LayoutInputs) {
+        guard usesStructuralPartition, layoutInputs == inputs else { return }
+        // The links are bundled over a structural partition: it must BE the board's. If the board has one, it must
+        // match (O(1) when it is the same seeded value); if not yet, the one they were resolved over — computed from
+        // these same inputs off the main actor — becomes it.
+        let core = links.partition.structuralCore
+        if let cached = structuralMemo.peek(inputs) { guard cached == core else { return } }
+        else { structuralMemo.seed(inputs, core) }
+        fileEdgesMemo.seed(at: analysisVersion, links.edges)
+        basesMemo.seed(at: analysisVersion, links.partition)
+    }
+
+    /// Adopt a load task's `LayoutSeed` into the layout memos — only if it was built from this exact file array
+    /// with the repo's actual skip overrides and noise display (read after its overlay loaded). Anything else and
+    /// nothing is adopted: the memos compute as they always did.
+    /// Whether the last `setRepo` adopted its `LayoutSeed` (diagnostics + tests: a seed that silently failed to
+    /// match would still draw correctly — just slowly — so its adoption is worth being able to see).
+    private(set) var lastSeedAdopted = false
+    @discardableResult
+    private func adoptLayoutSeed(_ seed: LayoutSeed, for r: RepoModel) -> Bool {
+        guard seed.files == r.files, seed.excludedDirs == overlay.excludedDirs,
+              seed.includedDirs == overlay.includedDirs, seed.noiseDisplay == noiseDisplay else { return false }
+        let key = layoutInputs
+        displayRepoMemo.seed(key, seed.displayRepo)
+        globalTreemapMemo.seed(key, seed.globalTreemap)
+        if usesStructuralPartition { structuralMemo.seed(key, seed.structural) }
+        // The island offsets assume islands mode with no user slabs / pins / zones — the same inputs the key reads.
+        if let offsets = seed.islandOffsets, basesMode, !galaxyMode, usesStructuralPartition,
+           overlay.slabs.isEmpty, overlay.basePins.isEmpty {
+            modeOffsetsMemo.seed(modeOffsetsKey, offsets)
+        }
+        return true
     }
     private var globalTreemapMemo = KeyedMemo<LayoutInputs, GlobalTreemap?>()
     /// The whole-board treemap of `displayRepo`, computed once per file list and shared by the offsets below
@@ -1236,10 +1285,14 @@ final class AppModel: ObservableObject {
         let cap = effectiveFileLimit   // read on the main actor; the detached load must not touch the model
         let threshold = Self.aggregateAboveFiles
         let shape = plateShape
-        // The repo's own skip overrides apply only when reloading THAT repo (e.g. Show all); a different repo's
-        // overlay is not loaded yet, so its preview follows the default skip policy alone.
-        let excluded = switchingRepo ? [] : overlay.excludedDirs
-        let included = switchingRepo ? [] : overlay.includedDirs
+        // Switching repos (or the first load at launch): the target's overlay is not loaded yet, so peek at its
+        // saved overrides without activating it — a launch straight into a huge repo with skipped dirs then still
+        // gets its preview and its layout seed right.
+        let skips = switchingRepo ? projectStore.peekSkipSets(repoRoot: root) : (overlay.excludedDirs, overlay.includedDirs)
+        let excluded = skips?.excluded ?? []
+        let included = skips?.included ?? []
+        let noise = noiseDisplay
+        let islands = basesMode && !galaxyMode
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self   // captured once as a `let`, so the progress closure stays @Sendable
             // Tier 0, BESIDE the full load (not before it — in series it delayed the real board by its own ~2 s):
@@ -1262,19 +1315,27 @@ final class AppModel: ObservableObject {
                 }
             })
             preview?.cancel()   // the real repo is here (or the load failed) — a preview landing now would only flash
-            await self?.finishLoading(r, root: root, gen: gen, interactive: interactive)
+            // A federation's layout, computed HERE rather than on the main actor once the repo lands (6.1 s there on
+            // Chromium). `setRepo` adopts it only if the repo's settings match the ones captured above.
+            var seed: LayoutSeed?
+            if let model = r?.model, model.files.count > threshold, !Task.isCancelled {
+                seed = LayoutSeed.build(repo: model, excludedDirs: excluded, includedDirs: included,
+                                        noiseDisplay: noise, islands: islands)
+            }
+            await self?.finishLoading(r, root: root, gen: gen, interactive: interactive, seed: seed)
         }
     }
 
     /// Apply an off-main load result on the main actor. On failure, surface WHY (instead of silently
     /// leaving the previous repo on screen). A separate method so the detached task hops via `self?.…`
     /// instead of capturing `self` inside a nested closure — the latter is a Swift 6 concurrency error.
-    private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int, interactive: Bool = true) {
+    private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int, interactive: Bool = true,
+                               seed: LayoutSeed? = nil) {
         guard gen == loadGen else { return }   // a newer load (or applyRepoChanges) superseded this one
         buildProgress = nil
         if skeleton != nil, r == nil { skeleton = nil; sceneVersion += 1 }   // a failed load drops its preview too
         if let r {
-            setRepo(r.model)
+            setRepo(r.model, seed: seed)
             // Be straight about what's on screen: a git-less walk shows the folder (no history/
             // change-tracking), and a truncated load shows only the first slice of a huge folder.
             var notes: [String] = []
@@ -1368,20 +1429,27 @@ final class AppModel: ObservableObject {
     /// Load the project's authored state (overlay / legend / sprays), migrating once from the legacy
     /// per-repo UserDefaults keys. Spray tags for files renamed/deleted since are pruned so the shard
     /// can't accumulate dead keys.
-    private func loadAuthoredState(validPaths: Set<String>) {
+    private func loadAuthoredState(files: [FileEntry]) {
+        // The path set is only needed to prune sprays / marks — built on first use, so a repo with neither never
+        // pays for hashing every path on the main actor (0.2 s+ on a half-million-file checkout).
+        var built: Set<String>?
+        func validPaths() -> Set<String> {
+            if let built { return built }
+            let v = Set(files.map(\.path)); built = v; return v
+        }
         overlay = projectStore.loadOverlay(legacy: .standard) ?? .default
         repoStorageEnabled = projectStore.repoStorageEnabled
         legend = projectStore.loadLegend(legacy: .standard) ?? .default
         notes = projectStore.loadNotes() ?? .default   // not pruned — a note survives its target's absence
         let loaded = projectStore.loadSprays(legacy: .standard) ?? [:]
-        let pruned = loaded.filter { validPaths.contains($0.key) }
+        let pruned = loaded.isEmpty ? loaded : loaded.filter { validPaths().contains($0.key) }
         sprays = pruned
         if pruned.count != loaded.count { projectStore.saveSprays(pruned) }
         // The committable in-repo MARKS win when present (a teammate's sprays/colours arrive by git pull) —
         // adopt them over the private shards, exactly like the overlay's repo-wins rule.
         if repoStorageEnabled, let root = repo?.root,
            let marks = projectStore.repoStore.loadMarks(root: root) {
-            adoptRepoMarks(marks, validPaths: validPaths)
+            adoptRepoMarks(marks, validPaths: validPaths())
         }
     }
 
@@ -2403,17 +2471,19 @@ final class AppModel: ObservableObject {
     /// The galaxy / island / plate offsets, memoized on `ModeOffsetsKey` rather than recomputed per scene change:
     /// re-packing every file was 459 ms of main-actor work per scene change on a 506,894-file checkout, for a
     /// result that only changes when the file list, the mode, or the user's slabs/pins change.
-    private var modeOffsets: [String: SIMD2<Float>]? {
+    private var modeOffsetsKey: ModeOffsetsKey {
         // The analysis feeds the offsets only through: the galaxy placement (functions + I/O refs), coupling-aware
         // islands (`cluster` over the graph — a federation's structural islands do not read it), and slab RULES
         // (matched against the graph). Elsewhere a new analysis leaves every offset where it was.
         let readsAnalysis = galaxyMode || (basesMode && (!usesStructuralPartition
             || overlay.slabs.contains { $0.enabled && !($0.rule?.isEmpty ?? true) }))
-        let key = ModeOffsetsKey(inputs: layoutInputs, analysis: readsAnalysis ? analysisVersion : 0,
-                                 galaxy: galaxyMode, bases: basesMode, plates: platesEnabled,
-                                 slabs: basesMode ? overlay.slabs : [], basePins: basesMode ? overlay.basePins : [:],
-                                 slabZones: basesMode ? slabZonesForBuild : [:])
-        return modeOffsetsMemo.value(for: key) {
+        return ModeOffsetsKey(inputs: layoutInputs, analysis: readsAnalysis ? analysisVersion : 0,
+                              galaxy: galaxyMode, bases: basesMode, plates: platesEnabled,
+                              slabs: basesMode ? overlay.slabs : [], basePins: basesMode ? overlay.basePins : [:],
+                              slabZones: basesMode ? slabZonesForBuild : [:])
+    }
+    private var modeOffsets: [String: SIMD2<Float>]? {
+        modeOffsetsMemo.value(for: modeOffsetsKey) {
             let treeCenters = globalTreemap?.centers   // computed once per file list, not per scene change
             return galaxyMode
                 ? BoardLayout.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs, centers: treeCenters)
@@ -2761,14 +2831,14 @@ final class AppModel: ObservableObject {
     /// `contentRoot` non-nil = read file contents from an extracted commit tree (History time-travel);
     /// `watch` false in that mode (you're viewing the past). Default = a normal live load of the working tree.
     /// `internal` (not private) so HistoryController.viewRepoAtCommit can reconstruct the board through it.
-    func setRepo(_ r: RepoModel, contentRoot: String? = nil, watch: Bool = true) {
+    func setRepo(_ r: RepoModel, contentRoot: String? = nil, watch: Bool = true, seed: LayoutSeed? = nil) {
         self.contentRoot = contentRoot
         cancelPendingRename()   // a stale preview must not survive into a different repo/commit view
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         skeleton = nil   // the real board replaces the Tier 0 preview
         repo = r
-        tree = FileTree.build(from: r.files)
+        tree = seed.flatMap { $0.files == r.files ? $0.tree : nil } ?? FileTree.build(from: r.files)
         selectedPath = nil
         selectedFunction = nil
         selectedFocusID = nil
@@ -2780,7 +2850,8 @@ final class AppModel: ObservableObject {
         // Activate (or create) this repo's project, then load its authored state — overlay / legend /
         // sprays live in the project now (migrated once from the legacy per-repo UserDefaults keys).
         projectStore.activate(repoRoot: r.root, name: (r.root as NSString).lastPathComponent)
-        loadAuthoredState(validPaths: Set(r.files.map { $0.path }))
+        loadAuthoredState(files: r.files)
+        lastSeedAdopted = seed.map { adoptLayoutSeed($0, for: r) } ?? false   // the load task's off-main layout — only on an exact match
         if watch { history.loadCommits(root: r.root) }   // refresh the timeline on a live load
         Task { await GitMeta.shared.invalidate() }        // new repo → drop stale hover last-commit cache
         sceneVersion += 1
@@ -2798,6 +2869,21 @@ final class AppModel: ObservableObject {
         let projID = projectStore.current?.id
         let store = projectStore.fileStore
         let callGraphLimit = callGraphFileLimit   // read on the main actor — the detached run must not touch the model
+        // A federation's import links are resolved in the background too (2.4 s on Chromium): against the
+        // structural partition the board already has (a PEEK — never computed here), installed only if the file
+        // list is still the one they were resolved for (`seedFederationLinks`).
+        let linkInputs = layoutInputs
+        let federation = usesStructuralPartition
+        let structural = federation ? structuralMemo.peek(linkInputs) : nil
+        let linkExcluded = overlay.excludedDirs, linkIncluded = overlay.includedDirs
+        /// Off the main actor: the links for `imports`, over the cached structural partition — or, when none is
+        /// cached (a load whose seed was not adopted), one computed here from the same inputs. nil if superseded.
+        @Sendable func federationLinks(_ imports: [String: [ImportSpec]]) -> FederationLinks? {
+            guard federation, !Task.isCancelled else { return nil }
+            let s = structural ?? BaseClustering.structural(files: Self.analysisRepo(
+                of: r, excludedDirs: linkExcluded, includedDirs: linkIncluded).files.map { (path: $0.path, weight: $0.loc) })
+            return Task.isCancelled ? nil : FederationLinks.resolve(imports: imports, structural: s)
+        }
         // The heavy computation (parse loop, masked build, call graph, I/O scan, warm-snapshot fast path,
         // snapshot read/write) now lives in the non-@MainActor `Analyzer`, returning a value. This model
         // keeps the supersede gate (`loadGen`), the @Published maps, and the @MainActor commit. The
@@ -2812,12 +2898,14 @@ final class AppModel: ObservableObject {
                     await MainActor.run { if gen == self.loadGen { self.buildProgress = p } }
                 },
                 paintWarm: { snap in
+                    let links = federationLinks(snap.importsByFile)
                     await MainActor.run {
                         guard gen == self.loadGen else { return }
                         self.functionsByFile = snap.functionsByFile
                         self.importsByFile = snap.importsByFile
                         self.callEdges = snap.callEdges
                         self.externalRefs = snap.externalRefs
+                        if let links { self.seedFederationLinks(links, resolvedFor: linkInputs) }
                         self.sceneVersion += 1
                         self.buildProgress = nil   // board composes immediately from the cache
                     }
@@ -2829,12 +2917,14 @@ final class AppModel: ObservableObject {
                 let filled = contents   // immutable snapshot for the concurrent hop (Swift-6 Sendable capture)
                 await MainActor.run { if gen == self.loadGen { self.contentsByFile = Self.trimmedContentsCache(filled) } }
             case .full(let result):
+                let links = federationLinks(result.importsByFile)
                 await MainActor.run {
                     guard gen == self.loadGen else { return }   // a newer load (even same root) superseded this
                     self.functionsByFile = result.functionsByFile
                     self.importsByFile = result.importsByFile
                     self.callEdges = result.callEdges
                     self.externalRefs = result.externalRefs
+                    if let links { self.seedFederationLinks(links, resolvedFor: linkInputs) }
                     self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)   // memory-capped watcher cache
                     self.sceneVersion += 1
                     self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
@@ -2876,6 +2966,11 @@ final class AppModel: ObservableObject {
         // look like ~500k deletions, which tripped the full-reload fallback and shrank the board back.
         let fileCap = effectiveFileLimit
         let callGraphLimit = callGraphFileLimit
+        // A federation's layout and import links are rebuilt OFF the main actor for each batch too — a save in a
+        // half-million-file repo otherwise re-ran the whole cold layout (5 s) and link resolution (2.4 s) there.
+        let seedThreshold = Self.aggregateAboveFiles
+        let seedExcluded = overlay.excludedDirs, seedIncluded = overlay.includedDirs
+        let seedNoise = noiseDisplay, seedIslands = basesMode && !galaxyMode
         let base = IncrementalAnalysis.Result(functionsByFile: functionsByFile, importsByFile: importsByFile,
                                               contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs)
         analysisTask?.cancel()
@@ -2897,6 +2992,11 @@ final class AppModel: ObservableObject {
             let removed = oldPaths.subtracting(currentPaths)
             let added = currentPaths.subtracting(oldPaths)
             let modified = changed.intersection(currentPaths).subtracting(added)
+            let newRepo = RepoModel(root: root, files: current)
+            let seed: LayoutSeed? = current.count > seedThreshold && !Task.isCancelled
+                ? LayoutSeed.build(repo: newRepo, excludedDirs: seedExcluded, includedDirs: seedIncluded,
+                                   noiseDisplay: seedNoise, islands: seedIslands)
+                : nil
 
             // Fallback: branch switch / ignore change, a burst too large to patch cheaply, or a batch that
             // moves the repo across the call-graph gate → full reload.
@@ -2906,9 +3006,10 @@ final class AppModel: ObservableObject {
                                            callGraphLimit: callGraphLimit) {
                 await MainActor.run {
                     guard gen == self.loadGen else { return }
-                    let fresh = RepoModel(root: root, files: current)
+                    let fresh = newRepo
                     self.repo = fresh
-                    self.tree = FileTree.build(from: fresh.files)
+                    self.tree = seed?.tree ?? FileTree.build(from: fresh.files)
+                    if let seed { self.adoptLayoutSeed(seed, for: fresh) }
                     self.pruneSelection(toFiles: currentPaths)
                     self.lastChangedFiles = Array(added.union(modified))   // little devs visit the changed files
                     self.animateNextReveal = false
@@ -2929,15 +3030,20 @@ final class AppModel: ObservableObject {
                 return SourceRead.lines(fullPath: full, bytes: size)
             }
             if Task.isCancelled { return }
+            let links = seed.map { FederationLinks.resolve(imports: result.importsByFile, structural: $0.structural) }
+            if Task.isCancelled { return }   // superseded while resolving — a newer batch owns the board
             let applied = await MainActor.run { () -> Bool in
                 guard gen == self.loadGen else { return false }
-                self.repo = RepoModel(root: root, files: current)
-                self.tree = FileTree.build(from: current)
+                self.repo = newRepo
+                self.tree = seed?.tree ?? FileTree.build(from: current)
                 self.functionsByFile = result.functionsByFile
                 self.importsByFile = result.importsByFile
                 self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)
                 self.callEdges = result.callEdges
                 self.externalRefs = result.externalRefs
+                if let seed, self.adoptLayoutSeed(seed, for: newRepo), let links {
+                    self.seedFederationLinks(links, resolvedFor: self.layoutInputs)
+                }
                 self.pruneSelection(toFiles: currentPaths)
                 self.lastChangedFiles = Array(touched)   // little devs visit the changed files
                 self.animateNextReveal = false

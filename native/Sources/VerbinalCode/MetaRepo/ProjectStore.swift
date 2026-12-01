@@ -44,6 +44,19 @@ final class ProjectStore: ObservableObject {
         return p
     }
 
+    /// The skip-override sets `loadOverlay` WOULD return once `repoRoot` is activated — read WITHOUT activating,
+    /// creating or refreshing anything, so a load can capture them on the main actor before its work leaves it
+    /// (`LayoutSeed` is only adopted if built with the repo's real overrides). Same precedence as `loadOverlay`:
+    /// the committable in-repo overlay wins, else the project's private copy. nil when that cannot be known
+    /// cheaply (no in-repo overlay and no saved overlay for an existing project — a legacy migration might
+    /// apply); the caller then seeds with the defaults and adoption simply checks it, as before.
+    func peekSkipSets(repoRoot: String) -> (excluded: Set<String>, included: Set<String>)? {
+        if let o = repoStore.load(root: repoRoot) { return (o.excludedDirs, o.includedDirs) }
+        guard let p = projects.first(where: { $0.repoRoot == repoRoot }),
+              let o = fileStore.load(SceneOverlay.self, .overlay, project: p.id) else { return nil }
+        return (o.excludedDirs, o.includedDirs)
+    }
+
     // MARK: authored shards — load migrates once from the legacy per-repo UserDefaults keys
 
     func loadOverlay(legacy defaults: UserDefaults) -> SceneOverlay? {
