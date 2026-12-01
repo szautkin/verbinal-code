@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import simd
+import os
 import ParserKit   // Language.detect + tokenization for the semantically-scoped rename
 
 /// A tiny version-keyed memo: holds one cached value tagged with the version it was computed at, and
@@ -1511,6 +1512,9 @@ final class AppModel: ObservableObject {
         if switchingRepo { clearCommitSelection() }
         analysisTask?.cancel()
         holdRepoScope(root)       // hold the security scope BEFORE git reads it (sandboxed .app build)
+        // "Show all" belongs to the repo it was asked for: opening a DIFFERENT repo (or relaunching) starts capped
+        // again, so a whole-repo load never silently carries over to the next folder.
+        if switchingRepo, fileLimit <= 0 { fileLimit = Self.defaultFileLimit }
         loadGen += 1; let gen = loadGen   // join the supersede protocol so a stale load can't win
         buildProgress = BuildProgress(phase: .reading)
         let cap = effectiveFileLimit   // read on the main actor; the detached load must not touch the model
@@ -1567,6 +1571,8 @@ final class AppModel: ObservableObject {
         buildProgress = nil
         if skeleton != nil, r == nil { skeleton = nil; sceneVersion += 1 }   // a failed load drops its preview too
         if let r {
+            Logger(subsystem: "com.codebg.VerbinalCode", category: "load").notice(
+                "opened \((root as NSString).lastPathComponent, privacy: .private): \(r.model.files.count) files via \(r.viaWalk ? "walk" : "git", privacy: .public)")
             setRepo(r.model, seed: seed)
             // Be straight about what's on screen: a git-less walk shows the folder (no history/
             // change-tracking), and a truncated load shows only the first slice of a huge folder.
@@ -1599,7 +1605,7 @@ final class AppModel: ObservableObject {
             title = "Couldn’t open that folder"
             message = "“\((root as NSString).lastPathComponent)” has no readable files to show — pick a folder that contains source code."
         }
-        if interactive, NSApp.isRunning {
+        if interactive, NSApp?.isRunning == true {   // `NSApp` is nil in a headless process (tests): never trap on it
             let a = NSAlert()
             a.messageText = title
             a.informativeText = message

@@ -147,10 +147,16 @@ enum RepoLoader {
         let fm = FileManager.default
         // The enumerator hands back PHYSICAL paths (/private/var/…) even when root came in through a
         // symlink (/var/… — every macOS temp dir does this): relativize against the resolved root.
-        let resolvedRoot = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
+        // `realpath(3)`, not `URL.resolvingSymlinksInPath()`: Foundation deliberately STRIPS a leading `/private`
+        // (temp dirs stay `/var/…`), while the enumerator reports `/private/var/…` — the prefix would never match.
+        let resolvedRoot: String = realpath(root, nil).map { p in defer { free(p) }; return String(cString: p) }
+            ?? URL(fileURLWithPath: root).resolvingSymlinksInPath().path
         let base = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
         var unreadable = 0
-        guard let en = fm.enumerator(at: URL(fileURLWithPath: root),
+        // Enumerate FROM the resolved root, so every URL already carries the physical prefix — no per-file
+        // `resolvingSymlinksInPath()` (a syscall per path component per file). Same set: the enumerator never
+        // descends a symlinked dir, and a symlinked file is not `isRegularFile`, so both are skipped either way.
+        guard let en = fm.enumerator(at: URL(fileURLWithPath: resolvedRoot, isDirectory: true),
                                      includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
                                      options: [.skipsHiddenFiles],
                                      errorHandler: { _, _ in unreadable += 1; return true }) else {
@@ -171,9 +177,11 @@ enum RepoLoader {
                 continue
             }
             guard vals?.isRegularFile == true else { continue }
-            let physical = url.resolvingSymlinksInPath().path
+            let direct = url.path
+            let physical = direct.hasPrefix(base) ? direct : url.resolvingSymlinksInPath().path   // safety net only
             let rel = physical.hasPrefix(base) ? String(physical.dropFirst(base.count)) : url.lastPathComponent
             total += 1
+            if total & 0x3FF == 0, Task.isCancelled { break }   // a superseded load stops walking (git-less, huge folder)
             if unlimited { all.append(rel) } else { smallest.offer(rel) }
         }
         if unlimited { return (all.sorted(), false, unreadable, total) }

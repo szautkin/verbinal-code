@@ -1,7 +1,8 @@
 import Foundation
+import os
 
 /// Seam over shelling to git so the 0x1F-delimited parsing is unit-testable against canned output.
-/// Path stays hard-coded /usr/bin/git: the app is sandboxed and changing it risks the sandbox.
+/// The binary is the INSTALLED git (`SystemGitRunner.gitPath`), never the /usr/bin/git shim, which cannot run sandboxed.
 protocol GitRunning: Sendable {
     /// stdout of `git <args>` (stderr -> /dev/null; a live unread Pipe deadlocks waitUntilExit),
     /// nil if git missing / non-zero exit. Lossy UTF-8 decode: one bad byte must not drop the output.
@@ -10,13 +11,48 @@ protocol GitRunning: Sendable {
 
 struct SystemGitRunner: GitRunning {
     static let shared = SystemGitRunner()
-    static let gitPath = "/usr/bin/git"
-    /// Whether git can actually RUN. `/usr/bin/git` always exists but is the Xcode CLT *shim* — on a Mac
-    /// without the Command Line Tools it exits non-zero ("invalid active developer path"). Probed once so
-    /// a repo-open failure can say "install the Command Line Tools" instead of blaming the folder.
-    static let isAvailable: Bool = shared.run(["--version"]) != nil
+    /// The git binary to RUN: the installed one (`installedGit`), never `/usr/bin/git`. That path is the Xcode
+    /// shim, which hands off to `xcrun` — and `xcrun` refuses outright inside an App Sandbox ("xcrun: error: cannot
+    /// be used within an App Sandbox", seen on the signed build), so through it the App Store build never had git.
+    /// The real binary runs fine sandboxed. nil = no git installed.
+    static let gitPath: String? = installedGit()
+    /// Whether git can actually RUN. `/usr/bin/git` always exists but is the Xcode CLT *shim*, and on a Mac without
+    /// the Command Line Tools RUNNING it asks the system to offer installing them — a dialog over the app, on every
+    /// repo open and hover (an App Review machine usually lacks the tools). So availability is decided by LOOKING
+    /// first (`installedGit`), and the shim is only ever executed when a real git is there to answer it.
+    static let isAvailable: Bool = {
+        let installed = gitPath
+        let ok = installed != nil && shared.exec(["--version"]) != nil
+        // One line, once: whether git was found — the one fact about a user's Mac this app depends on, and the one
+        // a sandboxed build could get wrong (if it could not even look at the developer directory).
+        Logger(subsystem: "com.codebg.VerbinalCode", category: "git")
+            .notice("git \(ok ? "available" : "not available", privacy: .public) (installed: \(installed ?? "none", privacy: .public))")
+        return ok
+    }()
+
+    /// The git the shim would run, found WITHOUT executing anything: the selected developer directory
+    /// (`DEVELOPER_DIR`, else `xcode-select`'s link), then the two standard installs. nil → treat git as absent.
+    static func installedGit(developerDirs: [String]? = nil) -> String? {
+        let fm = FileManager.default
+        let dirs = developerDirs ?? (
+            [ProcessInfo.processInfo.environment["DEVELOPER_DIR"],
+             try? fm.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link")].compactMap { $0 }
+            + ["/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"])
+        return dirs.map { $0 + "/usr/bin/git" }.first { fm.isExecutableFile(atPath: $0) }
+    }
+
+    /// Prepended to EVERY git invocation. Index-reading commands (`ls-files`, `archive`) honour a repository's
+    /// `core.fsmonitor`, which names a program for git to run — so a repo whose `.git/config` sets it could make
+    /// opening it execute a command. This app only ever reads; nothing it runs needs a repo-chosen helper.
+    static let hardening = ["-c", "core.fsmonitor=false"]
+
     func run(_ args: [String]) -> String? {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: Self.gitPath); p.arguments = args
+        guard Self.isAvailable else { return nil }   // never wake the CLT shim on a Mac without the tools
+        return exec(args)
+    }
+    private func exec(_ args: [String]) -> String? {
+        guard let git = Self.gitPath else { return nil }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: git); p.arguments = Self.hardening + args
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()

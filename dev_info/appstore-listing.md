@@ -25,6 +25,12 @@ Primary: **Developer Tools**. Secondary: none.
 > shared hubs, sky channels, and underground package basements show how everything hangs together.
 > Marquee-select, orbit, and fly — the camera works like a strategy game.
 >
+> **Built for huge repositories.** Open a half-million-file checkout and see its shape in seconds —
+> the islands are drawn from git's own index before a single file is read, and the app never freezes
+> while the rest loads. Large repositories map folders to islands: open one to see the calls inside
+> it, and drill into its sub-folders as deep as you need. Smaller projects get islands inferred from
+> how the code actually depends on itself.
+>
 > **A real code editor, built in.** Syntax highlighting and diagnostics for the major languages,
 > project-wide search, jump-to-definition and callers, smart pairs, multi-caret editing, and honest
 > refactoring: scope-aware rename, extract function (dataflow decides the signature), and — the one
@@ -73,6 +79,8 @@ Primary: **Developer Tools**. Secondary: none.
 >    without the user's explicit folder grant.
 > 4. To test: launch, click "Open Folder…", select any source-code folder (e.g. a sample project),
 >    and the 3D board assembles. Right-panel tabs show the editor, search, and history.
+> 5. Very large folders (tens of thousands of files) open in stages: a structural preview first, then
+>    the full map; islands can be opened to explore their contents. All of this is local computation.
 
 ## Screenshots plan (capture on the signed build, 2880×1800)
 
@@ -86,11 +94,12 @@ Primary: **Developer Tools**. Secondary: none.
 
 ## Required URLs (App Store Connect will not submit without these)
 
-- **Support URL** (required): a reachable page — the GitHub repo's issues page works
-  (e.g. `https://github.com/szautkin/verbinal-code/issues`) or any contact page.
-- **Privacy Policy URL** (required even for "no data collected"): a short page stating exactly
-  that — no data is collected, processed, or transmitted; the app has no network access. Can live
-  in the repo (e.g. `PRIVACY.md` rendered on GitHub) or on any static page.
+They must be PUBLICLY reachable — this repo is private, so neither its issues page nor `PRIVACY.md`
+qualifies. They live on verbinal.com, next to Verbinal Thought's (repo `verbinal-landing`, EN + FR):
+
+- **Support URL**: `https://verbinal.com/verbinal-code/support` (contact: support@verbinal.com)
+- **Privacy Policy URL**: `https://verbinal.com/verbinal-code/privacy`
+- **Marketing URL** (optional): `https://verbinal.com/verbinal-code`
 
 ## Version
 

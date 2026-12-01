@@ -1,4 +1,64 @@
-# Mac App Store readiness — audit results + submission checklist (2026-07-02)
+# Mac App Store readiness — audit results + submission checklist (updated 2026-11-30)
+
+## 2026-11-30 re-review — 28 commits since the July audit (4fea4cd..HEAD), proven on the signed sandboxed .app
+
+An independent read-only compliance pass over the diff found no new sandbox violation, entitlement, private API,
+subprocess or undeclared required-reason API. Building and running the real signed sandboxed bundle found more:
+
+- **BLOCKER (functional) — git never ran in the App Store build.** `/usr/bin/git` is the Xcode shim; it hands off
+  to `xcrun`, which refuses inside an App Sandbox (`xcrun: error: cannot be used within an App Sandbox`, logged by
+  the signed build). Every repo would have opened as a plain folder with no History. The app now runs the
+  INSTALLED git directly (`SystemGitRunner.installedGit`); on the signed sandboxed .app: `git available` +
+  `opened …: 2 files via git` (a repo inside the container, opened with `--repo`).
+- **SECURITY — opening a repo could run a program it named.** Index-reading git commands honour a repo's
+  `core.fsmonitor`; demonstrated with Apple git 2.54 (a plain `ls-files` executed the configured script). Every
+  git invocation now carries `-c core.fsmonitor=false` (`AppStoreHardeningTests` replays the attack).
+- **UPLOAD BLOCKER — the icon had no 1024 px image** (ITMS-90236). The source PNGs were 2048 px (the generator
+  rendered at Retina scale), so `iconutil` silently dropped them. Sources fixed (1024 px, Display P3 kept), the
+  generator now draws at exact pixel size, and `make-app.sh` builds the .icns AND `Assets.car` from
+  `AppIcon.appiconset` on every run — and refuses to finish without `ic10`.
+- **Upload risks** — `make-app.sh` now stamps the full `DT*` toolchain set from the real Xcode (a `--mas` build
+  fails rather than invent one), and `--mas` adds `com.apple.application-identifier` +
+  `com.apple.developer.team-identifier` (from `TEAM_ID` or the identity's "(TEAMID)"), requires `PROFILE`, and
+  checks the App Group carries the team prefix.
+- **App Review UX** — on a Mac without the Command Line Tools, RUNNING the shim pops "Install Command Line
+  Developer Tools?". Availability is now decided by looking for an installed git; nothing is executed otherwise.
+- **Privacy manifest** — the MCP build stamp read the executable's mtime (outside the declared C617.1/3B52.1);
+  the packaged app now reports its version instead (mtime only for bare dev binaries).
+- **Robustness** — the git-less walk no longer resolves symlinks per file (root via `realpath`, which keeps the
+  `/private/var` prefix Foundation strips) and stops when superseded; "Show all" no longer carries over to other
+  repos or a relaunch; a headless `NSApp` can no longer trap the failed-load path.
+- **Universal binary** — `UNIVERSAL=1 ./make-app.sh` builds arm64 + x86_64 (both slices `minos 14.0`). The Intel
+  slice is UNTESTED here (this Mac has no Rosetta); prove it on an Intel Mac before shipping universal.
+- Noted, not changed: the Tier 0 `ls-files --debug` output is buffered whole (~100 MB on Chromium; only after
+  "Show all" on a huge repo).
+- Diagnostics: the app logs `git available|not available (installed: …)` at launch and `opened …: N files via
+  git|walk` per load — read them with `/usr/bin/log show --predicate 'subsystem == "com.codebg.VerbinalCode"'`
+  (in zsh, a bare `log` is a shell builtin and silently shows nothing).
+
+### What is left — all needs your Apple account or a real device
+
+1. **Identifiers**: real team + bundle id + App Group, IN LOCKSTEP in `native/VerbinalCode.entitlements`,
+   `native/Packaging/Info.plist.template`, `MetaRepo/AppContainer.swift` (`appGroupID`) and `MCP/MCPServer.swift`
+   (`appBundleID`).
+2. **Portal**: certificates (Apple Distribution or 3rd Party Mac Developer Application, + 3rd Party Mac Developer
+   Installer), the App Group, and a Mac App Store provisioning profile that includes it.
+3. **Build + upload**: `IDENTITY="…" INSTALLER_IDENTITY="…" PROFILE=… [TEAM_ID=…] [UNIVERSAL=1] ./make-app.sh --mas`
+   → `build/VerbinalCode.pkg` → Transporter.
+4. **On the signed build, on a device** (the part no automation here can do):
+   a. Open Folder… → pick a git repo OUTSIDE the container → the History tab lists commits. This proves the git
+      child process can read a folder granted through the Open panel — the one remaining unproven sandbox bet.
+   b. Edit a file in another editor → the board updates (watcher). c. Quit + relaunch → the repo reopens.
+   d. MCP bridge reaches the App Group socket. e. Export panel. f. "Connect to Claude Desktop" grant flow.
+   g. On a Mac WITHOUT the Command Line Tools: opening a folder shows no install dialog and the walk opens it.
+5. **App Store Connect**: the app record; publish verbinal.com/verbinal-code (support + privacy, EN + FR — drafted
+   in `verbinal-landing`, not pushed); screenshots (2880×1800); listing text (`appstore-listing.md`); privacy =
+   no data collected; age rating; price.
+6. **Decide**: Apple-silicon-only (default) or universal (test on an Intel Mac first).
+
+---
+
+# Previous audit (2026-07-02)
 
 Full-source audit (agent-swept, findings verified). Code fixes for everything fixable in-repo landed
 the same day; what remains is account/packaging work and on-device verification.

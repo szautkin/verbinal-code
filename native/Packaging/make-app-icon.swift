@@ -15,9 +15,16 @@ let navy = NSColor(srgbRed: 0.0698, green: 0.1224, blue: 0.2180, alpha: 1)
 
 func main() {
     let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "app-icon-1024.png"
-    let img = NSImage(size: NSSize(width: 1024, height: 1024))
-    img.lockFocus()
-    guard let ctx = NSGraphicsContext.current?.cgContext else { print("no ctx"); return }
+    // Draw into an explicit 1024×1024-PIXEL bitmap. `NSImage.lockFocus` renders at the screen's backing scale, so
+    // on a Retina Mac its "1024" came out 2048 px — iconutil then silently dropped it from the .icns (no ic10, the
+    // App Store's required 512@2x image).
+    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8,
+                                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                        bytesPerRow: 0, bitsPerPixel: 0),
+          let gctx = NSGraphicsContext(bitmapImageRep: bitmap) else { print("no bitmap"); return }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = gctx
+    let ctx = gctx.cgContext
     let c = CGPoint(x: 512, y: 512)   // AppKit coords: y up
 
     // white interior disc — the family's inside-the-ring is WHITE (transparent only outside)
@@ -68,10 +75,9 @@ func main() {
     ctx.addPath(v)
     ctx.strokePath()
 
-    img.unlockFocus()
+    NSGraphicsContext.restoreGraphicsState()
 
-    guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-          let png = rep.representation(using: .png, properties: [:]) else { print("encode fail"); return }
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { print("encode fail"); return }
     try? png.write(to: URL(fileURLWithPath: out))
     print("wrote \(out)")
 }

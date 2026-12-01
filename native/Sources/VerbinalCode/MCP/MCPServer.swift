@@ -139,10 +139,19 @@ enum MCPServerIdentity {
     private static let stampFormatter = ISO8601DateFormatter()
     static func dict() -> [String: Any] {
         let path = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "?"
+        return ["pid": Int(getpid()), "build": path, "buildStamp": buildStamp(executable: path)]
+    }
+    /// A packaged app is identified by its version; only a bare dev binary (`swift run`) by its mtime — the
+    /// freshness signal QA compares. Reading the executable's timestamp in the SHIPPED app would be a file-
+    /// timestamp access outside the reasons its privacy manifest declares (container / user-granted files).
+    static func buildStamp(executable path: String) -> String {
+        let info = Bundle.main.infoDictionary
+        if Bundle.main.bundleURL.pathExtension == "app",
+           let v = info?["CFBundleShortVersionString"] as? String, let b = info?["CFBundleVersion"] as? String {
+            return "\(v) (\(b))"
+        }
         let mtime = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
-        return ["pid": Int(getpid()),
-                "build": path,
-                "buildStamp": mtime.map { stampFormatter.string(from: $0) } ?? "?"]
+        return mtime.map { stampFormatter.string(from: $0) } ?? "?"
     }
 }
 

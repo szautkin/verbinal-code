@@ -36,13 +36,14 @@ enum GitTimeline {
     /// Returns the dir (caller deletes it), or nil on failure.
     ///
     /// Bypasses the `GitRunning` seam on purpose: this is a two-process `git archive | tar -x` pipe, not a
-    /// single `run(_:) -> String?` call. Same hard-coded /usr/bin/git + /usr/bin/tar, /dev/null stderr.
+    /// single `run(_:) -> String?` call. Same installed git (`SystemGitRunner.gitPath`) + /usr/bin/tar, /dev/null stderr.
     static func extractCommit(root: String, sha: String) -> URL? {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("verbinal-commit-\(sha.prefix(12))-\(UUID().uuidString)")
-        guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return nil }
-        let archive = Process(); archive.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        archive.arguments = ["-C", root, "archive", sha]
+        guard SystemGitRunner.isAvailable, let git = SystemGitRunner.gitPath,
+              (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return nil }
+        let archive = Process(); archive.executableURL = URL(fileURLWithPath: git)
+        archive.arguments = SystemGitRunner.hardening + ["-C", root, "archive", sha]
         let tar = Process(); tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         tar.arguments = ["-x", "-C", dir.path]
         let pipe = Pipe()

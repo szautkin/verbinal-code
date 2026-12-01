@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
+        // Decide (and log) git availability off the main thread now, not on the first repo open.
+        Task.detached(priority: .utility) { _ = SystemGitRunner.isAvailable }
         // Expose the app's actions over MCP — opt-in, persisted (starts only if the user enabled it).
         AppModel.shared.startMCPIfEnabled()
 
