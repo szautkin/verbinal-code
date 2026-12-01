@@ -99,12 +99,16 @@ struct AppActions {
         return json(m.functionsByFile.mapValues { $0.count })
     }
     func repoSummary() -> String {
+        let islands = m.islandCallEdges.keys.sorted()
         var o: [String: Any] = ["files": m.repo?.files.count ?? 0,
                                 "functions": m.functionsByFile.values.reduce(0) { $0 + $1.count },
                                 "packages": Set(m.importsByFile.values.flatMap { $0.map { $0.module } }).count,
-                                "callGraph": m.callGraphOff ? "off" : "built",
-                                "callEdges": m.callEdges.count]
-        if m.callGraphOff { o["callGraphNote"] = m.callGraphOffNote }
+                                "callGraph": !m.callGraphOff ? "built" : (islands.isEmpty ? "off" : "islands"),
+                                "callEdges": m.effectiveCallEdges.count]
+        if m.callGraphOff {
+            o["callGraphNote"] = m.callGraphOffNote
+            o["islandsWithCalls"] = islands
+        }
         return json(o)
     }
     /// Resolve `path` under `root` and CONFINE it to the repo — reject absolute paths, `..` traversal, and
@@ -507,23 +511,32 @@ struct AppActions {
     func findCycles() -> String {
         // Plain text, not `{"fileCycleCount": 0}`: past the gate there is no graph to be acyclic, and a zero
         // count is exactly what an agent would read as "this repo has no dependency cycles".
-        guard !m.callGraphOff else { return m.callGraphOffNote }
-        let fileCycles = CycleDetection.fileCycles(callEdges: m.callEdges)
+        // Past the gate, cycles exist only within the entered islands' own graphs — and the reply says so.
+        guard !m.callGraphOff || !m.islandCallEdges.isEmpty else { return m.callGraphOffNote }
+        let edges = m.effectiveCallEdges
+        let fileCycles = CycleDetection.fileCycles(callEdges: edges)
             .map { $0.sorted() }.sorted { ($0.first ?? "") < ($1.first ?? "") }
-        let fnCycles = CycleDetection.functionCycles(callEdges: m.callEdges)
+        let fnCycles = CycleDetection.functionCycles(callEdges: edges)
             .map { $0.sorted() }.sorted { ($0.first ?? "") < ($1.first ?? "") }
-        return json([
+        var scope: [String: Any] = [:]
+        if m.callGraphOff {
+            scope["scope"] = m.islandCallEdges.keys.sorted()
+            scope["note"] = "within the entered islands only — the whole-repo call graph is off"
+        }
+        return json(scope.merging([
             "fileCycles": fileCycles,
             "functionCycles": fnCycles,
             "fileCycleCount": fileCycles.count,
             "functionCycleCount": fnCycles.count,
-        ])
+        ]) { scoped, _ in scoped })
     }
 
     /// Toggle the magenta dependency-cycle overlay on the 3D board.
     func setHighlightCycles(_ on: Bool) -> String {
         m.setHighlightCycles(on)
-        if on && m.callGraphOff { return "cycle highlight on, but it can outline nothing — " + m.callGraphOffNote }
+        if on && m.callGraphOff && m.islandCallEdges.isEmpty {
+            return "cycle highlight on, but it can outline nothing — " + m.callGraphOffNote
+        }
         let n = m.cycleFiles.count
         return on ? "highlighting \(n) file\(n == 1 ? "" : "s") in dependency cycles" : "cycle highlight off"
     }
@@ -660,13 +673,32 @@ struct AppActions {
 
     /// The ⌃⌘K data as a query — the SAME call-graph walk the editor uses (AppModel.callers).
     func findCallersOf(_ name: String, from path: String?) -> String {
-        guard !m.callGraphOff else { return m.callGraphOffNote }   // gate first — see AppModel.findCallers
         guard let r = m.callers(of: name, from: path) else {
             return "no definition of \(name) in the analyzed repo — see find_definitions"
         }
-        guard !r.callers.isEmpty else { return "no callers of \(name) in the call graph" }
-        return json(["name": name, "target": ["path": r.target.filePath, "line": r.target.startLine],
-                     "callers": r.callers.map { ["name": $0.name, "path": $0.filePath, "line": $0.startLine, "id": $0.id] }])
+        let gate = m.callersQueryScope(forFile: r.target.filePath)   // per island past the gate — see AppModel.findCallers
+        if let refusal = gate.refusal { return refusal }
+        guard !r.callers.isEmpty else { return "no callers of \(name)\(gate.scope.map { " within \($0)" } ?? "") in the call graph" }
+        var o: [String: Any] = ["name": name, "target": ["path": r.target.filePath, "line": r.target.startLine],
+                                "callers": r.callers.map { ["name": $0.name, "path": $0.filePath, "line": $0.startLine, "id": $0.id] }]
+        if let scope = gate.scope { o["scope"] = scope }
+        return json(o)
+    }
+
+    /// Tier 2, agent form: enter an island of a repo whose whole-repo call graph is off — expand it and build its
+    /// own call graph (off the main actor; poll find_callers / get_repo_summary).
+    func enterIsland(_ id: String) -> String {
+        guard m.repo != nil else { return "no repo loaded" }
+        guard m.callGraphOff else { return "the whole-repo call graph is built — every island already has call links" }
+        guard Set(m.effectivePartition.keyByFile.values).contains(id) else { return "no such island: \(id) — see list_bases" }
+        if m.autoAggregating { m.setBaseCollapsed(id, false) } else { m.enterIsland(id) }   // expanding enters it too
+        switch m.callScope(forIsland: id) {
+        case .island: return "\(m.islandName(id)): \(m.islandCallEdges[id]?.count ?? 0) call links (its own functions only)"
+        case .building: return "building the call graph of \(m.islandName(id)) — find_callers answers within it once done"
+        case .tooLarge(_, let files):
+            return "\(m.islandName(id)) is itself past the \(m.callGraphFileLimit.formatted())-file call-graph limit (\(files.formatted()) files) — no call links"
+        case .notEntered, .wholeRepo: return "\(m.islandName(id)): nothing to build (no functions found in it yet)"
+        }
     }
 
     /// ⇧F6, agent form (edit-gated). apply=false PREVIEWS — the plan comes back as JSON and the app

@@ -42,7 +42,7 @@ struct ContentView: View {
                               skeleton: model.skeleton,   // a load's Tier 0 preview, shown until the real board lands
                               functionsByFile: model.functionsByFile,
                               importsByFile: model.importsByFile,
-                              callEdges: model.callEdges,
+                              callEdges: model.effectiveCallEdges,   // whole-repo graph, or the entered islands' own
                               externalRefs: model.externalRefs,
                               version: model.renderTick,   // coalesced rebuild gate (see AppModel.scheduleRender)
                               selectedID: model.selectedFocusID,

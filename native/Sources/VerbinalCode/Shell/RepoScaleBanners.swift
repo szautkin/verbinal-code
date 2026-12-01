@@ -50,20 +50,27 @@ struct TruncatedRepoBanner: View {
     }
 }
 
-/// The call graph is gated off (`AppModel.callGraphOff`): the board has no call arcs, and that absence must
-/// not read as "nothing calls anything". Islands are still linked — by imports, which is what clustering
-/// prefers at this scale anyway.
+/// The whole-repo call graph is gated off (`AppModel.callGraphOff`): call arcs exist only inside islands the user
+/// ENTERED (`AppModel.enterIsland`), and an island without them must not read as "nothing calls anything".
+/// Islands are still linked to each other — by imports.
 ///
 /// The action is the way back to a size where the graph IS built. It is deliberately not "open a subfolder":
 /// the picker resolves any subfolder to its git toplevel, so that would reopen the same giant repo.
 struct CallGraphOffBanner: View {
     @ObservedObject var model: AppModel
 
+    /// Past the gate call links are per island: say so, and how many entered islands have theirs.
+    private var caption: String {
+        let open = model.islandCallEdges.count
+        let base = "Call links per island past \(model.callGraphFileLimit.formatted()) files · "
+        return open == 0 ? base + "open an island to see its calls"
+                         : base + "calls shown in \(open) open island\(open == 1 ? "" : "s")"
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(.orange)
-            Text("Call links off past \(model.callGraphFileLimit.formatted()) files · islands linked by imports")
-                .font(.system(size: 11, design: .monospaced))
+            Text(caption).font(.system(size: 11, design: .monospaced))
             Button("Limit to \(AppModel.defaultFileLimit.formatted()) files") { model.limitFiles() }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .semibold))

@@ -40,13 +40,16 @@ final class CallGraphGateSurfaceTests: XCTestCase {
         XCTAssertFalse(AppModel(defaults: ephemeralDefaults("cg-gate-empty")).callGraphOff, "no repo → no gate")
     }
 
-    /// ⌃⌘K past the gate: the toast states the gate — never "No callers of …", which would be a claim about
-    /// a graph that was never built — and the Search tab is left alone.
+    /// ⌃⌘K past the gate: the toast states why there are no call links for that function — never "No callers of …",
+    /// which would be a claim about a graph that was never built — and the Search tab is left alone. Here every file
+    /// sits on one root island that is itself past the (lowered) limit; `IslandCallGraphTests` covers the island
+    /// that CAN be entered.
     func testFindCallersStatesTheGateInsteadOfNoCallers() {
         let m = model(files: 4, limit: 3)
         m.functionsByFile = ["f0.swift": FunctionExtractor.extract(path: "f0.swift", content: "func run() {\n}")]
         m.findCallers(named: "run", from: "f0.swift")
-        XCTAssertTrue(m.mcpInfo?.contains("Call graph is off") ?? false, m.mcpInfo ?? "no toast")
+        XCTAssertTrue(m.mcpInfo?.contains("call-graph limit") ?? false, m.mcpInfo ?? "no toast")
+        XCTAssertFalse(m.mcpInfo?.contains("No callers") ?? true)
         XCTAssertNil(m.searchLabel, "no results list is shown for a graph that does not exist")
     }
 
@@ -54,8 +57,11 @@ final class CallGraphGateSurfaceTests: XCTestCase {
 
     func testMCPCallerAndCycleToolsStateTheGate() throws {
         let m = model(files: 4, limit: 3)
+        m.functionsByFile = ["f0.swift": FunctionExtractor.extract(path: "f0.swift", content: "func run() {\n}")]
         let a = AppActions(model: m)
-        XCTAssertTrue(a.findCallersOf("run", from: nil).hasPrefix("Call graph is off"))
+        let callers = a.findCallersOf("run", from: nil)
+        XCTAssertTrue(callers.contains("call-graph limit"), callers)
+        XCTAssertFalse(callers.contains("no callers"), "never an answer about a graph that was not built")
         let cycles = a.findCycles()
         XCTAssertTrue(cycles.hasPrefix("Call graph is off"), "plain text, not a zero count an agent reads as 'acyclic'")
         XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(cycles.utf8)), "must not parse as an empty result")

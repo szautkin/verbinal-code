@@ -64,7 +64,9 @@ final class AppModel: ObservableObject {
     // excludedDirs), and the expensive graph/clustering/classification memos key on IT — so an overlay edit
     // (slab colour/move/assign/rule, which bumps only sceneVersion) never re-runs the whole pipeline. This is
     // the fix for the per-edit ~1.5s stall (the graph was re-analysed on every sceneVersion bump).
-    @Published private(set) var analysisVersion = 0
+    @Published private(set) var analysisVersion = 0 {
+        didSet { if !enteredIslands.isEmpty { scheduleIslandRefresh() } }   // entered islands' graphs follow the analysis
+    }
     @Published var functionsByFile: [String: [FunctionSymbol]] = [:] { didSet { analysisVersion += 1 } }
     @Published var importsByFile: [String: [ImportSpec]] = [:] { didSet { analysisVersion += 1 } }
     @Published var callEdges: [CallEdge] = [] { didSet { analysisVersion += 1 } }
@@ -775,7 +777,7 @@ final class AppModel: ObservableObject {
         if autoAggregating {
             // Everything is collapsed by default here, so the state worth keeping is the set of islands the
             // user opened — otherwise expanding one would be silently undone by the next rebuild.
-            if collapsed { expandedBases.remove(base) } else { expandedBases.insert(base) }
+            if collapsed { expandedBases.remove(base) } else { expandedBases.insert(base); enterIsland(base) }
         } else if collapsed {
             collapsedBases.insert(base)
         } else {
@@ -1155,10 +1157,10 @@ final class AppModel: ObservableObject {
     var callGraphOff: Bool { Analyzer.skipsCallGraph(fileCount: repo?.files.count ?? 0, limit: callGraphFileLimit) }
     /// The one sentence every surface uses to state the gate (toast, MCP replies).
     var callGraphOffNote: String {
-        "Call graph is off for this repo: \((repo?.files.count ?? 0).formatted()) files is over the "
+        "Call graph is off for the whole repo: \((repo?.files.count ?? 0).formatted()) files is over the "
             + "\(callGraphFileLimit.formatted())-file limit, where matching calls by name mostly links unrelated "
-            + "code. Islands are linked by imports instead. Limit the board to "
-            + "\(Self.defaultFileLimit.formatted()) files to get call links back."
+            + "code. Islands are linked by imports instead. Open an island to see the calls inside it, or limit "
+            + "the board to \(Self.defaultFileLimit.formatted()) files."
     }
 
     // MARK: Tier 0 — the shape before the load
@@ -1180,6 +1182,144 @@ final class AppModel: ObservableObject {
     /// board it ends in is a federation. Below that the full load is quick and the preview would only flash.
     nonisolated static func paintsSkeleton(indexedFiles: Int, fileCap: Int, threshold: Int) -> Bool {
         min(indexedFiles, fileCap) > threshold
+    }
+
+    // MARK: Tier 2 — entering an island
+    //
+    // With the whole-repo call graph gated off (`callGraphOff`), an island the user ENTERS gets a call graph of its
+    // own (`IslandCallGraph`), built off the main actor and kept per island. These live apart from `callEdges` (the
+    // analyzer's whole-repo graph): writing them there would bump `analysisVersion` and re-run the analysis-keyed
+    // work — 1.17M import resolutions on Chromium — for edges that move no island and no link. Everything that
+    // READS calls — the board's arcs, Find Callers, cycles — reads `effectiveCallEdges`.
+
+    /// Island id → the call edges among that island's own functions (entered islands only).
+    @Published private(set) var islandCallEdges: [String: [CallEdge]] = [:] { didSet { islandEdgesVersion &+= 1 } }
+    private var islandEdgesVersion = 0
+    private var effectiveEdgesMemo = KeyedMemo<[Int], [CallEdge]>()
+    /// Entered islands whose graph is being built right now.
+    @Published private(set) var islandGraphsBuilding: Set<String> = []
+    /// Islands the user entered — kept across analysis changes, which rebuild them (`refreshIslandGraphs`).
+    private(set) var enteredIslands: Set<String> = []
+    private var islandGraphTasks: [String: Task<Void, Never>] = [:]
+    private var islandRefreshPending = false
+
+    /// The calls the app knows: the whole-repo graph — or, when that is gated off, the union of the entered
+    /// islands' own graphs (in island order, so it is deterministic).
+    var effectiveCallEdges: [CallEdge] {
+        guard callGraphOff, !islandCallEdges.isEmpty else { return callEdges }
+        // Memoized: `ContentView.body` reads this on every render, and an entered Chromium island alone is ~93k
+        // edges — concatenated once per change of the island graphs, not once per frame of SwiftUI updates.
+        return effectiveEdgesMemo.value(for: [analysisVersion, islandEdgesVersion]) {
+            islandCallEdges.keys.sorted().flatMap { islandCallEdges[$0] ?? [] }
+        }
+    }
+
+    /// Where a file's call links come from — what every call-derived answer has to say when the graph is per island.
+    enum CallScope: Equatable {
+        case wholeRepo                                  // the whole-repo graph covers it
+        case island(id: String)                         // its entered island's graph covers it
+        case building(id: String)                       // its island is entered; the graph is being built
+        case notEntered(id: String)                     // its island has no graph until it is entered
+        case tooLarge(id: String, files: Int)           // its island is itself past the call-graph limit
+    }
+    func callScope(forFile path: String) -> CallScope {
+        callScope(forIsland: effectivePartition.keyByFile[path] ?? BaseClustering.rootBaseID)
+    }
+    func callScope(forIsland id: String) -> CallScope {
+        guard callGraphOff else { return .wholeRepo }
+        if islandCallEdges[id] != nil { return .island(id: id) }
+        let files = islandFiles(id).count
+        if Analyzer.skipsCallGraph(fileCount: files, limit: callGraphFileLimit) { return .tooLarge(id: id, files: files) }
+        return islandGraphsBuilding.contains(id) ? .building(id: id) : .notEntered(id: id)
+    }
+    /// What a callers query about a function in `path` may say: answer — from which island's graph, if per island
+    /// — or why it cannot. Past the whole-repo gate, "no callers" is only ever said about a graph that exists.
+    func callersQueryScope(forFile path: String) -> (scope: String?, refusal: String?) {
+        switch callScope(forFile: path) {
+        case .wholeRepo: return (nil, nil)
+        case .island(let id): return (islandName(id), nil)
+        case .building(let id): return (nil, "Building the call graph of “\(islandName(id))” — try again in a moment.")
+        case .notEntered(let id):
+            return (nil, "Call links are per island in a repo this size: open the island “\(islandName(id))” to see the calls inside it.")
+        case .tooLarge(let id, let files):
+            return (nil, "“\(islandName(id))” is itself past the \(callGraphFileLimit.formatted())-file call-graph limit "
+                    + "(\(files.formatted()) files), so it has no call links of its own.")
+        }
+    }
+
+    /// The island's display name (its renamed caption, else its clustering name, else the id).
+    func islandName(_ id: String) -> String {
+        if let n = overlay.baseNames[id], !n.isEmpty { return n }
+        if let s = overlay.slabs.first(where: { $0.id == id }) { return s.name }
+        return basePartition.bases.first(where: { $0.id == id })?.name ?? id
+    }
+    private func islandFiles(_ id: String) -> [String] {
+        // No slabs or pins → the effective islands ARE the auto-bases, whose member lists are already at hand.
+        if overlay.slabs.isEmpty, overlay.basePins.isEmpty, let b = basePartition.bases.first(where: { $0.id == id }) {
+            return b.files
+        }
+        return effectivePartition.keyByFile.compactMap { $0.value == id ? $0.key : nil }.sorted()
+    }
+
+    /// Enter an island: when the whole-repo call graph is gated off, build this island's own (off the main actor).
+    /// Idempotent. An island that is itself past the limit is recorded but gets no graph — its scope says so.
+    func enterIsland(_ id: String) {
+        guard callGraphOff else { return }
+        enteredIslands.insert(id)
+        buildIslandGraph(id)
+    }
+
+    private func buildIslandGraph(_ id: String) {
+        guard islandCallEdges[id] == nil, islandGraphTasks[id] == nil, let r = repo else { return }
+        let files = islandFiles(id)
+        guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
+        let fbf = functionsByFile, cache = contentsByFile, root = contentRoot ?? r.root
+        let version = analysisVersion
+        islandGraphsBuilding.insert(id)
+        islandGraphTasks[id] = Task.detached(priority: .userInitiated) { [weak self] in
+            let model = self   // a `let`, so the main-actor hop below captures a constant
+            let edges = IslandCallGraph.build(islandFiles: files, functionsByFile: fbf, cachedLines: cache) { rel in
+                SourceRead.lines(fullPath: root + "/" + rel, bytes: nil)
+            }
+            if Task.isCancelled { return }
+            await MainActor.run { model?.installIslandGraph(id, edges, builtAt: version) }
+        }
+    }
+
+    private func installIslandGraph(_ id: String, _ edges: [CallEdge], builtAt version: Int) {
+        islandGraphTasks[id] = nil
+        islandGraphsBuilding.remove(id)
+        // Built against the analysis as it was: if that changed meanwhile, the refresh already re-queued it.
+        guard analysisVersion == version, enteredIslands.contains(id) else { return }
+        islandCallEdges[id] = edges
+        if highlightCycles { recomputeCycleHighlight() }
+        sceneVersion += 1
+    }
+
+    /// Coalesce: an analysis landing assigns several maps in a row — rebuild the entered islands once, after.
+    private func scheduleIslandRefresh() {
+        guard !islandRefreshPending else { return }
+        islandRefreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.islandRefreshPending = false
+            self.refreshIslandGraphs()
+        }
+    }
+    /// The analysis (or the file list) changed under the entered islands: drop their graphs and rebuild each.
+    func refreshIslandGraphs() {
+        for t in islandGraphTasks.values { t.cancel() }
+        islandGraphTasks = [:]
+        islandGraphsBuilding = []
+        let had = !islandCallEdges.isEmpty
+        islandCallEdges = [:]
+        if callGraphOff { for id in enteredIslands.sorted() { buildIslandGraph(id) } } else { enteredIslands = [] }
+        if had { sceneVersion += 1 }
+    }
+    /// A different repo (or a close): entered islands belong to the one that is gone.
+    private func leaveAllIslands() {
+        for t in islandGraphTasks.values { t.cancel() }
+        islandGraphTasks = [:]; islandGraphsBuilding = []; islandCallEdges = [:]; enteredIslands = []
     }
 
     /// Files the open repo actually contains — `> repo.files.count` exactly when the load was truncated.
@@ -1994,25 +2134,27 @@ final class AppModel: ObservableObject {
         guard let target = defs.first(where: { $0.filePath == path }) ?? defs.first else { return nil }
         var byID: [String: FunctionSymbol] = [:]
         for fns in functionsByFile.values { for f in fns { byID[f.id] = f } }
-        let callers = Set(callEdges.filter { $0.toID == target.id }.map(\.fromID))
+        let callers = Set(effectiveCallEdges.filter { $0.toID == target.id }.map(\.fromID))
             .compactMap { byID[$0] }
             .sorted { ($0.filePath, $0.startLine) < ($1.filePath, $1.startLine) }
         return (target, callers)
     }
 
     func findCallers(named name: String, from path: String?) {
-        // Gate first: past it, ANY callers answer — including "none" — would be a statement about a graph
-        // that was never built.
-        guard !callGraphOff else { flashInfo(callGraphOffNote); return }
         guard let r = callers(of: name, from: path) else {
             flashInfo("No definition of “\(name)” found to trace callers.")
             return
         }
+        // Past the whole-repo gate the answer is per island: from the definition's island's own graph, or a
+        // statement of why there is none — never "no callers" about a graph that was not built.
+        let gate = callersQueryScope(forFile: r.target.filePath)
+        if let refusal = gate.refusal { flashInfo(refusal); return }
+        let within = gate.scope.map { " within \($0)" } ?? ""
         guard !r.callers.isEmpty else {
-            flashInfo("No callers of “\(name)” in the call graph.")
+            flashInfo("No callers of “\(name)”\(within) in the call graph.")
             return
         }
-        showSearchResults(Self.symbolHits(r.callers), label: "Callers of \(name) (\(r.callers.count))")
+        showSearchResults(Self.symbolHits(r.callers), label: "Callers of \(name)\(within) (\(r.callers.count))")
     }
 
     /// Function symbols → the Search tab's result shape (grouped by file, one row per symbol).
@@ -2098,6 +2240,7 @@ final class AppModel: ObservableObject {
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
         commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         skeleton = nil
+        leaveAllIslands()
         defaults.removeObject(forKey: lastRepoKey)   // an explicit close shouldn't auto-reopen on relaunch
         sceneVersion += 1
     }
@@ -2648,7 +2791,7 @@ final class AppModel: ObservableObject {
     /// recomputed on each analysis change (sceneVersion didSet) so it tracks live edits.
     func setHighlightCycles(_ on: Bool) { highlightCycles = on; recomputeCycleHighlight() }
     private func recomputeCycleHighlight() {
-        cycleFiles = highlightCycles ? Set(CycleDetection.fileCycles(callEdges: callEdges).flatMap { $0 }) : []
+        cycleFiles = highlightCycles ? Set(CycleDetection.fileCycles(callEdges: effectiveCallEdges).flatMap { $0 }) : []
     }
 
     /// Switch between function-level and file-level board granularity.
@@ -2837,6 +2980,7 @@ final class AppModel: ObservableObject {
         buildProgress = BuildProgress(phase: .analyzing, done: 0, total: r.files.count)
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         skeleton = nil   // the real board replaces the Tier 0 preview
+        leaveAllIslands()   // entered islands belong to the repo being replaced
         repo = r
         tree = seed.flatMap { $0.files == r.files ? $0.tree : nil } ?? FileTree.build(from: r.files)
         selectedPath = nil

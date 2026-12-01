@@ -218,7 +218,17 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
    - Known limit: a watcher batch on a federation waits for its seed (~4 s, off-main) before the board updates.
 8. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
 9. Git co-change coupling as the Tier-1 ribbon source.
-10. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
+10. ~~Enter an island: its own call graph~~ — **first slice landed** (2026-11-30). Past the gate, expanding an island
+    (or MCP `enter_island`) builds the call graph of THAT island off the main actor (`IslandCallGraph`: its functions
+    resolved against each other only), kept per island apart from the analyzer's `callEdges` and rebuilt when the
+    analysis changes. Find Callers, `find_callers`, cycles, `get_repo_summary` and the banner all say where calls
+    come from ("within tools") or why there are none (open the island / building / the island itself is past the
+    limit) — never "no callers" about a graph that was not built. Chromium `tools/`: 6,667 files, 17,580 functions →
+    92,924 call links in 0.65 s; opening it costs 0 ms on the main actor (`IslandCallGraphRealRepoTests`).
+    - Limits, honestly: calls resolve WITHIN the island (resolving into its declared dependencies — GN `deps`,
+      `Cargo.toml`, `package.json` — is the next step here); C/C++-only islands (`net/`, `base/`) have no functions
+      to link (no C function extractor); `chrome` (88,783 files) and `third_party` (254,893) are themselves past
+      the limit and are refused until subsystem detection (8) splits them.
 11. Recursive worlds.
 
 ## 8. Open questions
