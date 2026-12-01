@@ -25,7 +25,7 @@ struct SystemGitRunner: GitRunning {
         let ok = installed != nil && shared.exec(["--version"]) != nil
         // One line, once: whether git was found — the one fact about a user's Mac this app depends on, and the one
         // a sandboxed build could get wrong (if it could not even look at the developer directory).
-        Logger(subsystem: "com.codebg.VerbinalCode", category: "git")
+        Logger(subsystem: "com.codebg.Verbinal.apps.code", category: "git")
             .notice("git \(ok ? "available" : "not available", privacy: .public) (installed: \(installed ?? "none", privacy: .public))")
         return ok
     }()

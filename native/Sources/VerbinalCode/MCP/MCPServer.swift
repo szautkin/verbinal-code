@@ -27,9 +27,9 @@ struct VerbinalTool {
 /// returns nil and we fall back to `~/Library/Application Support/VerbinalCode` — both processes are
 /// unsandboxed there, so the real path is shared. The same code is correct in both worlds.
 enum MCPSidecar {
-    /// App Store bundle id of the signed `.app`. Placeholder mirroring canfar-mac's `com.codebg.Verbinal`
-    /// convention; set it to the real value (matching the provisioning profile) before MAS submission.
-    static let appBundleID = "com.codebg.VerbinalCode"
+    /// Bundle id of the signed `.app` (the com.codebg.Verbinal.apps.* family); `XcodeProjectTests` pin it to
+    /// the Xcode target's PRODUCT_BUNDLE_IDENTIFIER.
+    static let appBundleID = "com.codebg.Verbinal.apps.code"
 
     /// App Group shared between the GUI app and the `mcp` bridge subprocess — both are the SAME signed
     /// binary, so one entitlements file covers both. The identifier itself lives in `AppContainer` (the

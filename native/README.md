@@ -32,7 +32,8 @@ Sources/VerbinalCode/
   MetaRepo/   per-project persistence + the committable .verbinal-code repo store
   Git/        read-only git shell-outs + parsers, commit timeline
 ParserKit/    sibling package: pure-Swift lexers/highlighting/diagnostics (12+ languages)
-Packaging/    app icon (generator + appiconset + icns); entitlements at ./VerbinalCode.entitlements
+Packaging/    Info.plist, Assets.xcassets (app icon) + its generator, privacy manifest, make-app.sh
+VerbinalCode.xcodeproj   the Mac app target (signing, version, archive); entitlements at ./VerbinalCode.entitlements
 ```
 
 ## Build · run · test
@@ -44,9 +45,13 @@ swift test                     # 550+ tests, incl. offscreen GPU render + editor
 python3 ../qa_test/run_mcp_tools.py --bin .build/debug/VerbinalCode   # MCP coverage harness
 ```
 
-The Mac App Store build is a separate signed .app (Xcode target) with `VerbinalCode.entitlements`
-(sandboxed; user-selected repo access via security-scoped bookmarks; App Group socket for the MCP
-bridge). Pre-submission checklist: `../dev_info/appstore-readiness.md`.
+The Mac app is built in Xcode: open `VerbinalCode.xcodeproj` (scheme **VerbinalCode**). Its source folder is
+synced with `Sources/VerbinalCode`, so files added for `swift build` join the Xcode build automatically. Bundle ID,
+team and version live in the target's settings (General / Signing & Capabilities); the build number + commit are
+stamped automatically. It runs sandboxed with `VerbinalCode.entitlements` (user-selected repo access via
+security-scoped bookmarks; App Group socket for the MCP bridge). Ship with Product ▸ Archive → Distribute App.
+`Packaging/make-app.sh` builds the same target ad-hoc signed for local/CI checks. Checklist:
+`../dev_info/appstore-readiness.md`.
 
 ## Persistence
 

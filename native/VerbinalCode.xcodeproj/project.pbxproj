@@ -1,0 +1,422 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		20416BD7195785A252A0CC3E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 822719E6C64F16F55131DAF0 /* Assets.xcassets */; };
+		3A95FF3215F0532665C03C8C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C76EFB579872ED1BBB9C4104 /* PrivacyInfo.xcprivacy */; };
+		3EC28BBC64A51BA4A8E98E12 /* ParserKit in Frameworks */ = {isa = PBXBuildFile; productRef = D1E7C90B137EEFAD4B6BFCE3 /* ParserKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1623404BB9EEC6B4815678D0 /* ParserKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ParserKit; path = ParserKit; sourceTree = SOURCE_ROOT; };
+		822719E6C64F16F55131DAF0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		9CD2AD12FB167EBE0DB63407 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C74050D260C6CF6009962601 /* VerbinalCode.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VerbinalCode.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C76EFB579872ED1BBB9C4104 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		FA10E2426EEF69AE8B948DF2 /* VerbinalCode.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VerbinalCode.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		EC9FBC0A74C930D0AE52715F /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Resources/AppIcon.icns,
+			);
+			target = 975761CA6D72B8D34B431AFA /* VerbinalCode */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		78D7FDF4B5D3BEC4C4359D31 /* VerbinalCode */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				EC9FBC0A74C930D0AE52715F /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
+			);
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = VerbinalCode;
+			path = VerbinalCode;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		06508CAB50299791EC2F984A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3EC28BBC64A51BA4A8E98E12 /* ParserKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0667FE9B5364A8C34FA1D545 = {
+			isa = PBXGroup;
+			children = (
+				FA10E2426EEF69AE8B948DF2 /* VerbinalCode.entitlements */,
+				1C272B5DAE1B3AD530C83401 /* Packages */,
+				F817C92BDFD5FB1FCEDDC0C5 /* Packaging */,
+				CCAA2EB3F236525F2AC9F959 /* Sources */,
+				41CB2DC4A76CAFFAE04D8D3D /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		1C272B5DAE1B3AD530C83401 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				1623404BB9EEC6B4815678D0 /* ParserKit */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		41CB2DC4A76CAFFAE04D8D3D /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C74050D260C6CF6009962601 /* VerbinalCode.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		CCAA2EB3F236525F2AC9F959 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				78D7FDF4B5D3BEC4C4359D31 /* VerbinalCode */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		F817C92BDFD5FB1FCEDDC0C5 /* Packaging */ = {
+			isa = PBXGroup;
+			children = (
+				822719E6C64F16F55131DAF0 /* Assets.xcassets */,
+				9CD2AD12FB167EBE0DB63407 /* Info.plist */,
+				C76EFB579872ED1BBB9C4104 /* PrivacyInfo.xcprivacy */,
+			);
+			path = Packaging;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		975761CA6D72B8D34B431AFA /* VerbinalCode */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E47563C92A77896CF31F07FC /* Build configuration list for PBXNativeTarget "VerbinalCode" */;
+			buildPhases = (
+				000F83B032283A54F9244ED6 /* Sources */,
+				8134DC91523B5FF55DDD9B96 /* Resources */,
+				06508CAB50299791EC2F984A /* Frameworks */,
+				A8A89E44B5D5A477F7182238 /* Stamp build number + commit */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				78D7FDF4B5D3BEC4C4359D31 /* VerbinalCode */,
+			);
+			name = VerbinalCode;
+			packageProductDependencies = (
+				D1E7C90B137EEFAD4B6BFCE3 /* ParserKit */,
+			);
+			productName = VerbinalCode;
+			productReference = C74050D260C6CF6009962601 /* VerbinalCode.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F9C6F3AE37057ED2A7C2B9FE /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					975761CA6D72B8D34B431AFA = {
+						DevelopmentTeam = A4ABW5VD88;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 36BB472BC43D869F41BDB719 /* Build configuration list for PBXProject "VerbinalCode" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 0667FE9B5364A8C34FA1D545;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				9553199D69F931DC80D6DED4 /* XCLocalSwiftPackageReference "ParserKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 41CB2DC4A76CAFFAE04D8D3D /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				975761CA6D72B8D34B431AFA /* VerbinalCode */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		8134DC91523B5FF55DDD9B96 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				20416BD7195785A252A0CC3E /* Assets.xcassets in Resources */,
+				3A95FF3215F0532665C03C8C /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A8A89E44B5D5A477F7182238 /* Stamp build number + commit */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Stamp build number + commit";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The build number is automatic: the git commit count, so every upload is higher than the last.\n# The commit is stamped too (VerbinalGitCommit) so About and the archive name their exact source.\nset -euo pipefail\nPLIST=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nif BUILD=\"$(git -C \"$SRCROOT\" rev-list --count HEAD 2>/dev/null)\"; then\n  COMMIT=\"$(git -C \"$SRCROOT\" rev-parse --short=10 HEAD)\"\n  if [ -n \"$(git -C \"$SRCROOT\" status --porcelain 2>/dev/null)\" ]; then\n    COMMIT=\"$COMMIT-dirty\"\n    if [ \"$ACTION\" = \"install\" ]; then\n      echo \"warning: archiving uncommitted changes - build $BUILD is marked $COMMIT; commit first so it names its exact source\"\n    fi\n  fi\nelse\n  BUILD=\"$CURRENT_PROJECT_VERSION\"; COMMIT=\"unknown\"\n  echo \"warning: not a git checkout - build number left at $BUILD\"\nfi\n/usr/libexec/PlistBuddy -c \"Set :CFBundleVersion $BUILD\" \"$PLIST\"\n/usr/libexec/PlistBuddy -c \"Delete :VerbinalGitCommit\" \"$PLIST\" 2>/dev/null || true\n/usr/libexec/PlistBuddy -c \"Add :VerbinalGitCommit string $COMMIT\" \"$PLIST\"\necho \"Verbinal Code $MARKETING_VERSION (build $BUILD) from $COMMIT\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000F83B032283A54F9244ED6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		45B6F4CDFE0954FCA0FCDC55 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		908E613D784E38C9DC8FD543 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = VerbinalCode.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = A4ABW5VD88;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Packaging/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.codebg.Verbinal.apps.code;
+				PRODUCT_MODULE_NAME = VerbinalCode;
+				PRODUCT_NAME = "Verbinal Code";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		BAA9EB2CBD0478FF0FBAB4D7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		DCCDB77D151FD3B6963B25FB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = VerbinalCode.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = A4ABW5VD88;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Packaging/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.codebg.Verbinal.apps.code;
+				PRODUCT_MODULE_NAME = VerbinalCode;
+				PRODUCT_NAME = "Verbinal Code";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		36BB472BC43D869F41BDB719 /* Build configuration list for PBXProject "VerbinalCode" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				45B6F4CDFE0954FCA0FCDC55 /* Debug */,
+				BAA9EB2CBD0478FF0FBAB4D7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E47563C92A77896CF31F07FC /* Build configuration list for PBXNativeTarget "VerbinalCode" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				908E613D784E38C9DC8FD543 /* Debug */,
+				DCCDB77D151FD3B6963B25FB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		9553199D69F931DC80D6DED4 /* XCLocalSwiftPackageReference "ParserKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ParserKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D1E7C90B137EEFAD4B6BFCE3 /* ParserKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ParserKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F9C6F3AE37057ED2A7C2B9FE /* Project object */;
+}

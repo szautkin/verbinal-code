@@ -9,13 +9,14 @@
   contain double hyphens - AMFI refuses the whole file). Until then the MCP layer
   detects the missing App Group entitlement and falls back to unsandboxed paths (see MCPSidecar).
 
-  This one file covers BOTH roles of the single binary: the GUI app AND the `VerbinalCode mcp`
-  bridge subprocess (the same signed executable, launched by the MCP client) — which is why the
-  helper needs the App Group too.
+  This one file covers BOTH roles of the single binary: the GUI app AND the `mcp` bridge subprocess
+  (the same signed executable, launched by the MCP client) - which is why the helper needs the App
+  Group too.
 
-  Keep the App Group in sync with MCPSidecar.appGroupID. The team prefix (A4ABW5VD88) and bundle id
-  mirror the canfar-mac "Verbinal" app as placeholders; set them to Verbinal Code's real App Store
-  identifiers + provisioning profile before submission.
+  Used by the VerbinalCode target of native/VerbinalCode.xcodeproj (CODE_SIGN_ENTITLEMENTS). The App
+  Group is <team>.<bundle id> - team A4ABW5VD88, bundle id com.codebg.Verbinal.apps.code (the
+  com.codebg.Verbinal.apps.* family). XcodeProjectTests pin it to the target's settings and to
+  AppContainer.appGroupID.
 -->
 <plist version="1.0">
 <dict>
@@ -37,7 +38,7 @@
     <!-- Shared container so the `mcp` bridge subprocess (its own sandbox) reaches the socket + sidecar. -->
     <key>com.apple.security.application-groups</key>
     <array>
-        <string>A4ABW5VD88.com.codebg.VerbinalCode</string>
+        <string>A4ABW5VD88.com.codebg.Verbinal.apps.code</string>
     </array>
 </dict>
 </plist>

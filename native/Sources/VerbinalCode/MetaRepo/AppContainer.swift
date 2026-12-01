@@ -12,9 +12,9 @@ import Foundation
 enum AppContainer {
     /// App Group shared between the GUI app and the `mcp` bridge subprocess (the SAME signed binary, so one
     /// entitlements file covers both). Team-ID-prefixed — a macOS requirement, unlike iOS's `group.` prefix.
-    /// The `A4ABW5VD88` team prefix is a placeholder; set it to the real App Store team ID before
-    /// submission. Keep in sync with `VerbinalCode.entitlements`.
-    static let appGroupID = "A4ABW5VD88.com.codebg.VerbinalCode"
+    /// `<team>.<bundle id>`; `XcodeProjectTests` pin it to the Xcode target's DEVELOPMENT_TEAM +
+    /// PRODUCT_BUNDLE_IDENTIFIER and to `VerbinalCode.entitlements`.
+    static let appGroupID = "A4ABW5VD88.com.codebg.Verbinal.apps.code"
 
     /// The App Group container, or nil when the process isn't entitled for it (dev builds, unit tests).
     static func groupContainer() -> URL? {

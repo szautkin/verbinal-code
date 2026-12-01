@@ -103,5 +103,5 @@ qualifies. They live on verbinal.com, next to Verbinal Thought's (repo `verbinal
 
 ## Version
 
-0.0.1 — set in ONE place, `AppInfo.marketingVersion`. The build number is automatic (`make-app.sh` stamps the git
-commit count, so each upload is higher; `BUILD_NUMBER=` overrides) and About shows "Version 0.0.1 (build)" + the commit.
+0.0.1 — set in ONE place: Xcode ▸ VerbinalCode target ▸ General ▸ Version. The build number is automatic (the
+target stamps the git commit count, so each upload is higher) and About shows "Version 0.0.1 (build)" + the commit.

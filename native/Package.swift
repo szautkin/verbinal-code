@@ -23,7 +23,7 @@ let package = Package(
             path: "Sources/VerbinalCode",
             // The Dock/About icon for the bare SPM binary (no .app bundle → no Info.plist icon):
             // main.swift sets NSApp.applicationIconImage from this at launch. The signed .app uses
-            // Packaging/AppIcon.appiconset via its asset catalog instead.
+            // Packaging/Assets.xcassets (AppIcon) via the Xcode target instead.
             resources: [.copy("Resources/AppIcon.icns")]
         ),
         // Test-only helpers shared across the suite (git shell-out, temp dirs, offscreen-render

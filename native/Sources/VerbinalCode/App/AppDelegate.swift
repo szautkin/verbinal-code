@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Finder "Open With", a folder dropped on the DOCK icon, or `open -a VerbinalCode <path>` — all
     /// deliver URLs here once the bundled app declares `public.folder` in CFBundleDocumentTypes
-    /// (Packaging/Info.plist.template; the bare SwiftPM dev binary has no Info.plist, so only the
+    /// (Packaging/Info.plist; the bare SwiftPM dev binary has no Info.plist, so only the
     /// in-window drop works there). Routes through the same guarded open as a window drop.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }

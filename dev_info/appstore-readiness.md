@@ -33,18 +33,36 @@ subprocess or undeclared required-reason API. Building and running the real sign
 - Noted, not changed: the Tier 0 `ls-files --debug` output is buffered whole (~100 MB on Chromium; only after
   "Show all" on a huge repo).
 - Diagnostics: the app logs `git available|not available (installed: …)` at launch and `opened …: N files via
-  git|walk` per load — read them with `/usr/bin/log show --predicate 'subsystem == "com.codebg.VerbinalCode"'`
+  git|walk` per load — read them with `/usr/bin/log show --predicate 'subsystem == "com.codebg.Verbinal.apps.code"'`
   (in zsh, a bare `log` is a shell builtin and silently shows nothing).
+
+### 2026-12-01 — the release path is Xcode
+
+`native/VerbinalCode.xcodeproj` (target + scheme **VerbinalCode**) builds, signs and archives the app; `make-app.sh`
+now builds that same target ad-hoc for local/CI checks (no more `--mas`/Transporter path).
+
+- **Identity** (fixed, from the `com.codebg.Verbinal.apps.*` family): bundle id `com.codebg.Verbinal.apps.code`,
+  team `A4ABW5VD88` (the team Verbinal and Verbinal Thought ship under — never a placeholder), App Group
+  `A4ABW5VD88.com.codebg.Verbinal.apps.code`. Set in the target's settings; the entitlements + the two Swift
+  constants are pinned to them by `XcodeProjectTests`.
+- **Version**: General ▸ Version (MARKETING_VERSION, 0.0.1). The build number is automatic — the target's
+  "Stamp build number + commit" phase writes the git commit count + the commit into the built Info.plist (the
+  General ▸ Build field is not used). About reads them back: "Version 0.0.1 (539)", "Built from commit …".
+- **Signing**: Automatic, team A4ABW5VD88. Xcode creates the Mac App Store profile (and registers the bundle id)
+  when you Distribute; App Store Connect's New App ▸ Bundle ID list shows the id once it is registered.
+- **Architectures**: arm64 (Release `ARCHS`). For Intel too: Build Settings ▸ Architectures ▸ Standard — after
+  testing on an Intel Mac.
+- Verified on 2026-12-01: the Xcode-built, sandboxed app runs as "Verbinal Code", finds git and opens a repo
+  via git; the Assets.car icon carries every size to 1024 px (actool's small AppIcon.icns is normal — the shipped
+  Verbinal app's Xcode archives are identical).
 
 ### What is left — all needs your Apple account or a real device
 
-1. **Identifiers**: real team + bundle id + App Group, IN LOCKSTEP in `native/VerbinalCode.entitlements`,
-   `native/Packaging/Info.plist.template`, `MetaRepo/AppContainer.swift` (`appGroupID`) and `MCP/MCPServer.swift`
-   (`appBundleID`).
-2. **Portal**: certificates (Apple Distribution or 3rd Party Mac Developer Application, + 3rd Party Mac Developer
-   Installer), the App Group, and a Mac App Store provisioning profile that includes it.
-3. **Build + upload**: `IDENTITY="…" INSTALLER_IDENTITY="…" PROFILE=… [TEAM_ID=…] [UNIVERSAL=1] ./make-app.sh --mas`
-   → `build/VerbinalCode.pkg` → Transporter.
+1. **Register the bundle id** `com.codebg.Verbinal.apps.code` (Xcode does it on the first Distribute, or
+   developer.apple.com ▸ Identifiers ▸ + ▸ App IDs), then create the app record in App Store Connect with it.
+2. **Archive + upload**: Xcode ▸ Product ▸ Archive → Distribute App → App Store Connect → Upload (automatic
+   signing creates the distribution certificate/profile if missing). Archive from a clean commit (the build
+   phase warns otherwise). Then TestFlight.
 4. **On the signed build, on a device** (the part no automation here can do):
    a. Open Folder… → pick a git repo OUTSIDE the container → the History tab lists commits. This proves the git
       child process can read a folder granted through the Open panel — the one remaining unproven sandbox bet.
@@ -55,6 +73,8 @@ subprocess or undeclared required-reason API. Building and running the real sign
    in `verbinal-landing`, not pushed); screenshots (2880×1800); listing text (`appstore-listing.md`); privacy =
    no data collected; age rating; price.
 6. **Decide**: Apple-silicon-only (default) or universal (test on an Intel Mac first).
+
+(Item 3 was the `make-app.sh --mas` upload; Xcode's Archive/Distribute replaced it.)
 
 ---
 

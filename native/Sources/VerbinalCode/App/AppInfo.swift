@@ -4,21 +4,21 @@ import Foundation
 /// and anywhere else that names the app.
 enum AppInfo {
     static let name = "Verbinal Code"
-    /// The marketing version — its ONE home: bump it here per release. `make-app.sh` reads this line and stamps
-    /// it into the packaged Info.plist (CFBundleShortVersionString) beside the AUTOMATIC build number (the git
-    /// commit count) and the commit itself. `AppInfoTests` pins the line's shape the script's pattern expects.
-    static let marketingVersion = "0.0.1"
-
-    /// What THIS running copy is. The packaged app reads its own Info.plist — exactly what was stamped and
-    /// shipped; a bare SwiftPM/Xcode run has no bundle plist, so it reports `marketingVersion`, build "dev".
+    /// What THIS running copy is, read from the app's own Info.plist — so the version has ONE home: the Xcode
+    /// target (General ▸ Version = MARKETING_VERSION). The build number and commit are stamped into the plist
+    /// automatically at build time (git commit count). A bare `swift run` binary has no bundle plist: it reports
+    /// "development build".
     struct Version: Equatable {
         let marketing: String, build: String, commit: String?
-        var display: String { "\(marketing) (\(build))" }
+        var display: String { marketing == Self.development ? marketing : "\(marketing) (\(build))" }
+        static let development = "development build"
     }
     static func version(info: [String: Any]?) -> Version {
-        Version(marketing: info?["CFBundleShortVersionString"] as? String ?? marketingVersion,
-                build: info?["CFBundleVersion"] as? String ?? "dev",
-                commit: info?["VerbinalGitCommit"] as? String)
+        guard let marketing = info?["CFBundleShortVersionString"] as? String else {
+            return Version(marketing: Version.development, build: "dev", commit: nil)
+        }
+        return Version(marketing: marketing, build: info?["CFBundleVersion"] as? String ?? "?",
+                       commit: info?["VerbinalGitCommit"] as? String)
     }
     static let current = version(info: Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.infoDictionary : nil)
     static let copyright = "© 2026 Serhii Zautkin"

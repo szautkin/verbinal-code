@@ -6,8 +6,7 @@ import AppKit
 //
 // Colors are the exact family values (sampled from the shipped Verbinal 1024 icon, sRGB).
 // Run:  swift native/Packaging/make-app-icon.swift <out-1024.png>
-// then downscale with sips into AppIcon.appiconset and `iconutil -c icns` for the .icns
-// (see the sibling files in this folder — they were produced by exactly that).
+// then downscale with sips into Assets.xcassets/AppIcon.appiconset (the Xcode target compiles the icon from it).
 
 let ringBlue = NSColor(srgbRed: 0.1442, green: 0.4058, blue: 0.8776, alpha: 1)
 let accentTeal = NSColor(srgbRed: 0.0, green: 0.7611, blue: 0.8643, alpha: 1)

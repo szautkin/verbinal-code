@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Canonical Info.plist for the SIGNED .app (Xcode target) — checklist item 3 in
-  dev_info/appstore-readiness.md. The bare SwiftPM dev binary ships no Info.plist; this template is
-  the single in-repo source for the bundle keys so the Xcode target copies values instead of
-  inventing them.
-
-  ⚠ CFBundleIdentifier is the PLACEHOLDER id — replace in lockstep with VerbinalCode.entitlements,
-  MetaRepo/AppContainer.swift (appGroupID) and MCP/MCPServer.swift (appBundleID) per checklist item 1.
+  Info.plist of the VerbinalCode target in native/VerbinalCode.xcodeproj (INFOPLIST_FILE). Identity and
+  version come from the target's build settings, set in Xcode: Bundle Identifier, Version
+  (MARKETING_VERSION) and Build. The build number and the commit are then stamped automatically by the
+  target's "Stamp build number + commit" phase (git commit count). The icon keys come from the asset
+  catalog (actool). XcodeProjectTests pin the identifiers this must agree with.
 
   CFBundleDocumentTypes declares `public.folder` as a VIEWER with rank ALTERNATE: this is what makes
   a repo folder droppable on the DOCK ICON and offered under Finder's "Open With" — while never
@@ -17,9 +15,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.codebg.VerbinalCode</string>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleExecutable</key>
-    <string>VerbinalCode</string>
+    <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleSupportedPlatforms</key>
@@ -27,7 +25,7 @@
         <string>MacOSX</string>
     </array>
     <key>CFBundleName</key>
-    <string>Verbinal Code</string>
+    <string>$(PRODUCT_NAME)</string>
     <key>CFBundleDisplayName</key>
     <string>Verbinal Code</string>
     <key>CFBundlePackageType</key>
@@ -37,7 +35,7 @@
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
     <key>NSPrincipalClass</key>
@@ -46,10 +44,6 @@
     <string>© 2026. Licensed under MPL-2.0; provided AS IS, no warranty.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
-    <key>CFBundleIconName</key>
-    <string>AppIcon</string>
-    <key>CFBundleIconFile</key>
-    <string>VerbinalCode</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

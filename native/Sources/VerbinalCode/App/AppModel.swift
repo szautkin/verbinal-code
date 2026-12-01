@@ -1571,7 +1571,7 @@ final class AppModel: ObservableObject {
         buildProgress = nil
         if skeleton != nil, r == nil { skeleton = nil; sceneVersion += 1 }   // a failed load drops its preview too
         if let r {
-            Logger(subsystem: "com.codebg.VerbinalCode", category: "load").notice(
+            Logger(subsystem: "com.codebg.Verbinal.apps.code", category: "load").notice(
                 "opened \((root as NSString).lastPathComponent, privacy: .private): \(r.model.files.count) files via \(r.viaWalk ? "walk" : "git", privacy: .public)")
             setRepo(r.model, seed: seed)
             // Be straight about what's on screen: a git-less walk shows the folder (no history/
