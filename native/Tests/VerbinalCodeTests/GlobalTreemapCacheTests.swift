@@ -85,6 +85,10 @@ final class GlobalTreemapCacheTests: XCTestCase {
         m.sceneVersion += 1
         XCTAssertEqual(m.layoutInputs, first, "a scene bump does not touch the file list")
 
+        m.importsByFile = ["app/core/f0.ts": [ImportSpec(module: "./f1", isExternal: false)]]   // analysis arriving
+        m.functionsByFile = [:]
+        XCTAssertEqual(m.layoutInputs, first, "nor does an analysis landing — the files are the same files")
+
         m.setDirExcluded("docs", true)
         XCTAssertNotEqual(m.layoutInputs, first, "a skip edit re-keys the cache")
         XCTAssertFalse(m.displayRepo?.files.contains { $0.path.hasPrefix("docs/") } ?? true)
@@ -94,5 +98,10 @@ final class GlobalTreemapCacheTests: XCTestCase {
         m.setNoiseDisplay(m.noiseDisplay == .real ? .hidden : .real)
         XCTAssertNotEqual(m.layoutInputs, beforeNoise, "a noise-mode change re-keys it too")
         XCTAssertTrue(m.globalTreemap?.matches(m.displayRepo!) ?? false)
+
+        let beforeReload = m.layoutInputs
+        m.repo = RepoModel(root: "/r", files: Array(repo().files.prefix(5)))   // a load / watcher batch
+        XCTAssertNotEqual(m.layoutInputs, beforeReload, "a new file list re-keys it")
+        XCTAssertEqual(m.globalTreemap?.files.count, m.displayRepo?.files.count)
     }
 }

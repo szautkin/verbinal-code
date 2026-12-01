@@ -197,11 +197,21 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
      scene change (`memberFileOffsets` over all 506,894 files) and the aggregated `BoardScene.build` 4.2 s
      off-main — for islands that are collapsed and draw no files. The full load still reads every file for
      LOC (~13 s) and whole-repo analysis still runs after it.
-6. Collapsed islands skip per-file geometry: layout and scene build priced per ISLAND until one is expanded.
-7. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
-8. Git co-change coupling as the Tier-1 ribbon source.
-9. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
-10. Recursive worlds.
+6. ~~Collapsed islands skip per-file geometry~~ — **landed** (2026-11-30), every step output-identical. Profiled
+   first: 88% of the main-thread island layout and 53% of the scene build were one whole-board treemap,
+   computed twice per scene change though only the file list changes it. Now: the treemap once per file list
+   (`GlobalTreemap`, keyed on `layoutInputs` = repoVersion + skip overrides + noise mode); the mode offsets
+   memoized on their true inputs (file list, mode, slabs/pins, and analysis only where it is read); collapsed
+   islands are not disc-packed in the build. Chromium, per scene change: island layout (main) 1,396 ms → ~0,
+   aggregated build (off-main) 1,461 → 276 ms; analysis landing (main) ~15 s → 2.4 s (links only).
+   - Still on the main actor, once per load: the cold layout (5 s — structural partition, file-list filter,
+     treemap, offsets) after the repo is set, and the 2.4 s import resolution when analysis lands.
+7. Per-load layout off the main actor: compute the structural partition, treemap and offsets in the load task,
+   and resolve import links in the analyzer, publishing values the memos adopt.
+8. Subsystem detection (submodules → vendor roots → manifests → tree fallback).
+9. Git co-change coupling as the Tier-1 ribbon source.
+10. Scope analysis to a subsystem; make Tier 2 the only place the call graph runs.
+11. Recursive worlds.
 
 ## 8. Open questions
 
@@ -210,5 +220,5 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
   dependencies (GN `deps`, `Cargo.toml`, `package.json`) and nowhere else.
 - **History depth** for co-change: how many commits before the signal saturates? Needs measuring.
 - **Persistence**: Tier 1 results are stable across sessions — do they belong in the MetaRepo snapshot?
-- **Cap value 32** is measured-but-arbitrary. If scoped resolution lands (increment 9), multiplicity drops
+- **Cap value 32** is measured-but-arbitrary. If scoped resolution lands (increment 10), multiplicity drops
   inside a subsystem and the cap may become nearly inert — which would be the healthy outcome.

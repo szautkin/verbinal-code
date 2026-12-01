@@ -137,7 +137,7 @@ enum BoardScene {
             // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
             // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
             computePlateDatum(fileCells: fileCells, offsets: r.offsets, elevations: r.elevations, shapeOf: shapeOf,
-                              plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) }, unitArea: unit,
+                              baseOf: r.baseOf, collapsed: r.collapsedBases, unitArea: unit,
                               plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
                               plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
             // Slab FREE-ZONES override the content-derived footprint: the island sits at the slab's OWN
@@ -831,17 +831,20 @@ enum BoardScene {
     /// anchors to the same per-plate origin. Extracted from `build()` (golden-test-locked).
     private static func computePlateDatum(
         fileCells: [(FileEntry, Rect)], offsets: [String: SIMD2<Float>], elevations: [String: Float],
-        shapeOf: (String) -> PlateShape, plateKeyOf: (String) -> String, unitArea: Float,
+        shapeOf: (String) -> PlateShape, baseOf: [String: String], collapsed: Set<String>, unitArea: Float,
         plateBounds: inout [String: Rect], moduleElevation: inout [String: Float],
         plateCenters: inout [String: SIMD3<Float>],
         discRects: inout [String: Rect], plateRadius: inout [String: Float]
     ) {
         var moduleFiles: [String: [(path: String, loc: Int)]] = [:]
+        var unmapped = Set<String>()   // plates holding a file that is NOT on an island (keyed by its module)
         for (file, rawRect) in fileCells {
             let r = offsets[file.path].map {
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
-            let mod = plateKeyOf(file.path)   // top-level module by default; a base id in bases/archipelago mode
+            let island = baseOf[file.path]
+            let mod = island ?? ParadigmClassifier.module(of: file.path)   // top-level module by default; a base id in bases/archipelago mode
+            if island == nil, !collapsed.isEmpty { unmapped.insert(mod) }
             plateBounds[mod] = plateBounds[mod].map { Self.unionRect($0, r) } ?? r
             moduleElevation[mod] = elevations[file.path] ?? 0
             moduleFiles[mod, default: []].append((file.path, file.loc))
@@ -853,6 +856,10 @@ enum BoardScene {
         for (mod, b) in plateBounds where shapeOf(mod) != .rect {
             let files = moduleFiles[mod] ?? []
             plateRadius[mod] = Self.discPlateRadius(files, unitArea: unitArea)
+            // A COLLAPSED island draws no files, and its disc-packed cells are read only by surface emission,
+            // which skips exactly those files (`baseOf` ∈ `collapsedBases`) — so they are not packed at all.
+            // `unmapped` keeps the skip exact even if a module's name collided with a collapsed island id.
+            if collapsed.contains(mod), !unmapped.contains(mod) { continue }
             for (p, rr) in Self.discPack(files, center: SIMD2<Float>(b.centerX, b.centerZ),
                                          radius: Self.discContentRadius(files, unitArea: unitArea), unitArea: unitArea) {
                 discRects[p] = rr

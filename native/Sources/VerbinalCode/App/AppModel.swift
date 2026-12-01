@@ -38,7 +38,10 @@ struct KeyedMemo<Key: Equatable, Value> {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
-    @Published var repo: RepoModel? { didSet { analysisVersion += 1 } }   // feeds analysisRepo → codeGraph
+    @Published var repo: RepoModel? { didSet { analysisVersion += 1; repoVersion += 1 } }   // feeds analysisRepo → codeGraph
+    /// The FILE LIST's own version — bumped only when `repo` is set, never by the analysis maps arriving. Keys the
+    /// caches that depend on which files exist but not on what is in them (`layoutInputs`).
+    private(set) var repoVersion = 0
     @Published var tree: [FileTreeNode] = []
     @Published var selectedPath: String?
     @Published var selectedFunction: FunctionSymbol?
@@ -463,11 +466,15 @@ final class AppModel: ObservableObject {
     var basePartition: BasePartition {
         basesMemo.value(at: analysisVersion) {   // clustering is analysis-only — the slab OVERLAY is applied in effectivePartition
             guard usesStructuralPartition, let r = analysisRepo else { return BaseClustering.cluster(codeGraph) }
-            let p = BaseClustering.structural(files: r.files.map { (path: $0.path, weight: $0.loc) })
+            // The islands depend on the file list alone — memoized on it, so analysis landing only re-bundles links.
+            let p = structuralMemo.value(for: layoutInputs) {
+                BaseClustering.structural(files: r.files.map { (path: $0.path, weight: $0.loc) })
+            }
             return BasePartition(bases: p.bases, links: BaseClustering.bundleLinks(directedFileEdges, assignment: p.baseByFile),
                                  baseByFile: p.baseByFile)
         }
     }
+    private var structuralMemo = KeyedMemo<LayoutInputs, BasePartition>()
     /// Whether the open repo is a FEDERATION (past `aggregateAboveFiles`), whose islands come from its directory
     /// structure alone (`BaseClustering.structural`) rather than coupling-aware `cluster`. Measured on a
     /// 506,894-file Chromium checkout: identical partition (every file on the same island — the top-level
@@ -952,19 +959,19 @@ final class AppModel: ObservableObject {
     var plateRotations: [String: simd_quatf] {
         (platesEnabled || galaxyMode || basesMode) ? overlay.plateRotations.mapValues { simd_quatf(stored: $0) } : [:]
     }
-    /// Everything the board's FILE LIST depends on — and nothing else: the repo + its analysis
-    /// (`analysisVersion`, bumped by every repo load and every skip edit), the two skip-override sets, and the
-    /// noise display. `displayRepo` and `globalTreemap` are memoized on this rather than on `sceneVersion`,
-    /// which bumps for selection, overlay and collapse edits that never change the file list — on a
-    /// 506,894-file checkout each of those re-filtered every file and re-ran the whole-board treemap.
+    /// Everything the board's FILE LIST depends on — and nothing else: the repo (`repoVersion`), the two
+    /// skip-override sets, and the noise display. `displayRepo`, `globalTreemap` and the structural partition are
+    /// memoized on this rather than on `sceneVersion` (bumped by selection, overlay and collapse edits) or
+    /// `analysisVersion` (bumped when functions/imports arrive) — neither changes which files are on the board,
+    /// and on a 506,894-file checkout each recompute re-filtered every file and re-ran the whole-board treemap.
     struct LayoutInputs: Equatable {
-        let analysisVersion: Int
+        let repoVersion: Int
         let excludedDirs: Set<String>
         let includedDirs: Set<String>
         let noiseDisplay: NoiseDisplay
     }
     var layoutInputs: LayoutInputs {
-        LayoutInputs(analysisVersion: analysisVersion, excludedDirs: overlay.excludedDirs,
+        LayoutInputs(repoVersion: repoVersion, excludedDirs: overlay.excludedDirs,
                      includedDirs: overlay.includedDirs, noiseDisplay: noiseDisplay)
     }
     private var displayRepoMemo = KeyedMemo<LayoutInputs, RepoModel?>()
@@ -2380,11 +2387,46 @@ final class AppModel: ObservableObject {
     /// per-member `scatter` (a spread-about-centroid push, so a dense cluster fans out). Functions map to
     /// their file; a file in several offset groups takes the last.
     private var memberOffsetsMemo = Memoized<[String: SIMD2<Float>]>()
+
+    /// What the layout MODE's offsets depend on: the file list (`layoutInputs`), which mode is on, and — for
+    /// islands — the user's slabs, base pins and slab zones that re-home files. Nothing else: a selection, a
+    /// collapse / expand, a colour or a camera move changes none of it.
+    private struct ModeOffsetsKey: Equatable {
+        let inputs: LayoutInputs
+        let analysis: Int   // `analysisVersion` where the offsets read analysis (see `modeOffsets`), else 0
+        let galaxy: Bool, bases: Bool, plates: Bool
+        let slabs: [Slab]
+        let basePins: [String: String]
+        let slabZones: [String: SlabZone]
+    }
+    private var modeOffsetsMemo = KeyedMemo<ModeOffsetsKey, [String: SIMD2<Float>]?>()
+    /// The galaxy / island / plate offsets, memoized on `ModeOffsetsKey` rather than recomputed per scene change:
+    /// re-packing every file was 459 ms of main-actor work per scene change on a 506,894-file checkout, for a
+    /// result that only changes when the file list, the mode, or the user's slabs/pins change.
+    private var modeOffsets: [String: SIMD2<Float>]? {
+        // The analysis feeds the offsets only through: the galaxy placement (functions + I/O refs), coupling-aware
+        // islands (`cluster` over the graph — a federation's structural islands do not read it), and slab RULES
+        // (matched against the graph). Elsewhere a new analysis leaves every offset where it was.
+        let readsAnalysis = galaxyMode || (basesMode && (!usesStructuralPartition
+            || overlay.slabs.contains { $0.enabled && !($0.rule?.isEmpty ?? true) }))
+        let key = ModeOffsetsKey(inputs: layoutInputs, analysis: readsAnalysis ? analysisVersion : 0,
+                                 galaxy: galaxyMode, bases: basesMode, plates: platesEnabled,
+                                 slabs: basesMode ? overlay.slabs : [], basePins: basesMode ? overlay.basePins : [:],
+                                 slabZones: basesMode ? slabZonesForBuild : [:])
+        return modeOffsetsMemo.value(for: key) {
+            let treeCenters = globalTreemap?.centers   // computed once per file list, not per scene change
+            return galaxyMode
+                ? BoardLayout.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs, centers: treeCenters)
+                : basesMode
+                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile, slabZones: slabZonesForBuild, centers: treeCenters)   // EFFECTIVE: slab files pack into the slab's free zone (centre/radius), auto-bases cluster by content
+                    : (platesEnabled ? BoardLayout.plateFileOffsets(repo: displayRepo, centers: treeCenters) : nil)
+        }
+    }
     func memberFileOffsets() -> [String: SIMD2<Float>] {
         // Memoize by sceneVersion (offsets only change when the overlay bumps it) — `ContentView.body`
         // re-runs on many unrelated @Published changes, and the scatter path rebuilds the whole treemap.
         memberOffsetsMemo.value(at: sceneVersion) {
-            var offs: [String: SIMD2<Float>] = [:]
+            var groupOffs: [String: SIMD2<Float>] = [:]
             // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
             let centers: [String: SIMD2<Float>] = overlay.groups.contains { $0.scatter != 0 }
                 ? (globalTreemap?.centers ?? [:]) : [:]
@@ -2392,31 +2434,25 @@ final class AppModel: ObservableObject {
                 let translate = SIMD2<Float>(g.dx, g.dz)
                 let files = Set(groupMembers(g.id).compactMap { Self.fileOfNode($0) })
                 guard g.scatter != 0 else {                       // rigid move only
-                    for f in files { offs[f] = translate }
+                    for f in files { groupOffs[f] = translate }
                     continue
                 }
                 let pts = files.compactMap { centers[$0] }        // base centres of members we can place
-                guard !pts.isEmpty else { for f in files { offs[f] = translate }; continue }
+                guard !pts.isEmpty else { for f in files { groupOffs[f] = translate }; continue }
                 var cx: Float = 0, cz: Float = 0
                 for p in pts { cx += p.x; cz += p.y }
                 let centroid = SIMD2<Float>(cx / Float(pts.count), cz / Float(pts.count))
                 for f in files {
                     // push each member radially out from the centroid by scatter× its distance (centroid fixed).
-                    offs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
+                    groupOffs[f] = translate + (centers[f].map { ($0 - centroid) * g.scatter } ?? .zero)
                 }
             }
             // Spatial layout modes (galaxy wins over grid plates): relocate every file into its module's plate;
-            // composes additively with any group nudges above. Layout-only — boxes / links / picks / highlights /
-            // walkers all follow the offset, no renderer change.
-            let treeCenters = globalTreemap?.centers   // computed once per file list, not per scene change
-            let plates = galaxyMode
-                ? BoardLayout.galaxyFileOffsets(repo: displayRepo, functionsByFile: functionsByFile, externalRefs: externalRefs, centers: treeCenters)
-                : basesMode
-                    ? BoardLayout.baseFileOffsets(repo: displayRepo, baseByFile: effectivePartition.keyByFile, slabZones: slabZonesForBuild, centers: treeCenters)   // EFFECTIVE: slab files pack into the slab's free zone (centre/radius), auto-bases cluster by content
-                    : (platesEnabled ? BoardLayout.plateFileOffsets(repo: displayRepo, centers: treeCenters) : nil)
-            if let plates {
-                for (f, o) in plates { offs[f, default: .zero] += o }
-            }
+            // composes additively with the group nudges above (same sum, group + mode, as always). Layout-only —
+            // boxes / links / picks / highlights / walkers all follow the offset, no renderer change. The mode's
+            // offsets are the memoized dictionary itself, copied only if a nudge below touches it.
+            var offs = modeOffsets ?? [:]
+            for (f, g) in groupOffs { offs[f] = offs[f].map { g + $0 } ?? g }
             // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout. The plate KEY
             // is the base/slab id in archipelago mode (so move_plate repositions a base OR a user slab island),
             // else the top-level module (plates/galaxy).
