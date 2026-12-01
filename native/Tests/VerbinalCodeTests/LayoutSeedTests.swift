@@ -69,7 +69,7 @@ final class LayoutSeedTests: XCTestCase {
         let m = AppModel(defaults: ephemeralDefaults("seed-g"))
         m.setRepo(r, watch: false)                    // no seed, and nothing has asked for the partition yet
         m.analysisTask?.cancel()
-        let inputs = m.layoutInputs
+        let inputs = m.federationKey
         let offMain = BaseClustering.structural(files: AppModel.analysisRepo(of: r, excludedDirs: [], includedDirs: [])
             .files.map { (path: $0.path, weight: $0.loc) })
         m.importsByFile = imports
@@ -115,7 +115,7 @@ final class LayoutSeedTests: XCTestCase {
         let m = AppModel(defaults: ephemeralDefaults("seed-e"))
         m.setRepo(r, watch: false, seed: seed(for: r, m))
         m.analysisTask?.cancel()
-        let inputs = m.layoutInputs
+        let inputs = m.federationKey
         let links = FederationLinks.resolve(imports: imports, structural: m.basePartition.structuralCore)
         m.importsByFile = imports
         m.seedFederationLinks(links, resolvedFor: inputs)

@@ -20,12 +20,37 @@ struct BasesPanel: View {
                 if bases.isEmpty {
                     empty(icon: "tray", title: "No bases", detail: "Open a repo to cluster it into bases.", action: nil)
                 } else {
+                    if !model.openedFolders.isEmpty || !model.foldersChanging.isEmpty { openedFoldersStrip }
                     List(bases, id: \.id) { row($0) }.listStyle(.plain)
                     Divider()
                     legend
                 }
             }
         }
+    }
+
+    // MARK: opened folders (large repos: folder → island, recursively)
+
+    /// The folders opened into islands of their sub-folders, each closable back into one island — a separate
+    /// gesture from collapse (which hides an island's files without changing what the islands are).
+    private var openedFoldersStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Opened folders").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            ForEach(model.openedFolders.sorted(), id: \.self) { dir in
+                HStack(spacing: 6) {
+                    Image(systemName: "folder").foregroundStyle(.orange).font(.system(size: 10))
+                    Text(dir).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button { model.closeFolder(dir) } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.borderless).help("Close \(dir) back into one island")
+                }
+            }
+            if !model.foldersChanging.isEmpty {
+                Text("Splitting \(model.foldersChanging.sorted().joined(separator: ", "))…")
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
     }
 
     // MARK: header

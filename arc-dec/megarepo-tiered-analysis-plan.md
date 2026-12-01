@@ -227,8 +227,16 @@ it until the subsystem is entered. Sampling buys a fraction; deferring buys all 
     92,924 call links in 0.65 s; opening it costs 0 ms on the main actor (`IslandCallGraphRealRepoTests`).
     - Limits, honestly: calls resolve WITHIN the island (resolving into its declared dependencies — GN `deps`,
       `Cargo.toml`, `package.json` — is the next step here); C/C++-only islands (`net/`, `base/`) have no functions
-      to link (no C function extractor); `chrome` (88,783 files) and `third_party` (254,893) are themselves past
-      the limit and are refused until subsystem detection (8) splits them.
+      to link (no C function extractor).
+    - **Folder → island, recursively (large repos only)** — landed (2026-11-30). Principle (user): large repos map
+      folders to islands; smaller repos keep INFERRING their islands from coupling (`cluster`) — the folder
+      mapping never applies to them (pinned by `FolderIslandTests`). An island that is itself past the limit
+      OPENS into islands of its sub-folders (`BaseClustering.openFolders` — the structural partition re-rooted at
+      that folder, so it reads exactly like the top level); a sub-folder island can be opened in turn; a flat
+      folder has nothing to split and just expands; closing merges back (Bases panel / MCP `close_folder`). The
+      split, its links and its layout are computed off the main actor and adopted together. Chromium: opening
+      `chrome` → 25 sub-folder islands (47 → 72) in 1.06 s off-main, 60 ms on the main actor; entering
+      `chrome/browser` → 18,149 functions, 71,271 call links in 0.60 s.
 11. Recursive worlds.
 
 ## 8. Open questions

@@ -202,6 +202,43 @@ enum BaseClustering {
         return BasePartition(bases: bases, links: [], baseByFile: baseByFile)
     }
 
+    /// Large repos, recursively: each OPENED folder's island becomes islands of its sub-folders — the structural
+    /// partition re-rooted at that folder, so an opened folder reads exactly like the repo's top level (every
+    /// sub-folder an island, the same split rule below it) and its own direct files stay on an island named for it.
+    /// Folders are opened parents-first, so a sub-folder island can itself be opened. A folder that is not an island
+    /// of `partition` (stale, or its parent closed) is ignored. Links are not carried — callers re-bundle.
+    ///
+    /// Only for federations: smaller repos INFER their islands from coupling (`cluster`) and never come here.
+    static func openFolders(_ partition: BasePartition, opened: Set<String>,
+                            weight: [String: Int], options o: Options = .default) -> BasePartition {
+        guard !opened.isEmpty else { return partition }
+        var bases = Dictionary(uniqueKeysWithValues: partition.bases.map { ($0.id, $0) })
+        var baseByFile = partition.baseByFile
+        let order = opened.sorted { a, b in
+            let da = a.split(separator: "/").count, db = b.split(separator: "/").count
+            return da != db ? da < db : a < b
+        }
+        for dir in order {
+            let id = "base:" + dir
+            guard let island = bases[id], island.rootPath == dir else { continue }
+            let prefix = dir + "/"
+            let inner = island.files.map { (path: String($0.dropFirst(prefix.count)), weight: weight[$0] ?? 0) }
+            let sub = structural(files: inner, options: o)
+            bases[id] = nil
+            for b in sub.bases {
+                let path = b.rootPath.map { prefix + $0 }
+                let subID = path.map { "base:" + $0 } ?? id                       // direct files stay on `dir`'s island
+                let files = b.files.map { prefix + $0 }
+                let parent = String(dir.split(separator: "/").last ?? Substring(dir))
+                bases[subID] = Base(id: subID, name: path.map { String($0.split(separator: "/").last ?? Substring($0)) } ?? island.name,
+                                    rootPath: path ?? dir, files: files, loc: b.loc, isHub: false,
+                                    origin: path == nil ? island.origin : .splitFromParent(parent))
+                for f in files { baseByFile[f] = subID }
+            }
+        }
+        return BasePartition(bases: bases.values.sorted { $0.id < $1.id }, links: [], baseByFile: baseByFile)
+    }
+
     static let rootBaseID = "base:·root"
 
     /// Build the partition: SPLIT THE BIGGEST base until we have `maxBases` islands, then prune tiny ones.

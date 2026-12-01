@@ -685,12 +685,27 @@ struct AppActions {
         return json(o)
     }
 
+    /// Close an opened folder (and any folder opened inside it) back into one island.
+    func closeFolder(_ dirOrIsland: String) -> String {
+        let dir = dirOrIsland.hasPrefix("base:") ? String(dirOrIsland.dropFirst("base:".count)) : dirOrIsland
+        guard m.openedFolders.contains(dir) else {
+            return "\(dir) is not an opened folder — opened: \(m.openedFolders.sorted().joined(separator: ", "))"
+        }
+        m.closeFolder(dir)
+        return "closing \(dir) back into one island"
+    }
+
     /// Tier 2, agent form: enter an island of a repo whose whole-repo call graph is off — expand it and build its
     /// own call graph (off the main actor; poll find_callers / get_repo_summary).
     func enterIsland(_ id: String) -> String {
         guard m.repo != nil else { return "no repo loaded" }
         guard m.callGraphOff else { return "the whole-repo call graph is built — every island already has call links" }
         guard Set(m.effectivePartition.keyByFile.values).contains(id) else { return "no such island: \(id) — see list_bases" }
+        if case .tooLarge = m.callScope(forIsland: id), let dir = m.openableFolder(ofIsland: id) {
+            m.openFolder(dir)   // too large to enter → open it into its sub-folder islands
+            return "\(m.islandName(id)) is past the \(m.callGraphFileLimit.formatted())-file call-graph limit — opening it into "
+                + "islands of its sub-folders (off the main thread); list_bases then shows them, and enter_island one of those"
+        }
         if m.autoAggregating { m.setBaseCollapsed(id, false) } else { m.enterIsland(id) }   // expanding enters it too
         switch m.callScope(forIsland: id) {
         case .island: return "\(m.islandName(id)): \(m.islandCallEdges[id]?.count ?? 0) call links (its own functions only)"

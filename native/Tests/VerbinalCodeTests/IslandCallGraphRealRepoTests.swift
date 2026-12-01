@@ -50,4 +50,46 @@ final class IslandCallGraphRealRepoTests: XCTestCase {
                       "every link stays inside the island")
         m.analysisTask?.cancel()
     }
+
+    /// Large repos map folders to islands recursively: an island too large to enter (Chromium's `chrome`, 88,783
+    /// files) OPENS into islands of its sub-folders; one of those (`chrome/browser`, 52,482) is then entered.
+    func testOpeningATooLargeIslandThenEnteringASubFolder() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let root = env["VERBINAL_SCALE_REPO"] else { throw XCTSkip("set VERBINAL_SCALE_REPO=<large git repo>") }
+        let big = env["VERBINAL_OPEN_ISLAND"] ?? "base:chrome", sub = env["VERBINAL_ENTER_SUB"] ?? "base:chrome/browser"
+        let defaults = ephemeralDefaults("folder-real")
+        defaults.set(0, forKey: "VerbinalFileLimit")
+        let m = AppModel(defaults: defaults)
+        m.load(root: root)
+        var deadline = Date(timeIntervalSinceNow: 240)
+        while (m.repo == nil || m.functionsByFile.isEmpty || m.buildProgress != nil), Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard case .tooLarge = m.callScope(forIsland: big) else { return XCTFail("\(big) should be past the limit") }
+        let before = m.basePartition.bases.count
+
+        var t = Date()
+        m.setBaseCollapsed(big, false)                   // too large → opens into its sub-folders
+        let openMain = Date().timeIntervalSince(t)
+        deadline = Date(timeIntervalSinceNow: 60)
+        while m.openedFolders.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        let opened = Date().timeIntervalSince(t)
+        t = Date()
+        _ = m.memberFileOffsets(); _ = m.baseKeyByFile; _ = m.baseLinksForBuild; _ = m.collapsedBasesForBuild
+        let firstRead = Date().timeIntervalSince(t)
+        let subs = m.basePartition.bases.filter { $0.id.hasPrefix(big + "/") }
+        print(String(format: "[folder] %@ → %d sub-folder islands (%d → %d islands) in %.2fs off-main; main actor: open %.0f ms, first board read %.0f ms",
+                     big as NSString, subs.count, before, m.basePartition.bases.count, opened, openMain * 1000, firstRead * 1000))
+        XCTAssertGreaterThan(subs.count, 1)
+        XCTAssertLessThan(openMain, 0.25); XCTAssertLessThan(firstRead, 0.25)
+
+        t = Date()
+        m.setBaseCollapsed(sub, false)                   // a sub-folder island under the limit → entered
+        deadline = Date(timeIntervalSinceNow: 120)
+        while m.islandCallEdges[sub] == nil, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        let edges = try XCTUnwrap(m.islandCallEdges[sub])
+        let fns = m.basePartition.bases.first { $0.id == sub }?.files.reduce(0) { $0 + (m.functionsByFile[$1]?.count ?? 0) } ?? 0
+        print(String(format: "[folder] entered %@: %d functions → %d call links in %.2fs", sub as NSString, fns, edges.count, Date().timeIntervalSince(t)))
+        m.analysisTask?.cancel()
+    }
 }

@@ -482,19 +482,103 @@ final class AppModel: ObservableObject {
     /// The repo split into **isolated bases** (octagon islands) + their bundled inter-base links —
     /// deterministic Tier-1 clustering over `codeGraph` (adaptive-depth directories + hub extraction).
     /// Cached + rebuilt with analysis; consumed by the archipelago layout and the `*_bases` MCP tools.
-    private var basesMemo = Memoized<BasePartition>()
+    private var basesMemo = KeyedMemo<[Int], BasePartition>()
     var basePartition: BasePartition {
-        basesMemo.value(at: analysisVersion) {   // clustering is analysis-only — the slab OVERLAY is applied in effectivePartition
-            guard usesStructuralPartition, let r = analysisRepo else { return BaseClustering.cluster(codeGraph) }
-            // The islands depend on the file list alone — memoized on it, so analysis landing only re-bundles links.
-            let p = structuralMemo.value(for: layoutInputs) {
-                BaseClustering.structural(files: r.files.map { (path: $0.path, weight: $0.loc) })
-            }
+        // Clustering is analysis-only (the slab OVERLAY is applied in effectivePartition) — plus, for a federation,
+        // which folders the user opened.
+        basesMemo.value(for: [analysisVersion, openedFoldersVersion]) {
+            guard usesStructuralPartition, analysisRepo != nil else { return BaseClustering.cluster(codeGraph) }
+            // The islands depend on the file list (and the opened folders) alone, so analysis only re-bundles links.
+            let p = federationPartition
             return BasePartition(bases: p.bases, links: BaseClustering.bundleLinks(directedFileEdges, assignment: p.baseByFile),
                                  baseByFile: p.baseByFile)
         }
     }
     private var structuralMemo = KeyedMemo<LayoutInputs, BasePartition>()
+
+    // MARK: large repos — folder → island, recursively
+    //
+    // A federation's islands are its folders (`BaseClustering.structural`). An island too large to enter (past the
+    // call-graph limit itself — Chromium's `chrome`, `third_party`) can be OPENED: it becomes islands of its own
+    // sub-folders, exactly as the repo's top level is laid out, and a sub-folder island can be opened in turn. Only
+    // federations: smaller repos infer their islands from coupling (`cluster`) and keep doing so.
+
+    /// Folders the user opened into islands of their sub-folders (dir paths). Per repo session.
+    @Published private(set) var openedFolders: Set<String> = [] { didSet { openedFoldersVersion &+= 1 } }
+    private var openedFoldersVersion = 0
+    /// Folders being opened / closed right now (the split is computed off the main actor).
+    @Published private(set) var foldersChanging: Set<String> = []
+    struct FederationKey: Equatable { let inputs: LayoutInputs; let opened: Set<String> }
+    var federationKey: FederationKey { FederationKey(inputs: layoutInputs, opened: openedFolders) }
+    private var federationPartitionMemo = KeyedMemo<FederationKey, BasePartition>()
+    /// A federation's islands, no links: the folder partition with the opened folders opened.
+    private var federationPartition: BasePartition {
+        federationPartitionMemo.value(for: federationKey) {
+            let base = structuralMemo.value(for: layoutInputs) {
+                BaseClustering.structural(files: (analysisRepo?.files ?? []).map { (path: $0.path, weight: $0.loc) })
+            }
+            guard !openedFolders.isEmpty, let r = analysisRepo else { return base }
+            return BaseClustering.openFolders(base, opened: openedFolders, weight: Self.locByPath(r))
+        }
+    }
+    nonisolated static func locByPath(_ r: RepoModel) -> [String: Int] {
+        Dictionary(r.files.map { ($0.path, $0.loc) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The folder a federation island stands for, if it is a folder island (not the root catch-all, not a slab).
+    func folder(ofIsland id: String) -> String? {
+        guard usesStructuralPartition, id.hasPrefix("base:"), id != BaseClustering.rootBaseID else { return nil }
+        return basePartition.bases.first { $0.id == id }?.rootPath
+    }
+    /// The folder a too-large island can be OPENED into — only when it has sub-folders to become islands. A flat
+    /// folder (all its files directly in it) has nothing to split into, so expanding it simply shows its files.
+    func openableFolder(ofIsland id: String) -> String? {
+        guard let dir = folder(ofIsland: id), let island = basePartition.bases.first(where: { $0.id == id }) else { return nil }
+        let depth = dir.count + 1
+        return island.files.contains { $0.dropFirst(depth).contains("/") } ? dir : nil
+    }
+    /// Open a folder island into islands of its sub-folders. Off the main actor (opening Chromium's `third_party`
+    /// partitions 254,893 files); the new islands, their links and their layout are adopted together.
+    func openFolder(_ dir: String) { changeOpenedFolders(to: openedFolders.union([dir]), changing: dir) }
+    /// Close an opened folder — and every folder opened inside it — back into one island.
+    func closeFolder(_ dir: String) {
+        changeOpenedFolders(to: openedFolders.filter { $0 != dir && !$0.hasPrefix(dir + "/") }, changing: dir)
+    }
+    private func changeOpenedFolders(to next: Set<String>, changing dir: String) {
+        guard usesStructuralPartition, next != openedFolders, let r = analysisRepo, let display = displayRepo else { return }
+        let base = structuralMemo.value(for: layoutInputs) {
+            BaseClustering.structural(files: r.files.map { (path: $0.path, weight: $0.loc) })
+        }
+        let edges = directedFileEdges, centers = globalTreemap?.centers
+        let islandsOnly = basesMode && !galaxyMode && overlay.slabs.isEmpty && overlay.basePins.isEmpty
+        let startKey = federationKey, startAnalysis = analysisVersion
+        foldersChanging.insert(dir)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let model = self
+            let partition = BaseClustering.openFolders(base, opened: next, weight: Self.locByPath(r))
+            let links = BaseClustering.bundleLinks(edges, assignment: partition.baseByFile)
+            let offsets = islandsOnly ? BoardLayout.baseFileOffsets(repo: display, baseByFile: partition.baseByFile,
+                                                                     slabZones: [:], centers: centers) : nil
+            await MainActor.run {
+                model?.installOpenedFolders(next, partition: partition, links: links, offsets: offsets,
+                                            startedAt: startKey, analysis: startAnalysis, changing: dir)
+            }
+        }
+    }
+    private func installOpenedFolders(_ next: Set<String>, partition: BasePartition, links: [BaseLink],
+                                      offsets: [String: SIMD2<Float>]?, startedAt key: FederationKey,
+                                      analysis: Int, changing dir: String) {
+        foldersChanging.remove(dir)
+        guard federationKey == key, analysisVersion == analysis else { return }   // something moved under it — drop
+        openedFolders = next
+        federationPartitionMemo.seed(federationKey, partition)
+        basesMemo.seed([analysisVersion, openedFoldersVersion],
+                       BasePartition(bases: partition.bases, links: links, baseByFile: partition.baseByFile))
+        if let offsets, basesMode, !galaxyMode, overlay.slabs.isEmpty, overlay.basePins.isEmpty {
+            modeOffsetsMemo.seed(modeOffsetsKey, offsets)
+        }
+        sceneVersion += 1
+    }
     /// Whether the open repo is a FEDERATION (past `aggregateAboveFiles`), whose islands come from its directory
     /// structure alone (`BaseClustering.structural`) rather than coupling-aware `cluster`. Measured on a
     /// 506,894-file Chromium checkout: identical partition (every file on the same island — the top-level
@@ -777,7 +861,10 @@ final class AppModel: ObservableObject {
         if autoAggregating {
             // Everything is collapsed by default here, so the state worth keeping is the set of islands the
             // user opened — otherwise expanding one would be silently undone by the next rebuild.
-            if collapsed { expandedBases.remove(base) } else { expandedBases.insert(base); enterIsland(base) }
+            if collapsed { expandedBases.remove(base) }
+            else if case .tooLarge = callScope(forIsland: base), let dir = openableFolder(ofIsland: base) {
+                openFolder(dir)   // too large to enter → open it into its sub-folder islands instead
+            } else { expandedBases.insert(base); enterIsland(base) }
         } else if collapsed {
             collapsedBases.insert(base)
         } else {
@@ -1008,16 +1095,16 @@ final class AppModel: ObservableObject {
     /// Install a federation's import links resolved off the main actor — the values `directedFileEdges` and
     /// `basePartition` would compute for the CURRENT analysis — provided the file list (and so the structural
     /// partition they were bundled over) is still the one they were resolved for. Call after the analysis maps.
-    func seedFederationLinks(_ links: FederationLinks, resolvedFor inputs: LayoutInputs) {
-        guard usesStructuralPartition, layoutInputs == inputs else { return }
-        // The links are bundled over a structural partition: it must BE the board's. If the board has one, it must
-        // match (O(1) when it is the same seeded value); if not yet, the one they were resolved over — computed from
-        // these same inputs off the main actor — becomes it.
+    func seedFederationLinks(_ links: FederationLinks, resolvedFor key: FederationKey) {
+        guard usesStructuralPartition, federationKey == key else { return }
+        // The links are bundled over the federation's islands: they must BE the board's. If the board has them, they
+        // must match (O(1) when it is the same seeded value); if not yet, the ones they were resolved over — computed
+        // from these same inputs off the main actor — become them.
         let core = links.partition.structuralCore
-        if let cached = structuralMemo.peek(inputs) { guard cached == core else { return } }
-        else { structuralMemo.seed(inputs, core) }
+        if let cached = federationPartitionMemo.peek(key) { guard cached == core else { return } }
+        else { federationPartitionMemo.seed(key, core) }
         fileEdgesMemo.seed(at: analysisVersion, links.edges)
-        basesMemo.seed(at: analysisVersion, links.partition)
+        basesMemo.seed([analysisVersion, openedFoldersVersion], links.partition)
     }
 
     /// Adopt a load task's `LayoutSeed` into the layout memos — only if it was built from this exact file array
@@ -1034,6 +1121,8 @@ final class AppModel: ObservableObject {
         displayRepoMemo.seed(key, seed.displayRepo)
         globalTreemapMemo.seed(key, seed.globalTreemap)
         if usesStructuralPartition { structuralMemo.seed(key, seed.structural) }
+        guard seed.opened == openedFolders else { return true }   // the folder partition is adopted; the opened one recomputes
+        if usesStructuralPartition { federationPartitionMemo.seed(federationKey, seed.partition) }
         // The island offsets assume islands mode with no user slabs / pins / zones — the same inputs the key reads.
         if let offsets = seed.islandOffsets, basesMode, !galaxyMode, usesStructuralPartition,
            overlay.slabs.isEmpty, overlay.basePins.isEmpty {
@@ -1243,7 +1332,9 @@ final class AppModel: ObservableObject {
             return (nil, "Call links are per island in a repo this size: open the island “\(islandName(id))” to see the calls inside it.")
         case .tooLarge(let id, let files):
             return (nil, "“\(islandName(id))” is itself past the \(callGraphFileLimit.formatted())-file call-graph limit "
-                    + "(\(files.formatted()) files), so it has no call links of its own.")
+                    + "(\(files.formatted()) files)"
+                    + (openableFolder(ofIsland: id) != nil ? " — open it to split it into its sub-folder islands, then open one of those."
+                                                           : ", so it has no call links of its own."))
         }
     }
 
@@ -1433,6 +1524,7 @@ final class AppModel: ObservableObject {
         let included = skips?.included ?? []
         let noise = noiseDisplay
         let islands = basesMode && !galaxyMode
+        let opened = switchingRepo ? [] : openedFolders   // a different repo starts with no folder opened
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self   // captured once as a `let`, so the progress closure stays @Sendable
             // Tier 0, BESIDE the full load (not before it — in series it delayed the real board by its own ~2 s):
@@ -1460,7 +1552,7 @@ final class AppModel: ObservableObject {
             var seed: LayoutSeed?
             if let model = r?.model, model.files.count > threshold, !Task.isCancelled {
                 seed = LayoutSeed.build(repo: model, excludedDirs: excluded, includedDirs: included,
-                                        noiseDisplay: noise, islands: islands)
+                                        noiseDisplay: noise, islands: islands, opened: opened)
             }
             await self?.finishLoading(r, root: root, gen: gen, interactive: interactive, seed: seed)
         }
@@ -2241,6 +2333,7 @@ final class AppModel: ObservableObject {
         commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         skeleton = nil
         leaveAllIslands()
+        openedFolders = []
         defaults.removeObject(forKey: lastRepoKey)   // an explicit close shouldn't auto-reopen on relaunch
         sceneVersion += 1
     }
@@ -2604,6 +2697,7 @@ final class AppModel: ObservableObject {
     /// collapse / expand, a colour or a camera move changes none of it.
     private struct ModeOffsetsKey: Equatable {
         let inputs: LayoutInputs
+        let opened: Set<String>   // a federation's opened folders (its islands), else empty
         let analysis: Int   // `analysisVersion` where the offsets read analysis (see `modeOffsets`), else 0
         let galaxy: Bool, bases: Bool, plates: Bool
         let slabs: [Slab]
@@ -2620,7 +2714,8 @@ final class AppModel: ObservableObject {
         // (matched against the graph). Elsewhere a new analysis leaves every offset where it was.
         let readsAnalysis = galaxyMode || (basesMode && (!usesStructuralPartition
             || overlay.slabs.contains { $0.enabled && !($0.rule?.isEmpty ?? true) }))
-        return ModeOffsetsKey(inputs: layoutInputs, analysis: readsAnalysis ? analysisVersion : 0,
+        return ModeOffsetsKey(inputs: layoutInputs, opened: usesStructuralPartition ? openedFolders : [],
+                              analysis: readsAnalysis ? analysisVersion : 0,
                               galaxy: galaxyMode, bases: basesMode, plates: platesEnabled,
                               slabs: basesMode ? overlay.slabs : [], basePins: basesMode ? overlay.basePins : [:],
                               slabZones: basesMode ? slabZonesForBuild : [:])
@@ -2981,6 +3076,7 @@ final class AppModel: ObservableObject {
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         skeleton = nil   // the real board replaces the Tier 0 preview
         leaveAllIslands()   // entered islands belong to the repo being replaced
+        if repo?.root != r.root { openedFolders = [] }   // opened folders are per repo
         repo = r
         tree = seed.flatMap { $0.files == r.files ? $0.tree : nil } ?? FileTree.build(from: r.files)
         selectedPath = nil
@@ -3016,16 +3112,19 @@ final class AppModel: ObservableObject {
         // A federation's import links are resolved in the background too (2.4 s on Chromium): against the
         // structural partition the board already has (a PEEK — never computed here), installed only if the file
         // list is still the one they were resolved for (`seedFederationLinks`).
-        let linkInputs = layoutInputs
+        let linkKey = federationKey
         let federation = usesStructuralPartition
-        let structural = federation ? structuralMemo.peek(linkInputs) : nil
-        let linkExcluded = overlay.excludedDirs, linkIncluded = overlay.includedDirs
-        /// Off the main actor: the links for `imports`, over the cached structural partition — or, when none is
-        /// cached (a load whose seed was not adopted), one computed here from the same inputs. nil if superseded.
+        let islands = federation ? federationPartitionMemo.peek(linkKey) : nil
+        let linkExcluded = overlay.excludedDirs, linkIncluded = overlay.includedDirs, linkOpened = openedFolders
+        /// Off the main actor: the links for `imports`, over the cached islands — or, when none are cached (a load
+        /// whose seed was not adopted), ones computed here from the same inputs. nil if superseded.
         @Sendable func federationLinks(_ imports: [String: [ImportSpec]]) -> FederationLinks? {
             guard federation, !Task.isCancelled else { return nil }
-            let s = structural ?? BaseClustering.structural(files: Self.analysisRepo(
-                of: r, excludedDirs: linkExcluded, includedDirs: linkIncluded).files.map { (path: $0.path, weight: $0.loc) })
+            let s = islands ?? {
+                let a = Self.analysisRepo(of: r, excludedDirs: linkExcluded, includedDirs: linkIncluded)
+                let plain = BaseClustering.structural(files: a.files.map { (path: $0.path, weight: $0.loc) })
+                return BaseClustering.openFolders(plain, opened: linkOpened, weight: Self.locByPath(a))
+            }()
             return Task.isCancelled ? nil : FederationLinks.resolve(imports: imports, structural: s)
         }
         // The heavy computation (parse loop, masked build, call graph, I/O scan, warm-snapshot fast path,
@@ -3049,7 +3148,7 @@ final class AppModel: ObservableObject {
                         self.importsByFile = snap.importsByFile
                         self.callEdges = snap.callEdges
                         self.externalRefs = snap.externalRefs
-                        if let links { self.seedFederationLinks(links, resolvedFor: linkInputs) }
+                        if let links { self.seedFederationLinks(links, resolvedFor: linkKey) }
                         self.sceneVersion += 1
                         self.buildProgress = nil   // board composes immediately from the cache
                     }
@@ -3068,7 +3167,7 @@ final class AppModel: ObservableObject {
                     self.importsByFile = result.importsByFile
                     self.callEdges = result.callEdges
                     self.externalRefs = result.externalRefs
-                    if let links { self.seedFederationLinks(links, resolvedFor: linkInputs) }
+                    if let links { self.seedFederationLinks(links, resolvedFor: linkKey) }
                     self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)   // memory-capped watcher cache
                     self.sceneVersion += 1
                     self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
@@ -3114,7 +3213,7 @@ final class AppModel: ObservableObject {
         // half-million-file repo otherwise re-ran the whole cold layout (5 s) and link resolution (2.4 s) there.
         let seedThreshold = Self.aggregateAboveFiles
         let seedExcluded = overlay.excludedDirs, seedIncluded = overlay.includedDirs
-        let seedNoise = noiseDisplay, seedIslands = basesMode && !galaxyMode
+        let seedNoise = noiseDisplay, seedIslands = basesMode && !galaxyMode, seedOpened = openedFolders
         let base = IncrementalAnalysis.Result(functionsByFile: functionsByFile, importsByFile: importsByFile,
                                               contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs)
         analysisTask?.cancel()
@@ -3139,7 +3238,7 @@ final class AppModel: ObservableObject {
             let newRepo = RepoModel(root: root, files: current)
             let seed: LayoutSeed? = current.count > seedThreshold && !Task.isCancelled
                 ? LayoutSeed.build(repo: newRepo, excludedDirs: seedExcluded, includedDirs: seedIncluded,
-                                   noiseDisplay: seedNoise, islands: seedIslands)
+                                   noiseDisplay: seedNoise, islands: seedIslands, opened: seedOpened)
                 : nil
 
             // Fallback: branch switch / ignore change, a burst too large to patch cheaply, or a batch that
@@ -3174,7 +3273,7 @@ final class AppModel: ObservableObject {
                 return SourceRead.lines(fullPath: full, bytes: size)
             }
             if Task.isCancelled { return }
-            let links = seed.map { FederationLinks.resolve(imports: result.importsByFile, structural: $0.structural) }
+            let links = seed.map { FederationLinks.resolve(imports: result.importsByFile, structural: $0.partition) }
             if Task.isCancelled { return }   // superseded while resolving — a newer batch owns the board
             let applied = await MainActor.run { () -> Bool in
                 guard gen == self.loadGen else { return false }
@@ -3186,7 +3285,7 @@ final class AppModel: ObservableObject {
                 self.callEdges = result.callEdges
                 self.externalRefs = result.externalRefs
                 if let seed, self.adoptLayoutSeed(seed, for: newRepo), let links {
-                    self.seedFederationLinks(links, resolvedFor: self.layoutInputs)
+                    self.seedFederationLinks(links, resolvedFor: self.federationKey)
                 }
                 self.pruneSelection(toFiles: currentPaths)
                 self.lastChangedFiles = Array(touched)   // little devs visit the changed files
