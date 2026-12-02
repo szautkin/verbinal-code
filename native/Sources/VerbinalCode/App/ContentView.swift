@@ -545,6 +545,12 @@ struct ContentView: View {
             Text("…or drop a repository folder anywhere in this window.")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.tertiary)
+            // First run: the way to an assistant is on the first screen too (Verbinal's "Set up the AI assistant").
+            Button { AgentSetupWindow.shared.show() } label: {
+                Label { Text("Set up an AI assistant…") } icon: { AgentIcon.image }
+            }
+            .buttonStyle(.link)
+            .pointable("empty.setupAssistant", opens: "Connect an AI Agent")
             // Coming back is one click: the last few projects, newest first (same source as File ▸
             // Open Recent — but a stranger's second launch shouldn't require finding a menu).
             let recents = model.recentProjects.prefix(4)

@@ -644,6 +644,7 @@ final class MCPServer {
               let result = obj["result"] as? [String: Any], result["isError"] as? Bool != true,
               let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String else { return handle(frame) }
         let version = AppInfo.current
+        let others = OtherCopies.now().map { "Other copies running here: " + $0.map { "pid \($0.pid)\($0.since.map { " since " + $0 } ?? "") (\($0.path))" }.joined(separator: "; ") + " — a bridge may reach one of them instead of this one." }
         var lines = ["", "This Verbinal Code: \(version.display)\(version.commit.map { ", built from commit \($0)" } ?? "") — \(tools.count) tools in \(VerbinalTools.areas.count) areas (list_apps)."]
         if let approval = approvals.approval(for: session) {
             lines.append("Your session: \(session.uuidString), allowed \(ISO8601DateFormatter().string(from: approval.allowedAt)); it ends after \(SessionApprovals.idleText(approvals.idleMinutes)) without calls. The person's instructions: \(approval.instructions.isEmpty ? "(none)" : approval.instructions)")
@@ -657,6 +658,7 @@ final class MCPServer {
         }
         let kinds = ChangeKind.allCases.filter(\.isSettable).map { "\($0.title): \(permissions.allows($0) ? "applies at once" : "waits for the person")" }
         lines.append("Changes (each takes a `why`) — " + kinds.joined(separator: "; ") + "; what every assistant is told always waits.")
+        if let others { lines.append(others) }
         let rules = guide.standingRules.map { $0 + "\n\n" } ?? ""   // the person's standing rules come first
         return reply(id, ["content": [["type": "text", "text": rules + text + "\n" + lines.joined(separator: "\n")]], "isError": false])
     }

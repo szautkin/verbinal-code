@@ -136,6 +136,10 @@ struct AgentSettingsTab: View {
                 if model.mcpEnabled, !model.mcpRunning, let e = model.mcpError {
                     Label(e, systemImage: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.orange)
                 }
+                if model.mcpEnabled, let others = OtherCopies.now() {   // Verbinal's: a bridge may reach the other one
+                    Label(OtherCopies.warning(others), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
             } header: {
                 Text("MCP Server")
             } footer: {

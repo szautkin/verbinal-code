@@ -173,6 +173,7 @@ final class UIPointerService {
             (NSApp.delegate as? AppDelegate)?.pendingChangesWindow?.show()
         })
         presentations.register(openable: .init(name: "AI Guide", screen: nil) { AIGuideWindow.shared.show() })
+        presentations.register(openable: .init(name: "Connect an AI Agent", screen: nil) { AgentSetupWindow.shared.show() })
         presentations.register(openable: .init(name: "About Verbinal Code", screen: nil) {
             (NSApp.delegate as? AppDelegate)?.showAbout()
         })

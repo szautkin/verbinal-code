@@ -385,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !m.inspectorVisible { m.inspectorVisible = true }
         m.rightTab = Self.goAreas[sender.tag].tab
     }
-    @MainActor @objc private func connectAnAgent() { SettingsWindowController.shared.show(.mcpClients) }
+    @MainActor @objc private func connectAnAgent() { AgentSetupWindow.shared.show() }   // Verbinal's guided setup
     @MainActor @objc private func openWebHelp() { NSWorkspace.shared.open(AppLinks.help) }
     @MainActor @objc private func reportIssue() { NSWorkspace.shared.open(AppLinks.reportIssue) }
 

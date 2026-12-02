@@ -157,6 +157,9 @@ final class MCPDiagnostics: ObservableObject {
         case .unreadable(let m):
             c.append(Check(id: "claude", title: "Claude Desktop", status: .fail, detail: "Its config can't be read: \(m)", fix: nil))
         }
+        let others = OtherCopies.now()
+        c.append(Check(id: "copies", title: "Other copies running", status: others == nil ? .pass : .warn,
+                       detail: others.map(OtherCopies.warning) ?? "None — assistants reach this one.", fix: nil))
         let stale = Self.leftoverSockets(current: model.mcpSocketPath)
         c.append(Check(id: "sockets", title: "Leftover sockets", status: stale.isEmpty ? .pass : .warn,
                        detail: stale.isEmpty ? "None." : "\(stale.count) from earlier runs that ended without cleaning up.",

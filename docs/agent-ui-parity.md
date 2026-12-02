@@ -114,7 +114,7 @@ follow them; a session that ends withdraws what it was waiting on.
 | Settings ▸ AI Agent ▸ Diagnostics | the socket; the audit stream's command (`/usr/bin/log stream … com.codebg.Verbinal.apps.code.agent`, Copy) — every routed call: tool, class code, outcome, ms, argument hash | — |
 | Settings ▸ AI Agent ▸ AI Guide ▸ Show AI Guide… | your guides — tools every assistant sees, answering with your instructions — and your description of any tool, by area, searchable | `list_guide_tools`; a guide is called by its name; changes are proposals that always wait |
 | Settings ▸ MCP Clients | Diagnostics (each link, with a fix), Claude Desktop, Claude Code, other assistants, a setup prompt | — |
-| Help ▸ Connect an AI Agent… | opens Settings ▸ MCP Clients | — |
+| Help ▸ Connect an AI Agent… · the empty window's "Set up an AI assistant…" | the setup wizard: Allow AI agents → pick your client → configure (register Claude Desktop, the Claude Code command, other clients' lines or a prompt) → verify (Diagnostics) | — |
 
 ## Every interaction — its tool, or why it is the person's alone
 
@@ -165,7 +165,7 @@ means no tool does it, on purpose — the reason is given.
 | Go ▸ Frame Selection | `frame_selection`, `camera_frame` | view |
 | Window ▸ Minimize, Zoom, Bring All to Front | — the person's window management; `open_ui` "Main Window" brings it back | — |
 | Help ▸ What Verbinal Code Can Do… | `describe_app`, `list_apps`, `search_tools`, `man` | read |
-| Help ▸ Connect an AI Agent… | `open_settings` `mcpClients` | view |
+| Help ▸ Connect an AI Agent… (the setup wizard: allow → pick the client → configure → verify) | `open_ui` "Connect an AI Agent"; setting a client up is the person's; `open_settings` `mcpClients` | view |
 | Help ▸ Verbinal Code Help, Report an Issue | — the person's: they open the website and Mail, other apps | — |
 
 ### Toolbar
