@@ -17,7 +17,17 @@ import XCTest
 /// rather than failing for a reason that is not the code's.
 @MainActor
 enum AXReadable {
+    private static var launched = false
+
     static func require() async throws {
+        // `swift test` runs in the xctest tool, whose application never finished launching: until it has, the
+        // accessibility service answers kAXErrorNotImplemented for its windows (seen 2026-12-02, screen unlocked).
+        // Verbinal's tests run hosted in its app; here the tool finishes launching once, with no Dock icon.
+        if !launched {
+            launched = true
+            NSApplication.shared.setActivationPolicy(.accessory)
+            NSApp.finishLaunching()
+        }
         let probe = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 200, height: 120),
                              styleMask: [.titled], backing: .buffered, defer: false)
         probe.isReleasedWhenClosed = false

@@ -229,7 +229,7 @@ final class AXElementSource: UIElementSource {
                       !Self.shows(targetFrame, in: areaFrame), targetFrame != last else { break }
                 last = targetFrame
                 let page = targetFrame.minY < areaFrame.minY ? "AXScrollUpByPage" : "AXScrollDownByPage"
-                guard AXUIElementPerformAction(area, page as CFString) == .success else { break }
+                guard Self.act(area, page) == .success else { break }
                 try? await Task.sleep(for: .milliseconds(80))
             }
         }
@@ -248,7 +248,7 @@ final class AXElementSource: UIElementSource {
             var settable: DarwinBoolean = false
             guard AXUIElementIsAttributeSettable(target, kAXSelectedAttribute as CFString, &settable) == .success,
                   settable.boolValue,
-                  AXUIElementSetAttributeValue(target, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success
+                  Self.counted(AXUIElementSetAttributeValue(target, kAXSelectedAttribute as CFString, kCFBooleanTrue)) == .success
             else { return false }
             try? await Task.sleep(for: .milliseconds(120))
             return (Self.value(target, kAXSelectedAttribute) as? Bool) == true
@@ -256,11 +256,11 @@ final class AXElementSource: UIElementSource {
             var names: CFArray?
             guard AXUIElementCopyActionNames(target, &names) == .success,
                   (names as? [String])?.contains(kAXPressAction) == true else { return false }
-            return AXUIElementPerformAction(target, kAXPressAction as CFString) == .success
+            return Self.act(target, kAXPressAction) == .success
         case .tab, .segment, .radio:
             // Selecting one is what the person's click does: view state, the
             // others of its group let go (plan 30 T5).
-            guard AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else { return false }
+            guard Self.act(target, kAXPressAction) == .success else { return false }
             try? await Task.sleep(for: .milliseconds(150))
             if let value = Self.value(target, kAXValueAttribute) as? NSNumber { return value.intValue == 1 }
             return (Self.value(target, kAXSelectedAttribute) as? Bool) ?? true
@@ -278,7 +278,7 @@ final class AXElementSource: UIElementSource {
         guard let target = self.element(element.handle), element.closed else { return false }
         switch element.kind {
         case .disclosure:
-            guard AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else { return false }
+            guard Self.act(target, kAXPressAction) == .success else { return false }
             try? await Task.sleep(for: .milliseconds(150))
             return Self.expanded(target) == true
         case .popUp, .menuButton, .menu:
@@ -293,12 +293,36 @@ final class AXElementSource: UIElementSource {
         }
     }
 
+    /// How many of the app's own accessibility actions it is inside now.
+    /// AppKit performs a press on the app's own control inline — a segmented
+    /// control's click runs an event loop of its own — and a read made from
+    /// inside it, by a timer or a task that loop runs, waits on the lock the
+    /// press holds: the app hangs (live, 2026-12-02: select_ui "Legend" while
+    /// a hint was followed). While it is above zero, nothing reads.
+    private(set) static var acting = 0
+    static var isActing: Bool { acting > 0 }
+
+    /// Sets one of the app's own values — a row selected — counted in `acting`.
+    static func counted(_ set: @autoclosure () -> AXError) -> AXError {
+        acting += 1
+        defer { acting -= 1 }
+        return set()
+    }
+
+    /// Performs one of the app's own actions, counted in `acting`.
+    @discardableResult
+    static func act(_ target: AXUIElement, _ action: String) -> AXError {
+        acting += 1
+        defer { acting -= 1 }
+        return AXUIElementPerformAction(target, action as CFString)
+    }
+
     /// Acts on it once the answer is on its way. What it opens — a menu, a
     /// system file panel — may hold the app until the person answers it;
     /// done from the run loop, not from the main queue, it leaves the main
     /// queue free while it waits, so the tools still answer.
     private static func afterAnswering(_ target: AXUIElement, _ action: String) {
-        RunLoop.main.perform { AXUIElementPerformAction(target, action as CFString) }
+        RunLoop.main.perform { MainActor.assumeIsolated { _ = Self.act(target, action) } }
     }
 
     /// Closes an open section, or an open menu, as the person would.
@@ -306,15 +330,15 @@ final class AXElementSource: UIElementSource {
         guard let target = self.element(element.handle), !element.closed else { return false }
         switch element.kind {
         case .disclosure:
-            guard AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else { return false }
+            guard Self.act(target, kAXPressAction) == .success else { return false }
             try? await Task.sleep(for: .milliseconds(150))
             return Self.expanded(target) == false
         case .popUp, .menuButton, .menu:
             let menus = ((Self.value(target, kAXChildrenAttribute) as? [AXUIElement]) ?? [])
                 .filter { (Self.value($0, kAXRoleAttribute) as? String) == "AXMenu" }
             // A pop-up's panel (`SearchablePicker`) closes as it opened.
-            if menus.isEmpty { return AXUIElementPerformAction(target, kAXPressAction as CFString) == .success }
-            return menus.contains { AXUIElementPerformAction($0, kAXCancelAction as CFString) == .success }
+            if menus.isEmpty { return Self.act(target, kAXPressAction) == .success }
+            return menus.contains { Self.act($0, kAXCancelAction) == .success }
         default:
             return false
         }
@@ -570,13 +594,21 @@ final class AXElementSource: UIElementSource {
 
     /// The app's window at an accessibility frame (top-left origin), by its
     /// AppKit frame (bottom-left origin).
+    /// The system's tooltip, shown while the mouse rests on a control: a
+    /// window of the app to the accessibility API, listed in front of every
+    /// other — read as one, the window in front was empty and Settings had
+    /// nothing to point at (live, 2026-12-02: the gear's tip, after a hint).
+    static func isTooltip(_ window: NSWindow) -> Bool {
+        window.className == "NSToolTipPanel"
+    }
+
     private static func window(at frame: CGRect) -> NSWindow? {
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let cocoa = CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
         // A closed window can linger in the list, at the same frame: only one
-        // showing counts. Verbinal's own overlays are never it.
+        // showing counts. Verbinal's own overlays are never it, nor a tooltip.
         return NSApp.windows.first { window in
-            window.isVisible && PointableID.Window(identifier: window.identifier?.rawValue) != .hints
+            window.isVisible && PointableID.Window(identifier: window.identifier?.rawValue) != .hints && !isTooltip(window)
                 && abs(window.frame.minX - cocoa.minX) < 1 && abs(window.frame.minY - cocoa.minY) < 1
                 && abs(window.frame.width - cocoa.width) < 1 && abs(window.frame.height - cocoa.height) < 1
         }

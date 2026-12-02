@@ -489,17 +489,28 @@ final class UIPointerService {
             return .init(done: true, target: target, id: panel.id, kind: "panel", inside: inside.prefix(60).map(UITargetView.init),
                          message: was == open ? "\(panel.name) was already \(open ? "shown" : "hidden")" : nil)
         }
-        let match = UITargetScope.match(target, in: presenter.lastSnapshot, preferring: Set(UIElementKind.allCases.filter(\.opens)))
+        // A popover or sheet opens from its control: the one control on screen that opens it, by its name (`opens`) —
+        // the robot's "AI Agent", "Lights" (Verbinal's openers, plan 30 T2).
+        let wanted = target.trimmingCharacters(in: .whitespaces).lowercased()
+        let openers = presenter.lastSnapshot.elements.filter { $0.presents?.lowercased() == wanted }
+        if open, openers.count > 1 {
+            return .init(done: false, target: target, message: "\(openers.count) controls open \(target): name the one you mean",
+                         candidates: openers.map(UITargetView.init))
+        }
+        let match = openers.count == 1 && open ? UITargetScope.Match.found(openers[0])
+            : UITargetScope.match(target, in: presenter.lastSnapshot, preferring: Set(UIElementKind.allCases.filter(\.opens)))
         switch match {
         case .missing(let candidates, _, _):
             return .init(done: false, target: target,
                          message: presenter.lastSnapshot.problem ?? "no single closed section, panel, menu or window is called \"\(target)\" (open_ui also opens: \(presentations.openable.map(\.name).joined(separator: ", ")))",
                          candidates: candidates.map(UITargetView.init))
+        case .found(let element) where element.presents != nil:
+            return await openOrClose(element, presenting: element.presents ?? "", open: open, target: target)
         case .found(let element):
             guard element.kind.opens else {
                 let navigate = element.kind == .tab || element.kind == .segment
                     ? "a tab is navigated to, never opened: set_panel_tab, open_settings or select_ui"
-                    : "open_ui opens a folded section, a hidden panel, a menu, or a window by its name; a right-click menu is the person's"
+                    : "open_ui opens a folded section, a hidden panel, a menu, what a control opens (its `opens`), or a window by its name; a right-click menu is the person's"
                 return .init(done: false, target: target, id: element.id, kind: element.kind.rawValue,
                              message: "\(element.id) is a \(element.kind.rawValue): \(navigate)")
             }
@@ -516,6 +527,36 @@ final class UIPointerService {
                          message: !done ? "\(current.id) did not \(open ? "open" : "close")"
                              : open && menu ? "the menu waits for the person: they choose from it or press Esc" : nil)
         }
+    }
+
+    /// Opens what a control opens, pressing it once as the person's click would — nothing inside is chosen — or
+    /// closes it, as Esc would. Verbinal's openOrClose.
+    private func openOrClose(_ element: UIElement, presenting name: String, open: Bool, target: String) async -> OpenOutput {
+        let presentations = UIPresentations.shared
+        let id = "presented:\(name)"
+        if let shown = presentations.shown(named: name), shown.name.lowercased() == name.lowercased() {
+            guard !open else { return .init(done: true, target: target, id: id, kind: shown.kind.rawValue, message: "\(name) was already open") }
+            presentations.close(shown)
+            return .init(done: true, target: target, id: id, kind: shown.kind.rawValue)
+        }
+        guard open else { return .init(done: true, target: target, id: id, message: "\(name) was already closed") }
+        // A disabled control does nothing when pressed: say so, as the person would see it.
+        guard element.enabled else {
+            return .init(done: false, target: target, id: element.id, kind: element.kind.rawValue,
+                         message: "\(element.id) is disabled now, so it cannot open \(name) — open a repository first, or wait until it is enabled")
+        }
+        var current = element
+        if !element.inSight, let moved = await presenter.bringIntoView([element])[element.id] { current = moved }
+        let (pressed, appeared) = await presenter.setOpen(current, true)
+        guard pressed, let shown = presentations.shown(named: name) else {
+            return .init(done: false, target: target, id: current.id, kind: current.kind.rawValue,
+                         message: pressed ? "pressed \(current.id), and \(name) has not shown yet: list_ui_targets' `presented` says when it has"
+                             : "\(current.id) could not be pressed")
+        }
+        let panel = shown.kind == .filePanel
+        return .init(done: true, target: target, id: id, kind: shown.kind.rawValue, waiting: panel ? true : nil,
+                     inside: appeared.map(UITargetView.init),
+                     message: panel ? "the panel waits for the person: they choose, or close_ui closes it as Cancel" : nil)
     }
 
     // MARK: navigate_to · copy_to_clipboard

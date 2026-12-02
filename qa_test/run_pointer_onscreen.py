@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""
+Verbinal Code — the pointing tools ON SCREEN (plan D, verified live 2026-12-02).
+
+The unit tests read windows the test process makes; this drives the REAL app through a REAL bridge, as an assistant
+does: list_ui_targets, the toolbar's hand tags, point_at_ui (a tag, words, an area), show_ui_hints, open_ui/close_ui
+on popovers ("Lights", the robot's "AI Agent"), Settings, select_ui, the Inspector, clear_ui_hints, list_events.
+It launches its own app (VERBINAL_MCP=1, VERBINAL_MCP_AUTOAPPROVE=1) on a throwaway repo unless --repo is given.
+
+Needs the person's screen: unlocked, with this app allowed to show windows. macOS's accessibility service does not
+answer while the screen is locked — the harness says so and exits 3.
+
+Usage:
+    python3 qa_test/run_pointer_onscreen.py --bin native/.build/debug/VerbinalCode [--repo DIR] [--runs 5]
+
+A call that does not answer in time is a FAIL, never a pass: the harness samples the app's threads once (macOS
+`sample`) and names the file — the 2026-12-02 hang (select_ui inside a followed hint) was found that way.
+Exit code: 0 GREEN · 1 a FAIL · 2 could not connect · 3 the screen cannot be read (locked).
+"""
+import argparse, json, os, signal, subprocess, sys, tempfile, threading, time
+
+TOOLBAR_TAGS = {"toolbar.agent", "toolbar.settings", "toolbar.about", "toolbar.project", "toolbar.back", "toolbar.frame",
+                "toolbar.arrange", "toolbar.snapshot", "toolbar.lights", "toolbar.edit", "toolbar.view",
+                "toolbar.inspector", "toolbar.help", "toolbar.tool.select", "toolbar.tool.moveFiles", "toolbar.tool.move",
+                "toolbar.tool.rotate", "toolbar.tool.resize"}
+ICON_WORDS = ("Light Bulb", "Question Mark", "Split View", "Cursor Arrow", "Grid Below", "Depth Effect", "Camera —")
+
+
+class Run:
+    def __init__(self, binary, repo, scratch):
+        self.scratch, self.results, self.sampled, self.next_id = scratch, [], None, 100
+        env = {**os.environ, "VERBINAL_MCP": "1", "VERBINAL_MCP_AUTOAPPROVE": "1"}
+        self.app = subprocess.Popen([binary, "--repo", repo], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.inbox, self.lock = [], threading.Lock()
+        self.bridge = None
+        self.binary = binary
+
+    def connect(self, wait=40):
+        end = time.time() + wait
+        while time.time() < end:
+            time.sleep(2)
+            self.bridge = subprocess.Popen([self.binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL)
+            threading.Thread(target=self._read, args=(self.bridge,), daemon=True).start()
+            self._send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "pointer-onscreen", "version": "1"}}})
+            if self._wait(1, 6) is not None:
+                ok, _ = self.call("start_session", {"agent": "Pointer on-screen check"})
+                if ok:
+                    time.sleep(1.5)   # the repo's first board settles
+                    return True
+            self.bridge.kill()
+        return False
+
+    def _read(self, bridge):
+        for line in bridge.stdout:
+            try:
+                with self.lock:
+                    self.inbox.append(json.loads(line))
+            except ValueError:
+                pass
+
+    def _send(self, frame):
+        self.bridge.stdin.write((json.dumps(frame) + "\n").encode())
+        self.bridge.stdin.flush()
+
+    def _wait(self, i, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            with self.lock:
+                for m in self.inbox:
+                    if m.get("id") == i:
+                        self.inbox.remove(m)
+                        return m
+            time.sleep(0.05)
+        return None
+
+    def call(self, name, args=None, seconds=25):
+        """(ok, text): ok is False for an error AND for no answer — a timeout never passes."""
+        self.next_id += 1
+        i = self.next_id
+        self._send({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args or {}}})
+        m = self._wait(i, seconds)
+        if m is None:
+            self._sample(name)
+            return False, f"TIMEOUT after {seconds}s"
+        r = m.get("result") or {}
+        text = (r.get("content") or [{}])[0].get("text", "") if r else json.dumps(m.get("error"))
+        return not r.get("isError") and "result" in m, text
+
+    def _sample(self, during):
+        if self.sampled or self.app.poll() is not None:
+            return
+        self.sampled = os.path.join(self.scratch, f"pointer-hang-{int(time.time())}.sample.txt")
+        subprocess.run(["/usr/bin/sample", str(self.app.pid), "3", "-file", self.sampled],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"  !! {during} did not answer: the app's threads are in {self.sampled}")
+
+    def check(self, name, ok, detail=""):
+        self.results.append(bool(ok))
+        print(("PASS " if ok else "FAIL ") + name + (("  — " + detail[:160]) if detail and not ok else ""))
+
+    def close(self):
+        try:
+            if self.bridge:
+                self.bridge.stdin.close()
+        except OSError:
+            pass
+        time.sleep(0.5)
+        self.app.send_signal(signal.SIGTERM)
+        try:
+            self.app.wait(10)
+        except subprocess.TimeoutExpired:
+            self.app.kill()
+
+
+def parsed(text):
+    try:
+        return json.loads(text[text.index("{"):]) if "{" in text else {}
+    except ValueError:
+        return {}
+
+
+def compact(text):
+    return text.replace(" ", "")
+
+
+def exercise(r):
+    """One pass over the pointing tools. Returns 3 when the screen cannot be read."""
+    ok, txt = r.call("list_ui_targets")
+    j = parsed(txt)
+    if j.get("problem") and not j.get("targets"):
+        print("SKIP the screen cannot be read now: " + j["problem"])
+        return 3
+    ids = {t["id"] for t in j.get("targets", [])}
+    r.check("list_ui_targets reads the main window", ok and j.get("count", 0) > 10 and (j.get("window") or {}).get("kind") == "main", txt)
+    r.check("every toolbar control by its hand tag", TOOLBAR_TAGS <= ids, "missing " + str(sorted(TOOLBAR_TAGS - ids)))
+    icons = sorted(i for i in ids if any(w in i for w in ICON_WORDS))
+    r.check("no control is named by its icon", not icons, str(icons))
+
+    ok, txt = r.call("list_ui_targets", {"kind": "all", "contains": "panel.tabs"})
+    r.check("panel.tabs is an area (kind: all)", ok and '"id":"panel.tabs"' in compact(txt) and '"kind":"area"' in compact(txt), txt)
+    ok, txt = r.call("point_at_ui", {"target": "panel.tabs", "message": "The right panel's tabs."})
+    r.check("point_at_ui rings an area", ok and parsed(txt).get("pointed") is True, txt)
+
+    for popover in ("Lights", "AI Agent"):
+        ok, txt = r.call("open_ui", {"target": popover})
+        r.check(f"open_ui opens the {popover} popover from its control", ok and parsed(txt).get("id") == f"presented:{popover}", txt)
+        ok, txt = r.call("list_ui_targets", {"limit": 1})
+        shown = [p.get("name") for p in parsed(txt).get("presented", [])]
+        r.check(f"…{popover} is listed as presented", ok and popover in shown, str(shown))
+        ok, txt = r.call("close_ui", {"target": popover})
+        r.check(f"close_ui closes {popover}", ok and parsed(txt).get("done") is True, txt)
+        time.sleep(0.5)
+
+    ok, txt = r.call("point_at_ui", {"target": "toolbar.settings", "message": "Settings live here."})
+    p = parsed(txt)
+    r.check("point_at_ui rings the gear with a bubble", ok and p.get("pointed") is True and p.get("as") in ("bubble", "list"), txt)
+    r.call("open_settings", {"section": "agent"})
+    time.sleep(1.5)
+    ok, txt = r.call("list_ui_targets", {"screen": "settings.agent"})
+    s = parsed(txt)
+    r.check("Settings ▸ AI Agent is the window in front (a tooltip never is)",
+            ok and (s.get("window") or {}).get("kind") == "settings", str(s.get("window")))
+    r.check("…its switch by its hand tag", "settings.agent.allow" in {t["id"] for t in s.get("targets", [])}, f"{s.get('count')} targets")
+    ok, txt = r.call("point_at_ui", {"target": "Allow external AI agents", "message": "Turn this on to let assistants in.", "seconds": 4})
+    r.check("point_at_ui finds a control by its words", ok and parsed(txt).get("pointed") is True, txt)
+    ok, txt = r.call("show_ui_hints", {"all": {"kind": "interactive"}, "numbered": True, "seconds": 3})
+    r.check("show_ui_hints rings every control", len(parsed(txt).get("shown", [])) > 5, txt)
+    ok, txt = r.call("close_settings")
+    r.check("close_settings", ok, txt)
+    time.sleep(1)
+
+    # A segment pressed while hints are followed: the 2026-12-02 hang (a read from inside the app's own press).
+    ok, txt = r.call("point_at_ui", {"target": "panel.tabs", "message": "Followed while the tab changes.", "seconds": 6})
+    r.check("a hint is up and followed", ok and parsed(txt).get("pointed") is True, txt)
+    for tab in ("Legend", "Files", "Legend"):
+        ok, txt = r.call("select_ui", {"target": tab}, seconds=15)
+        r.check(f"select_ui picks the {tab} tab while a hint is followed", ok and parsed(txt).get("selected") is True, txt)
+    ok, txt = r.call("get_current_view")
+    r.check("…and the right panel shows Legend", ok and parsed(txt).get("tab") == "legend", txt)
+
+    ok, txt = r.call("close_ui", {"target": "Inspector"})
+    r.check("close_ui hides the Inspector", ok and parsed(txt).get("done") is True, txt)
+    ok, txt = r.call("open_ui", {"target": "Inspector"})
+    r.check("open_ui shows it again", ok and parsed(txt).get("done") is True, txt)
+    ok, txt = r.call("clear_ui_hints")
+    r.check("clear_ui_hints takes them down", ok and parsed(txt).get("left") == 0, txt)
+    ok, txt = r.call("list_events")
+    kinds = [e.get("kind") for e in parsed(txt).get("events", [])]
+    r.check("list_events tells hints dismissed", ok and "hintsDismissed" in kinds, str(kinds[-6:]))
+    return 0
+
+
+def throwaway_repo(scratch):
+    repo = os.path.join(scratch, "pointer-repo")
+    os.makedirs(os.path.join(repo, "Sources"), exist_ok=True)
+    with open(os.path.join(repo, "Sources", "main.swift"), "w") as f:
+        f.write("func greet() { print(\"hello\") }\ngreet()\n")
+    with open(os.path.join(repo, "notes.txt"), "w") as f:
+        f.write("pointer on-screen check\n")
+    return repo
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--bin", required=True, help="the VerbinalCode binary (app and bridge)")
+    ap.add_argument("--repo", help="the repository to open (default: a throwaway one)")
+    ap.add_argument("--runs", type=int, default=1, help="passes, each with a fresh app (the hang was intermittent)")
+    a = ap.parse_args()
+    scratch = tempfile.mkdtemp(prefix="verbinal-pointer-")
+    repo = a.repo or throwaway_repo(scratch)
+    failed = 0
+    for n in range(1, a.runs + 1):
+        print(f"— run {n} of {a.runs}")
+        r = Run(os.path.abspath(a.bin), repo, scratch)
+        try:
+            if not r.connect():
+                print("could not connect: is the binary current, and may it show windows here?")
+                return 2
+            code = exercise(r)
+            if code:
+                return code
+        finally:
+            r.close()
+        bad = len(r.results) - sum(r.results)
+        failed += bad
+        print(f"RESULT run {n}: {sum(r.results)} PASS · {bad} FAIL")
+        time.sleep(2)
+    print("GREEN" if failed == 0 else f"{failed} FAIL")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

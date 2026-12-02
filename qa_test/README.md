@@ -8,6 +8,7 @@ Test that **every MCP tool** works, on **any repo** — and that it stays fast, 
 - **[`run_mcp_tools.py`](run_mcp_tools.py)** — runnable coverage harness: opens one `VerbinalCode mcp` bridge, derives inputs from the repo under test, exercises each tool, restores state, prints PASS/FAIL/SKIP.
 - **[`mcp-tools-hard-test-plan.md`](mcp-tools-hard-test-plan.md)** — the HARD plan: latency budgets (cold vs warm), a liveness-cross-checked hang protocol (20 s ceiling, not a 4-minute guess), an adversarial input matrix, determinism, cross-tool consistency, concurrency/the render-decoupling invariant, full-state restoration diff, capture integrity, and regression guards.
 - **[`run_mcp_hard.py`](run_mcp_hard.py)** — runnable hard harness (two bridges, for liveness + concurrency). Verdicts: PASS / FAIL (app defect) / HBUG (the test is wrong) / SKIP.
+- **[`run_pointer_onscreen.py`](run_pointer_onscreen.py)** — the pointing tools on the person's screen, end to end: launches its own app (auto-approved) on a throwaway repo, drives list_ui_targets / point_at_ui / show_ui_hints / open_ui·close_ui (popovers too) / Settings / select_ui under a followed hint / list_events through a real bridge. Any call that does not answer is a FAIL, and the app's threads are sampled. Needs an unlocked screen (exit 3 otherwise); `--runs N` repeats with a fresh app.
 - **[`FINDINGS-2026-06-25.md`](FINDINGS-2026-06-25.md)** — resolution of the "5-tool hang" report (didn't reproduce; the real fixes shipped: classification cache, capture clamp, two harness bugs).
 
 ## Prerequisites

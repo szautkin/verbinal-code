@@ -87,12 +87,17 @@ private struct ProjectSwitcher: View {
             if !model.recentProjects.isEmpty { Divider() }
             Button("Open Folder…") { model.promptAndLoad() }
         } label: {
-            Label(model.repo.map { ($0.root as NSString).lastPathComponent } ?? "Open Repository",
-                  systemImage: "folder")
+            // A menu is read by its label's icon: the icon carries the name (else it read as "move").
+            Label { Text(projectName) } icon: { Image(systemName: "folder").accessibilityLabel(Text(projectName)) }
                 .font(.system(size: 12, weight: .medium))
         }
         .menuStyle(.borderlessButton).fixedSize()
         .help("Switch repository — recent projects, or open a folder (⌘O)")
+        .pointable("toolbar.project")
+    }
+
+    private var projectName: String {
+        model.repo.map { ($0.root as NSString).lastPathComponent } ?? "Open Repository"
     }
 }
 
@@ -103,8 +108,12 @@ private struct NavCluster: View {
         HStack(spacing: 2) {
             Button { model.navigateBack() } label: { Image(systemName: "chevron.backward") }
                 .help("Back — the camera spot before the last jump (B)")
+                .accessibilityLabel("Back")
+                .pointable("toolbar.back")
             Button { model.frameSelectionOrHome() } label: { Image(systemName: "scope") }
                 .help("Frame the selection — or fly home when nothing is selected (F)")
+                .accessibilityLabel("Frame Selection")
+                .pointable("toolbar.frame")
         }
         .buttonStyle(.bordered)
         .disabled(model.repo == nil)
@@ -130,16 +139,17 @@ private struct ViewModeControl: View {
 /// inapplicable instead of the old buttons popping in and out. Clicking the active tool re-selects.
 private struct ToolPalette: View {
     @ObservedObject var model: AppModel
-    private static let items: [(AppModel.BoardTool, String, String)] = [
-        (.select,    "cursorarrow",   "Select — click · ⇧-drag box-select"),
-        (.moveFiles, "doc.on.doc",    "Move files — drag the SELECTED files onto another island"),
-        (.move,      "arrow.up.and.down.and.arrow.left.and.right", "Move — drag the active group/plate to relocate it"),
-        (.rotate,    "rotate.3d",     "Rotate — drag to tumble the active plate on all 3 axes"),
-        (.resize,    "arrow.up.left.and.arrow.down.right", "Resize — drag the active slab's edge to size its zone"),
+    /// Each tool: its icon, its name (what VoiceOver and the pointing tools read — not the icon's), its tip.
+    private static let items: [(AppModel.BoardTool, String, String, String)] = [
+        (.select,    "cursorarrow",   "Select",     "Select — click · ⇧-drag box-select"),
+        (.moveFiles, "doc.on.doc",    "Move Files", "Move files — drag the SELECTED files onto another island"),
+        (.move,      "arrow.up.and.down.and.arrow.left.and.right", "Move", "Move — drag the active group/plate to relocate it"),
+        (.rotate,    "rotate.3d",     "Rotate",     "Rotate — drag to tumble the active plate on all 3 axes"),
+        (.resize,    "arrow.up.left.and.arrow.down.right", "Resize", "Resize — drag the active slab's edge to size its zone"),
     ]
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Self.items, id: \.0) { tool, icon, hint in
+            ForEach(Self.items, id: \.0) { tool, icon, name, hint in
                 Button {
                     model.boardTool = (model.boardTool == tool && tool != .select) ? .select : tool
                 } label: {
@@ -149,6 +159,9 @@ private struct ToolPalette: View {
                 .tint(model.boardTool == tool ? Color.accentColor : nil)
                 .disabled(!model.canUse(tool) || model.repo == nil)
                 .help(hint)
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(model.boardTool == tool ? .isSelected : [])
+                .pointable("toolbar.tool.\(tool.rawValue)")
             }
         }
     }
@@ -175,11 +188,14 @@ private struct ArrangeMenu: View {
             Button("Reset Plates") { model.resetPlateOffsets() }
                 .disabled(model.overlay.plateOffsets.isEmpty)
         } label: {
-            Label("Arrange", systemImage: "square.grid.3x1.below.line.grid.1x2")
+            Label { Text("Arrange") } icon: {
+                Image(systemName: "square.grid.3x1.below.line.grid.1x2").accessibilityLabel(Text("Arrange"))
+            }
         }
         .menuStyle(.borderlessButton).fixedSize()
         .disabled(model.repo == nil)
         .help("Group the selection · scatter/gather · onion layout · reset")
+        .pointable("toolbar.arrange")
     }
 }
 
@@ -190,6 +206,8 @@ private struct SnapshotButton: View {
             .buttonStyle(.bordered)
             .disabled(model.repo == nil)
             .help("Export the board as a PNG image (⇧⌘E)")
+            .accessibilityLabel("Export Image")
+            .pointable("toolbar.snapshot")
     }
 }
 
@@ -202,6 +220,9 @@ private struct LightsButton: View {
             .disabled(model.repo == nil)
             .help("Scene lights: mode, key position + brightness, ambient, glow")
             .popover(isPresented: $show, arrowEdge: .bottom) { LightingPanel(model: model) }
+            .accessibilityLabel("Lights")
+            .pointable("toolbar.lights", opens: "Lights")
+            .uiPresented("Lights", .popover, isPresented: $show)   // open_ui / close_ui "Lights"
     }
 }
 
@@ -215,6 +236,9 @@ private struct EditToggle: View {
             .tint(model.shapeEditMode ? Color.accentColor : nil)
             .disabled(model.repo == nil)
             .help("Edit shapes: click any shape on the board to restyle it")
+            .accessibilityLabel("Edit Shapes")
+            .accessibilityAddTraits(model.shapeEditMode ? .isSelected : [])
+            .pointable("toolbar.edit")
     }
 }
 
@@ -292,10 +316,11 @@ private struct ViewOptionsMenu: View {
                 Button("Re-analyze Repo") { model.reanalyze() }.disabled(model.repo == nil)
             }
         } label: {
-            Label("View", systemImage: "eye")
+            Label { Text("View Options") } icon: { Image(systemName: "eye").accessibilityLabel(Text("View Options")) }
         }
         .menuStyle(.borderlessButton).fixedSize()
         .help("Layout · overlays · appearance · data")
+        .pointable("toolbar.view")
     }
 }
 
@@ -309,6 +334,9 @@ private struct InspectorToggle: View {
         .buttonStyle(.bordered)
         .tint(model.inspectorVisible ? Color.accentColor : nil)
         .help("Show or hide the inspector panel (⌥⌘0)")
+        .accessibilityLabel("Inspector")
+        .accessibilityAddTraits(model.inspectorVisible ? .isSelected : [])
+        .pointable("toolbar.inspector")
     }
 }
 
@@ -319,5 +347,8 @@ private struct HelpButton: View {
             .buttonStyle(.bordered)
             .help("CodeWorld controls")
             .popover(isPresented: $show, arrowEdge: .bottom) { HelpSheet() }
+            .accessibilityLabel("CodeWorld Controls")
+            .pointable("toolbar.help", opens: "CodeWorld Controls")
+            .uiPresented("CodeWorld Controls", .popover, isPresented: $show)   // open_ui / close_ui "CodeWorld Controls"
     }
 }

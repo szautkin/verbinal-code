@@ -61,7 +61,10 @@ final class UIHintPresenter {
     func ready() async { await source.ready() }
 
     /// What is on screen now.
+    /// The screen read now — or, from inside one of the app's own actions, as last read: a read there would wait on
+    /// the action's lock for ever (`AXElementSource.acting`).
     func snapshot() -> UISnapshot {
+        guard !AXElementSource.isActing else { return lastSnapshot }
         lastSnapshot = source.snapshot()
         return lastSnapshot
     }
@@ -72,6 +75,7 @@ final class UIHintPresenter {
     /// id, found again by identity: in sight — or out of it, when bringing
     /// another in scrolled it away — or absent when it is gone.
     func bringIntoView(_ elements: [UIElement]) async -> [String: UIElement] {
+        guard !AXElementSource.isActing else { return [:] }   // inside the app's own action: nothing is read
         let held = elements.compactMap { element in
             source.element(element.handle).map { (original: element, element: $0) }
         }
@@ -94,6 +98,7 @@ final class UIHintPresenter {
     /// Selects a row or item of the last reading — brought into view first —
     /// as a click selects it. Answers it as it is now, and whether it is.
     func select(_ element: UIElement) async -> (element: UIElement, selected: Bool) {
+        guard !AXElementSource.isActing else { return (element, false) }
         var current = element
         if !element.inSight, let moved = await bringIntoView([element])[element.id] { current = moved }
         return (current, await source.select(current))
@@ -104,6 +109,7 @@ final class UIHintPresenter {
     /// screen again. Answers whether it worked, and the elements that
     /// appeared — what was behind it.
     func setOpen(_ element: UIElement, _ open: Bool) async -> (done: Bool, appeared: [UIElement]) {
+        guard !AXElementSource.isActing else { return (false, []) }
         if open, element.kind != .disclosure, let window = window(of: element), !Self.isInFront(window) {
             Self.bringForward(window)
             try? await Task.sleep(for: .milliseconds(150))
@@ -293,7 +299,8 @@ final class UIHintPresenter {
     }
 
     private func follow() {
-        guard !store.isEmpty else { return }
+        // Not from inside one of the app's own actions: the next tick follows.
+        guard !store.isEmpty, !AXElementSource.isActing else { return }
         let (frames, gone) = tracker.read()
         store.move(frames, gone: gone)
         render()
