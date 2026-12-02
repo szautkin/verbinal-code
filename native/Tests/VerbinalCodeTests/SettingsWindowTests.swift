@@ -39,3 +39,36 @@ final class SettingsWindowTests: XCTestCase {
         }
     }
 }
+
+/// The Session Logs window draws a session's log (VERBINAL_SETTINGS_PNG=dir keeps the image).
+@MainActor
+final class SessionLogsViewTests: XCTestCase {
+    func testTheLogBrowserDrawsASession() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-logview-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionLogStore(directory: dir)
+        let approvals = SessionApprovals(file: nil, defaults: UserDefaults(suiteName: "logview-\(UUID().uuidString)")!)
+        let request = SessionApprovals.Request(id: UUID(), client: "claude-ai 0.1.0", mcpVersion: "2025-06-18", agent: "Claude",
+                                               model: "opus", purpose: "Tidy the layout of the payments islands.", askedAt: Date())
+        store.started(.init(request: request, instructions: "Only read; ask before any change.", allowedAt: Date()))
+        store.call(request.id, tool: "get_current_view", failed: nil, seconds: 0.004)
+        store.call(request.id, tool: "select_node", failed: nil, seconds: 0.012)
+        store.call(request.id, tool: "read_file", failed: "no such file: Sources/Payments/Ledger.swift", seconds: 0.002)
+        store.app(request.id, "The assistant's connection closed.")
+
+        let host = NSHostingView(rootView: SessionLogsView(store: store, approvals: approvals, selection: request.id)
+            .frame(width: 960, height: 600))
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 600)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let keep = ProcessInfo.processInfo.environment["VERBINAL_SETTINGS_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: keep).appendingPathComponent("session-logs.png"))
+        }
+        XCTAssertEqual(store.list().count, 1)
+    }
+}

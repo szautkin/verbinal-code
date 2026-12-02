@@ -97,7 +97,7 @@ final class SessionApprovals: ObservableObject {
 
     /// Where the app keeps them: beside the session logs, in the app's own container.
     static var productionFile: URL {
-        AppContainer.managedBase().appendingPathComponent("AgentSessions/sessions.json")
+        AppContainer.writableBase.appendingPathComponent("AgentSessions/sessions.json")
     }
 
     /// A development harness (`swift run` binary, never the packaged app) may skip the window with

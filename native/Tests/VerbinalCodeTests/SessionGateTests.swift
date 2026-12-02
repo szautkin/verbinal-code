@@ -140,6 +140,7 @@ private final class GateRig {
     let clock = Clock()
     let approvals: SessionApprovals
     let agents = AgentConnections()
+    let log: SessionLogStore
     let server: MCPServer
     let bridge: InMemoryTransport
     private let app: InMemoryTransport
@@ -157,7 +158,9 @@ private final class GateRig {
             VerbinalTool(name: "describe_app", description: "d", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "the app" }),
             VerbinalTool(name: "echo", description: "e", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "echo" }),
         ]
-        server = MCPServer(tools: tools, agents: agents, approvals: approvals)
+        let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
+        log = SessionLogStore(directory: logDir, now: { clock.now })
+        server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log)
         (app, bridge) = InMemoryTransport.pair()
         inbox = Inbox(bridge)
         let server = server, app = app
@@ -195,5 +198,113 @@ private final class GateRig {
         let deadline = Date().addingTimeInterval(3)
         while approvals.asking.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         return try XCTUnwrap(approvals.asking.first, "no one asked")
+    }
+}
+
+/// A3: every session's log — kept by the app, read by the person (Settings ▸ AI Agent ▸ Session Logs) and by the
+/// assistant itself (`get_session_log`).
+@MainActor
+final class SessionLogTests: XCTestCase {
+
+    private func allowedRig() async throws -> (GateRig, UUID) {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude", "model": "opus", "purpose": "Tidy the layout."])
+        let asked = try await rig.asking()
+        rig.approvals.allow(asked.id, instructions: "Only read.")
+        _ = try await answer.value
+        return (rig, asked.id)
+    }
+
+    func testASessionIsLoggedFromItsStartWithEveryCallAndHowItEnded() async throws {
+        let (rig, session) = try await allowedRig()
+        _ = try await rig.call(5, "echo")
+        _ = try? await rig.raw(6, "tools/call", ["name": "no_such_tool", "arguments": [:]])
+        rig.approvals.end(session, why: .byPerson)
+
+        let (header, entries) = try XCTUnwrap(rig.log.read(session))
+        XCTAssertEqual(header.agent, "Claude")
+        XCTAssertEqual(header.instructions, "Only read.")
+        XCTAssertEqual(header.client, "claude-ai 0.1.0")
+        XCTAssertEqual(entries.map(\.kind), [.started, .call, .call, .ended])
+        XCTAssertTrue(entries[0].line.contains("Only read."), "the instructions it was given are in the log")
+        XCTAssertEqual(entries[1].tool, "echo")
+        XCTAssertEqual(entries[1].outcome, "done")
+        XCTAssertEqual(entries[2].outcome, "failed")
+        XCTAssertTrue(entries[2].line.contains("Unknown tool"), entries[2].line)
+        XCTAssertEqual(entries[3].line, "The person ended the session.")
+        XCTAssertEqual(entries.map(\.token), [1, 2, 3, 4])
+    }
+
+    func testTheAssistantReadsItsOwnLogFilteredAndOnlyWhatIsNew() async throws {
+        let (rig, _) = try await allowedRig()
+        _ = try await rig.call(5, "echo")
+        _ = try? await rig.raw(6, "tools/call", ["name": "no_such_tool", "arguments": [:]])
+
+        let failures = try await rig.call(7, "get_session_log", ["only": "failures"])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(failures.text.utf8)) as? [String: Any])
+        let shown = try XCTUnwrap(body["entries"] as? [[String: Any]])
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertEqual(shown.first?["tool"] as? String, "no_such_tool")
+        XCTAssertEqual(body["instructions"] as? String, "Only read.")
+        let now = try XCTUnwrap(body["now"] as? Int)
+
+        _ = try await rig.call(8, "echo")
+        let fresh = try await rig.call(9, "get_session_log", ["since": now])
+        let newer = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(fresh.text.utf8)) as? [String: Any])?["entries"] as? [[String: Any]])
+        XCTAssertEqual(newer.compactMap { $0["tool"] as? String }, ["get_session_log", "echo"], "only what came after `now`")
+
+        let listed = try await rig.call(10, "list_session_logs")
+        let logs = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(listed.text.utf8)) as? [String: Any])?["logs"] as? [[String: Any]])
+        XCTAssertEqual(logs.count, 1)
+        XCTAssertEqual(logs.first?["yours"] as? Bool, true)
+        XCTAssertEqual(logs.first?["open"] as? Bool, true)
+    }
+
+    func testADeclinedSessionIsLoggedToo() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Stranger"])
+        let asked = try await rig.asking()
+        rig.approvals.deny(asked.id)
+        _ = try await answer.value
+        let entries = try XCTUnwrap(rig.log.read(asked.id)?.entries)
+        XCTAssertEqual(entries.map(\.kind), [.declined])
+        XCTAssertTrue(entries[0].line.contains("Stranger"))
+    }
+
+    func testALongLogDropsItsOldestCallsFirstAndSaysSo() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-trim-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionLogStore(directory: dir, maxLogBytes: 20_000)
+        let session = UUID()
+        store.open(SessionLogHeader(session: session, agent: "Claude", model: nil, purpose: nil, client: "c", mcpVersion: nil,
+                                    instructions: "", allowedAt: Date(), app: "t", macOS: "t", opened: Date()))
+        store.append(session, SessionLogEntry(token: 0, at: Date(), kind: .started, line: "started"))
+        store.append(session, SessionLogEntry(token: 0, at: Date(), kind: .change, line: "a change that must survive", why: "because"))
+        for i in 0..<400 { store.call(session, tool: "camera_orbit_\(i)", failed: nil, seconds: 0.01) }
+        let entries = try XCTUnwrap(store.read(session)?.entries)
+        let size = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: store.url(session).path)[.size] as? Int)
+        XCTAssertLessThanOrEqual(size, 20_000)
+        XCTAssertEqual(entries.first?.kind, .started, "the start stays")
+        XCTAssertTrue(entries.contains { $0.kind == .change }, "changes outlive calls")
+        XCTAssertTrue(entries.contains { $0.line.contains("older entries were dropped") })
+        XCTAssertEqual(entries.map(\.token), entries.map(\.token).sorted(), "tokens keep their order")
+    }
+
+    func testRetentionNeverDeletesAnOpenSession() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-retain-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = SessionLogStore(directory: dir, now: { clock })
+        let open = UUID(), closed = UUID()
+        for id in [open, closed] {
+            store.open(SessionLogHeader(session: id, agent: "a", model: nil, purpose: nil, client: "c", mcpVersion: nil,
+                                        instructions: "", allowedAt: clock, app: "t", macOS: "t", opened: clock))
+            store.app(id, "something")
+        }
+        clock.addTimeInterval(11 * 86_400)
+        store.applyRetention(isOpen: { $0 == open })
+        XCTAssertNotNil(store.read(open), "an open session's log stays, however old")
+        XCTAssertNil(store.read(closed), "a closed one past 10 days goes")
+        XCTAssertTrue(store.delete([open], isOpen: { $0 == open }).isEmpty, "and the person cannot delete an open one either")
     }
 }

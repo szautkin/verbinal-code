@@ -39,6 +39,13 @@ enum VerbinalTools {
                       "model": str("your model, if you know it"),
                       "purpose": str("what you are here to do, in one sentence (≤ 300 characters)")], required: ["agent"]))
                 { _ in "start_session is answered over an MCP connection: call it through Verbinal Code's `mcp` bridge." },
+            tool("get_session_log", "Read your session's log — every entry Verbinal Code kept since your session started: your calls (each with its outcome and time), what changed and why, the app's decisions, failures, and the connection coming and going. `only` narrows it (all | changes | failures | calls); `since` (a token from an earlier answer's `now`) returns only what is new. Answers the person's instructions for your session too.",
+                 obj(["only": str("all (default) | changes | failures | calls"),
+                      "since": ["type": "integer", "description": "return only entries after this token (an earlier answer's `now`)"]]))
+                { _ in "get_session_log is answered over an MCP connection." },
+            tool("list_session_logs", "List the session logs kept on this Mac (newest first, up to 100): each session's assistant, purpose, client, when it opened and was last active, its calls, changes and failures, whether it is still open, how it ended, and which one is yours.",
+                 obj())
+                { _ in "list_session_logs is answered over an MCP connection." },
         ]
     }
 

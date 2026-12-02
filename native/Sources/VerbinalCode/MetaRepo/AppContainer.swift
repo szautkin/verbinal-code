@@ -35,4 +35,16 @@ enum AppContainer {
     static func managedBase() -> URL {
         groupContainer() ?? supportDirectory()
     }
+
+    /// The first base the process can really WRITE to — the App Group container, else Application Support. An
+    /// unentitled process (a `swift run` binary) is handed a group path that macOS protects, so a write there fails
+    /// silently; the agent session logs and kept sessions must not vanish that way. Decided once per process.
+    static let writableBase: URL = {
+        for base in [groupContainer(), supportDirectory()].compactMap({ $0 }) {
+            let probe = base.appendingPathComponent(".write-probe-\(getpid())")
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            if (try? Data().write(to: probe)) != nil { try? FileManager.default.removeItem(at: probe); return base }
+        }
+        return FileManager.default.temporaryDirectory.appendingPathComponent("VerbinalCode", isDirectory: true)
+    }()
 }

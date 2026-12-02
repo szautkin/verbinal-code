@@ -173,11 +173,18 @@ final class MCPServer {
     nonisolated let agents: AgentConnections
     /// Who may call: the person's answers to `start_session` (A2).
     nonisolated let approvals: SessionApprovals
-    init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil) {
-        self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared
+    /// Every session's log (A3): what happened, who did it, and why.
+    nonisolated let log: SessionLogStore
+    init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil) {
+        self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared; self.log = log ?? .shared
         self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-        let sessions = self.approvals
+        let sessions = self.approvals, logs = self.log
         self.agents.onClosedByPerson = { [weak sessions] in sessions?.end($0, why: .closedByPerson) }
+        sessions.onStarted = { [weak logs] in logs?.started($0) }
+        sessions.onDeclined = { [weak logs] in logs?.declined($0) }
+        sessions.onEnded = { [weak logs, weak sessions] id, why, at in
+            logs?.ended(id, why: why, at: at, idleMinutes: sessions?.idleMinutes ?? SessionApprovals.defaultIdleMinutes)
+        }
     }
 
     /// General description handed to the MCP client at `initialize` (clients surface it to the model as
@@ -211,8 +218,11 @@ final class MCPServer {
     nonisolated func serve(on transport: MCPTransport) async {
         let connection = await agents.opened(transport)
         defer {
-            Task { @MainActor [agents, approvals] in
-                if let session = agents.connection(connection)?.session { approvals.abandon(session) }   // stopped waiting
+            Task { @MainActor [agents, approvals, log] in
+                if let session = agents.connection(connection)?.session {
+                    approvals.abandon(session)                                   // stopped waiting
+                    if approvals.approval(for: session) != nil { log.app(session, "The assistant's connection closed.") }
+                }
                 agents.closed(connection)
             }
         }
@@ -249,7 +259,11 @@ final class MCPServer {
         case AgentSession.relayNotification:
             agents.introduced(connection, params: params)
             if agents.connection(connection)?.session == nil {   // a bridge's earlier session continues after a restart
-                agents.assignSession(connection, approvals.session(forRelay: agents.connection(connection)?.relayFingerprint))
+                let session = approvals.session(forRelay: agents.connection(connection)?.relayFingerprint)
+                agents.assignSession(connection, session)
+                if approvals.approval(for: session) != nil, let r = agents.connection(connection)?.relay {
+                    log.app(session, "The assistant reconnected (bridge pid \(r.pid), launched by \(r.parentName ?? "pid \(r.parentPID)")) — its session continues.")
+                }
             }
             return nil
         case "initialize":
@@ -261,15 +275,75 @@ final class MCPServer {
             if name == "start_session" {
                 return await startSession(obj["id"], params?["arguments"] as? [String: Any] ?? [:], connection: connection, session: session)
             }
-            if !AgentSession.openBeforeSession.contains(name) {
-                switch approvals.state(of: session) {
-                case .active: approvals.touch(session)
-                case .none(let why): return toolError(obj["id"], "sessionRequired — \(why) \(AgentSession.instructions)")
+            var active = false
+            switch approvals.state(of: session) {
+            case .active: approvals.touch(session); active = true
+            case .none(let why):
+                if !AgentSession.openBeforeSession.contains(name) {
+                    return toolError(obj["id"], "sessionRequired — \(why) \(AgentSession.instructions)")
                 }
             }
+            let begun = Date()
+            let response = AgentSession.connectionTools.contains(name)
+                ? sessionLogTool(name, obj["id"], params?["arguments"] as? [String: Any] ?? [:], session: session)
+                : handle(frame)
+            if active { log.call(session, tool: name, failed: Self.failure(in: response), seconds: Date().timeIntervalSince(begun)) }
+            return response
         default: break
         }
         return handle(frame)
+    }
+
+    /// What went wrong in a reply, for the session log: a protocol error's message, or a tool error's text.
+    static func failure(in response: Data?) -> String? {
+        guard let response, let obj = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any] else { return nil }
+        if let error = obj["error"] as? [String: Any] { return error["message"] as? String ?? "error" }
+        guard let result = obj["result"] as? [String: Any], result["isError"] as? Bool == true else { return nil }
+        return (result["content"] as? [[String: Any]])?.first?["text"] as? String ?? "error"
+    }
+
+    /// `get_session_log` (the caller's own) and `list_session_logs`.
+    private func sessionLogTool(_ name: String, _ id: Any?, _ args: [String: Any], session: UUID) -> Data? {
+        if let schema = byName[name]?.inputSchema, let problem = Self.invalidArgument(args, schema: schema) {
+            return errorReply(id, -32602, "Invalid params for \(name): \(problem)")
+        }
+        let iso = ISO8601DateFormatter()
+        var out: [String: Any]
+        switch name {
+        case "get_session_log":
+            guard let (header, entries) = log.read(session) else { return toolError(id, "noLog — this session has no log yet.") }
+            let only = args["only"] as? String ?? "all"
+            let since = (args["since"] as? NSNumber)?.intValue ?? Int(args["since"] as? String ?? "") ?? 0
+            let shown = entries.filter { $0.token > since }.filter { e in
+                switch only {
+                case "changes": e.kind == .change || e.kind == .decision
+                case "failures": e.isFailure
+                case "calls": e.kind == .call
+                default: true
+                }
+            }
+            out = ["session": session.uuidString, "agent": header.agent, "instructions": header.instructions,
+                   "now": entries.last?.token ?? 0, "shown": min(shown.count, 500), "of": shown.count,
+                   "entries": shown.suffix(500).map { e -> [String: Any] in
+                       var o: [String: Any] = ["token": e.token, "at": iso.string(from: e.at), "kind": e.kind.rawValue, "line": e.line]
+                       if let t = e.tool { o["tool"] = t }
+                       if let x = e.outcome { o["outcome"] = x }
+                       if let w = e.why { o["why"] = w }
+                       return o
+                   }]
+        default:   // list_session_logs
+            out = ["logs": log.list().prefix(100).map { s -> [String: Any] in
+                var o: [String: Any] = ["session": s.id.uuidString, "agent": s.header.agent, "client": s.header.client,
+                                        "opened": iso.string(from: s.header.opened), "last": iso.string(from: s.last),
+                                        "calls": s.calls, "changes": s.changes, "failures": s.failures,
+                                        "open": approvals.approval(for: s.id) != nil, "yours": s.id == session]
+                if let p = s.header.purpose { o["purpose"] = p }
+                if let e = s.ended { o["ended"] = e }
+                return o
+            }]
+        }
+        let text = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
     }
 
     /// A call that waits for the person (`start_session`).

@@ -136,6 +136,9 @@ struct AgentSettingsTab: View {
                 Section("Connected Assistants") { ConnectedAssistantsList() }
                 SessionsSection()
                 SessionInstructionsSection()
+            }
+            SessionLogsSection()   // past sessions stay readable with the server off
+            if model.mcpEnabled {
                 Section {
                     LabeledContent("Socket") {
                         Text(model.mcpSocketPath.map { ($0 as NSString).lastPathComponent } ?? "—")
