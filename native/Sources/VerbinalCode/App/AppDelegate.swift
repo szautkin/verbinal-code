@@ -402,7 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The standard About panel, fed explicitly (a bare SPM binary has no bundle plist to read): name,
     /// "Version 0.0.1 (build)" from `AppInfo.current` (the packaged app's own stamped plist), the commit it was
     /// built from, the family icon, and the legal notices — MPL-2.0 + the AS-IS/no-liability terms.
-    @MainActor @objc private func showAbout() {
+    @MainActor @objc func showAbout() {
         let credits = NSMutableAttributedString()
         credits.append(NSAttributedString(
             string: "A live 3-D map of your repository — files, functions, dependencies — with an MCP surface for AI agents.\n\n",

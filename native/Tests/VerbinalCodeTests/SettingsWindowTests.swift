@@ -110,3 +110,57 @@ final class PendingChangesViewTests: XCTestCase {
         for p in queue.pending { queue.reject(p.id) }
     }
 }
+
+/// Verbinal's toolbar robot: the red count badge, and the AI Agent popover (VERBINAL_SETTINGS_PNG=dir keeps them).
+@MainActor
+final class AgentToolbarTests: XCTestCase {
+    func testTheRobotBadgeAndPopoverDraw() async throws {
+        let queue = ProposalQueue()
+        for (tool, cls, why) in [("rename_symbol", ToolClass.change(.editCode), "Clearer name across the module."),
+                                 ("reset_layout", ToolClass.destructive, "Start the arrangement over.")] {
+            let p = ProposalQueue.Proposal(id: UUID(), session: UUID(), agent: "Claude", client: "claude-ai 0.1.0", tool: tool, toolClass: cls,
+                                           summary: ProposalQueue.summary(tool, ["name": "x"]), why: why, at: Date())
+            Task { _ = await queue.propose(p, wait: .seconds(30)) { nil } }
+        }
+        while queue.pending.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        for (view, size, name) in [(AnyView(AgentToolbarButton(queue: queue).padding(14)), NSSize(width: 80, height: 50), "robot-badge.png"),
+                                   (AnyView(AgentPopover(queue: queue, model: .shared)), NSSize(width: 420, height: 380), "robot-popover.png")] {
+            let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Color(nsColor: .windowBackgroundColor)))
+            host.frame = NSRect(origin: .zero, size: size)
+            host.appearance = NSAppearance(named: .darkAqua)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let keep = ProcessInfo.processInfo.environment["VERBINAL_SETTINGS_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+                try png.write(to: URL(fileURLWithPath: keep).appendingPathComponent(name))
+            }
+        }
+        for p in queue.pending { queue.reject(p.id) }
+    }
+}
+
+/// The drawn robot (where there is no asset catalog) is Verbinal's glyph — kept for a side-by-side look.
+@MainActor
+final class RobotGlyphTests: XCTestCase {
+    func testTheGlyphDraws() throws {
+        let image = NSImage(size: NSSize(width: 180, height: 180), flipped: true) { r in
+            NSColor.white.setFill(); r.fill()
+            let ctx = NSGraphicsContext.current!.cgContext
+            ctx.addPath(RobotGlyph().path(in: r.insetBy(dx: 20, dy: 20)).cgPath)
+            ctx.setFillColor(NSColor.black.cgColor); ctx.fillPath(using: .evenOdd)
+            return true
+        }
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+        var dark = 0
+        for y in stride(from: 0, to: rep.pixelsHigh, by: 4) { for x in stride(from: 0, to: rep.pixelsWide, by: 4) {
+            if (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.5 { dark += 1 } } }
+        XCTAssertGreaterThan(dark, 50, "the robot is drawn")
+        if let keep = ProcessInfo.processInfo.environment["VERBINAL_SETTINGS_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: keep).appendingPathComponent("robot-glyph.png"))
+        }
+        XCTAssertNotNil(AgentIcon.nsImage)
+    }
+}

@@ -22,6 +22,10 @@ final class AppToolbarController: NSObject, NSToolbarDelegate {
         static let viewMenu  = NSToolbarItem.Identifier("vc.viewMenu")
         static let inspector = NSToolbarItem.Identifier("vc.inspector")
         static let help      = NSToolbarItem.Identifier("vc.help")
+        // Verbinal's trailing cluster: robot (AI agent · pending) · inspector · gear (Settings) · About.
+        static let agent     = NSToolbarItem.Identifier("vc.agent")
+        static let settings  = NSToolbarItem.Identifier("vc.settings")
+        static let about     = NSToolbarItem.Identifier("vc.about")
     }
 
     func makeToolbar() -> NSToolbar {
@@ -35,7 +39,8 @@ final class AppToolbarController: NSObject, NSToolbarDelegate {
     private var order: [NSToolbarItem.Identifier] {
         [ID.project, ID.nav, .flexibleSpace,
          ID.viewMode, ID.tools, ID.arrange, .flexibleSpace,
-         ID.snapshot, ID.lights, ID.edit, ID.viewMenu, ID.help, ID.inspector]
+         ID.snapshot, ID.lights, ID.edit, ID.viewMenu, ID.help,
+         ID.agent, ID.inspector, ID.settings, ID.about]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { order }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { order }
@@ -60,6 +65,9 @@ final class AppToolbarController: NSObject, NSToolbarDelegate {
         case ID.viewMenu:  return hosted(ViewOptionsMenu(model: .shared), label: "View")
         case ID.inspector: return hosted(InspectorToggle(model: .shared), label: "Inspector")
         case ID.help:      return hosted(HelpButton(), label: "Help")
+        case ID.agent:     return hosted(AgentToolbarButton(), label: "AI Agent")
+        case ID.settings:  return hosted(SettingsToolbarButton(), label: "Settings")
+        case ID.about:     return hosted(AboutToolbarButton(), label: "About")
         default:           return nil
         }
     }

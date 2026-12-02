@@ -16,11 +16,33 @@ enum AppLinks {
 }
 
 /// Verbinal's "robot" — its own symbol (Packaging/Assets.xcassets/robot.symbolset, copied from Verbinal, where it
-/// matches the Windows client's Robot glyph) for everything about AI agents. A `swift run` binary has no asset catalog,
-/// so there it falls back to an SF Symbol.
+/// matches the Windows client's Robot glyph) for everything about AI agents. The app (Xcode build) uses the symbol
+/// itself; wherever there is no asset catalog (a `swift run` binary, tests) it draws the SAME glyph from RobotGlyph —
+/// never a different icon.
 enum AgentIcon {
-    static var available: Bool { NSImage(named: "robot") != nil }
-    static var image: Image { available ? Image("robot") : Image(systemName: fallback) }
-    static var nsImage: NSImage? { NSImage(named: "robot") ?? NSImage(systemSymbolName: fallback, accessibilityDescription: "AI Agent") }
-    private static let fallback = "person.crop.circle.badge.checkmark"
+    static let available = NSImage(named: "robot") != nil
+    static var image: Image { available ? Image("robot") : Image(nsImage: glyph) }
+    static var nsImage: NSImage? { NSImage(named: "robot") ?? glyph }
+
+    /// The robot drawn from its paths, as a template image (tinted like a symbol), at a toolbar glyph's size.
+    static let glyph: NSImage = {
+        let size = NSSize(width: 16 * RobotGlyph.aspect, height: 16)
+        let image = NSImage(size: size, flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.addPath(RobotGlyph().path(in: rect).cgPath)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillPath(using: .evenOdd)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "AI Agent"
+        return image
+    }()
+}
+
+extension View {
+    /// At least `side` × `side` points to hit, whatever is drawn — Verbinal's hitArea, for its borderless toolbar icons.
+    func hitArea(_ side: CGFloat = 20) -> some View {
+        frame(minWidth: side, minHeight: side).contentShape(Rectangle())
+    }
 }

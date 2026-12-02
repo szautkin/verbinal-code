@@ -151,24 +151,3 @@ struct AgentActivitySnackbar: View {
     }
 }
 
-/// "N pending" while an assistant's changes wait for the person; a click brings Pending Changes forward.
-struct PendingChangesButton: View {
-    @ObservedObject var queue: ProposalQueue = .shared
-
-    var body: some View {
-        let count = queue.pending.count
-        if count > 0 {
-            Button { (NSApp.delegate as? AppDelegate)?.pendingChangesWindow?.show() } label: {
-                Label(count == 1 ? "1 pending" : "\(count) pending", systemImage: "hand.raised.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 10).frame(height: 24)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.orange.opacity(0.6)))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .help("An assistant's changes waiting for you — Apply or Reject")
-        }
-    }
-}
