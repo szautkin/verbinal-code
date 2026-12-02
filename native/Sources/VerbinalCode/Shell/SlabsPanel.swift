@@ -211,6 +211,7 @@ private struct SlabRow: View {
                     .labelsHidden().frame(width: 28)
                 TextField("name", text: $name).textFieldStyle(.plain).font(.panelRowSubtitle)
                     .onSubmit { model.renameSlab(slab.id, name.isEmpty ? slab.name : name) }
+                MadeByBadge(model: model, key: slab.id)
                 Spacer(minLength: 4)
                 Text("\(fileCount)f").font(.cadCaption).foregroundStyle(fileCount == 0 ? Color.orange : .secondary)
                 Button { model.deleteSlab(slab.id) } label: { Image(systemName: "trash") }

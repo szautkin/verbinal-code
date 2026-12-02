@@ -80,7 +80,10 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | Clear or reset everything at once | Ask me | `reset_layout`, `reset_plates`, `reset_legend` |
 
 Everything an assistant makes (a note, a group, a slab, a spray, a style) is stamped with who made it — its session,
-name, tool, time and why — in the project's `made-by` record; removing such a thing is *Remove what an assistant made*.
+name, tool, time and why — in the project's `made-by` record, and shows a small robot beside it (slab rows, notes, the
+file card's SPRAY, legend categories) with all of that on hover; removing such a thing is *Remove what an assistant
+made*. With **Follow agent activity** on (Settings ▸ AI Agent ▸ Autonomy), the window goes where an assistant's change
+shows.
 `undo_last_change` takes back the assistant's own last change exactly — only if nothing changed after it (the person's
 later work is never discarded); code edits, project switches and settings are undone in the editor, git or Settings.
 Pending Changes survives a relaunch: Apply then replays the kept call.
@@ -100,7 +103,7 @@ follow them; a session that ends withdraws what it was waiting on.
 | Board, bottom-right | "N pending" → *Pending Changes*: Apply / Reject | `list_proposals`, `get_proposal`, `withdraw_proposal` |
 | Settings ▸ AI Agent ▸ MCP Server | Allow external AI agents | — the person's alone |
 | Settings ▸ AI Agent ▸ What an assistant may do without asking | Allowed / Ask me per kind; Restore Defaults | `man` / `describe_app` say what applies now |
-| Settings ▸ AI Agent ▸ Autonomy | the activity snackbar; agent sounds (start / stop) | — the person's alone |
+| Settings ▸ AI Agent ▸ Autonomy | Follow agent activity; the activity snackbar; agent sounds (start / stop) | — the person's alone |
 | Settings ▸ AI Agent ▸ Activity History | what assistants changed — applied, rejected, withdrawn, failed, undone — kept across relaunches (200); **Clear** | — the person's alone |
 | Settings ▸ AI Agent ▸ Recent Activity | the last calls: tool, outcome, client, time — hashes and outcomes only, never arguments | — |
 | Settings ▸ AI Agent ▸ Sessions | idle time; the allowed sessions; **End Session** | `describe_app` says the idle time |

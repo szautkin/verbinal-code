@@ -164,6 +164,7 @@ private struct NotesSection: View {
                 HStack(alignment: .top, spacing: 6) {
                     Text(note.body).font(.panelBody).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    MadeByBadge(model: model, key: note.id)
                     Button { _ = model.deleteNote(note.id) } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }

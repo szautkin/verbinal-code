@@ -40,6 +40,7 @@ struct LegendPanel: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(cat.label).font(.cadHeading)
+                MadeByBadge(model: model, key: "style:\(cat.rawValue)")
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { style != nil },

@@ -81,15 +81,17 @@ struct SessionInstructionsSection: View {
 struct AutonomySection: View {
     @ObservedObject var live: AgentLiveActivity = .shared
     @ObservedObject var sounds: AgentSounds = .shared
+    @ObservedObject var follow: AgentFollow = .shared
 
     var body: some View {
         Section {
+            Toggle("Follow agent activity", isOn: $follow.isEnabled).pointable("settings.agent.follow")
             Toggle("Show activity snackbar", isOn: $live.isEnabled).pointable("settings.agent.snackbar")
             Toggle("Play a sound when an agent starts and stops", isOn: $sounds.isEnabled).pointable("settings.agent.sounds")
         } header: {
             Text("Autonomy")
         } footer: {
-            Text("The activity snackbar flashes “AI agent is working…” at the top of the window on every call an assistant makes. The sounds mark an assistant starting to work and going quiet, so you notice it from another window.")
+            Text("Follow agent activity takes the window where an assistant's change shows — the note's code, the Slabs or Legend tab, the marked file (navigate_to ignores this). The activity snackbar flashes “AI agent is working…” at the top of the window on every call an assistant makes. The sounds mark an assistant starting to work and going quiet, so you notice it from another window.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }

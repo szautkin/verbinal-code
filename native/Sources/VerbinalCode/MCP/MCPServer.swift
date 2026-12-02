@@ -210,6 +210,8 @@ final class MCPServer {
                 .sink { [weak self] in MainActor.assumeIsolated { self?.noticePersonChanges() } }
         }
     }
+    /// Told what an assistant's change made (its entity keys) — Follow agent activity goes there (H).
+    var follower: (([String]) -> Void)?
     /// Each session's applied changes, newest last — what `undo_last_change` takes back (in memory; the last 20).
     private var undoSteps: [UUID: [UndoStep]] = [:]
     /// The work as last accounted for — after the assistant's last call, the app's last load, or the person's last
@@ -514,7 +516,9 @@ final class MCPServer {
         let authored = before != nil && before != after
         if authored, let before, let after, let work {
             let made = MadeBy(session: session, agent: agent, at: Date(), tool: tool, why: why)
-            for key in after.entityKeys.subtracting(before.entityKeys) { work.madeBy[key] = made }
+            let madeNow = after.entityKeys.subtracting(before.entityKeys)
+            for key in madeNow { work.madeBy[key] = made }
+            if !madeNow.isEmpty { follower?(Array(madeNow)) }
             for key in before.entityKeys.subtracting(after.entityKeys) where work.madeBy[key] != nil { work.madeBy[key] = nil }
         }
         let outside: String? = switch kind {
@@ -1014,6 +1018,8 @@ final class MCPServerService {
     init(tools: [VerbinalTool]) { mcpServer = MCPServer(tools: tools) }
     /// The model whose authored work assistant changes are tracked against (made-by stamps, undo).
     func attach(work: AuthoredWork) { mcpServer.work = work }
+    /// Where Follow agent activity goes when an assistant's change makes something.
+    func attach(follower: @escaping ([String]) -> Void) { mcpServer.follower = follower }
 
     /// Bind the socket in the first writable host dir (App Group container → Application Support → temp).
     /// An unentitled build can get a non-nil but unwritable App Group path, so we must try the next dir

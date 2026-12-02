@@ -137,6 +137,7 @@ struct SpraySection: View {
             Divider().overlay(Color.cardHairline)
             HStack {
                 Text("SPRAY").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+                MadeByBadge(model: model, key: "spray:\(path)")
                 Spacer()
                 if model.sprays[path] != nil {
                     Button { model.setSpray(path, nil); text = "" } label: {

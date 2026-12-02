@@ -680,6 +680,7 @@ final class AppModel: ObservableObject {
         if mcpService == nil {
             mcpService = makeMCPService(VerbinalTools.all(model: self))
             mcpService?.attach(work: self)   // assistant changes: who made what, and the way back
+            mcpService?.attach(follower: { [weak self] keys in if let self { AgentFollow.shared.follow(keys, model: self) } })
         }
         mcpService?.start()
     }
