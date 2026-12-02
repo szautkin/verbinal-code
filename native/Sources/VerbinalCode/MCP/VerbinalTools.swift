@@ -17,6 +17,7 @@ enum VerbinalTools {
         t += navigation(actions).in("board")
         t += showing().in("ui")
         t += activity().in("activity")
+        t += aiGuide().in("guide")
         t += capture(actions).in("capture")
         t += legend(actions).in("legend")
         t += group(actions).in("groups")
@@ -40,6 +41,7 @@ enum VerbinalTools {
         ("graph", "Code graph", "The canonical code graph: structure tree, nodes, dependency edges; select by id."),
         ("camera", "Camera", "Moving the view: orbit, pan, zoom, frame, fly to a node, back."),
         ("ui", "Showing the person", "What is on screen, pointing at it, hints and tours, selecting a tab or an entry, opening a section, panel or window, Settings where something is set — it shows, never presses."),
+        ("guide", "AI Guide", "What the person tells every assistant: their guides (read-only tools with their instructions) and their descriptions of these tools — read them; propose a change, which always waits for the person."),
         ("activity", "Activity", "What the app is doing — the activity bar: loads and analyses, who started them, how far they got, why one failed; pause, resume, retry."),
         ("board", "Board & editor", "Selection, the Code editor (open, definitions, callers, diagnostics), panels, view modes, overlays, appearance and lights, plates, watching and reloading."),
         ("capture", "Capture", "CodeWorld as an image."),
@@ -475,6 +477,62 @@ enum VerbinalTools {
                  obj(["id": id, "reason": reason], required: ["id"])) { a in ActivityTools.act(registry, "resume", id: (a["id"] as? NSNumber)?.intValue ?? -1, why: a["reason"] as? String) },
             tool("retry_activity", "Try a failed task again now (`retryable` in list_activity — a repository that failed to open is opened again), as the person's Retry on the bar does. The new attempt is a task of its own.",
                  obj(["id": id], required: ["id"])) { a in ActivityTools.act(registry, "retry", id: (a["id"] as? NSNumber)?.intValue ?? -1, why: nil) },
+        ]
+    }
+
+    /// The AI Guide — Verbinal's AIGuideManagementTools. Reading is free; every change is "What every assistant is told",
+    /// which always waits for the person (it changes what every later assistant reads).
+    @MainActor private static func aiGuide() -> [VerbinalTool] {
+        let guide = AIGuideService.shared
+        func done(_ work: () throws -> String) -> String {
+            do { return try work() } catch { return ToolOutcome.fail(error.localizedDescription) }
+        }
+        func entry(_ g: AIGuideEntry) -> [String: Any] {
+            ["id": g.id.uuidString, "name": g.name, "description": g.description, "hasBody": g.body != nil]
+        }
+        return [
+            tool("list_guide_tools", "The person's AI Guide: their guide tools — read-only tools every assistant sees, each answering with the person's standing instructions when called (id, name, description, whether it has a body) — and the tools whose description they rewrote (`described`). Call a guide by its name to read it.",
+                 obj()) { _ in
+                let json: [String: Any] = ["guides": guide.guides.map(entry), "described": guide.overrides.keys.sorted()]
+                return (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            },
+            tool("add_guide_tool", "Propose a guide tool — standing instructions for every later assistant session: a `name` (it becomes a tool; it may not be a built-in tool's), a one-line `description`, and the `body` a call answers. Always waits for the person.",
+                 obj(["name": str("letters, numbers, spaces or _ — becomes the tool's name"),
+                      "description": str("one line: what it is for (≤ 600 characters)"),
+                      "body": str("the instructions a call answers (≤ 4000 characters)")], required: ["name", "description"])) { a in
+                done { "added the guide " + (try guide.addGuide(name: a["name"] as? String ?? "", description: a["description"] as? String ?? "", body: a["body"] as? String)).name }
+            },
+            tool("update_guide_tool", "Propose a change to one of the person's guides — by its id or name (`guide`, from list_guide_tools): a new `name`, `description` or `body` (what is left out stays). Always waits for the person.",
+                 obj(["guide": str("the guide's id or name"), "name": str("a new name"), "description": str("a new description"), "body": str("new instructions")], required: ["guide"])) { a in
+                done {
+                    guard let g = guide.guide(a["guide"] as? String ?? "") else { throw AIGuideError.unknownGuide(a["guide"] as? String ?? "") }
+                    try guide.updateGuide(id: g.id, name: a["name"] as? String ?? g.name, description: a["description"] as? String ?? g.description,
+                                          body: a["body"] as? String ?? g.body)
+                    return "updated the guide \(guide.guide(a["name"] as? String ?? g.name)?.name ?? g.name)"
+                }
+            },
+            tool("delete_guide_tool", "Propose deleting one of the person's guides, by its id or name (`guide`). Always waits for the person.",
+                 obj(["guide": str("the guide's id or name")], required: ["guide"])) { a in
+                done {
+                    guard let g = guide.guide(a["guide"] as? String ?? "") else { throw AIGuideError.unknownGuide(a["guide"] as? String ?? "") }
+                    guide.deleteGuide(id: g.id)
+                    return "deleted the guide \(g.name)"
+                }
+            },
+            tool("set_tool_description", "Propose how a tool is described to every assistant in tools/list — the AI Guide's \"Your description\" for one of these tools (`tool`, its name). Applies on the next tools/list; connected assistants are told the list changed. Always waits for the person.",
+                 obj(["tool": str("a tool's name"), "description": str("its new description (≤ 600 characters); empty restores the built-in one")], required: ["tool", "description"])) { a in
+                done {
+                    try guide.setOverride(tool: a["tool"] as? String ?? "", description: a["description"] as? String ?? "")
+                    return "\(a["tool"] as? String ?? "") is now described as the person's AI Guide says"
+                }
+            },
+            tool("clear_tool_description", "Propose restoring a tool's built-in description (removing the AI Guide's \"Your description\"). Always waits for the person.",
+                 obj(["tool": str("a tool's name")], required: ["tool"])) { a in
+                let name = a["tool"] as? String ?? ""
+                guard guide.overrides[name] != nil else { return ToolOutcome.fail("\(name) has no description of the person's to clear") }
+                guide.clearOverride(tool: name)
+                return "\(name) is described as built in again"
+            },
         ]
     }
 

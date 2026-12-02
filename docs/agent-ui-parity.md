@@ -17,7 +17,9 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
    when they end it or close the connection, or when they turn agents off — the next call says which.
 3. **Change things with a `why`.** Every change takes a one-sentence `why`. Whether it applies at once or waits for the
    person is **their** setting, per kind (below). Anything that removes or resets always waits.
-4. **Read your own log.** `get_session_log` — every call with its outcome, every change and why, the app's decisions
+4. **Read the person's standing rules.** Their AI Guide comes first in the handshake and in `describe_app`; each
+   guide is a read-only tool — call it by name for their whole instructions.
+5. **Read your own log.** `get_session_log` — every call with its outcome, every change and why, the app's decisions
    with their rule, the person's answers — and what happened around you: the person's own changes ("You changed the
    layout — added group:…"), other assistants' changes, a repository opened or closed, files changed on disk, a file
    the person saved, a layout or marks file adopted from git. Filtered (`only`, `who`, `about`, `text`, `from` / `to`),
@@ -69,7 +71,7 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | New files in the repository | Allowed | `apply_edit` to a new path — never over a file |
 | Open or switch projects | Ask me | `open_project`, `load_repo` |
 | Verbinal Code's settings | Ask me | `set_watch`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
-| What every assistant is told | Always asks | the AI Guide's standing instructions |
+| What every assistant is told | Always asks | `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` |
 
 | What removes, replaces or stops | Default | Tools |
 |---|---|---|
@@ -110,6 +112,7 @@ follow them; a session that ends withdraws what it was waiting on.
 | Settings ▸ AI Agent ▸ Session Instructions | the default every session window starts from | the session's instructions come with `start_session` |
 | Settings ▸ AI Agent ▸ Session Logs | every session's log: All · Changes · Decisions · Failures · Calls, who / why / rule / retry on each entry, export (text / JSON Lines), delete, End Session | `get_session_log` (yours; `only`, `who`, `about`, `text`, `from`, `to`, `since`), `explain_log_entry` (causes and effects through the entry's call and proposal links), `export_session_log`, `delete_session_logs` (a change — never an open session's), `list_session_logs` |
 | Settings ▸ AI Agent ▸ Diagnostics | the socket; the audit stream's command (`/usr/bin/log stream … com.codebg.Verbinal.apps.code.agent`, Copy) — every routed call: tool, class code, outcome, ms, argument hash | — |
+| Settings ▸ AI Agent ▸ AI Guide ▸ Show AI Guide… | your guides — tools every assistant sees, answering with your instructions — and your description of any tool, by area, searchable | `list_guide_tools`; a guide is called by its name; changes are proposals that always wait |
 | Settings ▸ MCP Clients | Diagnostics (each link, with a fix), Claude Desktop, Claude Code, other assistants, a setup prompt | — |
 | Help ▸ Connect an AI Agent… | opens Settings ▸ MCP Clients | — |
 

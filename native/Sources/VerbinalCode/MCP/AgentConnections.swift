@@ -84,6 +84,11 @@ final class AgentConnections: ObservableObject {
         closed(id)
     }
 
+    /// A notification to every connection — `notifications/tools/list_changed` after the person's AI Guide changed.
+    func broadcast(_ frame: Data) async {
+        for transport in transports.values { try? await transport.send(frame) }
+    }
+
     func closeAll(reason: String) async {
         for id in connections.map(\.id) { await close(id, reason: reason) }
     }

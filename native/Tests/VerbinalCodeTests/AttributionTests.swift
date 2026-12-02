@@ -58,4 +58,27 @@ final class AttributionTests: XCTestCase {
         XCTAssertNotNil(m.madeBy["slab:assistants"])
         XCTAssertNil(m.madeBy["slab:mine"])
     }
+
+    /// The AI Guide window draws the person's guides and the tools by area (VERBINAL_SETTINGS_PNG=dir keeps it).
+    func testTheAIGuideDraws() throws {
+        let guide = AIGuideService(file: nil)
+        guide.knownToolNames = ["create_slab", "set_spray"]
+        try guide.addGuide(name: "How we name slabs", description: "Slabs are named by layer: ui, domain, infra.", body: "…")
+        try guide.setOverride(tool: "create_slab", description: "Make a slab — ours are named by layer (see how_we_name_slabs).")
+        let areas = [AIGuideArea(title: "Slabs & islands", tools: [.init(name: "create_slab", description: "Create a slab.")]),
+                     AIGuideArea(title: "Marks", tools: [.init(name: "set_spray", description: "Paint a graffiti spray on a file.")])]
+        let host = NSHostingView(rootView: AIGuideView(guide: guide, areas: areas))
+        host.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let keep = ProcessInfo.processInfo.environment["VERBINAL_SETTINGS_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: keep).appendingPathComponent("ai-guide.png"))
+        }
+        XCTAssertEqual(guide.guides.count, 1)
+    }
 }

@@ -190,6 +190,8 @@ final class MCPServer {
     let events: AppEvents
     /// What `list_events` answers: what an assistant may be waiting on.
     let eventLog: AgentEventLog
+    /// The person's AI Guide: their guides (read-only tools), their descriptions of these tools, their standing rules.
+    let guide: AIGuideService
     /// How long a change waiting for the person holds the assistant's call before answering `pending`.
     var proposalWait: Duration = .seconds(120)
     /// What `ToolClass.resolve` asks about a call: whether a repo-relative path names a file that exists (writing it is
@@ -222,14 +224,17 @@ final class MCPServer {
     /// The class of this call — the static table, refined by what the call touches.
     func resolvedClass(_ name: String, _ args: [String: Any]) -> ToolClass? {
         ToolClass.resolve(name, args, fileExists: fileExists, madeByAssistant: madeByAssistant)
+            ?? (guide.guide(named: name) != nil ? .read : nil)   // the person's guides answer, and change nothing
     }
     init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil,
          permissions: ChangePermissions? = nil, proposals: ProposalQueue? = nil, activity: AgentActivityHistory? = nil,
-         audit: AgentAudit? = nil, events: AppEvents? = nil, eventLog: AgentEventLog? = nil) {
+         audit: AgentAudit? = nil, events: AppEvents? = nil, eventLog: AgentEventLog? = nil, guide: AIGuideService? = nil) {
         self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared; self.log = log ?? .shared
         self.permissions = permissions ?? .shared; self.proposals = proposals ?? .shared
         self.activity = activity ?? .shared; self.audit = audit ?? .shared; self.events = events ?? .shared
         self.eventLog = eventLog ?? .shared
+        self.guide = guide ?? .shared
+        self.guide.knownToolNames = Set(tools.map(\.name))
         let polled = self.eventLog
         self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let sessions = self.approvals, logs = self.log
@@ -280,6 +285,12 @@ final class MCPServer {
             }
         }
         self.events.listen(self)
+        // The guide changed: every connected assistant is told its tool list did (MCP's tools/list_changed).
+        let connections = self.agents
+        self.guide.onChange = {
+            let frame = Data(#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#.utf8)
+            Task { await connections.broadcast(frame) }
+        }
     }
 
     /// General description handed to the MCP client at `initialize` (clients surface it to the model as
@@ -646,7 +657,8 @@ final class MCPServer {
         }
         let kinds = ChangeKind.allCases.filter(\.isSettable).map { "\($0.title): \(permissions.allows($0) ? "applies at once" : "waits for the person")" }
         lines.append("Changes (each takes a `why`) — " + kinds.joined(separator: "; ") + "; what every assistant is told always waits.")
-        return reply(id, ["content": [["type": "text", "text": text + "\n" + lines.joined(separator: "\n")]], "isError": false])
+        let rules = guide.standingRules.map { $0 + "\n\n" } ?? ""   // the person's standing rules come first
+        return reply(id, ["content": [["type": "text", "text": rules + text + "\n" + lines.joined(separator: "\n")]], "isError": false])
     }
 
     /// list_apps, search_tools, man — and describe_app with `app`. Nil for every other tool.
@@ -877,15 +889,20 @@ final class MCPServer {
             serverInfo.merge(MCPServerIdentity.dict()) { a, _ in a }   // + pid / build / buildStamp (instance identity)
             return reply(id, ["protocolVersion": MCPProtocol.negotiated(params["protocolVersion"] as? String),
                               "serverInfo": serverInfo,
-                              "instructions": AgentSession.instructions + "\n\n" + Self.instructions,
+                              "instructions": AgentSession.instructions + "\n\n" + (guide.standingRules.map { $0 + "\n\n" } ?? "") + Self.instructions,
                               "capabilities": ["tools": ["listChanged": true]]])   // the bridge reports a change after the app restarts
         case "notifications/initialized", "initialized": return nil
         case "ping": return reply(id, [:])
-        case "tools/list":
-            return reply(id, ["tools": tools.map(Self.listing)])
+        case "tools/list":   // as the person describes them (the AI Guide), and their guides as tools of their own
+            return reply(id, ["tools": tools.map { Self.listing($0, description: guide.overrides[$0.name]) } + guide.guides.map(Self.listing)])
         case "tools/call":
             let name = params["name"] as? String ?? ""
-            guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
+            guard let tool = byName[name] else {
+                if let g = guide.guide(named: name) {   // the person's guide: its standing instructions
+                    return reply(id, ["content": [["type": "text", "text": g.callPayload]], "isError": false])
+                }
+                return errorReply(id, -32602, "Unknown tool: \(name)")
+            }
 
             let args = params["arguments"] as? [String: Any] ?? [:]
             if let missing = Self.missingRequired(args, schema: tool.inputSchema) {
@@ -923,9 +940,16 @@ final class MCPServer {
     }
 
     /// A tool as `tools/list` shows it. A change also takes `why` (required) and says what happens to it.
-    static func listing(_ tool: VerbinalTool) -> [String: Any] {
+    /// One of the person's guides, as tools/list shows it: a read-only tool answering their instructions.
+    static func listing(_ g: AIGuideEntry) -> [String: Any] {
+        ["name": g.name, "description": "[The person's guide — read-only; call it for their instructions] " + g.description,
+         "inputSchema": ["type": "object", "properties": [String: Any]()]]
+    }
+
+    static func listing(_ tool: VerbinalTool, description override: String? = nil) -> [String: Any] {
+        let description = override ?? tool.description
         guard let toolClass = ToolClass.of(tool.name), toolClass.proposesChange else {
-            return ["name": tool.name, "description": tool.description, "inputSchema": tool.inputSchema]
+            return ["name": tool.name, "description": description, "inputSchema": tool.inputSchema]
         }
         var schema = tool.inputSchema
         var props = schema["properties"] as? [String: Any] ?? [:]
@@ -936,7 +960,7 @@ final class MCPServer {
         let rule = kind.isSettable
             ? " [A change — \(kind.title)\(kind.isDestructive ? ", which removes, replaces or stops" : ""): applies at once if the person allows this kind, otherwise waits for them in Pending. Needs `why`.]"
             : " [A change — \(kind.title): always waits for the person. Needs `why`.]"
-        return ["name": tool.name, "description": tool.description + rule, "inputSchema": schema]
+        return ["name": tool.name, "description": description + rule, "inputSchema": schema]
     }
 
     private func reply(_ id: Any?, _ result: [String: Any]) -> Data? {

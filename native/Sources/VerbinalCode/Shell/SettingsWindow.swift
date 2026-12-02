@@ -150,6 +150,7 @@ struct AgentSettingsTab: View {
                 RecentActivitySection()
                 SessionsSection()
                 SessionInstructionsSection()
+                AIGuideSection()
             }
             SessionLogsSection()   // past sessions stay readable with the server off
             if model.mcpEnabled {

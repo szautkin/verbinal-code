@@ -192,7 +192,9 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
         set(.read, ["explain_log_entry", "list_ui_targets", "list_events"])
         set(.view, ["navigate_to", "copy_to_clipboard"])
-        set(.read, ["list_activity", "get_job_status"])
+        set(.read, ["list_activity", "get_job_status", "list_guide_tools"])
+        set(.change(.standingInstruction), ["add_guide_tool", "update_guide_tool", "delete_guide_tool", "set_tool_description",
+                                            "clear_tool_description"])   // what every later assistant reads: always waits
         set(.view, ["pause_activity", "resume_activity", "retry_activity"])   // the bar's own buttons: live and reversible
         set(.view, ["point_at_ui", "show_ui_hints", "clear_ui_hints", "select_ui", "open_ui", "close_ui", "open_settings",
                     "close_settings"])   // shows and navigates, as a click would — never presses what acts

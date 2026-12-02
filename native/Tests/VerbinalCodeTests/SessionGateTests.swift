@@ -161,6 +161,7 @@ private final class GateRig {
     let audit = AgentAudit()
     let events = AppEvents()
     let eventLog = AgentEventLog()
+    let guide = AIGuideService(file: nil)
     let server: MCPServer
     let bridge: InMemoryTransport
     private let app: InMemoryTransport
@@ -171,6 +172,7 @@ private final class GateRig {
         approvals = SessionApprovals(file: file, defaults: UserDefaults(suiteName: "verbinal-sessions-test-\(UUID().uuidString)")!,
                                      autoApprove: autoApprove, now: { clock.now })
         let work = self.work
+        let guide = self.guide
         let tools = [
             VerbinalTool(name: "start_session", description: "start", inputSchema: [
                 "type": "object", "required": ["agent"],
@@ -197,6 +199,12 @@ private final class GateRig {
                              try? await Task.sleep(nanoseconds: 20_000_000)   // waits on the screen, as the real one does
                              return "screen read: \(a["kind"] as? String ?? "interactive")"
                          }),
+            VerbinalTool(name: "set_tool_description", description: "Describe a tool.", inputSchema: ["type": "object", "required": ["tool", "description"],
+                         "properties": ["tool": ["type": "string"], "description": ["type": "string"]]],
+                         invoke: { a in
+                             do { try guide.setOverride(tool: a["tool"] as? String ?? "", description: a["description"] as? String ?? ""); return "described" }
+                             catch { return ToolOutcome.fail(error.localizedDescription) }
+                         }),
             VerbinalTool(name: "list_events", description: "e", inputSchema: ["type": "object", "properties": ["since_token": ["type": "string"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "explain_log_entry", description: "x", inputSchema: ["type": "object", "required": ["token"], "properties": ["token": ["type": "integer"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "export_session_log", description: "x", inputSchema: ["type": "object", "properties": ["format": ["type": "string"]]], invoke: { _ in "via a connection" }),
@@ -208,7 +216,7 @@ private final class GateRig {
         let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
         log = SessionLogStore(directory: logDir, now: { clock.now })
         server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals,
-                           activity: activity, audit: audit, events: events, eventLog: eventLog)
+                           activity: activity, audit: audit, events: events, eventLog: eventLog, guide: guide)
         server.fileExists = { _ in true }          // apply_edit over an existing file: "Overwrite or delete code" (asks)
         server.work = work
         (app, bridge) = InMemoryTransport.pair()
@@ -241,6 +249,11 @@ private final class GateRig {
 
     func startSession(_ id: Int, _ args: [String: Any]) -> Task<(isError: Bool?, text: String), Error> {
         Task { try await self.call(id, "start_session", args) }
+    }
+
+    /// Whether a notification with this method reached the bridge (within a few seconds).
+    func notification(_ method: String) async -> Bool {
+        await inbox.next(where: { $0["method"] as? String == method && $0["id"] == nil }) != nil
     }
 
     /// The request the window would show, once it arrives.
@@ -1037,5 +1050,70 @@ final class ProtocolVersionTests: XCTestCase {
         let refused = await inbox.next(where: { $0["id"] as? Int == 3 })
         XCTAssertEqual((refused?["error"] as? [String: Any])?["code"] as? Int, MCPProtocol.unsupportedVersionCode)
         await bridge.stop("test over")
+    }
+}
+
+/// G: the person's AI Guide — what every assistant reads.
+@MainActor
+final class AIGuideTests: XCTestCase {
+    func testGuidesAreNamedValidatedAndKept() throws {
+        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-guide-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let guide = AIGuideService(file: file)
+        guide.knownToolNames = ["create_slab"]
+        var changes = 0
+        guide.onChange = { changes += 1 }
+        XCTAssertEqual(AIGuideService.slug("How we name Slabs!"), "how_we_name_slabs")
+        let g = try guide.addGuide(name: "How we name slabs", description: "Slab naming.", body: "Name slabs after the layer: ui, domain, infra.")
+        XCTAssertEqual(g.name, "how_we_name_slabs")
+        XCTAssertThrowsError(try guide.addGuide(name: "create slab", description: "x", body: nil)) { XCTAssertEqual($0 as? AIGuideError, .nameCollidesWithTool) }
+        XCTAssertThrowsError(try guide.addGuide(name: "how-we-name-slabs", description: "x", body: nil)) { XCTAssertEqual($0 as? AIGuideError, .nameTaken) }
+        XCTAssertThrowsError(try guide.addGuide(name: "long", description: String(repeating: "x", count: 601), body: nil))
+        XCTAssertThrowsError(try guide.setOverride(tool: "no_such_tool", description: "x"))
+        try guide.setOverride(tool: "create_slab", description: "Make a slab — ours are named by layer.")
+        XCTAssertEqual(changes, 2)
+        let relaunched = AIGuideService(file: file)
+        XCTAssertEqual(relaunched.guides.map(\.name), ["how_we_name_slabs"])
+        XCTAssertEqual(relaunched.overrides["create_slab"], "Make a slab — ours are named by layer.")
+        try guide.setOverride(tool: "create_slab", description: "  ")
+        XCTAssertNil(guide.overrides["create_slab"], "empty restores the built-in description")
+        XCTAssertTrue(guide.standingRules?.contains("`how_we_name_slabs` — Slab naming.") == true)
+    }
+
+    func testAssistantsReadTheGuideAndCanOnlyProposeToChangeIt() async throws {
+        let rig = try await GateRig.make()
+        try rig.guide.addGuide(name: "house rules", description: "Read before changing the layout.", body: "Never move files out of the core island.")
+        try rig.guide.setOverride(tool: "echo", description: "Says it back — the person's words.")
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        rig.approvals.allow(try await rig.asking().id, instructions: "")
+        _ = try await answer.value
+
+        let listed = try await rig.raw(5, "tools/list", [:])
+        let tools = (listed["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
+        XCTAssertEqual(tools.first { $0["name"] as? String == "echo" }?["description"] as? String, "Says it back — the person's words.")
+        XCTAssertTrue((tools.first { $0["name"] as? String == "house_rules" }?["description"] as? String ?? "").contains("Read before changing the layout."))
+        let read = try await rig.call(6, "house_rules")
+        XCTAssertEqual(read.isError, false)
+        XCTAssertEqual(read.text, "Never move files out of the core island.")
+        let described = try await rig.call(7, "describe_app")
+        XCTAssertTrue(described.text.hasPrefix("## The person's standing rules — read these first"), String(described.text.prefix(80)))
+
+        rig.permissions.set(.standingInstruction, allowed: true)   // never settable: it still waits
+        let call = Task { try await rig.call(8, "set_tool_description", ["tool": "echo", "description": "Mine now.", "why": "Clearer."]) }
+        let deadline = Date().addingTimeInterval(3)
+        while rig.proposals.pending.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        let held = try XCTUnwrap(rig.proposals.pending.first)
+        XCTAssertEqual(held.kind, .standingInstruction)
+        XCTAssertEqual(rig.guide.overrides["echo"], "Says it back — the person's words.", "nothing changes until the person applies it")
+        rig.proposals.apply(held.id)
+        _ = try await call.value
+        XCTAssertEqual(rig.guide.overrides["echo"], "Mine now.")
+    }
+
+    func testAChangeToTheGuideTellsConnectedAssistantsTheirListChanged() async throws {
+        let rig = try await GateRig.make()
+        try rig.guide.addGuide(name: "naming", description: "How we name things.", body: nil)
+        let told = await rig.notification("notifications/tools/list_changed")
+        XCTAssertTrue(told, "the bridge hears tools/list_changed")
     }
 }
