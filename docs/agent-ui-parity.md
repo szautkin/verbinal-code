@@ -35,7 +35,7 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
 | A tool by what it does | `search_tools` | read |
 | One tool in full: schema (with `why`), class, whether a call applies or waits right now | `man` | read |
 | The window as the person sees it (main, Settings, Session Logs, Pending Changes…) | `capture_view` | read |
-| CodeWorld (the 3D board) rendered at any size | `capture_scene` | read |
+| CodeWorld (the 3D board) rendered at any size | `capture_scene` | read; with `path`, a new or existing file (below) |
 | Every control on screen — kind, words, id, screen, position; hidden panels; windows to open | `list_ui_targets` | read |
 | Show the person where something is: a ring and your words beside it | `point_at_ui` | view |
 | Several hints at once — a tour (`numbered`), a map of the screen (`all`), the rest dimmed (`dim`) | `show_ui_hints` · `clear_ui_hints` | view |
@@ -74,7 +74,7 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | Layout & islands | Allowed | slabs, groups, moving files between islands, plates, island styles |
 | Notes, marks & legend | Allowed | notes, sprays and marks, legend styles and overrides, pinned shapes |
 | Edit code | Ask me | `save_file`, `edit_lines`, `rename_symbol`, `move_function`, `extract_function` |
-| New files in the repository | Allowed | `apply_edit` to a new path — never over a file |
+| New files in the repository | Allowed | `apply_edit` or `capture_scene` (`path`) to a new path — never over a file |
 | Open or switch projects | Ask me | `open_project`, `load_repo` |
 | Verbinal Code's settings | Ask me | `set_watch`, `set_folder_map`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
 | What every assistant is told | Always asks | `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` |
@@ -83,7 +83,7 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 |---|---|---|
 | Remove what an assistant made | Allowed | a removal of something an assistant made, as its record shows — never the person's |
 | Remove notes, marks, groups, slabs and logs | Ask me | `delete_note`, `delete_group`, `delete_slab`, `clear_spray`, `clear_override`, `clear_category_style`, `delete_session_logs` |
-| Overwrite or delete code | Ask me | `apply_edit` over an existing file |
+| Overwrite or delete code | Ask me | `apply_edit` or `capture_scene` (`path`) over an existing file |
 | Close the repository | Ask me | `close_repository` |
 | Clear or reset everything at once | Ask me | `reset_layout`, `reset_plates`, `reset_legend` |
 
@@ -141,7 +141,7 @@ means no tool does it, on purpose — the reason is given.
 | File ▸ Close Window | — the person's (`close_ui` closes what is presented over a window) | — |
 | File ▸ Save | `save_file` | change: Edit code |
 | File ▸ Save As… | — the person's: where a copy goes is their choice; `apply_edit` writes inside the repository | — |
-| File ▸ Export Board Image… | `capture_scene` (`path`: a .png in the repository; the save panel is the person's) | read |
+| File ▸ Export Board Image… | `capture_scene` (`path`: a .png in the repository; the save panel is the person's) | change: New files, or Overwrite when the file exists |
 | File ▸ Re-analyze Repo | `reanalyze` | view |
 | File ▸ Auto-Save Code Edits | `set_autosave` | change: Verbinal Code's settings |
 | Edit ▸ Undo, Redo | — the person's undo; an assistant takes back its own change with `undo_last_change` | — |

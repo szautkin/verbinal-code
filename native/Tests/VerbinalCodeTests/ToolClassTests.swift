@@ -69,5 +69,9 @@ final class ToolClassTests: XCTestCase {
         XCTAssertEqual(ToolClass.resolve("delete_group", ["id": "g-person"], fileExists: exists, madeByAssistant: mine), .change(.removeNotesMarks))
         XCTAssertEqual(ToolClass.resolve("delete_note", ["id": "note:n-assistant"], fileExists: exists, madeByAssistant: mine), .change(.removeAssistantMade))
         XCTAssertEqual(ToolClass.resolve("read_file", ["path": "old.swift"], fileExists: exists, madeByAssistant: mine), .read)
+        // A capture is a read — until it is saved into the repository: then it writes a file like any other.
+        XCTAssertEqual(ToolClass.resolve("capture_scene", [:], fileExists: exists, madeByAssistant: mine), .read)
+        XCTAssertEqual(ToolClass.resolve("capture_scene", ["path": "board.png"], fileExists: exists, madeByAssistant: mine), .change(.newFiles))
+        XCTAssertEqual(ToolClass.resolve("capture_scene", ["path": "old.swift"], fileExists: exists, madeByAssistant: mine), .change(.overwriteCode))
     }
 }

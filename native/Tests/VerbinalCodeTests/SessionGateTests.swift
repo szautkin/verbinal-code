@@ -212,6 +212,8 @@ private final class GateRig {
             VerbinalTool(name: "get_session_log", description: "x", inputSchema: ["type": "object", "properties": ["only": ["type": "string"], "who": ["type": "string"], "about": ["type": "string"], "text": ["type": "string"], "from": ["type": "string"], "to": ["type": "string"], "since": ["type": "integer"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "delete_group", description: "d", inputSchema: ["type": "object", "required": ["id"],
                          "properties": ["id": ["type": "string"]]], invoke: { a in "deleted \(a["id"] ?? "")" }),   // as the real tool: `id`
+            VerbinalTool(name: "capture_scene", description: "c", inputSchema: ["type": "object", "properties": ["path": ["type": "string"]]],
+                         invoke: { a in (a["path"] as? String).map { "pictured, saved \($0)" } ?? "pictured" }),
         ]
         let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
         log = SessionLogStore(directory: logDir, now: { clock.now })
@@ -470,6 +472,24 @@ final class ChangeGateTests: XCTestCase {
         let removed = try await rig.call(6, "delete_group", ["id": "g-mine", "why": "I made it by mistake."])
         XCTAssertFalse(removed.isError == true, "removing what an assistant made: allowed by default — \(removed.text)")
         XCTAssertTrue(rig.proposals.pending.isEmpty)
+    }
+
+    /// A picture saved into the repository writes a file there: it asks as a new file does, never as a read (the privacy
+    /// policy: the app writes to your files only on a change your settings allow or you approve).
+    func testACaptureSavedIntoTheRepositoryIsAChangeOfItsFiles() async throws {
+        let (rig, _) = try await allowedRig()
+        rig.server.fileExists = { _ in false }
+        rig.permissions.set(.newFiles, allowed: false)
+        let looked = try await rig.call(5, "capture_scene", [:])
+        XCTAssertEqual(looked.text, "pictured", "a capture that saves nothing is a read")
+        let unsaid = try await rig.call(6, "capture_scene", ["path": "board.png"])
+        XCTAssertTrue(unsaid.text.hasPrefix("whyRequired"), unsaid.text)
+        let call = Task { try await rig.call(7, "capture_scene", ["path": "board.png", "why": "A picture for the README."]) }
+        let p = try await pending(rig)
+        XCTAssertEqual(p.kind, .newFiles)
+        rig.proposals.reject(p.id)
+        let refused = try await call.value
+        XCTAssertTrue(refused.text.hasPrefix("rejected"), "nothing written: \(refused.text)")
     }
 
     func testPastTheWaitItAnswersPendingAndTheAssistantCanFollowOrWithdrawIt() async throws {

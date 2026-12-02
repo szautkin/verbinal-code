@@ -123,7 +123,8 @@ enum ToolClass: Equatable, Sendable {
     nonisolated static func of(_ tool: String) -> ToolClass? { table[tool] }
 
     /// The class of THIS call: a few tools' kind depends on what they touch — writing a file that is new or one that
-    /// exists; removing what an assistant made or what the person made (`madeByAssistant`, from the made-by record).
+    /// exists (an edit, or a capture saved into the repository); removing what an assistant made or what the person made
+    /// (`madeByAssistant`, from the made-by record).
     static func resolve(_ tool: String, _ args: [String: Any], fileExists: (String) -> Bool,
                         madeByAssistant: (String) -> Bool) -> ToolClass? {
         guard let base = of(tool) else { return nil }
@@ -132,7 +133,7 @@ enum ToolClass: Equatable, Sendable {
             return madeByAssistant(key) ? .change(.removeAssistantMade) : base
         }
         switch tool {
-        case "apply_edit":
+        case "apply_edit", "capture_scene":   // capture_scene's `path` saves the picture into the repository
             guard let path = args["path"] as? String, !path.isEmpty else { return base }
             return fileExists(path) ? .change(.overwriteCode) : .change(.newFiles)
         case "delete_note": return removing(args["id"] as? String)
