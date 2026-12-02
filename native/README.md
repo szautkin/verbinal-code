@@ -62,4 +62,4 @@ security-scoped bookmarks; App Group socket for the MCP bridge). Ship with Produ
 
 ## License
 
-MPL-2.0 (see `../LICENSE`); provided AS IS, no warranty (`../TERMS.md`). No telemetry, no network.
+MPL-2.0 (see `../LICENSE`); provided AS IS, no warranty (`../publishing/terms-of-use.md`). No telemetry, no network.

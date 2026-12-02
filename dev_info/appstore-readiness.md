@@ -69,9 +69,12 @@ now builds that same target ad-hoc for local/CI checks (no more `--mas`/Transpor
    b. Edit a file in another editor → the board updates (watcher). c. Quit + relaunch → the repo reopens.
    d. MCP bridge reaches the App Group socket. e. Export panel. f. "Connect to Claude Desktop" grant flow.
    g. On a Mac WITHOUT the Command Line Tools: opening a folder shows no install dialog and the walk opens it.
-5. **App Store Connect**: the app record; publish verbinal.com/verbinal-code (support + privacy, EN + FR — drafted
-   in `verbinal-landing`, not pushed); screenshots (2880×1800); listing text (`appstore-listing.md`); privacy =
-   no data collected; age rating; price.
+   h. Launched from Finder (not a terminal), an assistant's point_at_ui draws its hint and macOS asks for no
+      Accessibility permission (the pointer reads only the app's own windows).
+5. **App Store Connect**: the app record; publish verbinal.com/verbinal-code (product, support, privacy, terms; EN +
+   FR). The texts and the hand-off brief are in `../publishing/` (README.md); the pages are drafted in
+   `verbinal-landing`, not pushed. Screenshots (2880×1800); every form field in `../publishing/app-store-connect.md`;
+   privacy = no data collected; age rating; price.
 6. **Decide**: Apple-silicon-only (default) or universal (test on an Intel Mac first).
 
 (Item 3 was the `make-app.sh --mas` upload; Xcode's Archive/Distribute replaced it.)
