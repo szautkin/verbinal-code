@@ -9,6 +9,8 @@ struct VerbinalTool {
     let inputSchema: [String: Any]
     let invoke: @MainActor ([String: Any]) -> String
     var rich: (@MainActor ([String: Any]) -> (content: [[String: Any]], isError: Bool))? = nil
+    /// Which area of the app it belongs to (`VerbinalTools.areas`) — the tool map list_apps / describe_app show.
+    var area = ""
 }
 
 /// Discovery contract between the running GUI app and the `VerbinalCode mcp` bridge subprocess: on
@@ -311,6 +313,8 @@ final class MCPServer {
             let response: Data?
             if active, let toolClass = ToolClass.of(name), toolClass.proposesChange, byName[name] != nil {
                 response = await change(name, toolClass, obj, connection: connection, session: session)
+            } else if name == "describe_app" {
+                response = describeApp(obj["id"], params?["arguments"] as? [String: Any] ?? [:], connection: connection, session: session, frame: frame)
             } else if AgentSession.connectionTools.contains(name) {
                 response = sessionLogTool(name, obj["id"], params?["arguments"] as? [String: Any] ?? [:], session: session)
             } else {
@@ -373,6 +377,81 @@ final class MCPServer {
                                       "note": "It waits in Pending for the person, who has not answered yet. get_proposal follows it; withdraw_proposal takes it back. It applies when they press Apply."]
             let text = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
+        }
+    }
+
+    /// describe_app over a connection: the overview (or one area), then this build, the caller's session and
+    /// connection, and what it may change without asking — Verbinal's describe_app `connection` / `sessionEndsAfterIdle`.
+    private func describeApp(_ id: Any?, _ args: [String: Any], connection: UUID, session: UUID, frame: Data) -> Data? {
+        guard args["app"] == nil, let base = handle(frame),
+              let obj = (try? JSONSerialization.jsonObject(with: base)) as? [String: Any],
+              let result = obj["result"] as? [String: Any], result["isError"] as? Bool != true,
+              let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String else { return handle(frame) }
+        let version = AppInfo.current
+        var lines = ["", "This Verbinal Code: \(version.display)\(version.commit.map { ", built from commit \($0)" } ?? "") — \(tools.count) tools in \(VerbinalTools.areas.count) areas (list_apps)."]
+        if let approval = approvals.approval(for: session) {
+            lines.append("Your session: \(session.uuidString), allowed \(ISO8601DateFormatter().string(from: approval.allowedAt)); it ends after \(SessionApprovals.idleText(approvals.idleMinutes)) without calls. The person's instructions: \(approval.instructions.isEmpty ? "(none)" : approval.instructions)")
+        } else {
+            lines.append("Your session: none yet — call start_session. A session ends after \(SessionApprovals.idleText(approvals.idleMinutes)) without calls.")
+        }
+        if let c = agents.connection(connection) {
+            var you = "Your connection: \(c.client ?? "an unnamed client")\(c.protocolVersion.map { ", MCP \($0)" } ?? ""), \(c.calls) calls"
+            if let r = c.relay { you += "; bridge pid \(r.pid), launched by \(r.parentName ?? "pid \(r.parentPID)"), from Verbinal Code \(r.version)" }
+            lines.append(you + ".")
+        }
+        let kinds = ChangeKind.allCases.map { "\($0.title): \(permissions.allows($0) ? "applies at once" : "waits for the person")" }
+        lines.append("Changes (each takes a `why`) — " + kinds.joined(separator: "; ") + "; anything that removes or resets always waits for the person.")
+        return reply(id, ["content": [["type": "text", "text": text + "\n" + lines.joined(separator: "\n")]], "isError": false])
+    }
+
+    /// list_apps, search_tools, man — and describe_app with `app`. Nil for every other tool.
+    private func toolMap(_ name: String, _ args: [String: Any]) -> (text: String, isError: Bool)? {
+        func json(_ o: Any) -> String {
+            (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+        func firstLine(_ t: VerbinalTool) -> String { String(t.description.split(separator: "\n").first ?? "").prefix(200).description }
+        switch name {
+        case "list_apps":
+            return (json(["areas": VerbinalTools.areas.map { a in
+                ["app": a.key, "title": a.title, "covers": a.summary, "tools": tools.filter { $0.area == a.key }.count] as [String: Any]
+            }]), false)
+        case "describe_app":
+            guard let key = args["app"] as? String else { return nil }
+            guard let area = VerbinalTools.areas.first(where: { $0.key == key }) else {
+                return ("unknownApp — no area “\(key)”; list_apps lists them: \(VerbinalTools.areas.map(\.key).joined(separator: ", ")).", true)
+            }
+            let inArea = tools.filter { $0.area == key }.map { t -> [String: Any] in
+                ["tool": t.name, "does": firstLine(t), "class": ToolClass.of(t.name)?.title ?? "?"]
+            }
+            return (json(["app": key, "title": area.title, "covers": area.summary, "tools": inArea]), false)
+        case "search_tools":
+            let words = (args["query"] as? String ?? "").lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            guard !words.isEmpty else { return ("emptyQuery — say what you want to do, in a few words.", true) }
+            // Ranked by how many of the words a tool matches (its name counts double), best first — so "fly camera
+            // node" still finds reveal_node, whose description says "flies".
+            let scored = tools.compactMap { t -> (VerbinalTool, Int)? in
+                let name = t.name.replacingOccurrences(of: "_", with: " ").lowercased(), text = t.description.lowercased()
+                let stems = words.map { $0.count > 4 ? String($0.prefix($0.count - 1)) : String($0) }
+                let score = stems.reduce(0) { $0 + (name.contains($1) ? 2 : 0) + (text.contains($1) ? 1 : 0) }
+                return score > 0 ? (t, score) : nil
+            }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.name < $1.0.name }
+            return (json(["matches": scored.prefix(15).map { ["tool": $0.0.name, "app": $0.0.area, "does": firstLine($0.0), "score": $0.1] },
+                          "of": scored.count]), false)
+        case "man":
+            guard let t = byName[args["tool"] as? String ?? ""] else {
+                return ("unknownTool — no tool named “\(args["tool"] as? String ?? "")”; search_tools finds one by what it does.", true)
+            }
+            let toolClass = ToolClass.of(t.name)
+            let now: String = switch toolClass {
+            case .change(let kind)?: permissions.allows(kind) ? "applies at once (the person allows “\(kind.title)”)" : "waits for the person in Pending (“\(kind.title)”: Ask me)"
+            case .destructive?: "always waits for the person, who confirms it"
+            default: "applies at once"
+            }
+            let listed = Self.listing(t)
+            return (json(["tool": t.name, "app": t.area, "class": toolClass?.title ?? "?", "now": now,
+                          "description": listed["description"] ?? "", "inputSchema": listed["inputSchema"] ?? [:]]), false)
+        default:
+            return nil
         }
     }
 
@@ -546,6 +625,9 @@ final class MCPServer {
             if let problem = Self.invalidArgument(args, schema: tool.inputSchema) {
                 return errorReply(id, -32602, "Invalid params for \(name): \(problem)")
             }
+            if let mapped = toolMap(name, args) {          // the tool map: answered from the tools themselves
+                return reply(id, ["content": [["type": "text", "text": mapped.text]], "isError": mapped.isError])
+            }
             if let rich = tool.rich {                       // image/binary tools (e.g. capture_scene)
                 let r = rich(args)
                 return reply(id, ["content": r.content, "isError": r.isError])
@@ -650,6 +732,8 @@ final class MCPServerService {
     /// rather than give up — and we surface the collected errors instead of failing silently.
     func start() {
         guard !isRunning else { return }
+        // Sockets left by runs that ended without cleaning up (a crash, a kill) — only those whose process is gone.
+        for stale in MCPDiagnostics.leftoverSockets(current: nil) { try? FileManager.default.removeItem(atPath: stale) }
         var errors: [String] = []
         for dir in MCPSidecar.hostCandidates() {
             do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }

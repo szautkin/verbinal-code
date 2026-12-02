@@ -443,3 +443,15 @@ final class ChangeGateTests: XCTestCase {
         XCTAssertTrue(change.line.contains("without asking"), change.line)
     }
 }
+
+extension SessionLogTests {
+    /// describe_app over a connection says which build, your session and connection, and what you may change.
+    func testDescribeAppTellsTheAssistantAboutItself() async throws {
+        let (rig, session) = try await allowedRig()
+        let text = try await rig.call(9, "describe_app").text
+        XCTAssertTrue(text.contains("Your session: \(session.uuidString)"), text)
+        XCTAssertTrue(text.contains("The person's instructions: Only read."), text)
+        XCTAssertTrue(text.contains("Your connection: claude-ai 0.1.0"), text)
+        XCTAssertTrue(text.contains("Edit code: waits for the person"), text)
+    }
+}

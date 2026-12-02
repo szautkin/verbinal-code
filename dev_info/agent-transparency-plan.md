@@ -1,6 +1,12 @@
 # AI-agent transparency + connectivity — parity with Verbinal (canfar-mac)
 
 Goal (user, 2026-12-01): "the same level of transparency and AI agent connectivity here" as canfar-mac's Verbinal.
+
+**Status (2026-12-01): A, B and C shipped** on feat/scene-graph — A1 connections + resilient bridge (7f17ca9), A2
+sessions (5ce767d), A3 session logs (3264327), A4 banner / assistants button / sounds (6a206d5), B permissions +
+Pending (d3eef73), C tool map + capture_view + diagnostics + other assistants + docs/agent-ui-parity.md (this commit).
+Open: the "Later" list below; and tools report many problems as plain text without `isError`, so the session log can
+call such a call "done" (e.g. read_file of a missing file) — give AppActions a failure convention.
 Reference implementation: `~/projects/canfar-mac` — `Verbinal/AgentSession`, `Verbinal/AssistantConnections`,
 `Verbinal/Activity`, `Verbinal/Settings/{Agent,MCPIntegration}`, `Verbinal/MCP/Tools/{ToolMapTools,DescribeAppTool,
 CaptureViewTool}`, `shared/VerbinalKit/Sources/MCPCore/{AgentSession,ResilientBridge,RelayIdentity}`,

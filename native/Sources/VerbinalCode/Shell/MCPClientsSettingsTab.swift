@@ -23,8 +23,10 @@ struct MCPClientsSettingsTab: View {
                     Button("Turn On") { model.setMCPEnabled(true) }
                 }
             }
+            MCPDiagnosticsSection(model: model)
             claudeDesktopSection
             claudeCodeSection
+            OtherAssistantsSection()
             verifySection
         }
         .formStyle(.grouped)

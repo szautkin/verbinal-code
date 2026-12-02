@@ -81,7 +81,7 @@ enum ToolClass: Equatable, Sendable {
         func set(_ c: ToolClass, _ names: [String]) { for n in names { t[n] = c } }
         set(.session, ["start_session"])
         set(.read, [
-            "get_session_log", "list_session_logs", "list_proposals", "get_proposal",
+            "get_session_log", "list_session_logs", "list_proposals", "get_proposal", "list_apps", "search_tools", "man", "capture_view",
             "describe_app", "get_current_view", "get_repo_summary", "list_files", "list_functions", "read_file",
             "search_text", "get_structure", "get_node", "find_nodes", "get_dependencies", "find_definitions",
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",

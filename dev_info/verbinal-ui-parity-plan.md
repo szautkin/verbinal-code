@@ -49,3 +49,7 @@ MCP Clients).
 ## Order
 U1 menus → U2 Settings window (tabs + Forms; current sections move in) → U3 robot icon → then agent A3/A4 build
 into the new structure.
+
+**Status (2026-12-01):** U1–U3 shipped (c75f22f); the snackbar, the robot "N assistants" button, the agent sounds,
+Session Logs, Pending Changes and Settings ▸ AI Agent / MCP Clients now follow Verbinal (A3–C). Next candidates:
+Verbinal's bottom activity bar (long work, failures) and its Landing ("Home") structure.

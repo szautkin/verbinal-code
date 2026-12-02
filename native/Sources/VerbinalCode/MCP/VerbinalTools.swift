@@ -9,24 +9,70 @@ enum VerbinalTools {
     @MainActor static func all(model: AppModel) -> [VerbinalTool] {
         let actions = AppActions(model: model)   // the injected seam every tool closure dispatches through
         var t: [VerbinalTool] = []
-        t += session()
-        t += query(actions)
-        t += structure(actions)
-        t += camera(actions)
-        t += navigation(actions)
-        t += capture(actions)
-        t += legend(actions)
-        t += group(actions)
-        t += slabs(actions)
-        t += bases(actions)
-        t += history(actions)
-        t += spray(actions)
-        t += notes(actions)
-        t += diagnostics(actions)
-        t += grammar(actions)
-        t += projects(actions)
-        t += edit(actions)   // always listed: the person decides per kind (Settings ▸ AI Agent; Edit code asks by default)
+        t += toolMap().in("map")
+        t += session().in("session")
+        t += query(actions).in("repository")
+        t += structure(actions).in("graph")
+        t += camera(actions).in("camera")
+        t += navigation(actions).in("board")
+        t += capture(actions).in("capture")
+        t += legend(actions).in("legend")
+        t += group(actions).in("groups")
+        t += slabs(actions).in("slabs")
+        t += bases(actions).in("bases")
+        t += history(actions).in("history")
+        t += spray(actions).in("marks")
+        t += notes(actions).in("notes")
+        t += diagnostics(actions).in("analysis")
+        t += grammar(actions).in("grammar")
+        t += projects(actions).in("projects")
+        t += edit(actions).in("edit")   // always listed: the person decides per kind (Settings ▸ AI Agent; Edit code asks by default)
         return t
+    }
+
+    /// The app's areas, in order — Verbinal's "apps": what list_apps shows and describe_app `app` opens.
+    static let areas: [(key: String, title: String, summary: String)] = [
+        ("map", "Finding your way", "The areas, a tool by what it does, one tool in full, and the window as the person sees it."),
+        ("session", "Session", "Your session with the person: start it, read its log, follow your changes waiting in Pending."),
+        ("repository", "Repository", "The open repository: overview, current view, files, functions, source text, project-wide search."),
+        ("graph", "Code graph", "The canonical code graph: structure tree, nodes, dependency edges; select by id."),
+        ("camera", "Camera", "Moving the view: orbit, pan, zoom, frame, fly to a node, back."),
+        ("board", "Board & editor", "Selection, the Code editor (open, definitions, callers, diagnostics), panels, view modes, overlays, appearance and lights, plates, watching and reloading."),
+        ("capture", "Capture", "CodeWorld as an image."),
+        ("legend", "Legend", "How code looks: category styles, per-element overrides, promoted folders."),
+        ("groups", "Groups", "Logical groups of elements and their arrangement on the board."),
+        ("slabs", "Slabs & islands", "Your own islands (slabs), moving files between islands, where the layout is stored."),
+        ("bases", "Bases", "The repository split into islands: list, cluster, collapse, hide folders, focus, style."),
+        ("history", "History", "Commits: list, inspect, highlight, view the repository at a commit."),
+        ("marks", "Marks", "Graffiti sprays and bulk file marks."),
+        ("notes", "Notes", "Persistent notes on code nodes."),
+        ("analysis", "Analysis", "Huge repositories: entering islands, opening folders; dependency cycles."),
+        ("grammar", "Shape grammar", "Recovered architectural roles and module paradigms."),
+        ("projects", "Projects", "Every repository opened before, and switching between them."),
+        ("edit", "Edit code", "Changing source files: edits, saves, renames, moving and extracting functions."),
+    ]
+
+    /// Finding your way — answered by the server, which knows every tool, its class and the person's permissions.
+    @MainActor private static func toolMap() -> [VerbinalTool] {
+        [
+            tool("list_apps", "The app's areas — each with its key, what it covers, and how many tools it has. describe_app with `app` lists one area's tools, one line each.",
+                 obj()) { _ in "list_apps is answered by the server." },
+            tool("search_tools", "Find a tool by what it does: your words against every tool's name and description, best matches first (up to 15). Returns name, area, first line and a score.",
+                 obj(["query": str("words describing what you want to do, e.g. \"move files island\"")], required: ["query"])) { _ in "search_tools is answered by the server." },
+            tool("man", "One tool in full: its description, input schema (with `why` for a change), its class (read / view / a kind of change / removes or resets), and whether a call applies at once or waits for the person right now.",
+                 obj(["tool": str("the tool's name")], required: ["tool"])) { _ in "man is answered by the server." },
+            imageTool("capture_view", "The window as the person sees it — titlebar, toolbar, the board and every panel, or another of Verbinal Code's windows (Settings, Session Logs, Pending Changes, Assistant Session) — as a PNG. capture_scene renders only the 3D board, at any size; this shows the whole window, at most `maxWidth` pixels wide (default 1600).",
+                      obj(["window": str("main (default) | settings | the title of an open window, e.g. \"Session Logs\""),
+                           "maxWidth": ["type": "integer", "description": "largest width in pixels (default 1600)"]])) { a in
+                let name = a["window"] as? String ?? "main"
+                guard let window = WindowCapture.window(named: name),
+                      let shot = WindowCapture.png(of: window, maxWidth: max(200, (a["maxWidth"] as? NSNumber)?.intValue ?? 1600)) else {
+                    return ([["type": "text", "text": "noWindow — no open window “\(name)”. Open now: \(WindowCapture.openNames.joined(separator: ", "))."]], true)
+                }
+                return ([["type": "image", "data": shot.data.base64EncodedString(), "mimeType": "image/png"],
+                         ["type": "text", "text": "\(window.title.isEmpty ? "main window" : window.title) — \(shot.width)×\(shot.height)"]], false)
+            },
+        ]
     }
 
     /// The assistant's session (dev_info/agent-transparency-plan.md, A2). Answered by the server's connection layer —
@@ -118,7 +164,8 @@ enum VerbinalTools {
 
     @MainActor private static func query(_ actions: AppActions) -> [VerbinalTool] {
         [
-            tool("describe_app", "Overview of Verbinal Code and a categorized tour of these tools.", obj()) { _ in actions.describeApp() },
+            tool("describe_app", "Overview of Verbinal Code and a categorized tour of these tools — and, over a connection, which build this is, your session and connection, and what you may change without asking. With `app` (a key from list_apps): that area's tools, one line each.",
+                 obj(["app": str("an area key from list_apps — lists that area's tools instead of the overview")])) { _ in actions.describeApp() },
             tool("get_current_view", "The current state as JSON: open repo, selected file/function, active right-panel tab, board view mode, shape-edit mode, and camera pose (azimuthDeg/elevationDeg in DEGREES — matching camera_orbit — plus distance, orthographic).", obj()) { _ in actions.currentView() },
             tool("get_repo_summary", "Counts of files, functions, and imported packages in the open repo, plus `callGraph` (built | off — off past \(Analyzer.maxCallGraphFiles.formatted()) files, with `callGraphNote` saying why) and `callEdges`.", obj()) { _ in actions.repoSummary() },
             tool("list_files", "Repo-relative paths of the files on the board.", obj(["limit": num("max paths to return (default 200)")])) { a in actions.listFiles(int(a["limit"]) ?? 200) },
@@ -368,4 +415,9 @@ enum VerbinalTools {
         guard let d = raw, d.isFinite else { return nil }
         return d
     }
+}
+
+extension Array where Element == VerbinalTool {
+    /// These tools, in an area of the tool map.
+    func `in`(_ area: String) -> [VerbinalTool] { map { var t = $0; t.area = area; return t } }
 }
