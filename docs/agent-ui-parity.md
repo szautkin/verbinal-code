@@ -34,6 +34,16 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
 | One tool in full: schema (with `why`), class, whether a call applies or waits right now | `man` | read |
 | The window as the person sees it (main, Settings, Session Logs, Pending Changes…) | `capture_view` | read |
 | CodeWorld (the 3D board) rendered at any size | `capture_scene` | read |
+| Every control on screen — kind, words, id, screen, position; hidden panels; windows to open | `list_ui_targets` | read |
+| Show the person where something is: a ring and your words beside it | `point_at_ui` | view |
+| Several hints at once — a tour (`numbered`), a map of the screen (`all`), the rest dimmed (`dim`) | `show_ui_hints` · `clear_ui_hints` | view |
+| Select a tab, a segment or a list's entry, as a click would — never a button that acts | `select_ui` | view |
+| Open / close a folded section, a menu, the Inspector, or a window by name (Main Window, Session Logs, Pending Changes, About) | `open_ui` · `close_ui` | view |
+| Settings at a tab, to show where something is set (never changes a setting) | `open_settings` · `close_settings` | view |
+
+The pointer is Verbinal's (accessibility read of the app's own windows, the hint overlay): it shows and navigates, and
+never presses a button that acts. The *Assistant Session* window is never a target. While the screen is locked macOS's
+accessibility service does not answer, and the tools say so.
 
 Every tool has a class (`ToolClass`, enforced by `ToolClassTests`): **read** · **view** (camera, selection, panels,
 highlights, appearance — applies at once, like a click) · **a change of a kind** (below) · **session**.

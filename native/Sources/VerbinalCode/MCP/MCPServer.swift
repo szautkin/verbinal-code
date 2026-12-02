@@ -10,6 +10,9 @@ struct VerbinalTool {
     let inputSchema: [String: Any]
     let invoke: @MainActor ([String: Any]) -> String
     var rich: (@MainActor ([String: Any]) -> (content: [[String: Any]], isError: Bool))? = nil
+    /// A tool that waits on the screen (the UI pointer: reading the windows, scrolling something into view): answered
+    /// by `dispatch`, awaited. Its `invoke` is what `handle` says without waiting.
+    var live: (@MainActor ([String: Any]) async -> String)? = nil
     /// Which area of the app it belongs to (`VerbinalTools.areas`) — the tool map list_apps / describe_app show.
     var area = ""
 }
@@ -377,10 +380,10 @@ final class MCPServer {
             } else if active {
                 // A view call can touch the authored work too (plate shapes, bases): the assistant's, not the person's.
                 noticePersonChanges()
-                response = events.duringAssistantCall { handle(frame) }
+                response = await events.duringAssistantCall { await dispatch(frame) }
                 absorbWork()
             } else {
-                response = handle(frame)
+                response = await dispatch(frame)
             }
             let pending = response.flatMap { String(data: $0, encoding: .utf8) }?.contains(#"\"pending\":true"#) == true
             if active {
@@ -851,6 +854,20 @@ final class MCPServer {
             return reply(id, ["content": [["type": "text", "text": ToolOutcome.message(text)]], "isError": ToolOutcome.isFailure(text)])
         default: return id == nil ? nil : errorReply(id, -32601, "Method not found: \(method)")   // a notification gets no reply
         }
+    }
+
+    /// `handle`, for a call that may wait on the screen: a live tool (the UI pointer) is awaited; anything else is
+    /// `handle` itself.
+    func dispatch(_ frame: Data) async -> Data? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any], obj["method"] as? String == "tools/call",
+              let params = obj["params"] as? [String: Any], let tool = byName[params["name"] as? String ?? ""], let live = tool.live
+        else { return handle(frame) }
+        let args = params["arguments"] as? [String: Any] ?? [:]
+        if Self.missingRequired(args, schema: tool.inputSchema) != nil || Self.invalidArgument(args, schema: tool.inputSchema) != nil {
+            return handle(frame)   // its own words for a bad call
+        }
+        let text = await live(args)
+        return reply(obj["id"], ["content": [["type": "text", "text": ToolOutcome.message(text)]], "isError": ToolOutcome.isFailure(text)])
     }
 
     /// A tool as `tools/list` shows it. A change also takes `why` (required) and says what happens to it.

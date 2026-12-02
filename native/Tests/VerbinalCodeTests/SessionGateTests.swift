@@ -190,6 +190,12 @@ private final class GateRig {
                          "properties": ["path": ["type": "string"]]],
                          invoke: { a in work.state.sprays[a["path"] as? String ?? ""] = nil; return "cleared" }),
             VerbinalTool(name: "undo_last_change", description: "u", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "via a connection" }),
+            VerbinalTool(name: "list_ui_targets", description: "l", inputSchema: ["type": "object", "properties": ["kind": ["type": "string"]]],
+                         invoke: { _ in ToolOutcome.fail("reads the screen: call it over an MCP connection") },
+                         live: { a in
+                             try? await Task.sleep(nanoseconds: 20_000_000)   // waits on the screen, as the real one does
+                             return "screen read: \(a["kind"] as? String ?? "interactive")"
+                         }),
             VerbinalTool(name: "explain_log_entry", description: "x", inputSchema: ["type": "object", "required": ["token"], "properties": ["token": ["type": "integer"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "export_session_log", description: "x", inputSchema: ["type": "object", "properties": ["format": ["type": "string"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "delete_session_logs", description: "x", inputSchema: ["type": "object", "properties": ["sessions": ["type": "array"], "allClosed": ["type": "boolean"]]], invoke: { _ in "via a connection" }),
@@ -840,5 +846,60 @@ final class ChangeLogTests: XCTestCase {
                                                    "params": ["name": "set_spray", "arguments": ["text": "SECRET"]]], bytes: 120, app: true)
         XCTAssertEqual(line, "→ tools/call id=5 120 bytes")
         XCTAssertEqual(ResilientBridge.traceLine("←", ["id": 5, "result": [:]], bytes: 40, app: true), "← result id=5 40 bytes")
+    }
+}
+
+/// D: the pointer's tools wait on the screen (`live`), answered by `dispatch`; what needs no screen is checked here, the
+/// rest by the ported UIHintPresenterTests on an unlocked screen.
+@MainActor
+final class UIPointerToolTests: XCTestCase {
+    func testALiveToolIsAwaitedOverAConnectionAndSaysSoInProcess() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        rig.approvals.allow(try await rig.asking().id, instructions: "")
+        _ = try await answer.value
+        let read = try await rig.call(5, "list_ui_targets", ["kind": "all"])
+        XCTAssertEqual(read.isError, false)
+        XCTAssertEqual(read.text, "screen read: all")
+        let inProcess = try XCTUnwrap(rig.server.handle(rpc(6, "tools/call", ["name": "list_ui_targets", "arguments": [:]])))
+        XCTAssertTrue(String(decoding: inProcess, as: UTF8.self).contains("call it over an MCP connection"))
+        let dispatched = await rig.server.dispatch(rpc(7, "tools/call", ["name": "list_ui_targets", "arguments": [:]]))
+        let viaDispatch = try XCTUnwrap(dispatched)
+        XCTAssertTrue(String(decoding: viaDispatch, as: UTF8.self).contains("screen read: interactive"))
+    }
+
+    func testScreensAreNamedByWhereTheyAre() {
+        AppModel.shared.rightTab = .legend
+        XCTAssertEqual(UIPointerService.screenName(.main, parent: nil, title: "Verbinal Code"), "main.legend")
+        XCTAssertEqual(UIPointerService.screenName(.sheet, parent: "main.legend", title: ""), "main.legend.sheet")
+        XCTAssertEqual(UIPointerService.screenName(.other, parent: nil, title: "Session Logs"), "window.session-logs")
+        XCTAssertEqual(UIPointerService.screenName(.other, parent: nil, title: ""), "window")
+    }
+
+    func testSettingsOpenAtASectionOrSayWhichExist() {
+        let ui = UIPointerService.shared
+        let bad = ui.openSettings(["section": "nope"])
+        XCTAssertTrue(ToolOutcome.isFailure(bad) && bad.contains("mcpClients"), bad)
+        let opened = ui.openSettings(["section": "agent"])
+        XCTAssertFalse(ToolOutcome.isFailure(opened))
+        XCTAssertEqual(SettingsWindowController.shared.currentSection, .agent)
+        XCTAssertEqual(UIPointerService.screenName(.settings, parent: nil, title: "AI Agent"), "settings.agent")
+        _ = ui.closeSettings()
+        XCTAssertNil(SettingsWindowController.shared.currentSection, "closed: no Settings screen")
+    }
+
+    func testClearingWithNoHintsUpIsAnHonestZero() {
+        XCTAssertEqual(UIPointerService.shared.clearHints([:]), #"{"cleared":0,"left":0}"#)
+    }
+
+    func testThePanelsAndWindowsOpenUIKnows() {
+        XCTAssertEqual(UIPanel.named("Inspector"), .inspector)
+        XCTAssertEqual(UIPanel.named("Show Inspector"), .inspector)
+        XCTAssertEqual(UIPanel.named("panel.inspector"), .inspector)
+        _ = UIPointerService.shared
+        let names = UIPresentations.shared.openable.map(\.name)
+        for window in ["Main Window", "Session Logs", "Pending Changes", "About Verbinal Code"] {
+            XCTAssertTrue(names.contains(window), window)
+        }
     }
 }

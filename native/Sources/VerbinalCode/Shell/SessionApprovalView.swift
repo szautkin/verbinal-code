@@ -122,6 +122,7 @@ final class SessionApprovalWindow {
             onDeny: { approvals.deny(request.id) })
         let window = self.window ?? NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Assistant Session"
+        window.identifier = NSUserInterfaceItemIdentifier(PointableID.Window.sessionApproval.identifier)   // the person's alone: never a target
         window.contentViewController = NSHostingController(rootView: view)
         window.level = .floating
         window.isReleasedWhenClosed = false

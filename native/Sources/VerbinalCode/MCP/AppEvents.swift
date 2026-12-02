@@ -48,6 +48,13 @@ final class AppEvents {
         return body()
     }
 
+    /// The same, for a call that waits on the screen (the UI pointer's).
+    func duringAssistantCall<T>(_ body: () async -> T) async -> T {
+        assistantDepth += 1
+        defer { assistantDepth -= 1 }
+        return await body()
+    }
+
     /// The app itself changes the authored work — loading a project, adopting a layout or marks file that changed on
     /// disk: never the person's change. Listeners note the person's changes so far first, then take the result as
     /// what they compare against. `line`, when given, is told as an app event.

@@ -190,7 +190,9 @@ enum ToolClass: Equatable, Sendable {
                                          "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade
         set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
         set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
-        set(.read, ["explain_log_entry"])
+        set(.read, ["explain_log_entry", "list_ui_targets"])
+        set(.view, ["point_at_ui", "show_ui_hints", "clear_ui_hints", "select_ui", "open_ui", "close_ui", "open_settings",
+                    "close_settings"])   // shows and navigates, as a click would — never presses what acts
         set(.view, ["export_session_log"])   // writes into the app's own container, never the person's work
         set(.change(.removeNotesMarks), ["delete_session_logs"])
         return t

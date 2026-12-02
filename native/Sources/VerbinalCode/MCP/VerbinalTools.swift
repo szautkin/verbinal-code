@@ -15,6 +15,7 @@ enum VerbinalTools {
         t += structure(actions).in("graph")
         t += camera(actions).in("camera")
         t += navigation(actions).in("board")
+        t += showing().in("ui")
         t += capture(actions).in("capture")
         t += legend(actions).in("legend")
         t += group(actions).in("groups")
@@ -37,6 +38,7 @@ enum VerbinalTools {
         ("repository", "Repository", "The open repository: overview, current view, files, functions, source text, project-wide search."),
         ("graph", "Code graph", "The canonical code graph: structure tree, nodes, dependency edges; select by id."),
         ("camera", "Camera", "Moving the view: orbit, pan, zoom, frame, fly to a node, back."),
+        ("ui", "Showing the person", "What is on screen, pointing at it, hints and tours, selecting a tab or an entry, opening a section, panel or window, Settings where something is set — it shows, never presses."),
         ("board", "Board & editor", "Selection, the Code editor (open, definitions, callers, diagnostics), panels, view modes, overlays, appearance and lights, plates, watching and reloading."),
         ("capture", "Capture", "CodeWorld as an image."),
         ("legend", "Legend", "How code looks: category styles, per-element overrides, promoted folders."),
@@ -237,7 +239,7 @@ enum VerbinalTools {
             tool("close_repository", "Close the current repository back to the empty/no-repo state (File ▸ Close Repository). Saves any unsaved editor buffer first. Use load_repo/open_project to open another.", obj()) { _ in actions.closeRepository() },
             tool("set_bundles_only", "Islands-only 'bundles only' link declutter (View ▸ Overlays ▸ 'Islands: Bundles Only'). While ON in archipelago mode this collapses inter-island call-arcs into bundled ribbons and OVERRIDES set_link_visibility(calls) — turn it OFF to let individual island call-arcs show again.", obj(["on": boolp("true = bundles only, false = individual arcs")])) { a in actions.setBundlesOnly((a["on"] as? Bool) ?? true) },
             tool("set_view_mode", "Set the board granularity: 'function' (each function is a glyph) or 'file' (each file is one box).", obj(["mode": str("function | file")])) { a in actions.setViewMode(a["mode"] as? String ?? "function") },
-            tool("set_panel_tab", "Switch the right panel tab.", obj(["tab": str("files | code | legend")])) { a in actions.setTab(a["tab"] as? String ?? "files") },
+            tool("set_panel_tab", "Switch the right panel tab — what the Go menu switches to.", obj(["tab": str("files | code | search | legend | selection | history | bases | slabs")])) { a in actions.setTab(a["tab"] as? String ?? "files") },
             tool("show_info", "Show a translucent info banner over the board (e.g. to annotate what you're showing).", obj(["text": str("banner text (up to ~3 lines)")], required: ["text"])) { a in actions.showInfo(a["text"] as? String ?? "") },
             tool("hide_info", "Hide the info banner.", obj()) { _ in actions.hideInfo() },
             tool("set_link_visibility", "Declutter the board by showing/hiding links. kind: imports | calls | external | all (all = global on/off).", obj(["kind": str("imports | calls | external | all"), "visible": boolp("true = show, false = hide")])) { a in actions.setLinkVisibility(a["kind"] as? String ?? "all", (a["visible"] as? Bool) ?? true) },
@@ -391,6 +393,59 @@ enum VerbinalTools {
             tool("move_function", "GUARDED: move a function's source block to ANOTHER FILE — the CodeWorld refactor (its glyph re-homes to the target file's island after re-analysis). Textual and explicit: imports/references are the caller's to reconcile. apply=false (default) previews the landing; apply=true performs (open buffers transform in place; a new target file is created, directories included).", obj(["function": str("function name (exact); `name` is accepted as an alias"), "name": str("alias for `function` (rename_symbol/find_definitions use `name` — both work here)"), "from": str("source path — disambiguates same-named definitions (optional)"), "to": str("target repo-relative path (created if new)"), "after_line": num("insert after this 1-based line (0 = top; omit = end of file)"), "apply": boolp("false = preview (default), true = perform")], required: ["to"])) { a in actions.moveFunction((a["function"] ?? a["name"]) as? String ?? "", from: a["from"] as? String, to: a["to"] as? String ?? "", afterLine: int(a["after_line"]), apply: (a["apply"] as? Bool) ?? false) },
             tool("extract_function", "GUARDED: extract body lines of a PYTHON function into a new sibling function above it — dataflow decides the parameters (names read that were bound earlier) and returns (names bound that are read after); `self` makes it a method. Refuses selections containing return/yield. apply=false previews the inferred signature.", obj(["path": str("repo-relative Python file"), "start": num("first selected line, 1-based (inside ONE function's body)"), "end": num("last selected line, inclusive"), "name": str("the NEW function's name (`new_name` is accepted as an alias)"), "new_name": str("alias for `name`"), "apply": boolp("false = preview (default), true = perform")], required: ["path", "start", "end"])) { a in actions.extractFunction(a["path"] as? String ?? "", int(a["start"]) ?? 0, int(a["end"]) ?? 0, name: (a["name"] ?? a["new_name"]) as? String ?? "", apply: (a["apply"] as? Bool) ?? false) },
             tool("edit_lines", "GUARDED: the Edit menu's structured line operations, agent form — the SAME engine the ⌘/ ⌘] ⌥⌘↑ ⌘D ⌃⇧K keys use. Operates on the open buffer when `path` is the open file (dirty-safe), else on disk. APPLIES IMMEDIATELY — unlike rename/move/extract there is no preview mode. Refuses past-EOF starts and backwards ranges.", obj(["path": str("repo-relative file path"), "op": str("toggle_comment | indent | outdent | move_up | move_down | duplicate | delete"), "start": num("first line, 1-based"), "end": num("last line, inclusive (default = start)")], required: ["path", "op", "start"])) { a in actions.editLines(a["path"] as? String ?? "", a["op"] as? String ?? "", int(a["start"]) ?? 0, int(a["end"])) },
+        ]
+    }
+
+    /// Showing the person — Verbinal's UI pointer (UIPointerTools.swift). Each waits on the screen (`live`).
+    @MainActor private static func showing() -> [VerbinalTool] {
+        let ui = UIPointerService.shared
+        func live(_ name: String, _ desc: String, _ schema: [String: Any], _ run: @escaping @MainActor ([String: Any]) async -> String) -> VerbinalTool {
+            VerbinalTool(name: name, description: desc, inputSchema: schema,
+                         invoke: { _ in ToolOutcome.fail("\(name) reads the screen: call it over an MCP connection") }, live: run)
+        }
+        let all: [String: Any] = ["type": "object", "properties": ["kind": ["type": "string", "enum": ["interactive", "text", "all"]],
+                                                                   "screen": ["type": "string"], "contains": ["type": "string"]],
+                                  "additionalProperties": false,
+                                  "description": "Ring every control on screen — or those of a `kind`, a `screen`, or with words they `contains`."]
+        return [
+            live("list_ui_targets", "Everything on screen you can point at or hint — every control the person can see, by what it is (`kind`) and what it says (`name`), with its `id`, `screen` and position (`at`: x, y, width, height in its window's points). `stable: true` ids are hand tags that hold across runs; the others hold while the screen stays as listed. By default the controls (`kind: interactive`) in the window in front — Settings or a sheet when one is open; `kind: all` adds text, images and areas, `window: all` every window. A folded section or a menu is listed `closed: true`; a hidden panel in `hiddenPanels` and windows open_ui opens by name in `opensByName`. What is scrolled away comes with `includeScrolled` (`inSight: false`) — a hint on it scrolls it into view. 200 at a time: pass `next` back as `cursor`. These are the app's interface — CodeWorld's glyphs are find_nodes / select_node, and capture_view shows the window.",
+                 obj(["kind": ["type": "string", "enum": ["interactive", "text", "all"], "description": "interactive (default): the controls; text; all: everything the person can see."],
+                      "screen": str("Only this screen's elements, by prefix (\"main\", \"settings.agent\", \"window.session-logs\")."),
+                      "contains": str("Only elements whose id or name holds these words."),
+                      "window": ["type": "string", "enum": ["front", "all"], "description": "front (default): the window in front; all: every window."],
+                      "includeScrolled": boolp("Also list what is scrolled out of sight (`inSight: false`)."),
+                      "limit": ["type": "integer", "minimum": 1, "maximum": 500, "description": "At most this many (default 200)."],
+                      "cursor": str("`next` from the last answer.")])) { await ui.listTargets($0) },
+            live("point_at_ui", "Show the person where something is: a ring round it and your short `message` beside it — the answer to \"where is that setting?\" being the app pointing at it. Name it by its id or the words on it (list_ui_targets lists what is on screen); scrolled out of sight, it is scrolled into view first. A name matching none — or two equally — points at nothing and returns the candidates, and the closed sections or menus it may be behind, instead of guessing. Each call adds a hint (the same element twice replaces its hint); show_ui_hints puts several up at once. It stays `seconds` (default 8), or with `untilClosed` until the person closes it. It shows; it never clicks or changes anything — pointing at a button is safe, and the person decides.",
+                 obj(["target": ["type": "string", "minLength": 1, "description": "An element's id or name."],
+                      "message": ["type": "string", "maxLength": 280, "description": "A short sentence shown beside it."],
+                      "title": ["type": "string", "maxLength": 60, "description": "A heading over the message."],
+                      "seconds": ["type": "number", "minimum": 2, "maximum": 120, "description": "How long the hint stays (default 8)."],
+                      "untilClosed": boolp("No countdown: it waits for the person to close it.")], required: ["target"])) { await ui.pointAt($0) },
+            live("show_ui_hints", "Show the person several things at once — a ring round each, and for a hint with `text` (and an optional `title`) a bubble with your words beside it. Name each `target` as point_at_ui does; one matching none, or two equally (`several: true`), comes back in `missing` with what there is. `all` rings every control on screen (or every one of a `kind`, `screen`, or with words it `contains`) — a map of the screen; with `hints`, their bubbles go on top. Bubbles never overlap each other or a hinted element; past twelve, or with no room, the words go to a numbered hint list and the element gets a badge (`as: list`). `numbered` numbers them, for a tour; `dim` shades the rest of the window. `mode: add` (default) keeps the hints already up, `replace` clears them first. Hints go after `seconds` (2–120; default 8 with words, 15 for rings), when the person closes one or presses Esc, when their element scrolls out of sight, or when the screen changes; `untilClosed` waits for the person. It shows; it never clicks or changes anything.",
+                 obj(["hints": ["type": "array", "maxItems": 100, "description": "What to show, each by its target — with words for a bubble, without for a ring.", "items": ["type": "object", "required": ["target"], "additionalProperties": false,
+                                  "properties": ["target": ["type": "string", "minLength": 1, "description": "An id or a name from list_ui_targets."],
+                                                 "text": ["type": "string", "maxLength": 280, "description": "Your words beside it."],
+                                                 "title": ["type": "string", "maxLength": 60, "description": "A heading over the words."],
+                                                 "style": ["type": "string", "enum": ["bubble", "ring"], "description": "bubble (default with text) or ring alone."]]]],
+                      "all": all,
+                      "mode": ["type": "string", "enum": ["add", "replace"], "description": "add (default) keeps the hints up; replace clears them first."],
+                      "numbered": boolp("Number them, for a tour."),
+                      "dim": boolp("Shade the rest of the window."),
+                      "seconds": ["type": "number", "minimum": 2, "maximum": 120, "description": "How long they stay (default 8 with words, 15 for rings)."],
+                      "untilClosed": boolp("Wait for the person to close them.")])) { await ui.showHintsTool($0) },
+            tool("clear_ui_hints", "Take hints down: one `set` (as show_ui_hints answered it), the hints on some `targets`, or, with neither, every hint.",
+                 obj(["set": str("A set id from show_ui_hints or point_at_ui."),
+                      "targets": ["type": "array", "items": ["type": "string"], "description": "Take down the hints on these elements, by id or name."]])) { ui.clearHints($0) },
+            live("select_ui", "Select what the person's click would: a list's entry, a tab, a segment or a radio button — by its id or name (list_ui_targets). View state only: it never presses a button that acts, and an entry that does not select says so. Settings' tabs are open_settings; the right panel's are set_panel_tab.",
+                 obj(["target": ["type": "string", "minLength": 1, "description": "The entry, tab or segment, by id or name."]], required: ["target"])) { await ui.select($0) },
+            live("open_ui", "Open, as the person's click would: a folded section or a menu (listed `closed: true`), a hidden panel (`hiddenPanels`: the Inspector), or a window by its name (`opensByName`: Main Window, Session Logs, Pending Changes, About Verbinal Code). It answers what appeared (`inside`). A menu then waits for the person. A tab is navigated to (set_panel_tab, open_settings), never opened.",
+                 obj(["target": ["type": "string", "minLength": 1, "description": "What to open, by id or name."]], required: ["target"])) { await ui.setOpen($0, open: true) },
+            live("close_ui", "Close what open_ui opens — a section, a menu, a panel — or what is shown in front (`presented` in list_ui_targets; \"front\" is the front one), as the person's Esc or Cancel would: nothing in it is chosen. \"Settings\" closes Settings.",
+                 obj(["target": ["type": "string", "minLength": 1, "description": "What to close, by id or name."]], required: ["target"])) { await ui.setOpen($0, open: false) },
+            tool("open_settings", "Open Settings — at a `section` (general | agent | mcpClients | about), or where the person left it — to show where something is set: point_at_ui then points at it. It never changes a setting; that is the person's.",
+                 obj(["section": str("general | agent | mcpClients | about")])) { ui.openSettings($0) },
+            tool("close_settings", "Close Settings.", obj()) { _ in ui.closeSettings() },
         ]
     }
 

@@ -51,6 +51,14 @@ final class SettingsWindowController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The tab showing, while Settings is open — the pointer's `settings.<tab>` screen.
+    var currentSection: SettingsSection? {
+        guard window?.isVisible == true, let i = tabs?.selectedTabViewItemIndex, SettingsSection.allCases.indices.contains(i) else { return nil }
+        return SettingsSection.allCases[i]
+    }
+
+    func close() { window?.close() }
+
     private func build() {
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
@@ -68,6 +76,7 @@ final class SettingsWindowController {
         window.toolbarStyle = .preference
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(PointableID.Window.settings.identifier)   // the pointer's Settings
         window.center()
         self.tabs = tabs
         self.window = window

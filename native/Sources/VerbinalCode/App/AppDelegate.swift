@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             defer: false
         )
         window.title = "Verbinal Code"
+        window.identifier = NSUserInterfaceItemIdentifier(PointableID.Window.main.identifier)   // the pointer's main window
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = content
         // The IDE chassis: a real unified NSToolbar (fixed items that disable, never reflow) and a
