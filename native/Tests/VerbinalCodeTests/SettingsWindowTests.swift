@@ -95,17 +95,17 @@ final class PendingChangesViewTests: XCTestCase {
         let queue = ProposalQueue()
         let session = UUID()
         for (tool, cls, args, why) in [
-            ("apply_edit", ToolClass.change(.editCode), ["path": "Sources/Payments/Ledger.swift", "content": String(repeating: "x", count: 2400)] as [String: Any], "Fix the rounding bug the failing test points at."),
-            ("delete_group", ToolClass.destructive, ["group": "legacy-adapters"], "The group is empty since the adapters moved to their own island."),
+            ("apply_edit", ChangeKind.overwriteCode, ["path": "Sources/Payments/Ledger.swift", "content": String(repeating: "x", count: 2400)] as [String: Any], "Fix the rounding bug the failing test points at."),
+            ("delete_group", ChangeKind.removeNotesMarks, ["group": "legacy-adapters"], "The group is empty since the adapters moved to their own island."),
         ] {
             let p = ProposalQueue.Proposal(id: UUID(), session: session, agent: "Claude", client: "claude-ai 0.1.0", tool: tool,
-                                           toolClass: cls, summary: ProposalQueue.summary(tool, args), why: why, at: Date())
+                                           kind: cls, summary: ProposalQueue.summary(tool, args), why: why, at: Date())
             Task { _ = await queue.propose(p, wait: .seconds(30)) { nil } }
         }
         while queue.pending.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
         try render(PendingChangesView(queue: queue), NSSize(width: 560, height: 420), "pending-changes.png")
         let perms = ChangePermissions(defaults: UserDefaults(suiteName: "perm-render-\(UUID().uuidString)")!)
-        try render(Form { ChangePermissionsSection(permissions: perms) }.formStyle(.grouped), NSSize(width: 600, height: 520), "permissions.png")
+        try render(Form { ChangePermissionsSection(permissions: perms) }.formStyle(.grouped), NSSize(width: 600, height: 900), "permissions.png")
         XCTAssertEqual(queue.pending.count, 2)
         for p in queue.pending { queue.reject(p.id) }
     }
@@ -116,9 +116,9 @@ final class PendingChangesViewTests: XCTestCase {
 final class AgentToolbarTests: XCTestCase {
     func testTheRobotBadgeAndPopoverDraw() async throws {
         let queue = ProposalQueue()
-        for (tool, cls, why) in [("rename_symbol", ToolClass.change(.editCode), "Clearer name across the module."),
-                                 ("reset_layout", ToolClass.destructive, "Start the arrangement over.")] {
-            let p = ProposalQueue.Proposal(id: UUID(), session: UUID(), agent: "Claude", client: "claude-ai 0.1.0", tool: tool, toolClass: cls,
+        for (tool, cls, why) in [("rename_symbol", ChangeKind.editCode, "Clearer name across the module."),
+                                 ("reset_layout", ChangeKind.everythingAtOnce, "Start the arrangement over.")] {
+            let p = ProposalQueue.Proposal(id: UUID(), session: UUID(), agent: "Claude", client: "claude-ai 0.1.0", tool: tool, kind: cls,
                                            summary: ProposalQueue.summary(tool, ["name": "x"]), why: why, at: Date())
             Task { _ = await queue.propose(p, wait: .seconds(30)) { nil } }
         }

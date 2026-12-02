@@ -1,48 +1,90 @@
 import Foundation
 
 /// A kind of change an assistant can make — each **Allowed** (applies at once, its `why` logged) or **Ask me** (waits in
-/// Pending for the person) in Settings ▸ AI Agent. Verbinal's ChangeKind, for what Verbinal Code holds; plan:
-/// dev_info/agent-transparency-plan.md, B.
+/// Pending for the person) in Settings ▸ AI Agent, in Verbinal's two lists: what adds or changes, and what removes,
+/// replaces or stops. Verbinal's ChangeKind (canfar-mac VerbinalKit/Agents/ChangeKind.swift), for what Verbinal Code
+/// holds; plan: dev_info/verbinal-tools-parity-plan.md, L1.
 enum ChangeKind: String, CaseIterable, Codable, Sendable {
-    /// Slabs, groups, moving files between islands, plates, hidden folders — the authored layout (never the files).
+    // What adds or changes
     case layout
-    /// Notes, sprays and file marks, legend styles, pinned shapes.
     case notesMarks
-    /// Writing source files: edits, saves, renames, moving and extracting functions.
     case editCode
-    /// Opening, switching and closing repositories; the watcher and auto-save.
+    case newFiles
     case projects
+    case settings
+    case standingInstruction
+    // What removes, replaces or stops
+    case removeAssistantMade
+    case removeNotesMarks
+    case overwriteCode
+    case stopWork
+    case everythingAtOnce
 
+    /// Removes, replaces or stops something: what cannot simply be added back.
+    var isDestructive: Bool {
+        switch self {
+        case .layout, .notesMarks, .editCode, .newFiles, .projects, .settings, .standingInstruction: false
+        case .removeAssistantMade, .removeNotesMarks, .overwriteCode, .stopWork, .everythingAtOnce: true
+        }
+    }
+
+    /// Whether the person may allow it. What every later assistant is told always waits: text an assistant reads could
+    /// make it plant one.
+    var isSettable: Bool { self != .standingInstruction }
+
+    /// As in Verbinal: what adds goes ahead; editing code, switching projects and settings ask; what removes asks — but
+    /// for what an assistant made.
+    var allowedByDefault: Bool {
+        switch self {
+        case .layout, .notesMarks, .newFiles, .removeAssistantMade: true
+        case .editCode, .projects, .settings, .standingInstruction, .removeNotesMarks, .overwriteCode, .stopWork,
+             .everythingAtOnce: false
+        }
+    }
+
+    /// Its name, as the person reads it in Settings and Pending.
     var title: String {
         switch self {
         case .layout: "Layout & islands"
         case .notesMarks: "Notes, marks & legend"
         case .editCode: "Edit code"
-        case .projects: "Projects & settings"
+        case .newFiles: "New files in the repository"
+        case .projects: "Open or switch projects"
+        case .settings: "Verbinal Code's settings"
+        case .standingInstruction: "What every assistant is told"
+        case .removeAssistantMade: "Remove what an assistant made"
+        case .removeNotesMarks: "Remove notes, marks, groups and slabs"
+        case .overwriteCode: "Overwrite or delete code"
+        case .stopWork: "Close the repository"
+        case .everythingAtOnce: "Clear or reset everything at once"
         }
     }
 
+    /// One line on what it covers.
     var summary: String {
         switch self {
-        case .layout: "Slabs, groups, moving files between islands, plates, hidden folders — never the files themselves."
-        case .notesMarks: "Notes on code, sprays and file marks, legend styles, pinned shapes."
-        case .editCode: "Writing source files on disk: edits, saves, renames, moving or extracting a function."
-        case .projects: "Opening, switching or closing a repository; the watcher and auto-save."
+        case .layout: "Slabs, groups, moving files between islands, plates — the arrangement, never the files."
+        case .notesMarks: "Notes on code, sprays and file marks, legend styles and overrides, pinned shapes."
+        case .editCode: "Changing source files: edits, saves, renames, moving or extracting a function."
+        case .newFiles: "A new file in the repository — as a new file, never over one."
+        case .projects: "Opening a repository, or switching to another project."
+        case .settings: "The watcher, auto-save, skipped folders, where the layout is stored."
+        case .standingInstruction: "Guide tools and tool descriptions every later assistant reads. Always waits."
+        case .removeAssistantMade: "Anything an assistant made, as the record shows — never yours."
+        case .removeNotesMarks: "Your notes, sprays, legend styles and overrides, groups and slabs."
+        case .overwriteCode: "Replacing a whole file's contents."
+        case .stopWork: "Closing the open repository (unsaved edits are saved first)."
+        case .everythingAtOnce: "Resetting the whole layout, every plate, or the whole legend in one go."
         }
     }
 
-    /// Additive and undoable by hand: allowed. Writing code or switching what is open: asks.
-    var allowedByDefault: Bool {
-        switch self {
-        case .layout, .notesMarks: true
-        case .editCode, .projects: false
-        }
-    }
+    /// Why a change of this kind waits, as Pending says it.
+    var heldBecause: String { isSettable ? "\(title): Ask me" : "\(title): always asks" }
 }
 
-/// What a tool does — read, view, a kind of change, destructive, or the session itself. Declared once, here, for every
-/// tool (`ToolClassTests` fails on a tool without one). It decides whether a call applies at once, waits for the person,
-/// or needs a `why`. Verbinal's VerbClass, for this app.
+/// What a tool does — read, view, a kind of change, or the session itself. Declared once, here, for every tool
+/// (`ToolClassTests` fails on a tool without one); `resolve` refines a few by what the call touches. It decides whether
+/// a call applies at once, waits for the person, or needs a `why`. Verbinal's VerbClass, for this app.
 enum ToolClass: Equatable, Sendable {
     /// Returns data; changes nothing.
     case read
@@ -52,16 +94,11 @@ enum ToolClass: Equatable, Sendable {
     case session
     /// A change of this kind: applies at once when the person allows the kind, else waits for them.
     case change(ChangeKind)
-    /// Removes or resets what someone made: always waits for the person, who confirms twice.
-    case destructive
 
     /// It changes something, and so takes a `why`.
-    var proposesChange: Bool {
-        switch self {
-        case .change, .destructive: true
-        case .read, .view, .session: false
-        }
-    }
+    var proposesChange: Bool { if case .change = self { true } else { false } }
+
+    var kind: ChangeKind? { if case .change(let k) = self { k } else { nil } }
 
     var title: String {
         switch self {
@@ -69,19 +106,42 @@ enum ToolClass: Equatable, Sendable {
         case .view: "View"
         case .session: "Session"
         case .change(let kind): kind.title
-        case .destructive: "Removes or resets"
         }
     }
 
-    /// Every tool's class.
+    /// Every tool's class, before `resolve` looks at the call.
     nonisolated static func of(_ tool: String) -> ToolClass? { table[tool] }
+
+    /// The class of THIS call: a few tools' kind depends on what they touch — writing a file that is new or one that
+    /// exists; removing what an assistant made or what the person made (`madeByAssistant`, from the made-by record).
+    static func resolve(_ tool: String, _ args: [String: Any], fileExists: (String) -> Bool,
+                        madeByAssistant: (String) -> Bool) -> ToolClass? {
+        guard let base = of(tool) else { return nil }
+        func removing(_ key: String?) -> ToolClass {
+            guard let key, !key.isEmpty else { return base }
+            return madeByAssistant(key) ? .change(.removeAssistantMade) : base
+        }
+        switch tool {
+        case "apply_edit":
+            guard let path = args["path"] as? String, !path.isEmpty else { return base }
+            return fileExists(path) ? .change(.overwriteCode) : .change(.newFiles)
+        case "delete_note": return removing(args["id"] as? String)
+        case "delete_group": return removing((args["id"] as? String).map { "group:\($0)" })
+        case "delete_slab": return removing((args["id"] as? String).map { "slab:\($0)" })
+        case "clear_spray": return removing((args["path"] as? String).map { "spray:\($0)" })
+        case "clear_override": return removing((args["id"] as? String).map { "override:\($0)" })
+        case "clear_category_style": return removing((args["category"] as? String).map { "style:\($0)" })
+        default: return base
+        }
+    }
 
     nonisolated static let table: [String: ToolClass] = {
         var t: [String: ToolClass] = [:]
         func set(_ c: ToolClass, _ names: [String]) { for n in names { t[n] = c } }
         set(.session, ["start_session"])
         set(.read, [
-            "get_session_log", "list_session_logs", "list_proposals", "get_proposal", "list_apps", "search_tools", "man", "capture_view",
+            "get_session_log", "list_session_logs", "list_proposals", "get_proposal", "list_apps", "search_tools", "man",
+            "capture_view",
             "describe_app", "get_current_view", "get_repo_summary", "list_files", "list_functions", "read_file",
             "search_text", "get_structure", "get_node", "find_nodes", "get_dependencies", "find_definitions",
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",
@@ -105,23 +165,26 @@ enum ToolClass: Equatable, Sendable {
             "move_plate", "rotate_plate", "promote_directory", "create_group", "create_group_from_selection",
             "move_group", "apply_onion_layout", "scatter_group", "add_to_group", "remove_from_group", "rename_group",
             "create_slab", "update_slab", "set_slab_color", "set_slab_order", "set_slab_geometry", "assign_to_slab",
-            "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_dir_excluded", "set_island_style",
-            "layout_storage",
+            "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style",
         ])
         set(.change(.notesMarks), [
-            "add_note", "update_note", "set_spray", "mark_files", "clear_spray", "set_category_style",
-            "clear_category_style", "set_category_color", "set_instance_override", "set_function_type_style",
-            "clear_override", "set_construct",
+            "add_note", "update_note", "set_spray", "mark_files", "set_category_style", "set_category_color",
+            "set_instance_override", "set_function_type_style", "set_construct",
         ])
-        set(.change(.editCode), ["apply_edit", "save_file", "rename_symbol", "move_function", "extract_function", "edit_lines"])
-        set(.change(.projects), ["open_project", "load_repo", "close_repository", "set_watch", "set_autosave"])
-        set(.destructive, ["delete_note", "delete_group", "delete_slab", "reset_layout", "reset_plates", "reset_legend"])
+        set(.change(.editCode), ["save_file", "rename_symbol", "move_function", "extract_function", "edit_lines"])
+        set(.change(.overwriteCode), ["apply_edit"])   // resolved per call: a new path is New files
+        set(.change(.projects), ["open_project", "load_repo"])
+        set(.change(.settings), ["set_watch", "set_autosave", "set_dir_excluded", "layout_storage"])
+        set(.change(.stopWork), ["close_repository"])
+        set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
+                                         "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade
+        set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
         return t
     }()
 }
 
 /// What the person allows an assistant to do without asking, kind by kind: **Allowed** applies at once, **Ask me**
-/// waits in Pending. Destructive changes always ask. Kept in the person's preferences; Restore Defaults clears them.
+/// waits in Pending. Kept in the person's preferences; Restore Defaults clears them. Verbinal's ChangePermissions.
 @MainActor
 final class ChangePermissions: ObservableObject {
     static let shared = ChangePermissions(defaults: .standard)
@@ -132,16 +195,17 @@ final class ChangePermissions: ObservableObject {
     init(defaults: UserDefaults) { self.defaults = defaults }
 
     func allows(_ kind: ChangeKind) -> Bool {
-        defaults.object(forKey: Self.key(kind)) as? Bool ?? kind.allowedByDefault
+        kind.isSettable && (defaults.object(forKey: Self.key(kind)) as? Bool ?? kind.allowedByDefault)
     }
 
     func set(_ kind: ChangeKind, allowed: Bool) {
+        guard kind.isSettable else { return }
         if allowed == kind.allowedByDefault { defaults.removeObject(forKey: Self.key(kind)) }
         else { defaults.set(allowed, forKey: Self.key(kind)) }
         objectWillChange.send()
     }
 
-    var isDefault: Bool { ChangeKind.allCases.allSatisfy { allows($0) == $0.allowedByDefault } }
+    var isDefault: Bool { ChangeKind.allCases.allSatisfy { allows($0) == ($0.isSettable && $0.allowedByDefault) } }
 
     func restoreDefaults() {
         for kind in ChangeKind.allCases { defaults.removeObject(forKey: Self.key(kind)) }
@@ -153,7 +217,6 @@ final class ChangePermissions: ObservableObject {
         switch toolClass {
         case .read, .view, .session: true
         case .change(let kind): allows(kind)
-        case .destructive: false
         }
     }
 }

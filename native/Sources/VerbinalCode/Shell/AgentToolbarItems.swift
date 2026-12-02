@@ -74,7 +74,7 @@ struct AgentPopover: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(p.agent).font(.callout.weight(.medium))
-                                Text("· \(p.toolClass.title)").font(.caption).foregroundStyle(p.isDestructive ? .red : .secondary)
+                                Text("· \(p.kind.heldBecause)").font(.caption).foregroundStyle(p.isDestructive ? .red : .secondary)
                                 Spacer()
                                 Button("Reject") { queue.reject(p.id) }.controlSize(.small)
                                 Button(p.isDestructive ? "Apply…" : "Apply") {

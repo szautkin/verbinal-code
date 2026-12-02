@@ -47,8 +47,8 @@ final class ToolMapTests: XCTestCase {
 
     func testManSaysTheClassAndWhatACallWouldDoNow() throws {
         let edit = try json(try call("man", ["tool": "apply_edit"]).text)
-        XCTAssertEqual(edit["class"] as? String, "Edit code")
-        if !ChangePermissions.shared.allows(.editCode) {
+        XCTAssertEqual(edit["class"] as? String, "Overwrite or delete code", "apply_edit's listed kind; a new path resolves to New files")
+        if !ChangePermissions.shared.allows(.overwriteCode) {
             XCTAssertTrue((edit["now"] as? String ?? "").contains("waits for the person"), "\(edit["now"] ?? "")")
         }
         let required = ((edit["inputSchema"] as? [String: Any])?["required"] as? [String]) ?? []

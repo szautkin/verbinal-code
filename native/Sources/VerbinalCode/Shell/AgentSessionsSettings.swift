@@ -95,27 +95,15 @@ struct AutonomySection: View {
     }
 }
 
-/// Settings ▸ AI Agent ▸ What an assistant may do without asking: a row per kind of change, **Allowed** or **Ask me**;
-/// what removes or resets always asks. Verbinal's ChangePermissionsSection.
+/// Settings ▸ AI Agent ▸ What an assistant may do without asking / What removes, replaces or stops — Verbinal's two
+/// lists: a row per kind of change, **Allowed** or **Ask me**; "What every assistant is told" always asks.
+/// Verbinal's ChangePermissionsSection.
 struct ChangePermissionsSection: View {
     @ObservedObject var permissions: ChangePermissions = .shared
 
     var body: some View {
         Section {
-            ForEach(ChangeKind.allCases, id: \.self) { kind in
-                LabeledContent {
-                    Picker(kind.title, selection: Binding(get: { permissions.allows(kind) }, set: { permissions.set(kind, allowed: $0) })) {
-                        Text("Allowed").tag(true)
-                        Text("Ask me").tag(false)
-                    }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(kind.title)
-                        Text(kind.summary).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
+            ForEach(ChangeKind.allCases.filter { !$0.isDestructive }, id: \.self, content: row)
         } header: {
             Text("What an assistant may do without asking")
         } footer: {
@@ -123,23 +111,35 @@ struct ChangePermissionsSection: View {
                 .font(.caption2).foregroundStyle(.secondary)
         }
         Section {
-            LabeledContent {
-                Text("Always asks").foregroundStyle(.secondary)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Delete or reset")
-                    Text("Deleting a note, group or slab; resetting the layout, plates or legend.").font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            ForEach(ChangeKind.allCases.filter(\.isDestructive), id: \.self, content: row)
         } header: {
-            Text("What removes or resets")
+            Text("What removes, replaces or stops")
         } footer: {
             HStack(alignment: .top) {
-                Text("You confirm these twice. Every change an assistant makes carries its reason in the session log.")
+                Text("What an assistant made is told apart by its record; what you made never is. You confirm what removes a second time when you apply it from Pending.")
                     .font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 Button("Restore Defaults") { permissions.restoreDefaults() }
                     .controlSize(.small).disabled(permissions.isDefault)
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ kind: ChangeKind) -> some View {
+        LabeledContent {
+            if kind.isSettable {
+                Picker(kind.title, selection: Binding(get: { permissions.allows(kind) }, set: { permissions.set(kind, allowed: $0) })) {
+                    Text("Allowed").tag(true)
+                    Text("Ask me").tag(false)
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+            } else {
+                Text("Always asks").foregroundStyle(.secondary)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind.title)
+                Text(kind.summary).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

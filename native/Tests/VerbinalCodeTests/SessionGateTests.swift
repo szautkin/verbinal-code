@@ -160,17 +160,18 @@ private final class GateRig {
             VerbinalTool(name: "describe_app", description: "d", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "the app" }),
             VerbinalTool(name: "echo", description: "e", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "echo" }),
             VerbinalTool(name: "boom", description: "b", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in ToolOutcome.fail("it broke") }),
-            // Stand-ins for the three kinds of change: layout (allowed by default), code (asks), destructive (always asks).
+            // Stand-ins for kinds of change: layout (allowed by default), overwriting code (asks), removing (asks).
             VerbinalTool(name: "rename_group", description: "r", inputSchema: ["type": "object", "required": ["group"],
                          "properties": ["group": ["type": "string"]]], invoke: { a in "renamed \(a["group"] ?? "")" }),
             VerbinalTool(name: "apply_edit", description: "a", inputSchema: ["type": "object", "required": ["path"],
                          "properties": ["path": ["type": "string"], "content": ["type": "string"]]], invoke: { a in "wrote \(a["path"] ?? "")" }),
-            VerbinalTool(name: "delete_group", description: "d", inputSchema: ["type": "object", "required": ["group"],
-                         "properties": ["group": ["type": "string"]]], invoke: { a in "deleted \(a["group"] ?? "")" }),
+            VerbinalTool(name: "delete_group", description: "d", inputSchema: ["type": "object", "required": ["id"],
+                         "properties": ["id": ["type": "string"]]], invoke: { a in "deleted \(a["id"] ?? "")" }),   // as the real tool: `id`
         ]
         let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
         log = SessionLogStore(directory: logDir, now: { clock.now })
         server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals)
+        server.fileExists = { _ in true }          // apply_edit over an existing file: "Overwrite or delete code" (asks)
         (app, bridge) = InMemoryTransport.pair()
         inbox = Inbox(bridge)
         let server = server, app = app
@@ -391,17 +392,32 @@ final class ChangeGateTests: XCTestCase {
         XCTAssertTrue(reply.text.hasPrefix("rejected"), reply.text)
     }
 
-    func testWhatRemovesAlwaysAsksEvenWhenEverythingIsAllowed() async throws {
+    func testWhatRemovesAsksByDefaultSaysWhyAndAppliesOnceAllowed() async throws {
         let (rig, _) = try await allowedRig()
-        for kind in ChangeKind.allCases { rig.permissions.set(kind, allowed: true) }
-        let call = Task { try await rig.call(5, "delete_group", ["group": "g1", "why": "Unused."]) }
+        let call = Task { try await rig.call(5, "delete_group", ["id": "g1", "why": "Unused."]) }
         let p = try await pending(rig)
         XCTAssertTrue(p.isDestructive)
+        XCTAssertEqual(p.kind.heldBecause, "Remove notes, marks, groups and slabs: Ask me", "Pending says why it waits")
         rig.proposals.apply(p.id)
         let deleted = try await call.value
         XCTAssertEqual(deleted.text, "deleted g1")
-        let edit = try await rig.call(6, "apply_edit", ["path": "b.swift", "why": "Allowed now."])
-        XCTAssertEqual(edit.text, "wrote b.swift", "Edit code switched to Allowed: at once")
+        rig.permissions.set(.removeNotesMarks, allowed: true)
+        let again = try await rig.call(6, "delete_group", ["id": "g2", "why": "Unused too."])
+        XCTAssertEqual(again.text, "deleted g2", "Verbinal: every kind is settable — Allowed applies at once")
+        rig.permissions.set(.overwriteCode, allowed: true)
+        let edit = try await rig.call(7, "apply_edit", ["path": "b.swift", "why": "Allowed now."])
+        XCTAssertEqual(edit.text, "wrote b.swift")
+    }
+
+    func testANewFileAndAnAssistantsOwnWorkGoAheadByDefault() async throws {
+        let (rig, _) = try await allowedRig()
+        rig.server.fileExists = { _ in false }
+        let created = try await rig.call(5, "apply_edit", ["path": "brand-new.swift", "why": "A new helper."])
+        XCTAssertEqual(created.text, "wrote brand-new.swift", "New files in the repository: allowed by default")
+        rig.server.madeByAssistant = { $0 == "group:g-mine" }
+        let removed = try await rig.call(6, "delete_group", ["id": "g-mine", "why": "I made it by mistake."])
+        XCTAssertFalse(removed.isError == true, "removing what an assistant made: allowed by default — \(removed.text)")
+        XCTAssertTrue(rig.proposals.pending.isEmpty)
     }
 
     func testPastTheWaitItAnswersPendingAndTheAssistantCanFollowOrWithdrawIt() async throws {
@@ -438,7 +454,7 @@ final class ChangeGateTests: XCTestCase {
 
     func testADevelopmentHarnessAppliesChangesWithoutAskingAndSaysSo() async throws {
         let (rig, session) = try await allowedRig(autoApprove: true)
-        let reply = try await rig.call(5, "delete_group", ["group": "g1", "why": "QA."])
+        let reply = try await rig.call(5, "delete_group", ["id": "g1", "why": "QA."])
         XCTAssertEqual(reply.text, "deleted g1")
         let change = try XCTUnwrap(rig.log.read(session)?.entries.first { $0.kind == .change })
         XCTAssertTrue(change.line.contains("without asking"), change.line)
@@ -453,7 +469,7 @@ extension SessionLogTests {
         XCTAssertTrue(text.contains("Your session: \(session.uuidString)"), text)
         XCTAssertTrue(text.contains("The person's instructions: Only read."), text)
         XCTAssertTrue(text.contains("Your connection: claude-ai 0.1.0"), text)
-        XCTAssertTrue(text.contains("Edit code: waits for the person"), text)
+        XCTAssertTrue(text.contains("Edit code: waits for the person") && text.contains("New files in the repository: applies at once"), text)
     }
 }
 

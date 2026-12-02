@@ -61,7 +61,7 @@ final class MCPToolsTests: XCTestCase {
         let names = Set(VerbinalTools.all(model: .shared).map { $0.name })
         for tool in ["apply_edit", "save_file", "edit_lines", "rename_symbol", "move_function", "extract_function"] {
             XCTAssertTrue(names.contains(tool), tool)
-            XCTAssertEqual(ToolClass.of(tool), .change(.editCode), tool)
+            XCTAssertTrue([ChangeKind.editCode, .overwriteCode].contains(ToolClass.of(tool)?.kind), tool)   // apply_edit resolves per call
         }
         XCTAssertFalse(ChangeKind.editCode.allowedByDefault, "editing code asks the person unless they allow it")
     }

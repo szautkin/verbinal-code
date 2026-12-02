@@ -20,7 +20,8 @@ final class ProposalQueue: ObservableObject {
         let agent: String
         let client: String
         let tool: String
-        let toolClass: ToolClass
+        /// Its kind of change — what decided it waits (`kind.heldBecause`).
+        let kind: ChangeKind
         /// What it would do, in short: the tool's arguments with long values elided.
         let summary: String
         let why: String
@@ -29,7 +30,7 @@ final class ProposalQueue: ObservableObject {
         var decidedAt: Date?
         /// What applying it answered — "applied", or the failure.
         var result: String?
-        var isDestructive: Bool { toolClass == .destructive }
+        var isDestructive: Bool { kind.isDestructive }
     }
 
     enum Outcome {
@@ -134,7 +135,7 @@ struct PendingChangesView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("An assistant is asking to make changes", systemImage: "hand.raised")
                 .font(.title3.weight(.semibold))
-            Text("You set these kinds of change to Ask me (Settings ▸ AI Agent), and anything that removes or resets always asks.")
+            Text("Each waits because of your setting for its kind (Settings ▸ AI Agent ▸ What an assistant may do without asking).")
                 .font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -159,7 +160,7 @@ struct PendingChangesView: View {
                 HStack {
                     AgentIcon.image.foregroundStyle(.tint)
                     Text(p.agent).font(.callout.weight(.medium))
-                    Text("· \(p.toolClass.title)").font(.caption).foregroundStyle(p.isDestructive ? .red : .secondary)
+                    Text("· \(p.kind.heldBecause)").font(.caption).foregroundStyle(p.isDestructive ? .red : .secondary)
                     Spacer()
                     Text(p.at, format: .dateTime.hour().minute().second()).font(.caption).foregroundStyle(.secondary)
                 }

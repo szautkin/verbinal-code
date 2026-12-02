@@ -37,16 +37,28 @@ highlights, appearance — applies at once, like a click) · **a change of a kin
 
 ## What an assistant may change — the person's setting
 
-Settings ▸ AI Agent ▸ *What an assistant may do without asking* — each kind **Allowed** (applies at once, logged with
-its why) or **Ask me** (waits in **Pending Changes**: who asked, what it would do, why — Apply / Reject).
+Settings ▸ AI Agent — Verbinal's two lists, each kind **Allowed** (applies at once, logged with its why) or **Ask me**
+(waits in **Pending Changes**, which says why it waits). Some calls are classed by what they touch: writing a path that
+does not exist is *New files*, over an existing file *Overwrite or delete code*; removing something an assistant made
+is *Remove what an assistant made*, removing the person's is *Remove notes, marks, groups and slabs*.
 
-| Kind | Default | Tools |
+| What adds or changes | Default | Tools |
 |---|---|---|
-| Layout & islands | Allowed | slabs, groups, moving files between islands, plates, hidden folders, layout storage |
+| Layout & islands | Allowed | slabs, groups, moving files between islands, plates, island styles |
 | Notes, marks & legend | Allowed | notes, sprays and marks, legend styles and overrides, pinned shapes |
-| Edit code | **Ask me** | `apply_edit`, `save_file`, `edit_lines`, `rename_symbol`, `move_function`, `extract_function` |
-| Projects & settings | **Ask me** | `open_project`, `load_repo`, `close_repository`, `set_watch`, `set_autosave` |
-| Removes or resets | **Always asks** (confirmed twice) | `delete_note`, `delete_group`, `delete_slab`, `reset_layout`, `reset_plates`, `reset_legend` |
+| Edit code | Ask me | `save_file`, `edit_lines`, `rename_symbol`, `move_function`, `extract_function` |
+| New files in the repository | Allowed | `apply_edit` to a new path — never over a file |
+| Open or switch projects | Ask me | `open_project`, `load_repo` |
+| Verbinal Code's settings | Ask me | `set_watch`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
+| What every assistant is told | Always asks | the AI Guide's standing instructions |
+
+| What removes, replaces or stops | Default | Tools |
+|---|---|---|
+| Remove what an assistant made | Allowed | a removal of something an assistant made, as its record shows — never the person's |
+| Remove notes, marks, groups and slabs | Ask me | `delete_note`, `delete_group`, `delete_slab`, `clear_spray`, `clear_override`, `clear_category_style` |
+| Overwrite or delete code | Ask me | `apply_edit` over an existing file |
+| Close the repository | Ask me | `close_repository` |
+| Clear or reset everything at once | Ask me | `reset_layout`, `reset_plates`, `reset_legend` |
 
 A held call waits up to two minutes for the person: applied → the tool's own answer; rejected / withdrawn → a tool
 error saying so; no answer yet → `pending` with the proposal id. `list_proposals`, `get_proposal`, `withdraw_proposal`

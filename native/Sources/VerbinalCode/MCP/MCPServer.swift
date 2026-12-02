@@ -182,6 +182,18 @@ final class MCPServer {
     nonisolated let proposals: ProposalQueue
     /// How long a change waiting for the person holds the assistant's call before answering `pending`.
     var proposalWait: Duration = .seconds(120)
+    /// What `ToolClass.resolve` asks about a call: whether a repo-relative path names a file that exists (writing it is
+    /// "Overwrite or delete code", else "New files"), and whether an entity key names something an assistant made.
+    var fileExists: (String) -> Bool = { path in
+        guard let root = AppModel.shared.repo?.root, let url = AppActions.confinedURL(root: root, path: path) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+    var madeByAssistant: (String) -> Bool = { _ in false }
+
+    /// The class of this call — the static table, refined by what the call touches.
+    func resolvedClass(_ name: String, _ args: [String: Any]) -> ToolClass? {
+        ToolClass.resolve(name, args, fileExists: fileExists, madeByAssistant: madeByAssistant)
+    }
     init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil,
          permissions: ChangePermissions? = nil, proposals: ProposalQueue? = nil) {
         self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared; self.log = log ?? .shared
@@ -197,7 +209,7 @@ final class MCPServer {
             queue?.withdrawAll(of: id)                       // what it was still waiting on goes with it
         }
         queue.onProposed = { [weak logs] p in
-            logs?.decision(p.session, "Held for the person (\(p.toolClass.title)): \(p.summary)", why: p.why)
+            logs?.decision(p.session, "Held for the person — \(p.kind.heldBecause): \(p.summary)", why: p.why)
         }
         queue.onDecided = { [weak logs] p in
             switch p.state {
@@ -311,8 +323,9 @@ final class MCPServer {
             }
             let begun = Date()
             let response: Data?
-            if active, let toolClass = ToolClass.of(name), toolClass.proposesChange, byName[name] != nil {
-                response = await change(name, toolClass, obj, connection: connection, session: session)
+            if active, byName[name] != nil,
+               case .change(let kind)? = resolvedClass(name, params?["arguments"] as? [String: Any] ?? [:]) {
+                response = await change(name, kind, obj, connection: connection, session: session)
             } else if name == "describe_app" {
                 response = describeApp(obj["id"], params?["arguments"] as? [String: Any] ?? [:], connection: connection, session: session, frame: frame)
             } else if AgentSession.connectionTools.contains(name) {
@@ -329,13 +342,13 @@ final class MCPServer {
 
     /// A change: it needs a `why`. Allowed (the person's setting for its kind) → applied now and logged with the why;
     /// otherwise held in Pending, the call waiting a while for the person's Apply / Reject.
-    private func change(_ name: String, _ toolClass: ToolClass, _ obj: [String: Any], connection: UUID, session: UUID) async -> Data? {
+    private func change(_ name: String, _ kind: ChangeKind, _ obj: [String: Any], connection: UUID, session: UUID) async -> Data? {
         let id = obj["id"]
         var params = obj["params"] as? [String: Any] ?? [:]
         var args = params["arguments"] as? [String: Any] ?? [:]
         let why = (args.removeValue(forKey: "why") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !why.isEmpty else {
-            return toolError(id, "whyRequired — this is a change (\(toolClass.title)): say in `why`, in one sentence, why you make it. The person sees it, and your session's log keeps it.")
+            return toolError(id, "whyRequired — this is a change (\(kind.title)): say in `why`, in one sentence, why you make it. The person sees it, and your session's log keeps it.")
         }
         params["arguments"] = args
         var stripped = obj
@@ -352,19 +365,17 @@ final class MCPServer {
         }
         let summary = ProposalQueue.summary(name, args)
         let clip = String(why.prefix(300))
-        if approvals.autoApproves || permissions.appliesAtOnce(toolClass) {
+        if approvals.autoApproves || permissions.allows(kind) {
             let reply = handle(frame)
-            let how: String
-            if approvals.autoApproves { how = "applied without asking (a development build run with VERBINAL_MCP_AUTOAPPROVE)" }
-            else if case .change(let kind) = toolClass { how = "applied at once — the person allows “\(kind.title)”" }
-            else { how = "applied" }
+            let how = approvals.autoApproves ? "applied without asking (a development build run with VERBINAL_MCP_AUTOAPPROVE)"
+                                             : "applied at once — the person allows “\(kind.title)”"
             log.change(session, tool: name, summary: summary, why: clip, how: how, failed: Self.failure(in: reply))
             return reply
         }
         let c = agents.connection(connection)
         let agentName = approvals.approval(for: session)?.request.agent ?? c?.title ?? "An assistant"
         let proposal = ProposalQueue.Proposal(id: UUID(), session: session, agent: agentName, client: c?.client ?? "an unnamed client",
-                                              tool: name, toolClass: toolClass, summary: summary, why: clip, at: Date())
+                                              tool: name, kind: kind, summary: summary, why: clip, at: Date())
         switch await proposals.propose(proposal, wait: proposalWait, perform: { [weak self] in self?.handle(frame) }) {
         case .applied(let reply):
             return reply ?? toolError(id, "The person applied it, but it gave no answer.")
@@ -373,7 +384,7 @@ final class MCPServer {
         case .withdrawn:
             return toolError(id, "withdrawn — this change was withdrawn before the person answered.")
         case .stillPending:
-            let out: [String: Any] = ["pending": true, "proposal": proposal.id.uuidString, "kind": toolClass.title,
+            let out: [String: Any] = ["pending": true, "proposal": proposal.id.uuidString, "kind": kind.title, "heldBecause": kind.heldBecause,
                                       "note": "It waits in Pending for the person, who has not answered yet. get_proposal follows it; withdraw_proposal takes it back. It applies when they press Apply."]
             let text = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
@@ -399,8 +410,8 @@ final class MCPServer {
             if let r = c.relay { you += "; bridge pid \(r.pid), launched by \(r.parentName ?? "pid \(r.parentPID)"), from Verbinal Code \(r.version)" }
             lines.append(you + ".")
         }
-        let kinds = ChangeKind.allCases.map { "\($0.title): \(permissions.allows($0) ? "applies at once" : "waits for the person")" }
-        lines.append("Changes (each takes a `why`) — " + kinds.joined(separator: "; ") + "; anything that removes or resets always waits for the person.")
+        let kinds = ChangeKind.allCases.filter(\.isSettable).map { "\($0.title): \(permissions.allows($0) ? "applies at once" : "waits for the person")" }
+        lines.append("Changes (each takes a `why`) — " + kinds.joined(separator: "; ") + "; what every assistant is told always waits.")
         return reply(id, ["content": [["type": "text", "text": text + "\n" + lines.joined(separator: "\n")]], "isError": false])
     }
 
@@ -443,8 +454,8 @@ final class MCPServer {
             }
             let toolClass = ToolClass.of(t.name)
             let now: String = switch toolClass {
-            case .change(let kind)?: permissions.allows(kind) ? "applies at once (the person allows “\(kind.title)”)" : "waits for the person in Pending (“\(kind.title)”: Ask me)"
-            case .destructive?: "always waits for the person, who confirms it"
+            case .change(let kind)?:
+                permissions.allows(kind) ? "applies at once (the person allows “\(kind.title)”)" : "waits for the person in Pending (\(kind.heldBecause))"
             default: "applies at once"
             }
             let listed = Self.listing(t)
@@ -471,7 +482,7 @@ final class MCPServer {
         let iso = ISO8601DateFormatter()
         var out: [String: Any]
         func proposalJSON(_ p: ProposalQueue.Proposal) -> [String: Any] {
-            var o: [String: Any] = ["proposal": p.id.uuidString, "tool": p.tool, "kind": p.toolClass.title, "summary": p.summary,
+            var o: [String: Any] = ["proposal": p.id.uuidString, "tool": p.tool, "kind": p.kind.title, "heldBecause": p.kind.heldBecause, "summary": p.summary,
                                     "why": p.why, "state": p.state.rawValue, "at": iso.string(from: p.at), "yours": p.session == session]
             if let d = p.decidedAt { o["decidedAt"] = iso.string(from: d) }
             if let r = p.result { o["result"] = r }
@@ -649,9 +660,10 @@ final class MCPServer {
         props["why"] = ["type": "string", "description": "why you make this change, in one sentence — the person sees it, and your session's log keeps it"]
         schema["properties"] = props
         schema["required"] = ((schema["required"] as? [String]) ?? []) + ["why"]
-        let rule = toolClass == .destructive
-            ? " [Removes or resets: always waits for the person, who confirms it. Needs `why`.]"
-            : " [A change — \(toolClass.title): applies at once if the person allows this kind, otherwise waits for them in Pending. Needs `why`.]"
+        let kind = toolClass.kind ?? .layout
+        let rule = kind.isSettable
+            ? " [A change — \(kind.title)\(kind.isDestructive ? ", which removes, replaces or stops" : ""): applies at once if the person allows this kind, otherwise waits for them in Pending. Needs `why`.]"
+            : " [A change — \(kind.title): always waits for the person. Needs `why`.]"
         return ["name": tool.name, "description": tool.description + rule, "inputSchema": schema]
     }
 
