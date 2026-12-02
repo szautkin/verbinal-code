@@ -171,16 +171,25 @@ actor ResilientBridge {
     private func answerWhileClosed(id: Any, method: String, params: [String: Any]?) async {
         let message = configuration.notRunningMessage
         let handshakeText = [message, configuration.instructions].compactMap { $0 }.joined(separator: " ")
+        // I1: as the app — a version not spoken refused, a modern request answered in its shape, `initialize` negotiated.
+        let declared = MCPProtocol.declaredVersion(params)
+        if let declared, !MCPProtocol.supported.contains(declared) {
+            do { try await client.send(MCPProtocol.unsupported(id: id, requested: declared)) } catch { log("client send failed: \(error)") }
+            return
+        }
+        let modern = declared != nil || method == "server/discover"
         switch method {
+        case "server/discover":
+            await sendResult(id, MCPProtocol.discover(instructions: handshakeText), modern: method)
         case "initialize":
-            await sendResult(id, ["protocolVersion": params?["protocolVersion"] as? String ?? "2024-11-05",
+            await sendResult(id, ["protocolVersion": MCPProtocol.negotiated(params?["protocolVersion"] as? String),
                                   "capabilities": ["tools": ["listChanged": true]],
                                   "serverInfo": ["name": configuration.serverName, "version": configuration.serverVersion],
                                   "instructions": handshakeText])
         case "tools/list":
-            await sendResult(id, ["tools": manifest.load()])
+            await sendResult(id, ["tools": manifest.load()], modern: modern ? method : nil)
         case "tools/call":
-            await sendResult(id, ["content": [["type": "text", "text": message]], "isError": true])
+            await sendResult(id, ["content": [["type": "text", "text": message]], "isError": true], modern: modern ? method : nil)
         case "ping":
             await sendResult(id, [:])
         default:
@@ -322,8 +331,12 @@ actor ResilientBridge {
 
     // MARK: - Sending
 
-    private func sendResult(_ id: Any, _ result: [String: Any]) async {
-        await send(["jsonrpc": "2.0", "id": id, "result": result])
+    /// `modern`: the method of a modern request — its answer gets the modern shape.
+    private func sendResult(_ id: Any, _ result: [String: Any], modern method: String? = nil) async {
+        guard let method, let bytes = try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result]) else {
+            return await send(["jsonrpc": "2.0", "id": id, "result": result])
+        }
+        do { try await client.send(MCPProtocol.modernized(bytes, method: method)) } catch { log("client send failed: \(error)") }
     }
     private func sendError(_ id: Any, _ message: String) async {
         await send(["jsonrpc": "2.0", "id": id, "error": ["code": Self.serviceUnavailable, "message": message]])

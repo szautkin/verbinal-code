@@ -349,6 +349,22 @@ final class MCPServer {
         guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
               let method = obj["method"] as? String else { return handle(frame) }
         let params = obj["params"] as? [String: Any]
+        // I1: a modern request declares its version in `_meta`. One not spoken is refused, naming those that are; the
+        // first one opens a stateless client (no `initialize`); its answer has the modern shape.
+        let declared = MCPProtocol.declaredVersion(params)
+        if let declared, !MCPProtocol.supported.contains(declared) {
+            return obj["id"] == nil ? nil : MCPProtocol.unsupported(id: obj["id"], requested: declared)
+        }
+        if let declared, method != "server/discover", agents.connection(connection)?.protocolVersion == nil {
+            agents.initialized(connection, params: ["protocolVersion": declared, "clientInfo": MCPProtocol.declaredClient(params) ?? [:]])
+        }
+        let reply = await routed(obj, method: method, params: params, frame: frame, from: connection)
+        guard declared != nil || method == "server/discover" else { return reply }
+        return reply.map { MCPProtocol.modernized($0, method: method) }
+    }
+
+    private func routed(_ obj: [String: Any], method: String, params: [String: Any]?, frame: Data,
+                        from connection: UUID) async -> Data? {
         switch method {
         case AgentSession.relayNotification:
             agents.introduced(connection, params: params)
@@ -850,10 +866,12 @@ final class MCPServer {
         }
         let params = obj["params"] as? [String: Any] ?? [:]
         switch method {
+        case "server/discover":   // the modern stand-in for the handshake
+            return reply(id, MCPProtocol.discover(instructions: AgentSession.instructions + "\n\n" + Self.instructions))
         case "initialize":
             var serverInfo: [String: Any] = ["name": "verbinal-code", "version": "0.1"]
             serverInfo.merge(MCPServerIdentity.dict()) { a, _ in a }   // + pid / build / buildStamp (instance identity)
-            return reply(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2024-11-05",
+            return reply(id, ["protocolVersion": MCPProtocol.negotiated(params["protocolVersion"] as? String),
                               "serverInfo": serverInfo,
                               "instructions": AgentSession.instructions + "\n\n" + Self.instructions,
                               "capabilities": ["tools": ["listChanged": true]]])   // the bridge reports a change after the app restarts

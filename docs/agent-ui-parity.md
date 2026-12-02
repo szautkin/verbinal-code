@@ -137,6 +137,12 @@ Then restart the client, and turn on **Allow external AI agents** in Verbinal Co
 Diagnostics checks each link — agents allowed, server running, a bridge can find it, the Claude Desktop entry, leftover
 sockets, a live round trip — and fixes what it can.
 
+**MCP versions** (as Verbinal speaks them): 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25, negotiated at
+`initialize` (an unknown one is answered with 2025-11-25); and the stateless 2026-07-28 — each request declares its
+version in `_meta`, `server/discover` stands in for the handshake, results carry `resultType`, the server's identity and
+(for lists) `ttlMs`. A declared version not spoken is refused with -32022, naming those that are. The bridge answers
+the same while the app is closed.
+
 **Tracing a bridge.** `VERBINAL_MCP_TRACE=1` in the client's environment traces each frame the bridge relays to the
 client's log — direction, method, id, size; never the content.
 

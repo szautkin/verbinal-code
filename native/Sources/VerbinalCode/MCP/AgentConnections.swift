@@ -56,7 +56,9 @@ final class AgentConnections: ObservableObject {
         let name = (info?["name"] as? String).map { n in [n, info?["version"] as? String].compactMap { $0 }.joined(separator: " ") }
         update(id) {
             if let name, !name.isEmpty { $0.client = String(name.prefix(80)) }
-            $0.protocolVersion = params?["protocolVersion"] as? String
+            // What is spoken with it: a modern client's own version, else the one `initialize` negotiates.
+            let asked = params?["protocolVersion"] as? String
+            $0.protocolVersion = asked.flatMap { MCPProtocol.modern.contains($0) ? $0 : nil } ?? MCPProtocol.negotiated(asked)
         }
     }
 

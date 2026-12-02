@@ -974,3 +974,68 @@ final class EventsAndNavigationTests: XCTestCase {
         XCTAssertTrue(out.contains(#""copied":true"#), out)
     }
 }
+
+/// I1: MCP versions as Verbinal speaks them — negotiated, the stateless one, the unsupported refused — in the app and
+/// in the bridge while the app is closed.
+@MainActor
+final class ProtocolVersionTests: XCTestCase {
+    func testInitializeNegotiatesALegacyVersion() async throws {
+        let rig = try GateRig()
+        for (asked, answered) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2024-11-05"), ("2099-01-01", "2025-11-25"),
+                                  ("2026-07-28", "2025-11-25")] {
+            let reply = try await rig.raw(Int.random(in: 100...100_000), "initialize", ["protocolVersion": asked, "clientInfo": ["name": "c", "version": "1"]])
+            XCTAssertEqual((reply["result"] as? [String: Any])?["protocolVersion"] as? String, answered, asked)
+        }
+    }
+
+    func testAModernRequestIsAnsweredStatelesslyInItsShape() async throws {
+        let rig = try GateRig()
+        try await rig.bridge.send(AgentSession.relayIntroduction(secret: AgentSession.newRelaySecret(), identity: .current()))
+        let meta: [String: Any] = [MCPProtocol.Meta.protocolVersion: "2026-07-28",
+                                   MCPProtocol.Meta.clientInfo: ["name": "modern-client", "version": "2.0"]]
+        let discovered = try await rig.raw(1, "server/discover", ["_meta": meta])
+        let discover = try XCTUnwrap(discovered["result"] as? [String: Any])
+        XCTAssertEqual(discover["supportedVersions"] as? [String], MCPProtocol.supported)
+        XCTAssertEqual(discover["resultType"] as? String, "complete")
+        XCTAssertEqual(discover["ttlMs"] as? Int, MCPProtocol.listTTLMilliseconds)
+
+        let listed = try await rig.raw(2, "tools/list", ["_meta": meta])
+        let list = try XCTUnwrap(listed["result"] as? [String: Any])
+        XCTAssertFalse((list["tools"] as? [Any] ?? []).isEmpty)
+        XCTAssertEqual(list["cacheScope"] as? String, "private")
+        XCTAssertNotNil((list["_meta"] as? [String: Any])?[MCPProtocol.Meta.serverInfo])
+        let connection = try XCTUnwrap(rig.agents.connections.first)
+        XCTAssertEqual(connection.client, "modern-client 2.0", "no initialize: the client is known from its _meta")
+        XCTAssertEqual(connection.protocolVersion, "2026-07-28")
+    }
+
+    func testAVersionNotSpokenIsRefusedNamingThoseThatAre() async throws {
+        let rig = try GateRig()
+        let reply = try await rig.raw(3, "tools/list", ["_meta": [MCPProtocol.Meta.protocolVersion: "2030-01-01"]])
+        let error = try XCTUnwrap(reply["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? Int, MCPProtocol.unsupportedVersionCode)
+        XCTAssertEqual((error["data"] as? [String: Any])?["supported"] as? [String], MCPProtocol.supported)
+        XCTAssertEqual((error["data"] as? [String: Any])?["requested"] as? String, "2030-01-01")
+    }
+
+    func testTheBridgeNegotiatesTooWhileTheAppIsClosed() async throws {
+        let (assistant, bridgeSide) = InMemoryTransport.pair()
+        let inbox = Inbox(assistant)
+        let manifest = ResilientBridge.ManifestCache(urls: [URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-manifest-\(UUID().uuidString).json")])
+        var configuration = ResilientBridge.Configuration(serverVersion: "test", notRunningMessage: "Open Verbinal Code.",
+                                                          instructions: nil, identity: .current())
+        configuration.firstConnectGrace = .milliseconds(50)
+        let bridge = ResilientBridge(client: bridgeSide, connect: { nil }, manifest: manifest, configuration: configuration)
+        Task { await bridge.run() }
+        try await assistant.send(rpc(1, "initialize", ["protocolVersion": "2031-01-01"]))
+        let initialized = await inbox.next(where: { $0["id"] as? Int == 1 })
+        XCTAssertEqual((initialized?["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-11-25")
+        try await assistant.send(rpc(2, "server/discover", ["_meta": [MCPProtocol.Meta.protocolVersion: "2026-07-28"]]))
+        let discovered = await inbox.next(where: { $0["id"] as? Int == 2 })
+        XCTAssertEqual((discovered?["result"] as? [String: Any])?["supportedVersions"] as? [String], MCPProtocol.supported)
+        try await assistant.send(rpc(3, "tools/list", ["_meta": [MCPProtocol.Meta.protocolVersion: "1999-01-01"]]))
+        let refused = await inbox.next(where: { $0["id"] as? Int == 3 })
+        XCTAssertEqual((refused?["error"] as? [String: Any])?["code"] as? Int, MCPProtocol.unsupportedVersionCode)
+        await bridge.stop("test over")
+    }
+}
