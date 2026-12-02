@@ -277,7 +277,10 @@ final class MCPServer {
             }
             var active = false
             switch approvals.state(of: session) {
-            case .active: approvals.touch(session); active = true
+            case .active:
+                approvals.touch(session); active = true
+                AgentLiveActivity.shared.record(origin: agents.connection(connection)?.title ?? "an assistant", tool: name)
+                AgentSounds.shared.agentCalled()
             case .none(let why):
                 if !AgentSession.openBeforeSession.contains(name) {
                     return toolError(obj["id"], "sessionRequired — \(why) \(AgentSession.instructions)")
@@ -432,7 +435,6 @@ final class MCPServer {
         case "tools/call":
             let name = params["name"] as? String ?? ""
             guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
-            Task { @MainActor in AppModel.shared.noteMCPActivity(name) }   // flash the "an agent is driving" HUD
 
             let args = params["arguments"] as? [String: Any] ?? [:]
             if let missing = Self.missingRequired(args, schema: tool.inputSchema) {

@@ -24,7 +24,7 @@ let package = Package(
             // The Dock/About icon for the bare SPM binary (no .app bundle → no Info.plist icon):
             // main.swift sets NSApp.applicationIconImage from this at launch. The signed .app uses
             // Packaging/Assets.xcassets (AppIcon) via the Xcode target instead.
-            resources: [.copy("Resources/AppIcon.icns")]
+            resources: [.copy("Resources/AppIcon.icns"), .copy("Resources/Sounds")]
         ),
         // Test-only helpers shared across the suite (git shell-out, temp dirs, offscreen-render
         // pixel counting, JSON-RPC). XCTest is available to library targets on Apple platforms, so

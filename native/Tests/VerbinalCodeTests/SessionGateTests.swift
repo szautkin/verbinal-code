@@ -308,3 +308,14 @@ final class SessionLogTests: XCTestCase {
         XCTAssertTrue(store.delete([open], isOpen: { $0 == open }).isEmpty, "and the person cannot delete an open one either")
     }
 }
+
+extension SessionLogTests {
+    /// A4: an allowed call reaches Verbinal's "AI agent is working…" banner (when the person has it on).
+    func testAnAllowedCallShowsOnTheBanner() async throws {
+        let (rig, _) = try await allowedRig()
+        _ = try await rig.call(5, "echo")
+        guard AgentLiveActivity.shared.isEnabled else { throw XCTSkip("the activity snackbar is switched off here") }
+        XCTAssertEqual(AgentLiveActivity.shared.banner?.latestTool, "echo")
+        XCTAssertEqual(AgentLiveActivity.shared.banner?.origin, "claude-ai 0.1.0")
+    }
+}

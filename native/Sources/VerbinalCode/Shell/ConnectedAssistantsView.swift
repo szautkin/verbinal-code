@@ -67,3 +67,86 @@ private struct ConnectedAssistantRow: View {
         return "bridge pid \(r.pid) · launched by \(parent) · Verbinal Code \(r.version)\(r.build.map { " (\($0))" } ?? "")"
     }
 }
+
+/// "2 assistants" with Verbinal's robot while any is connected; a click lists them, each with Close. Verbinal's
+/// ConnectedAssistantsButton — there beside the activity bar, here at the board's bottom-right corner.
+struct ConnectedAssistantsButton: View {
+    @ObservedObject var agents: AgentConnections = .shared
+    @State private var showList = false
+
+    var body: some View {
+        let count = agents.connections.count
+        if count > 0 {
+            Button { showList.toggle() } label: {
+                Label { Text(count == 1 ? "1 assistant" : "\(count) assistants") } icon: { AgentIcon.image }
+                    .font(.caption)
+                    .padding(.horizontal, 10).frame(height: 24)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.quaternary))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("The assistants connected now")
+            .popover(isPresented: $showList, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Connected Assistants").font(.headline)
+                    ConnectedAssistantsList(agents: agents)
+                }
+                .padding(12)
+                .frame(width: 380)
+            }
+        }
+    }
+}
+
+/// "AI agent is working…" — Verbinal's top-of-window banner, shown on every call an assistant makes (reads too), with a
+/// running count; it goes a few seconds after the last call, or when dismissed. Generic on purpose: what matters is
+/// that an AI agent is driving the app; which client it is stays in Connected Assistants and the session log.
+struct AgentActivitySnackbar: View {
+    @ObservedObject var live: AgentLiveActivity = .shared
+
+    var body: some View {
+        VStack {
+            if let banner = live.banner {
+                content(banner)
+                    .id(banner.id)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                Spacer()
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: live.banner?.id)
+        .allowsHitTesting(live.banner != nil)
+    }
+
+    private func content(_ banner: AgentLiveActivity.Banner) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                AgentIcon.image
+                    .foregroundStyle(.tint)
+                    .font(.callout.weight(.semibold))
+                    .symbolEffect(.pulse, options: .repeating, isActive: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("AI agent is working…").font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(banner.count > 1 ? "\(banner.count) tool calls · \(banner.latestTool)" : banner.latestTool)
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        .contentTransition(.identity)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel("AI agent used \(banner.latestTool)")
+            Button { live.dismiss() } label: {
+                Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss agent activity")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.quaternary))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        .padding(.top, 8)
+        .accessibilityElement(children: .contain)
+    }
+}

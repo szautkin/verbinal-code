@@ -76,3 +76,21 @@ struct SessionInstructionsSection: View {
         approvals.defaultInstructions = draft
     }
 }
+
+/// Settings ▸ AI Agent ▸ Autonomy: how the app shows an assistant at work. Verbinal's Autonomy section.
+struct AutonomySection: View {
+    @ObservedObject var live: AgentLiveActivity = .shared
+    @ObservedObject var sounds: AgentSounds = .shared
+
+    var body: some View {
+        Section {
+            Toggle("Show activity snackbar", isOn: $live.isEnabled)
+            Toggle("Play a sound when an agent starts and stops", isOn: $sounds.isEnabled)
+        } header: {
+            Text("Autonomy")
+        } footer: {
+            Text("The activity snackbar flashes “AI agent is working…” at the top of the window on every call an assistant makes. The sounds mark an assistant starting to work and going quiet, so you notice it from another window.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}

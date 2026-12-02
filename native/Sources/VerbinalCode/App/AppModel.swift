@@ -397,13 +397,6 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
     }
 
-    // Agent/MCP activity HUD: every MCP tool dispatch bumps `mcpToolPulse` (the GUI flashes a badge so you can
-    // SEE when an agent is driving the 3D world) and records the tool name. Read-only to the UI; set only via
-    // `noteMCPActivity` from the MCP dispatcher (hopped to the main actor).
-    @Published private(set) var mcpToolPulse = 0
-    @Published private(set) var mcpLastTool = ""
-    @Published private(set) var mcpToolTotal = 0
-    func noteMCPActivity(_ tool: String) { mcpLastTool = tool; mcpToolPulse &+= 1; mcpToolTotal += 1 }
 
     /// Read-only structure graph (canonical NodeIDs) the MCP read tools query — the single source of
     /// truth aggregating files / functions / imported modules / call + external edges. Cached and
