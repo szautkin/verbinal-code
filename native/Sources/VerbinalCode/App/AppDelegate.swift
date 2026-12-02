@@ -4,7 +4,6 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var window: NSWindow!
-    private var settingsWindow: NSWindow?
     /// "An assistant wants to start a session" — shown whenever one asks (agent transparency, A2).
     private var sessionApprovalWindow: SessionApprovalWindow?
     private var helpWindow: NSWindow?
@@ -72,20 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppModel.shared.flushOverlaySave()
     }
 
-    @MainActor @objc private func showSettings() {
-        if settingsWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 580),
-                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = "Settings — AI Integration"
-            w.appearance = NSAppearance(named: .darkAqua)
-            w.contentView = NSHostingView(rootView: MCPSettingsView(model: .shared))
-            w.isReleasedWhenClosed = false
-            w.center()
-            settingsWindow = w
-        }
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
+    @MainActor @objc private func showSettings() { SettingsWindowController.shared.show() }
 
     @MainActor @objc private func openFolder() {
         AppModel.shared.promptAndLoad()
@@ -142,6 +128,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
+        // The rest of the standard app menu — what Verbinal (a SwiftUI app) gets from macOS, so both feel the same.
+        appMenu.addItem(.separator())
+        let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        services.submenu = NSMenu(title: "Services")
+        NSApp.servicesMenu = services.submenu
+        appMenu.addItem(services)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Verbinal Code", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Verbinal Code",
                         action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -269,11 +267,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         viewItem.submenu = viewMenu
         viewBarMenu = viewMenu
 
-        // Navigate menu — the camera verbs with proper menu equivalents.
+        // Go menu — Verbinal's name and keys: Home on ⌘0 (Verbinal's Landing), the areas on ⌘1…, then the camera verbs.
         let navItem = NSMenuItem()
         mainMenu.addItem(navItem)
-        let navMenu = NSMenu(title: "Navigate")
+        let navMenu = NSMenu(title: "Go")
         navItem.submenu = navMenu
+        let homeItem = NSMenuItem(title: "Home", action: #selector(goHome), keyEquivalent: "0")
+        homeItem.target = self
+        navMenu.addItem(homeItem)
+        navMenu.addItem(.separator())
+        for (i, area) in Self.goAreas.enumerated() {
+            let item = NSMenuItem(title: area.title, action: #selector(goToArea(_:)), keyEquivalent: "\(i + 1)")
+            item.target = self
+            item.tag = i
+            navMenu.addItem(item)
+        }
+        navMenu.addItem(.separator())
         // ⌃⌘← like Xcode's Back — ⌘[ belongs to Shift Left, ⌥⌘F to Find and Replace (both above).
         let back = NSMenuItem(title: "Back", action: #selector(navigateBack),
                               keyEquivalent: String(UnicodeScalar(UInt16(NSLeftArrowFunctionKey))!))
@@ -283,10 +292,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let frame = NSMenuItem(title: "Frame Selection", action: #selector(frameSelection), keyEquivalent: "j")
         frame.target = self
         navMenu.addItem(frame)
-        let home = NSMenuItem(title: "Home", action: #selector(goHome), keyEquivalent: "h")
-        home.keyEquivalentModifierMask = [.command, .option]
-        home.target = self
-        navMenu.addItem(home)
 
         // Window menu — the standard one (was missing entirely: no Minimize/Zoom).
         let windowItem = NSMenuItem()
@@ -295,16 +300,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowItem.submenu = windowMenu
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windowMenu
 
-        // Help menu — the controls reference (what the toolbar's "?" shows).
+        // Help menu — Verbinal's: in-app discovery first (the controls reference the toolbar's "?" shows, and setting
+        // up an AI agent), then the web help and a way to report an issue. macOS adds its search field on top.
         let helpItem = NSMenuItem()
         mainMenu.addItem(helpItem)
         let helpMenu = NSMenu(title: "Help")
         helpItem.submenu = helpMenu
-        let controls = NSMenuItem(title: "Verbinal Code Controls", action: #selector(showControlsHelp), keyEquivalent: "?")
+        let controls = NSMenuItem(title: "What Verbinal Code Can Do…", action: #selector(showControlsHelp), keyEquivalent: "")
         controls.target = self
         helpMenu.addItem(controls)
+        let connect = NSMenuItem(title: "Connect an AI Agent…", action: #selector(connectAnAgent), keyEquivalent: "")
+        connect.target = self
+        helpMenu.addItem(connect)
+        helpMenu.addItem(.separator())
+        let webHelp = NSMenuItem(title: "Verbinal Code Help", action: #selector(openWebHelp), keyEquivalent: "?")
+        webHelp.target = self
+        helpMenu.addItem(webHelp)
+        let report = NSMenuItem(title: "Report an Issue", action: #selector(reportIssue), keyEquivalent: "")
+        report.target = self
+        helpMenu.addItem(report)
         NSApp.helpMenu = helpMenu
 
         NSApp.mainMenu = mainMenu
@@ -334,8 +352,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for t in [BoardToggle.paradigmHue, .people, .watch] { menu.addItem(t.menuItem(m)) }
             menu.addItem(.separator())
             menu.addItem(ClosureMenuItem("Show Inspector", checked: m.inspectorVisible) { AppModel.shared.inspectorVisible.toggle() })
+            // The standard View items Verbinal has (macOS adds them to a SwiftUI app's View menu).
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Show Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: "t")
+                .keyEquivalentModifierMask = [.command, .option]
+            menu.addItem(withTitle: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: "")
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+                .keyEquivalentModifierMask = [.command, .control]
         }
     }
+
+    /// The right panel's areas, in the Go menu on ⌘1… — as Verbinal puts its areas on ⌘1….
+    static let goAreas: [(title: String, tab: AppModel.RightTab)] = [
+        ("Files", .files), ("Code", .code), ("Search", .search), ("Legend", .legend),
+        ("Selection", .selection), ("History", .history), ("Bases", .bases), ("Slabs", .slabs),
+    ]
+    @MainActor @objc private func goToArea(_ sender: NSMenuItem) {
+        guard Self.goAreas.indices.contains(sender.tag) else { return }
+        let m = AppModel.shared
+        if !m.inspectorVisible { m.inspectorVisible = true }
+        m.rightTab = Self.goAreas[sender.tag].tab
+    }
+    @MainActor @objc private func connectAnAgent() { SettingsWindowController.shared.show(.mcpClients) }
+    @MainActor @objc private func openWebHelp() { NSWorkspace.shared.open(AppLinks.help) }
+    @MainActor @objc private func reportIssue() { NSWorkspace.shared.open(AppLinks.reportIssue) }
 
     @MainActor @objc private func navigateBack() { AppModel.shared.navigateBack() }
     @MainActor @objc private func frameSelection() { AppModel.shared.frameSelectionOrHome() }

@@ -1,0 +1,185 @@
+import SwiftUI
+import AppKit
+
+/// Settings — the same window as Verbinal's: toolbar tabs (General, AI Agent, MCP Clients, About), each a grouped Form,
+/// with Verbinal's tab names and icons (plan: dev_info/verbinal-ui-parity-plan.md). Opened at a tab with
+/// `show(_:)`, as Verbinal's `settingsSection` does (Help ▸ Connect an AI Agent… → MCP Clients).
+enum SettingsSection: String, CaseIterable {
+    case general, agent, mcpClients, about
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .agent: "AI Agent"
+        case .mcpClients: "MCP Clients"
+        case .about: "About"
+        }
+    }
+
+    var image: NSImage? {
+        switch self {
+        case .general: NSImage(systemSymbolName: "gear", accessibilityDescription: title)
+        case .agent: AgentIcon.nsImage
+        case .mcpClients: NSImage(systemSymbolName: "network", accessibilityDescription: title)
+        case .about: NSImage(systemSymbolName: "info.circle", accessibilityDescription: title)
+        }
+    }
+
+    @MainActor var view: AnyView {
+        let model = AppModel.shared
+        let content: AnyView = switch self {
+        case .general: AnyView(GeneralSettingsTab(model: model))
+        case .agent: AnyView(AgentSettingsTab(model: model))
+        case .mcpClients: AnyView(MCPClientsSettingsTab(model: model))
+        case .about: AnyView(AboutSettingsTab())
+        }
+        return AnyView(content.frame(width: 600, height: 580))
+    }
+}
+
+@MainActor
+final class SettingsWindowController {
+    static let shared = SettingsWindowController()
+    private var window: NSWindow?
+    private var tabs: NSTabViewController?
+
+    /// Brings Settings forward — at `section`, or where the person left it.
+    func show(_ section: SettingsSection? = nil) {
+        if window == nil { build() }
+        if let section, let i = SettingsSection.allCases.firstIndex(of: section) { tabs?.selectedTabViewItemIndex = i }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func build() {
+        let tabs = NSTabViewController()
+        tabs.tabStyle = .toolbar
+        for section in SettingsSection.allCases {
+            let host = NSHostingController(rootView: section.view)
+            host.title = section.title
+            let item = NSTabViewItem(viewController: host)
+            item.label = section.title
+            item.image = section.image
+            item.identifier = section.rawValue
+            tabs.addTabViewItem(item)
+        }
+        let window = NSWindow(contentViewController: tabs)
+        window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.tabs = tabs
+        self.window = window
+    }
+}
+
+// MARK: - General
+
+struct GeneralSettingsTab: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Watch repositories for changes", isOn: $model.watchEnabled)
+                Toggle("Map huge repositories by folder", isOn: $model.aggregateHugeRepos)
+            } header: {
+                Text("Repositories")
+            } footer: {
+                Text("Watching redraws CodeWorld when files change on disk. A repository over 60,000 files opens with its folders as islands — open one to see the calls inside it; smaller ones get islands inferred from how the code depends on itself.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Auto-save code edits", isOn: $model.autosaveCodeEdits)
+            } header: {
+                Text("Editor")
+            }
+            Section {
+                Button("Show the Control Hints Again") { model.controlHintsSeen = false }
+                    .disabled(!model.controlHintsSeen)
+            } header: {
+                Text("Help")
+            } footer: {
+                Text("Help ▸ What Verbinal Code Can Do… lists every control.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - AI Agent
+
+/// Verbinal's Settings ▸ AI Agent: the server switch, who is connected, and the assistants' sessions.
+struct AgentSettingsTab: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Allow external AI agents", isOn: Binding(get: { model.mcpEnabled }, set: { model.setMCPEnabled($0) }))
+                HStack(spacing: 6) {
+                    Image(systemName: model.mcpRunning ? "circle.fill" : "circle")
+                        .font(.caption2).foregroundStyle(model.mcpRunning ? .green : .secondary)
+                    Text(model.mcpRunning ? "Server running" : "Server off").font(.caption).foregroundStyle(.secondary)
+                }
+                if model.mcpEnabled, !model.mcpRunning, let e = model.mcpError {
+                    Label(e, systemImage: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.orange)
+                }
+            } header: {
+                Text("MCP Server")
+            } footer: {
+                Text("When enabled, MCP-compatible AI clients (Claude Desktop, Claude Code, …) can call into Verbinal Code, which runs as a local MCP server on this Mac. Each assistant asks you for a session first; MCP Clients sets a client up.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            if model.mcpEnabled {
+                Section("Connected Assistants") { ConnectedAssistantsList() }
+                SessionsSection()
+                SessionInstructionsSection()
+                Section {
+                    LabeledContent("Socket") {
+                        Text(model.mcpSocketPath.map { ($0 as NSString).lastPathComponent } ?? "—")
+                            .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                } header: {
+                    Text("Diagnostics")
+                } footer: {
+                    Text("View live activity in Console.app via `log show --predicate 'subsystem == \"com.codebg.Verbinal.apps.code\"'`.")
+                        .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - About
+
+struct AboutSettingsTab: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            if let icon = NSApp.applicationIconImage { Image(nsImage: icon).resizable().frame(width: 96, height: 96) }
+            Text(AppInfo.name).font(.title.weight(.semibold))
+            Text(AppInfo.current.marketing == AppInfo.Version.development ? "Development build" : "Version \(AppInfo.current.display)")
+                .foregroundStyle(.secondary)
+            if let commit = AppInfo.current.commit {
+                Text("Built from commit \(commit)").font(.caption.monospaced()).foregroundStyle(.tertiary).textSelection(.enabled)
+            }
+            Text("Your repository as a living 3D world, with an editor built in — and an optional AI agent connection that stays on your Mac.")
+                .multilineTextAlignment(.center).frame(maxWidth: 420).padding(.top, 4)
+            Text(AppInfo.copyright + " · " + AppInfo.licenseLine).font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 460)
+            HStack(spacing: 12) {
+                Button("Verbinal Code Help") { NSWorkspace.shared.open(AppLinks.help) }
+                Button("Privacy Policy") { NSWorkspace.shared.open(AppLinks.privacy) }
+                Button("Report an Issue") { NSWorkspace.shared.open(AppLinks.reportIssue) }
+            }
+            .padding(.top, 6)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+        .background(Color(nsColor: .windowBackgroundColor))   // like the Form tabs: its own background, never see-through
+    }
+}

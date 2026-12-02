@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// MCP integration settings — turn the control surface on, register Verbinal Code with Claude Desktop /
-/// Claude Code (no hand-pasted JSON), and self-test. Mirrors canfar-mac's sandboxed flow: because the
-/// shipped app is sandboxed, registering Claude Desktop needs a one-time folder-access grant first.
-struct MCPSettingsView: View {
+/// Settings ▸ MCP Clients — Verbinal's tab for setting a client up: register Verbinal Code with Claude Desktop (no
+/// hand-pasted JSON), the Claude Code command, and a self-test. The App Store build is sandboxed, so registering
+/// Claude Desktop needs a one-time folder grant first.
+struct MCPClientsSettingsTab: View {
     @ObservedObject var model: AppModel
     private let svc = MCPIntegrationService()
 
@@ -15,63 +15,24 @@ struct MCPSettingsView: View {
     @State private var probe = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                enableSection
-                if model.mcpEnabled {
-                    GroupBox("Connected assistants") { ConnectedAssistantsList().padding(6) }
-                    GroupBox("Sessions") { AgentSessionsSettings().padding(6) }
-                    claudeDesktopSection
-                    claudeCodeSection
-                    verifySection
+        Form {
+            if !model.mcpEnabled {
+                Section {
+                    Text("Turn on Allow external AI agents first (AI Agent tab) — then set a client up here.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Turn On") { model.setMCPEnabled(true) }
                 }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            claudeDesktopSection
+            claudeCodeSection
+            verifySection
         }
-        .frame(width: 560, height: 600)
-        .background(Color.panelBackground)
+        .formStyle(.grouped)
         .onAppear { hasAccess = svc.hasConfigAccess; refreshProbe() }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "wand.and.rays").font(.title2).foregroundStyle(.tint)
-                Text("AI agent (MCP) integration").font(.headline)
-            }
-            Text("Let an MCP client (Claude Desktop / Claude Code) drive CodeWorld (the 3D map), the code view, and the shape legend. Verbinal Code stays private until you turn this on.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var enableSection: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: Binding(get: { model.mcpEnabled }, set: { model.setMCPEnabled($0) })) {
-                    Text("Allow external AI agents").font(.panelRowTitle)
-                }.toggleStyle(.switch)
-                HStack(spacing: 6) {
-                    Image(systemName: model.mcpRunning ? "circle.fill" : "circle")
-                        .font(.caption2).foregroundStyle(model.mcpRunning ? .green : .secondary)
-                    Text(model.mcpRunning ? "Server running" : "Server off")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let p = model.mcpSocketPath {
-                        Text("· \((p as NSString).lastPathComponent)").font(.caption2.monospaced()).foregroundStyle(.tertiary)
-                    }
-                }
-                if model.mcpEnabled, !model.mcpRunning, let e = model.mcpError {
-                    Label(e, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }.padding(6)
-        }
-    }
-
     private var claudeDesktopSection: some View {
-        GroupBox("Claude Desktop") {
+        Section("Claude Desktop") {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Adds a “\(MCPIntegrationService.serverKey)” entry to claude_desktop_config.json pointing at this app (a .bak backup is written first).")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -112,12 +73,12 @@ struct MCPSettingsView: View {
                     if let n = actionNote { Label(n, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green) }
                     if let e = actionError { Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red) }
                 }
-            }.padding(6)
+            }
         }
     }
 
     private var claudeCodeSection: some View {
-        GroupBox("Claude Code (CLI)") {
+        Section("Claude Code") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("~/.claude.json holds auth tokens, so run the official command instead (no folder grant needed):")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -127,12 +88,12 @@ struct MCPSettingsView: View {
                     Button("Copy") { svc.copy(svc.claudeCodeAddCommand()) }.controlSize(.small)
                 }
                 .padding(8).background(.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
-            }.padding(6)
+            }
         }
     }
 
     private var verifySection: some View {
-        GroupBox("Verify") {
+        Section("Verify") {
             HStack {
                 Button {
                     testing = true
@@ -146,7 +107,7 @@ struct MCPSettingsView: View {
                         .font(.caption).foregroundStyle(r.hasPrefix("OK") ? .green : .red)
                 }
                 Spacer()
-            }.padding(6)
+            }
         }
     }
 
