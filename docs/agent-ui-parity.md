@@ -40,9 +40,15 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
 | Select a tab, a segment or a list's entry, as a click would — never a button that acts | `select_ui` | view |
 | Open / close a folded section, a menu, the Inspector, or a window by name (Main Window, Session Logs, Pending Changes, About) | `open_ui` · `close_ui` | view |
 | Settings at a tab, to show where something is set (never changes a setting) | `open_settings` · `close_settings` | view |
+| The Go menu's areas — Home, Files, Code, Search, Legend, Selection, History, Bases, Slabs | `navigate_to` | view |
+| What you may be waiting on — your proposals arriving, applied (by the person or at once), rejected, withdrawn; your hints dismissed; a session ending; the repository opened, closed, changed on disk | `list_events` (`since_token`) | read |
+| Put a node id, a path or a snippet on the person's clipboard | `copy_to_clipboard` | view |
 
 The pointer is Verbinal's (accessibility read of the app's own windows, the hint overlay): it shows and navigates, and
-never presses a button that acts. The *Assistant Session* window is never a target. While the screen is locked macOS's
+never presses a button that acts. Hand tags (`stable: true`) hold across runs: `toolbar.agent` (opens the "AI Agent"
+popover), `toolbar.settings`, `toolbar.about`, `panel.tabs`, `settings.agent.allow`, `settings.agent.permission.<kind>`,
+`settings.agent.snackbar`, `settings.agent.sounds`, `settings.agent.activity.clear`,
+`settings.clients.claudeDesktop.register`. The *Assistant Session* window is never a target. While the screen is locked macOS's
 accessibility service does not answer, and the tools say so.
 
 Every tool has a class (`ToolClass`, enforced by `ToolClassTests`): **read** · **view** (camera, selection, panels,

@@ -127,6 +127,7 @@ struct AgentSettingsTab: View {
         Form {
             Section {
                 Toggle("Allow external AI agents", isOn: Binding(get: { model.mcpEnabled }, set: { model.setMCPEnabled($0) }))
+                    .pointable("settings.agent.allow")
                 HStack(spacing: 6) {
                     Image(systemName: model.mcpRunning ? "circle.fill" : "circle")
                         .font(.caption2).foregroundStyle(model.mcpRunning ? .green : .secondary)

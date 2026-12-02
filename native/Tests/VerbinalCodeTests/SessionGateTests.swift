@@ -160,6 +160,7 @@ private final class GateRig {
     let activity = AgentActivityHistory(file: nil)
     let audit = AgentAudit()
     let events = AppEvents()
+    let eventLog = AgentEventLog()
     let server: MCPServer
     let bridge: InMemoryTransport
     private let app: InMemoryTransport
@@ -196,6 +197,7 @@ private final class GateRig {
                              try? await Task.sleep(nanoseconds: 20_000_000)   // waits on the screen, as the real one does
                              return "screen read: \(a["kind"] as? String ?? "interactive")"
                          }),
+            VerbinalTool(name: "list_events", description: "e", inputSchema: ["type": "object", "properties": ["since_token": ["type": "string"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "explain_log_entry", description: "x", inputSchema: ["type": "object", "required": ["token"], "properties": ["token": ["type": "integer"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "export_session_log", description: "x", inputSchema: ["type": "object", "properties": ["format": ["type": "string"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "delete_session_logs", description: "x", inputSchema: ["type": "object", "properties": ["sessions": ["type": "array"], "allClosed": ["type": "boolean"]]], invoke: { _ in "via a connection" }),
@@ -206,7 +208,7 @@ private final class GateRig {
         let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
         log = SessionLogStore(directory: logDir, now: { clock.now })
         server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals,
-                           activity: activity, audit: audit, events: events)
+                           activity: activity, audit: audit, events: events, eventLog: eventLog)
         server.fileExists = { _ in true }          // apply_edit over an existing file: "Overwrite or delete code" (asks)
         server.work = work
         (app, bridge) = InMemoryTransport.pair()
@@ -901,5 +903,74 @@ final class UIPointerToolTests: XCTestCase {
         for window in ["Main Window", "Session Logs", "Pending Changes", "About Verbinal Code"] {
             XCTAssertTrue(names.contains(window), window)
         }
+    }
+}
+
+/// D-b: what an assistant polls (list_events), the Go menu's areas, the clipboard.
+@MainActor
+final class EventsAndNavigationTests: XCTestCase {
+    func testTheEventLogHandsOutRisingTokensAndSaysWhenOneHasExpired() {
+        let log = AgentEventLog(cap: 3)
+        for i in 1...5 { log.append("e\(i)") }
+        XCTAssertEqual(log.currentToken, 5)
+        XCTAssertEqual(log.since(0).events.map(\.kind), ["e3", "e4", "e5"])
+        XCTAssertFalse(log.since(0).expired, "from the start: whatever is kept")
+        XCTAssertEqual(log.since(3).events.map(\.kind), ["e4", "e5"])
+        XCTAssertFalse(log.since(2).expired, "e3 follows 2: nothing missed")
+        XCTAssertTrue(log.since(1).expired, "e2 dropped off the back")
+        XCTAssertTrue(log.since(5).events.isEmpty)
+    }
+
+    func testAnAssistantPollsWhatItWaitsOn() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        let session = try await rig.asking().id
+        rig.approvals.allow(session, instructions: "")
+        _ = try await answer.value
+        _ = try await rig.call(5, "rename_group", ["group": "g1", "why": "x"])                // allowed: applied at once
+        let call = Task { try await rig.call(6, "apply_edit", ["path": "a.swift", "why": "Fix."]) }
+        let deadline = Date().addingTimeInterval(3)
+        while rig.proposals.pending.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        let held = try XCTUnwrap(rig.proposals.pending.first)
+        rig.proposals.reject(held.id)
+        _ = try await call.value
+        rig.events.post("Opened repo: 3 files", tag: "repoOpened")
+
+        let polled = try await rig.call(7, "list_events")
+        let first = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(polled.text.utf8)) as? [String: Any])
+        let events = first["events"] as? [[String: Any]] ?? []
+        XCTAssertEqual(events.compactMap { $0["kind"] as? String }, ["proposalApplied", "proposalArrived", "proposalRejected", "repoOpened"])
+        XCTAssertEqual(events.first?["appliedBy"] as? String, "autoApply")
+        XCTAssertEqual(events[1]["proposalID"] as? String, held.id.uuidString)
+        XCTAssertEqual(events[2]["proposalID"] as? String, held.id.uuidString)
+        let next = try XCTUnwrap(first["nextToken"] as? String)
+
+        rig.approvals.end(session, why: .byPerson)
+        let later = rig.eventLog.since(Int(next) ?? 0).events
+        XCTAssertEqual(later.map(\.kind), ["sessionEnded"])
+        XCTAssertEqual(later.first?.fields["why"], "byPerson")
+    }
+
+    func testNavigateGoesWhereTheGoMenuGoes() {
+        let ui = UIPointerService.shared, m = AppModel.shared
+        m.inspectorVisible = false
+        XCTAssertFalse(ToolOutcome.isFailure(ui.navigate(["area": "Legend"])))
+        XCTAssertEqual(m.rightTab, .legend)
+        XCTAssertTrue(m.inspectorVisible, "the Inspector shows, as the Go menu does")
+        XCTAssertFalse(ToolOutcome.isFailure(ui.navigate(["area": "slabs"])))
+        XCTAssertEqual(m.rightTab, .slabs)
+        XCTAssertFalse(ToolOutcome.isFailure(ui.navigate(["area": "home"])))
+        let bad = ui.navigate(["area": "nowhere"])
+        XCTAssertTrue(ToolOutcome.isFailure(bad) && bad.contains("history"), bad)
+    }
+
+    func testCopyPutsTextOnTheClipboard() throws {
+        let board = NSPasteboard.general
+        let kept = board.string(forType: .string)
+        defer { board.clearContents(); if let kept { board.setString(kept, forType: .string) } }
+        let out = UIPointerService.shared.copy(["text": "fn:Sources/App.swift#main"])
+        XCTAssertFalse(ToolOutcome.isFailure(out))
+        XCTAssertEqual(board.string(forType: .string), "fn:Sources/App.swift#main")
+        XCTAssertTrue(out.contains(#""copied":true"#), out)
     }
 }

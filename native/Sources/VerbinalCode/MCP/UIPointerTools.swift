@@ -4,6 +4,7 @@
 //
 // Copyright (C) 2025-2026 Serhii Zautkin
 import AppKit
+import QuartzCore
 import Foundation
 
 // Showing the person — Verbinal's UI pointer (canfar-mac MCP/Tools/UIPointerTools.swift and
@@ -135,7 +136,13 @@ final class UIPointerService {
             "\(AppModel.shared.rightTab.rawValue)|\(SettingsWindowController.shared.currentSection?.rawValue ?? "")|\(UIPresentations.shared.shown.last?.name ?? "")"
         })
 
-    private init() { registerOpenables() }
+    private init() {
+        registerOpenables()
+        // A set of hints gone — the person read it, closed it, or the screen moved on: what list_events tells.
+        hints.dismissed.observe { d in
+            Task { @MainActor in AgentEventLog.shared.append("hintsDismissed", ["hintSet": d.set, "how": d.how.rawValue]) }
+        }
+    }
 
     /// A window's place on screen: the main window by its right-panel tab (`main.files`), Settings by its tab
     /// (`settings.agent`), a sheet by its window, another window by its title (`window.session-logs`).
@@ -507,6 +514,33 @@ final class UIPointerService {
                          message: !done ? "\(current.id) did not \(open ? "open" : "close")"
                              : open && menu ? "the menu waits for the person: they choose from it or press Esc" : nil)
         }
+    }
+
+    // MARK: navigate_to · copy_to_clipboard
+
+    func navigate(_ a: [String: Any]) -> String {
+        let wanted = UIPointerMatcher.normalise(a["area"] as? String ?? "")
+        let m = AppModel.shared
+        if wanted == "home" {
+            m.boardCamera?.goHome(now: CACurrentMediaTime())
+            return "home — the camera's home view"
+        }
+        guard let area = AppDelegate.goAreas.first(where: { UIPointerMatcher.normalise($0.title) == wanted || $0.tab.rawValue == wanted }) else {
+            return ToolOutcome.fail("no area \"\(a["area"] as? String ?? "")\" — home, " + AppDelegate.goAreas.map(\.tab.rawValue).joined(separator: ", "))
+        }
+        if !m.inspectorVisible { m.inspectorVisible = true }
+        m.rightTab = area.tab
+        return "\(area.title) — the right panel shows it (screen main.\(area.tab.rawValue))"
+    }
+
+    struct CopyOutput: Encodable, Sendable { let copied: Bool; let text: String }
+
+    func copy(_ a: [String: Any]) -> String {
+        let text = a["text"] as? String ?? ""
+        NSPasteboard.general.clearContents()
+        let copied = NSPasteboard.general.setString(text, forType: .string)
+        let out = Self.json(CopyOutput(copied: copied, text: text.count > 200 ? String(text.prefix(199)) + "…" : text))
+        return copied ? out : ToolOutcome.fail(out)
     }
 
     // MARK: open_settings · close_settings

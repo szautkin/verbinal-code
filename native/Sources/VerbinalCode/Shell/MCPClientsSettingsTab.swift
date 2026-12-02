@@ -67,6 +67,7 @@ struct MCPClientsSettingsTab: View {
                             catch { actionError = error.localizedDescription }
                         } label: { Label("Register with Claude Desktop", systemImage: "gearshape.2") }
                             .buttonStyle(.borderedProminent).controlSize(.small).disabled(!hasAccess)
+                            .pointable("settings.clients.claudeDesktop.register")
                         Button("Copy snippet") { svc.copy(svc.desktopSnippet()) }.controlSize(.small)
                         Button("Reveal") { svc.revealDesktopConfig() }.controlSize(.small)
                         Button("Open Claude") { svc.openClaude() }.controlSize(.small)

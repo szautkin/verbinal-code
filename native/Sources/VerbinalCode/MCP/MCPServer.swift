@@ -188,6 +188,8 @@ final class MCPServer {
     let activity: AgentActivityHistory
     let audit: AgentAudit
     let events: AppEvents
+    /// What `list_events` answers: what an assistant may be waiting on.
+    let eventLog: AgentEventLog
     /// How long a change waiting for the person holds the assistant's call before answering `pending`.
     var proposalWait: Duration = .seconds(120)
     /// What `ToolClass.resolve` asks about a call: whether a repo-relative path names a file that exists (writing it is
@@ -221,17 +223,20 @@ final class MCPServer {
     }
     init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil,
          permissions: ChangePermissions? = nil, proposals: ProposalQueue? = nil, activity: AgentActivityHistory? = nil,
-         audit: AgentAudit? = nil, events: AppEvents? = nil) {
+         audit: AgentAudit? = nil, events: AppEvents? = nil, eventLog: AgentEventLog? = nil) {
         self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared; self.log = log ?? .shared
         self.permissions = permissions ?? .shared; self.proposals = proposals ?? .shared
         self.activity = activity ?? .shared; self.audit = audit ?? .shared; self.events = events ?? .shared
+        self.eventLog = eventLog ?? .shared
+        let polled = self.eventLog
         self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let sessions = self.approvals, logs = self.log
         self.agents.onClosedByPerson = { [weak sessions] in sessions?.end($0, why: .closedByPerson) }
         sessions.onStarted = { [weak logs] in logs?.started($0) }
         sessions.onDeclined = { [weak logs] in logs?.declined($0) }
         let queue = self.proposals
-        sessions.onEnded = { [weak logs, weak sessions, weak queue] id, why, at in
+        sessions.onEnded = { [weak logs, weak sessions, weak queue, weak polled] id, why, at in
+            polled?.append("sessionEnded", ["session": id.uuidString, "why": why.rawValue], at: at)
             logs?.ended(id, why: why, at: at, idleMinutes: sessions?.idleMinutes ?? SessionApprovals.defaultIdleMinutes)
             queue?.withdrawAll(of: id)                       // what it was still waiting on goes with it
         }
@@ -241,8 +246,19 @@ final class MCPServer {
         }
         queue.onProposed = { _ in }   // the server logs the hold itself, with the call it came from
         let history = self.activity
-        queue.onDecided = { [weak logs, weak history] p in
+        queue.onDecided = { [weak logs, weak history, weak polled] p in
             let failed = p.result?.hasPrefix("failed") == true
+            let event: String? = switch p.state {
+            case .applied: failed ? "proposalFailed" : "proposalApplied"
+            case .rejected: "proposalRejected"
+            case .withdrawn: "proposalWithdrawn"
+            case .pending: nil
+            }
+            if let event {
+                var fields = ["proposalID": p.id.uuidString, "proposalKind": p.kind.rawValue, "tool": p.tool, "session": p.session.uuidString]
+                if p.state == .applied { fields["appliedBy"] = "person" }
+                polled?.append(event, fields)
+            }
             let outcome: AgentActivityEntry.Outcome? = switch p.state {
             case .applied: failed ? .failed : .appliedByPerson
             case .rejected: .rejected
@@ -438,12 +454,16 @@ final class MCPServer {
                        tag: approvals.autoApproves ? "allowed:development" : "allowed:\(kind.rawValue)")
             activity.append(AgentActivityEntry(at: Date(), session: session, agent: agentName, tool: name, kind: kind, summary: summary,
                                                outcome: failed != nil ? .failed : name == "undo_last_change" ? .undone : .applied))
+            eventLog.append(failed != nil ? "proposalFailed" : "proposalApplied",
+                            ["tool": name, "proposalKind": kind.rawValue, "session": session.uuidString, "appliedBy": "autoApply"])
             return reply
         }
         let proposal = ProposalQueue.Proposal(id: UUID(), session: session, agent: agentName, client: c?.client ?? "an unnamed client",
                                               tool: name, kind: kind, summary: summary, why: clip, at: Date(), frame: frame)
         log.decision(session, "Held for the person — \(kind.heldBecause): \(summary)", why: clip, call: call, proposal: proposal.id,
                      tag: "held:\(kind.rawValue)", retry: "later")
+        eventLog.append("proposalArrived", ["proposalID": proposal.id.uuidString, "proposalKind": kind.rawValue, "tool": name,
+                                            "session": session.uuidString, "originKind": "assistant"])
         switch await proposals.propose(proposal, wait: proposalWait, perform: apply) {
         case .applied(let reply):
             return reply ?? toolError(id, "The person applied it, but it gave no answer.")
@@ -708,6 +728,15 @@ final class MCPServer {
             out = ["session": session.uuidString, "agent": header.agent, "instructions": header.instructions,
                    "now": entries.last?.token ?? 0, "shown": min(shown.count, 500), "of": shown.count,
                    "entries": shown.suffix(500).map { Self.entryJSON($0, iso) }]
+        case "list_events":
+            let since = Int(args["since_token"] as? String ?? "") ?? (args["since_token"] as? NSNumber)?.intValue ?? 0
+            let (events, expired) = eventLog.since(since)
+            out = ["events": events.map { e -> [String: Any] in
+                       var o: [String: Any] = ["token": String(e.token), "occurredAtISO": iso.string(from: e.at), "kind": e.kind]
+                       for (k, v) in e.fields { o[k] = v }
+                       return o
+                   },
+                   "nextToken": String(eventLog.currentToken), "expired": expired]
         case "explain_log_entry":
             guard let (_, entries) = log.read(session) else { return toolError(id, "noLog — this session has no log yet.") }
             let token = (args["token"] as? NSNumber)?.intValue ?? Int(args["token"] as? String ?? "") ?? -1
@@ -1101,6 +1130,7 @@ enum MCPStdioBridge {
 extension MCPServer: AppEventListener {
     func appEvent(_ event: AppEvents.Event) {
         for s in approvals.active { log.app(s.session, event.line, tag: event.tag, who: event.who) }
+        eventLog.append(event.tag, ["line": event.line, "who": event.who.rawValue])
     }
     func workWillChangeByApp() { noticePersonChanges() }
     func workDidChangeByApp() { absorbWork() }

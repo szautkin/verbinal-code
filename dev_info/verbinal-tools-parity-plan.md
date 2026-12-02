@@ -4,7 +4,7 @@ User: "we need all tools" — parity with Verbinal (canfar-mac) for the AI-agent
 permissions + Pending, the tool map, capture_view, diagnostics, recipes, Settings / menus / toolbar / robot
 (dev_info/agent-transparency-plan.md, dev_info/verbinal-ui-parity-plan.md, docs/agent-ui-parity.md).
 
-**Progress.** J1 ✅ (failure convention) · L ✅ (Verbinal's kinds, two lists, per-call resolution, why it waits; who made it, undo, Pending across relaunch, the person never gated) · K ✅ (entry model: who, links, codes, retry; decisions; explain / export / delete; filters; the person's changes and other assistants'; app events; Activity History; audit stream + bridge trace) · D-a ✅ (Verbinal's pointer ported: list_ui_targets, point_at_ui, show/clear_ui_hints, select_ui, open/close_ui, open/close_settings; live on-screen check pending an unlocked screen) ·
+**Progress.** J1 ✅ (failure convention) · L ✅ (Verbinal's kinds, two lists, per-call resolution, why it waits; who made it, undo, Pending across relaunch, the person never gated) · K ✅ (entry model: who, links, codes, retry; decisions; explain / export / delete; filters; the person's changes and other assistants'; app events; Activity History; audit stream + bridge trace) · D-a ✅ (Verbinal's pointer ported: list_ui_targets, point_at_ui, show/clear_ui_hints, select_ui, open/close_ui, open/close_settings; live on-screen check pending an unlocked screen) · D-b ✅ (list_events, navigate_to, copy_to_clipboard, hand tags, the robot's popover by name) ·
 
 **Method.** Verbinal registers 287 tools; most are CANFAR's own domain (Portal sessions, VOSpace storage, FITS / cube /
 spectra, archive search, sign-in, endpoints) and have no Verbinal Code counterpart — this app has its own domain tools

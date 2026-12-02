@@ -84,8 +84,8 @@ struct AutonomySection: View {
 
     var body: some View {
         Section {
-            Toggle("Show activity snackbar", isOn: $live.isEnabled)
-            Toggle("Play a sound when an agent starts and stops", isOn: $sounds.isEnabled)
+            Toggle("Show activity snackbar", isOn: $live.isEnabled).pointable("settings.agent.snackbar")
+            Toggle("Play a sound when an agent starts and stops", isOn: $sounds.isEnabled).pointable("settings.agent.sounds")
         } header: {
             Text("Autonomy")
         } footer: {
@@ -133,6 +133,7 @@ struct ChangePermissionsSection: View {
                     Text("Ask me").tag(false)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
+                .pointable("settings.agent.permission.\(kind.rawValue)")
             } else {
                 Text("Always asks").foregroundStyle(.secondary)
             }
@@ -157,6 +158,7 @@ struct ActivityHistorySection: View {
                     .font(.callout)
                 Spacer()
                 Button("Clear", role: .destructive) { history.clear() }
+                    .pointable("settings.agent.activity.clear")
                     .controlSize(.small)
                     .disabled(history.entries.isEmpty)
                     .help("Erase the activity history (the session logs keep their own record)")

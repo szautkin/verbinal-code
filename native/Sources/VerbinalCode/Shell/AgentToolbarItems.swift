@@ -40,6 +40,8 @@ struct AgentToolbarButton: View {
         .help(count > 0 ? "Pending changes — what your assistant proposed that waits for your approval"
                         : "AI Agent — who is connected, what waits for you, the session logs")
         .popover(isPresented: $show, arrowEdge: .bottom) { AgentPopover(queue: queue, model: model) }
+        .pointable("toolbar.agent", opens: "AI Agent")
+        .uiPresented("AI Agent", .popover, isPresented: $show)   // open_ui / close_ui "AI Agent"
     }
 }
 
@@ -119,6 +121,7 @@ struct AgentPopover: View {
 struct SettingsToolbarButton: View {
     var body: some View {
         Button { SettingsWindowController.shared.show() } label: { Image(systemName: "gearshape").hitArea() }
+            .pointable("toolbar.settings")
             .buttonStyle(.borderless)
             .help("Open Settings (⌘,)")
             .accessibilityLabel("Settings")
@@ -129,6 +132,7 @@ struct SettingsToolbarButton: View {
 struct AboutToolbarButton: View {
     var body: some View {
         Button { (NSApp.delegate as? AppDelegate)?.showAbout() } label: { Image(systemName: "info.circle").hitArea() }
+            .pointable("toolbar.about")
             .buttonStyle(.borderless)
             .help("About Verbinal Code")
             .accessibilityLabel("About Verbinal Code")

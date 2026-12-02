@@ -103,6 +103,8 @@ enum VerbinalTools {
                  obj(["proposal": str("the proposal id")], required: ["proposal"])) { _ in "withdraw_proposal is answered over an MCP connection." },
             tool("undo_last_change", "Take back your own last change in this session — restores the layout, notes, marks or legend exactly as they were before it, and its made-by record. Refused when the work changed after it (by the person or another change — undoing would discard theirs), and for changes outside the authored work (code edits: the editor or git; projects; settings). A change of the kind “Remove what an assistant made” — never the person's own.",
                  obj()) { _ in "undo_last_change is answered over an MCP connection." },
+            tool("list_events", "Poll what you may be waiting on. Pass `since_token` (an earlier answer's `nextToken`) for only what is newer; `expired: true` means your token is older than the 500 kept — start again from \"\". Kinds: proposalArrived (your change waits in Pending), proposalApplied (`appliedBy`: person — from Pending — or autoApply — at once), proposalRejected, proposalWithdrawn, proposalFailed (each with `proposalID`, `proposalKind`, `tool`); hintsDismissed (the last hint of a set you showed went: `hintSet`, `how` — closed, timedOut, escape, screenChanged, elementGone, windowClosed, cleared, replaced — so a tour can wait on the person's reading); sessionEnded (`why`); and the app's — repoOpened, repoClosed, repoFailed, filesChanged, personSaved, overlayFileChanged, marksFileChanged (with its `line`).",
+                 obj(["since_token": str("Token from a previous answer; empty or absent reads from the start of what is kept.")])) { _ in "list_events is answered over an MCP connection." },
             tool("explain_log_entry", "One entry of your session's log in full — its links, its code and what it means (`meaning`), and the entries it came from (`causes`) and led to (`effects`): the call that held a change, the person's answer, the change itself.",
                  obj(["token": ["type": "integer", "description": "the entry's token, from get_session_log"]], required: ["token"])) { _ in "explain_log_entry is answered over an MCP connection." },
             tool("export_session_log", "Write your session's log to a file — text (as the Session Logs window exports it) or JSON Lines — and answer its path (in Verbinal Code's own container).",
@@ -446,6 +448,10 @@ enum VerbinalTools {
             tool("open_settings", "Open Settings — at a `section` (general | agent | mcpClients | about), or where the person left it — to show where something is set: point_at_ui then points at it. It never changes a setting; that is the person's.",
                  obj(["section": str("general | agent | mcpClients | about")])) { ui.openSettings($0) },
             tool("close_settings", "Close Settings.", obj()) { _ in ui.closeSettings() },
+            tool("navigate_to", "Go where the Go menu goes: `home` (the camera's home view, ⌘0) or an area of the right panel — Files, Code, Search, Legend, Selection, History, Bases, Slabs (⌘1…) — showing the Inspector if it is hidden. Then point_at_ui shows something there.",
+                 obj(["area": str("home | files | code | search | legend | selection | history | bases | slabs (or the menu's title)")], required: ["area"])) { ui.navigate($0) },
+            tool("copy_to_clipboard", "Put `text` on the person's clipboard — a node id, a path, a snippet, a command — for them to paste. `copied: false` means the clipboard refused it.",
+                 obj(["text": ["type": "string", "minLength": 1, "maxLength": 100000, "description": "What to copy."]], required: ["text"])) { ui.copy($0) },
         ]
     }
 

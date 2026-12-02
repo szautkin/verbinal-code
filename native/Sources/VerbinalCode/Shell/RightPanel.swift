@@ -27,6 +27,7 @@ struct RightPanel: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .labelStyle(.iconOnly)   // 8 tabs — icon-only so they all fit the panel (text labels overflowed/hid Slabs)
+            .pointable("panel.tabs")   // the pointer's: select_ui "Legend" picks a segment, as a click would
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
 
