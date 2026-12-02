@@ -83,7 +83,7 @@ follow them; a session that ends withdraws what it was waiting on.
 | Settings ▸ AI Agent ▸ Autonomy | the activity snackbar; agent sounds (start / stop) | — the person's alone |
 | Settings ▸ AI Agent ▸ Sessions | idle time; the allowed sessions; **End Session** | `describe_app` says the idle time |
 | Settings ▸ AI Agent ▸ Session Instructions | the default every session window starts from | the session's instructions come with `start_session` |
-| Settings ▸ AI Agent ▸ Session Logs | every session's log: filter, export (text / JSON Lines), delete, End Session | `get_session_log` (yours), `list_session_logs` |
+| Settings ▸ AI Agent ▸ Session Logs | every session's log: All · Changes · Decisions · Failures · Calls, who / why / rule / retry on each entry, export (text / JSON Lines), delete, End Session | `get_session_log` (yours; `only`, `who`, `about`, `text`, `from`, `to`, `since`), `explain_log_entry` (causes and effects through the entry's call and proposal links), `export_session_log`, `delete_session_logs` (a change — never an open session's), `list_session_logs` |
 | Settings ▸ MCP Clients | Diagnostics (each link, with a fix), Claude Desktop, Claude Code, other assistants, a setup prompt | — |
 | Help ▸ Connect an AI Agent… | opens Settings ▸ MCP Clients | — |
 

@@ -219,14 +219,13 @@ final class MCPServer {
             guard let frame = p.frame else { return nil }
             return self?.applyTracked(frame, tool: p.tool, kind: p.kind, session: p.session, agent: p.agent, why: p.why, summary: p.summary)
         }
-        queue.onProposed = { [weak logs] p in
-            logs?.decision(p.session, "Held for the person — \(p.kind.heldBecause): \(p.summary)", why: p.why)
-        }
+        queue.onProposed = { _ in }   // the server logs the hold itself, with the call it came from
         queue.onDecided = { [weak logs] p in
             switch p.state {
-            case .applied: logs?.change(p.session, tool: p.tool, summary: p.summary, why: p.why, how: "applied by the person", failed: p.result?.hasPrefix("failed") == true ? p.result : nil)
-            case .rejected: logs?.decision(p.session, "The person rejected: \(p.summary)", why: p.why)
-            case .withdrawn: logs?.decision(p.session, "Withdrawn before the person answered: \(p.summary)", why: p.why)
+            case .applied: logs?.change(p.session, tool: p.tool, summary: p.summary, why: p.why, how: "applied by the person",
+                                        failed: p.result?.hasPrefix("failed") == true ? p.result : nil, proposal: p.id, tag: "approved")
+            case .rejected: logs?.proposalEnded(p.session, "The person rejected: \(p.summary)", why: p.why, proposal: p.id, tag: "rejected", who: .person)
+            case .withdrawn: logs?.proposalEnded(p.session, "Withdrawn before the person answered: \(p.summary)", why: p.why, proposal: p.id, tag: "withdrawn", who: .assistant)
             case .pending: break
             }
         }
@@ -329,14 +328,17 @@ final class MCPServer {
                 AgentSounds.shared.agentCalled()
             case .none(let why):
                 if !AgentSession.openBeforeSession.contains(name) {
+                    // Lands only in a session that had a log (ended, not never-started): the refusal is a decision.
+                    log.decision(session, "Refused \(name): \(why)", tag: "refused:sessionRequired", retry: "afterStartSession")
                     return toolError(obj["id"], "sessionRequired — \(why) \(AgentSession.instructions)")
                 }
             }
             let begun = Date()
+            let callID = UUID()   // every entry this call causes carries it — explain_log_entry follows it
             let response: Data?
             if active, byName[name] != nil,
                case .change(let kind)? = resolvedClass(name, params?["arguments"] as? [String: Any] ?? [:]) {
-                response = await change(name, kind, obj, connection: connection, session: session)
+                response = await change(name, kind, obj, connection: connection, session: session, call: callID)
             } else if name == "describe_app" {
                 response = describeApp(obj["id"], params?["arguments"] as? [String: Any] ?? [:], connection: connection, session: session, frame: frame)
             } else if AgentSession.connectionTools.contains(name) {
@@ -344,7 +346,11 @@ final class MCPServer {
             } else {
                 response = handle(frame)
             }
-            if active { log.call(session, tool: name, failed: Self.failure(in: response), seconds: Date().timeIntervalSince(begun)) }
+            if active {
+                let pending = response.flatMap { String(data: $0, encoding: .utf8) }?.contains(#"\"pending\":true"#) == true
+                log.call(session, tool: name, failed: Self.failure(in: response), seconds: Date().timeIntervalSince(begun),
+                         call: callID, retry: pending ? "later" : nil)
+            }
             return response
         default: break
         }
@@ -353,12 +359,13 @@ final class MCPServer {
 
     /// A change: it needs a `why`. Allowed (the person's setting for its kind) → applied now and logged with the why;
     /// otherwise held in Pending, the call waiting a while for the person's Apply / Reject.
-    private func change(_ name: String, _ kind: ChangeKind, _ obj: [String: Any], connection: UUID, session: UUID) async -> Data? {
+    private func change(_ name: String, _ kind: ChangeKind, _ obj: [String: Any], connection: UUID, session: UUID, call: UUID) async -> Data? {
         let id = obj["id"]
         var params = obj["params"] as? [String: Any] ?? [:]
         var args = params["arguments"] as? [String: Any] ?? [:]
         let why = (args.removeValue(forKey: "why") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !why.isEmpty else {
+            log.decision(session, "Stopped \(name): a change needs a why", call: call, tag: "stopped:whyRequired", retry: "now")
             return toolError(id, "whyRequired — this is a change (\(kind.title)): say in `why`, in one sentence, why you make it. The person sees it, and your session's log keeps it.")
         }
         params["arguments"] = args
@@ -367,10 +374,10 @@ final class MCPServer {
         guard let frame = try? JSONSerialization.data(withJSONObject: stripped) else { return errorReply(id, -32603, "internal error") }
         // Malformed arguments fail now, not after the person pressed Apply.
         if let tool = byName[name] {
-            if let missing = Self.missingRequired(args, schema: tool.inputSchema) {
-                return errorReply(id, -32602, "Invalid params for \(name): missing required `\(missing)`")
-            }
-            if let problem = Self.invalidArgument(args, schema: tool.inputSchema) {
+            let problem = Self.missingRequired(args, schema: tool.inputSchema).map { "missing required `\($0)`" }
+                ?? Self.invalidArgument(args, schema: tool.inputSchema)
+            if let problem {
+                log.decision(session, "Stopped \(name) before Pending: \(problem)", call: call, tag: "stopped:invalidParams", retry: "no")
                 return errorReply(id, -32602, "Invalid params for \(name): \(problem)")
             }
         }
@@ -385,11 +392,14 @@ final class MCPServer {
             let reply = apply()
             let how = approvals.autoApproves ? "applied without asking (a development build run with VERBINAL_MCP_AUTOAPPROVE)"
                                              : "applied at once — the person allows “\(kind.title)”"
-            log.change(session, tool: name, summary: summary, why: clip, how: how, failed: Self.failure(in: reply))
+            log.change(session, tool: name, summary: summary, why: clip, how: how, failed: Self.failure(in: reply), call: call,
+                       tag: approvals.autoApproves ? "allowed:development" : "allowed:\(kind.rawValue)")
             return reply
         }
         let proposal = ProposalQueue.Proposal(id: UUID(), session: session, agent: agentName, client: c?.client ?? "an unnamed client",
                                               tool: name, kind: kind, summary: summary, why: clip, at: Date(), frame: frame)
+        log.decision(session, "Held for the person — \(kind.heldBecause): \(summary)", why: clip, call: call, proposal: proposal.id,
+                     tag: "held:\(kind.rawValue)", retry: "later")
         switch await proposals.propose(proposal, wait: proposalWait, perform: apply) {
         case .applied(let reply):
             return reply ?? toolError(id, "The person applied it, but it gave no answer.")
@@ -409,6 +419,7 @@ final class MCPServer {
     /// assistant change goes through here — at once, or later from Pending (also after a relaunch).
     func applyTracked(_ frame: Data, tool: String, kind: ChangeKind, session: UUID, agent: String, why: String, summary: String) -> Data? {
         if tool == "undo_last_change" { return undoLast(frame, session: session) }
+        if tool == "delete_session_logs" { return deleteLogs(frame, session: session) }
         let before = work?.authoredState, madeByBefore = work?.madeBy ?? [:]
         let reply = handle(frame)
         guard Self.failure(in: reply) == nil else { return reply }
@@ -430,6 +441,53 @@ final class MCPServer {
                               madeByBefore: madeByBefore, notUndoable: outside))
         undoSteps[session] = Array(steps.suffix(20))
         return reply
+    }
+
+    /// One log entry as the assistant reads it — with its links and codes.
+    static func entryJSON(_ e: SessionLogEntry, _ iso: ISO8601DateFormatter) -> [String: Any] {
+        var o: [String: Any] = ["token": e.token, "at": iso.string(from: e.at), "kind": e.kind.rawValue, "line": e.line]
+        if let w = e.who { o["who"] = w.rawValue }
+        if let t = e.tool { o["tool"] = t }
+        if let x = e.outcome { o["outcome"] = x }
+        if let w = e.why { o["why"] = w }
+        if let c = e.call { o["call"] = c.uuidString }
+        if let p = e.proposal { o["proposal"] = p.uuidString }
+        if let t = e.tag { o["tag"] = t }
+        if let r = e.retry { o["retry"] = r }
+        return o
+    }
+
+    /// What a decision's rule or a failure's tag means, in a sentence.
+    static func meaning(of tag: String) -> String {
+        let parts = tag.split(separator: ":", maxSplits: 1).map(String.init)
+        let kind = parts.count > 1 ? ChangeKind(rawValue: parts[1])?.title ?? parts[1] : ""
+        switch parts.first ?? "" {
+        case "allowed": return parts.count > 1 && parts[1] == "development"
+            ? "Applied without asking: a development build run with VERBINAL_MCP_AUTOAPPROVE."
+            : "Applied at once: the person allows “\(kind)” without asking."
+        case "held": return "Waited in Pending: the person set “\(kind)” to Ask me (or it always asks)."
+        case "approved": return "The person applied it from Pending."
+        case "rejected": return "The person rejected it in Pending; asking again the same way will not help."
+        case "withdrawn": return "Taken back before the person answered."
+        case "refused": return "Refused: there was no allowed session — call start_session."
+        case "stopped": return parts.count > 1 && parts[1] == "whyRequired"
+            ? "Stopped: a change needs a `why` — call again with one." : "Stopped before reaching the person: its arguments were invalid."
+        default: return "The call failed: \(tag)."
+        }
+    }
+
+    /// `delete_session_logs` — the person's record, removed only through permissions; never an open session's.
+    private func deleteLogs(_ frame: Data, session: UUID) -> Data? {
+        let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any]
+        let args = (obj?["params"] as? [String: Any])?["arguments"] as? [String: Any] ?? [:]
+        let isOpen: (UUID) -> Bool = { [approvals] in approvals.approval(for: $0) != nil }
+        let asked: [UUID] = (args["allClosed"] as? Bool == true) ? log.list().map(\.id)
+            : ((args["sessions"] as? [Any]) ?? []).compactMap { ($0 as? String).flatMap(UUID.init(uuidString:)) }
+        guard !asked.isEmpty else { return toolError(obj?["id"], "nothingToDelete — pass `sessions` (ids from list_session_logs) or `allClosed: true`.") }
+        let gone = log.delete(asked, isOpen: isOpen)
+        let kept = asked.filter { !gone.contains($0) && isOpen($0) }
+        let text = "deleted \(gone.count) session log(s)" + (kept.isEmpty ? "" : "; kept \(kept.count) of open sessions (never deleted)")
+        return reply(obj?["id"], ["content": [["type": "text", "text": text]], "isError": false])
     }
 
     /// `undo_last_change`: the session's last applied change, taken back — only if nothing changed since (the person's
@@ -568,25 +626,38 @@ final class MCPServer {
             }
         case "get_session_log":
             guard let (header, entries) = log.read(session) else { return toolError(id, "noLog — this session has no log yet.") }
-            let only = args["only"] as? String ?? "all"
             let since = (args["since"] as? NSNumber)?.intValue ?? Int(args["since"] as? String ?? "") ?? 0
-            let shown = entries.filter { $0.token > since }.filter { e in
-                switch only {
-                case "changes": e.kind == .change || e.kind == .decision
-                case "failures": e.isFailure
-                case "calls": e.kind == .call
-                default: true
-                }
-            }
+            let filter = SessionLogFilter(only: args["only"] as? String, who: args["who"] as? String, about: args["about"] as? String,
+                                          text: args["text"] as? String,
+                                          from: (args["from"] as? String).flatMap(iso.date(from:)), to: (args["to"] as? String).flatMap(iso.date(from:)))
+            let shown = entries.filter { $0.token > since && filter.keeps($0) }
             out = ["session": session.uuidString, "agent": header.agent, "instructions": header.instructions,
                    "now": entries.last?.token ?? 0, "shown": min(shown.count, 500), "of": shown.count,
-                   "entries": shown.suffix(500).map { e -> [String: Any] in
-                       var o: [String: Any] = ["token": e.token, "at": iso.string(from: e.at), "kind": e.kind.rawValue, "line": e.line]
-                       if let t = e.tool { o["tool"] = t }
-                       if let x = e.outcome { o["outcome"] = x }
-                       if let w = e.why { o["why"] = w }
-                       return o
-                   }]
+                   "entries": shown.suffix(500).map { Self.entryJSON($0, iso) }]
+        case "explain_log_entry":
+            guard let (_, entries) = log.read(session) else { return toolError(id, "noLog — this session has no log yet.") }
+            let token = (args["token"] as? NSNumber)?.intValue ?? Int(args["token"] as? String ?? "") ?? -1
+            guard let entry = entries.first(where: { $0.token == token }) else {
+                return toolError(id, "noEntry — no entry \(token) in your session's log (get_session_log lists them).")
+            }
+            let related = entries.filter { e in
+                e.token != token && ((entry.call != nil && e.call == entry.call) || (entry.proposal != nil && e.proposal == entry.proposal))
+            }
+            var o = Self.entryJSON(entry, iso)
+            if let tag = entry.tag { o["meaning"] = Self.meaning(of: tag) }
+            o["causes"] = related.filter { $0.token < token }.map { Self.entryJSON($0, iso) }
+            o["effects"] = related.filter { $0.token > token }.map { Self.entryJSON($0, iso) }
+            out = o
+        case "export_session_log":
+            let format = (args["format"] as? String) == "jsonl" ? SessionLogStore.ExportFormat.jsonLines : .text
+            guard let data = log.export(session, as: format) else { return toolError(id, "noLog — this session has no log yet.") }
+            let dir = AppContainer.writableBase.appendingPathComponent("Exports", isDirectory: true)
+            let file = dir.appendingPathComponent("session-\(session.uuidString.prefix(8)).\(format == .text ? "txt" : "jsonl")")
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+            } catch { return toolError(id, "exportFailed — \(error.localizedDescription)") }
+            out = ["path": file.path, "bytes": data.count, "format": format == .text ? "text" : "jsonl"]
         default:   // list_session_logs
             out = ["logs": log.list().prefix(100).map { s -> [String: Any] in
                 var o: [String: Any] = ["session": s.id.uuidString, "agent": s.header.agent, "client": s.header.client,
@@ -929,5 +1000,32 @@ enum MCPStdioBridge {
         \(probed)
 
         """
+    }
+}
+
+/// get_session_log's filters (Verbinal's `only`, `who`, `about`, `text`, `from`, `to`) — one place the person's view and
+/// the assistant's tool both use.
+struct SessionLogFilter {
+    var only: String? = nil
+    var who: String? = nil
+    var about: String? = nil
+    var text: String? = nil
+    var from: Date? = nil
+    var to: Date? = nil
+
+    func keeps(_ e: SessionLogEntry) -> Bool {
+        switch only ?? "all" {
+        case "changes": guard e.kind == .change else { return false }
+        case "decisions": guard e.kind == .decision || e.kind == .proposal else { return false }
+        case "failures": guard e.isFailure else { return false }
+        case "calls": guard e.kind == .call else { return false }
+        default: break
+        }
+        if let who, e.who?.rawValue != who { return false }
+        if let about, e.tool != about { return false }
+        if let text, !text.isEmpty, !e.line.localizedCaseInsensitiveContains(text), !(e.why ?? "").localizedCaseInsensitiveContains(text) { return false }
+        if let from, e.at < from { return false }
+        if let to, e.at > to { return false }
+        return true
     }
 }

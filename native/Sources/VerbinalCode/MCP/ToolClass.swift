@@ -71,7 +71,7 @@ enum ChangeKind: String, CaseIterable, Codable, Sendable {
         case .settings: "The watcher, auto-save, skipped folders, where the layout is stored."
         case .standingInstruction: "Guide tools and tool descriptions every later assistant reads. Always waits."
         case .removeAssistantMade: "Anything an assistant made, as the record shows — never yours."
-        case .removeNotesMarks: "Your notes, sprays, legend styles and overrides, groups and slabs."
+        case .removeNotesMarks: "Your notes, sprays, legend styles and overrides, groups, slabs and session logs."
         case .overwriteCode: "Replacing a whole file's contents."
         case .stopWork: "Closing the open repository (unsaved edits are saved first)."
         case .everythingAtOnce: "Resetting the whole layout, every plate, or the whole legend in one go."
@@ -179,7 +179,10 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
                                          "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade
         set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
-        set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
+        set(.change(.removeAssistantMade), ["undo_last_change"])
+        set(.read, ["explain_log_entry"])
+        set(.view, ["export_session_log"])   // writes into the app's own container, never the person's work
+        set(.change(.removeNotesMarks), ["delete_session_logs"])   // takes back the assistant's own last change
         return t
     }()
 }

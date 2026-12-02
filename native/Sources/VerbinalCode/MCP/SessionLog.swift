@@ -17,8 +17,13 @@ struct SessionLogEntry: Codable, Equatable, Identifiable, Sendable {
         case app
         /// The session ended, and why.
         case ended
+        /// A held change that did not apply: rejected or withdrawn (Verbinal's `proposal` kind).
+        case proposal
+        /// Work that is not a change: a long load, an analysis (the activity bar's tasks).
+        case task
     }
-    enum Who: String, Codable, Sendable { case assistant, person, app }
+    /// Who, as the session's reader sees it — Verbinal's: this assistant, another one, the person, the app.
+    enum Who: String, Codable, Sendable { case assistant, anotherAssistant, person, app }
 
     /// Its place in the session; an assistant reads what is new with `since`.
     var token: Int
@@ -32,6 +37,14 @@ struct SessionLogEntry: Codable, Equatable, Identifiable, Sendable {
     var outcome: String?
     var seconds: Double?
     var why: String?
+    /// Links (Verbinal's): the call this entry belongs to, and the proposal it concerns — explain_log_entry follows them.
+    var call: UUID?
+    var proposal: UUID?
+    /// A code (Verbinal's): a decision's rule ("held:editCode", "allowed:layout", "refused:sessionRequired") or a
+    /// failure's tag.
+    var tag: String?
+    /// Whether asking again can help: now · later · afterStartSession · no.
+    var retry: String?
 
     var id: Int { token }
     var isFailure: Bool { outcome == "failed" }
@@ -276,23 +289,39 @@ extension SessionLogStore {
         append(session, SessionLogEntry(token: 0, at: at, kind: .ended, line: line, who: why == .idle ? .app : .person))
     }
 
-    func call(_ session: UUID, tool: String, failed: String?, seconds: Double) {
+    func call(_ session: UUID, tool: String, failed: String?, seconds: Double, call: UUID? = nil, retry: String? = nil) {
         let time = seconds < 1 ? String(format: "%.0f ms", seconds * 1000) : String(format: "%.1f s", seconds)
         let line = failed.map { "\(tool) — failed in \(time): \(String($0.prefix(200)))" } ?? "\(tool) — done in \(time)"
         append(session, SessionLogEntry(token: 0, at: now(), kind: .call, line: line, who: .assistant, tool: tool,
-                                        outcome: failed == nil ? "done" : "failed", seconds: seconds))
+                                        outcome: failed == nil ? "done" : "failed", seconds: seconds, call: call,
+                                        tag: failed.flatMap(Self.failureTag), retry: retry))
     }
 
-    /// A change the assistant made, with its why and how it came to apply.
-    func change(_ session: UUID, tool: String, summary: String, why: String, how: String, failed: String?) {
+    /// A change, with its why and how it came to apply — the assistant's, or the person's applying it from Pending.
+    func change(_ session: UUID, tool: String, summary: String, why: String, how: String, failed: String?,
+                call: UUID? = nil, proposal: UUID? = nil, tag: String? = nil, who: SessionLogEntry.Who = .assistant) {
         let line = failed.map { "\(summary) — \(how), but it failed: \(String($0.prefix(200)))" } ?? "\(summary) — \(how)"
-        append(session, SessionLogEntry(token: 0, at: now(), kind: .change, line: line, who: .assistant, tool: tool,
-                                        outcome: failed == nil ? "done" : "failed", why: why))
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .change, line: line, who: who, tool: tool,
+                                        outcome: failed == nil ? "done" : "failed", why: why, call: call, proposal: proposal, tag: tag))
     }
 
-    /// A rule the app applied, or the person's answer to a held change.
-    func decision(_ session: UUID, _ line: String, why: String? = nil) {
-        append(session, SessionLogEntry(token: 0, at: now(), kind: .decision, line: line, who: .app, why: why))
+    /// A rule the app applied (held, refused, stopped), with its code.
+    func decision(_ session: UUID, _ line: String, why: String? = nil, call: UUID? = nil, proposal: UUID? = nil,
+                  tag: String? = nil, retry: String? = nil) {
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .decision, line: line, who: .app, why: why,
+                                        call: call, proposal: proposal, tag: tag, retry: retry))
+    }
+
+    /// A held change that did not apply — the person rejected it, or the assistant withdrew it.
+    func proposalEnded(_ session: UUID, _ line: String, why: String?, proposal: UUID, tag: String, who: SessionLogEntry.Who) {
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .proposal, line: line, who: who, outcome: tag, why: why,
+                                        proposal: proposal, tag: tag, retry: tag == "rejected" ? "no" : nil))
+    }
+
+    /// A failure's tag: the first word of the tool's error when it is one ("sessionRequired", "rejected"), else "failed".
+    nonisolated static func failureTag(_ message: String) -> String {
+        let first = message.split(whereSeparator: { $0 == " " || $0 == "—" || $0 == ":" }).first.map(String.init) ?? ""
+        return first.range(of: #"^[a-z]+[A-Za-z]*$"#, options: .regularExpression) != nil && first.count > 3 ? first : "failed"
     }
 
     func app(_ session: UUID, _ line: String) {

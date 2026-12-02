@@ -183,6 +183,10 @@ private final class GateRig {
                          "properties": ["path": ["type": "string"]]],
                          invoke: { a in work.state.sprays[a["path"] as? String ?? ""] = nil; return "cleared" }),
             VerbinalTool(name: "undo_last_change", description: "u", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "via a connection" }),
+            VerbinalTool(name: "explain_log_entry", description: "x", inputSchema: ["type": "object", "required": ["token"], "properties": ["token": ["type": "integer"]]], invoke: { _ in "via a connection" }),
+            VerbinalTool(name: "export_session_log", description: "x", inputSchema: ["type": "object", "properties": ["format": ["type": "string"]]], invoke: { _ in "via a connection" }),
+            VerbinalTool(name: "delete_session_logs", description: "x", inputSchema: ["type": "object", "properties": ["sessions": ["type": "array"], "allClosed": ["type": "boolean"]]], invoke: { _ in "via a connection" }),
+            VerbinalTool(name: "get_session_log", description: "x", inputSchema: ["type": "object", "properties": ["only": ["type": "string"], "who": ["type": "string"], "about": ["type": "string"], "text": ["type": "string"], "from": ["type": "string"], "to": ["type": "string"], "since": ["type": "integer"]]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "delete_group", description: "d", inputSchema: ["type": "object", "required": ["id"],
                          "properties": ["id": ["type": "string"]]], invoke: { a in "deleted \(a["id"] ?? "")" }),   // as the real tool: `id`
         ]
@@ -597,5 +601,98 @@ final class ProvenanceUndoTests: XCTestCase {
         let reply = try XCTUnwrap(rig.server.handle(frame))
         XCTAssertTrue(String(decoding: reply, as: UTF8.self).contains("deleted g1"))
         XCTAssertTrue(rig.proposals.pending.isEmpty)
+    }
+}
+
+/// K-a: Verbinal's log model — who, links, codes, retry; decisions; explain / export / delete; filters.
+@MainActor
+final class LogModelTests: XCTestCase {
+    private func allowedRig() async throws -> (GateRig, UUID) {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        let asked = try await rig.asking()
+        rig.approvals.allow(asked.id, instructions: "")
+        _ = try await answer.value
+        return (rig, asked.id)
+    }
+    private func held(_ rig: GateRig) async throws -> ProposalQueue.Proposal {
+        let deadline = Date().addingTimeInterval(3)
+        while rig.proposals.pending.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        return try XCTUnwrap(rig.proposals.pending.first)
+    }
+    private func body(_ text: String) throws -> [String: Any] {
+        try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    func testAHeldChangeCarriesItsRuleAndLinksAndExplainFollowsThem() async throws {
+        let (rig, session) = try await allowedRig()
+        let call = Task { try await rig.call(5, "apply_edit", ["path": "a.swift", "why": "Fix it."]) }
+        let p = try await held(rig)
+        rig.proposals.apply(p.id)
+        _ = try await call.value
+        let entries = try XCTUnwrap(rig.log.read(session)?.entries)
+        let hold = try XCTUnwrap(entries.first { $0.tag == "held:overwriteCode" })
+        XCTAssertEqual(hold.kind, .decision)
+        XCTAssertEqual(hold.proposal, p.id)
+        XCTAssertEqual(hold.retry, "later")
+        let applied = try XCTUnwrap(entries.first { $0.tag == "approved" })
+        XCTAssertEqual(applied.proposal, p.id)
+        let callEntry = try XCTUnwrap(entries.first { $0.kind == .call && $0.tool == "apply_edit" })
+        XCTAssertEqual(callEntry.call, hold.call, "every entry the call caused carries its id")
+
+        let explained = try body(try await rig.call(6, "explain_log_entry", ["token": hold.token]).text)
+        XCTAssertTrue((explained["meaning"] as? String ?? "").contains("Ask me"))
+        let effects = (explained["effects"] as? [[String: Any]] ?? []).compactMap { $0["tag"] as? String }
+        XCTAssertTrue(effects.contains("approved"), "the held change leads to the person's apply: \(effects)")
+
+        let decisions = try body(try await rig.call(7, "get_session_log", ["only": "decisions"]).text)["entries"] as? [[String: Any]] ?? []
+        XCTAssertTrue(decisions.contains { $0["tag"] as? String == "held:overwriteCode" })
+        XCTAssertFalse(decisions.contains { $0["kind"] as? String == "call" })
+    }
+
+    func testStopsAndRefusalsAreDecisionsWithARetryHint() async throws {
+        let (rig, session) = try await allowedRig()
+        _ = try await rig.call(5, "rename_group", ["group": "g1"])                     // no why
+        _ = try? await rig.raw(6, "tools/call", ["name": "apply_edit", "arguments": ["why": "x"]])   // missing path
+        rig.approvals.end(session, why: .byPerson)
+        _ = try await rig.call(7, "echo")                                                // after the session ended
+        let tags = try XCTUnwrap(rig.log.read(session)?.entries).compactMap { e in e.tag.map { ($0, e.retry ?? "") } }
+        XCTAssertTrue(tags.contains { $0 == ("stopped:whyRequired", "now") }, "\(tags)")
+        XCTAssertTrue(tags.contains { $0 == ("stopped:invalidParams", "no") }, "\(tags)")
+        XCTAssertTrue(tags.contains { $0 == ("refused:sessionRequired", "afterStartSession") }, "\(tags)")
+    }
+
+    func testFiltersByWhoAboutAndText() async throws {
+        let (rig, _) = try await allowedRig()
+        let call = Task { try await rig.call(5, "apply_edit", ["path": "a.swift", "why": "Rename the ledger."]) }
+        rig.proposals.reject(try await held(rig).id)
+        _ = try await call.value
+        _ = try await rig.call(6, "echo")
+        func entries(_ args: [String: Any]) async throws -> [[String: Any]] {
+            try body(try await rig.call(99, "get_session_log", args).text)["entries"] as? [[String: Any]] ?? []
+        }
+        let byPerson = try await entries(["who": "person"])
+        XCTAssertTrue(byPerson.contains { $0["tag"] as? String == "rejected" }, "\(byPerson)")
+        let aboutEcho = try await entries(["about": "echo"])
+        XCTAssertTrue(!aboutEcho.isEmpty && aboutEcho.allSatisfy { $0["tool"] as? String == "echo" })
+        let ledger = try await entries(["text": "ledger"])
+        XCTAssertFalse(ledger.isEmpty, "the why is searched too")
+    }
+
+    func testExportWritesAFileAndDeletingLogsGoesThroughPermissionsAndNeverAnOpenOne() async throws {
+        let (rig, session) = try await allowedRig()
+        let exported = try body(try await rig.call(5, "export_session_log", ["format": "jsonl"]).text)
+        let path = try XCTUnwrap(exported["path"] as? String)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+
+        let closed = UUID()
+        rig.log.open(SessionLogHeader(session: closed, agent: "Old", model: nil, purpose: nil, client: "c", mcpVersion: nil,
+                                      instructions: "", allowedAt: Date(), app: "t", macOS: "t", opened: Date()))
+        rig.permissions.set(.removeNotesMarks, allowed: true)
+        let deleted = try await rig.call(6, "delete_session_logs", ["sessions": [closed.uuidString, session.uuidString], "why": "Old logs."])
+        XCTAssertTrue(deleted.text.contains("deleted 1") && deleted.text.contains("kept 1"), deleted.text)
+        XCTAssertNil(rig.log.read(closed))
+        XCTAssertNotNil(rig.log.read(session), "an open session's log is never deleted")
     }
 }

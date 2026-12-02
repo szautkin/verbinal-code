@@ -33,25 +33,20 @@ struct SessionLogsView: View {
     @State private var confirmingDelete = false
     @State private var confirmingDeleteAll = false
 
+    /// Verbinal's filters — the same SessionLogFilter get_session_log uses.
     enum Show: String, CaseIterable, Identifiable {
-        case all, changes, failures, calls
+        case all, changes, decisions, failures, calls
         var id: String { rawValue }
         var title: String {
             switch self {
             case .all: "All"
             case .changes: "Changes"
+            case .decisions: "Decisions"
             case .failures: "Failures"
             case .calls: "Calls"
             }
         }
-        func keeps(_ e: SessionLogEntry) -> Bool {
-            switch self {
-            case .all: true
-            case .changes: e.kind == .change || e.kind == .decision
-            case .failures: e.isFailure
-            case .calls: e.kind == .call
-            }
-        }
+        func keeps(_ e: SessionLogEntry) -> Bool { SessionLogFilter(only: rawValue).keeps(e) }
     }
 
     private var logs: [SessionLogStore.Summary] { _ = store.revision; return store.list() }
@@ -149,8 +144,12 @@ struct SessionLogsView: View {
                 List(entries.filter(show.keeps).reversed()) { entry in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(entry.at.formatted(date: .omitted, time: .standard)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        Text(entry.line).font(.callout).foregroundStyle(entry.isFailure ? .red : .primary).textSelection(.enabled)
-                        if let why = entry.why { Text("— \(why)").font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.line).font(.callout).foregroundStyle(entry.isFailure ? .red : .primary).textSelection(.enabled)
+                            let codes = [entry.who.map { "by \(Self.whoText($0))" }, entry.why.map { "why: \($0)" },
+                                         entry.tag.map { MCPServer.meaning(of: $0) }, entry.retry.map { "retry: \($0)" }].compactMap { $0 }
+                            if !codes.isEmpty { Text(codes.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                        }
                     }
                 }
             }
@@ -159,6 +158,15 @@ struct SessionLogsView: View {
         } else {
             ContentUnavailableView("Select a Session", systemImage: "sidebar.left")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    static func whoText(_ who: SessionLogEntry.Who) -> String {
+        switch who {
+        case .assistant: "this assistant"
+        case .anotherAssistant: "another assistant"
+        case .person: "you"
+        case .app: "the app"
         }
     }
 
