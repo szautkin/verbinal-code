@@ -1,0 +1,199 @@
+import XCTest
+import TestSupport
+@testable import VerbinalCode
+
+/// A2 of dev_info/agent-transparency-plan.md: an assistant asks for a session, the person allows it (with
+/// instructions) or declines, and until then nothing but `describe_app` works. Driven over in-memory pipes exactly as a
+/// bridge drives the app.
+@MainActor
+final class SessionGateTests: XCTestCase {
+
+    func testNothingButDescribeAppWorksBeforeASession() async throws {
+        let rig = try await GateRig.make()
+        let refused = try await rig.call(2, "echo")
+        XCTAssertEqual(refused.isError, true)
+        XCTAssertTrue(refused.text.hasPrefix("sessionRequired"), refused.text)
+        XCTAssertTrue(refused.text.contains("start_session"), "it says how to begin")
+        let described = try await rig.call(3, "describe_app")
+        XCTAssertEqual(described.isError, false)
+    }
+
+    func testStartSessionAsksThePersonAndHandsOverTheirInstructions() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude", "model": "opus", "purpose": "Tidy the layout."])
+        let request = try await rig.asking()
+        XCTAssertEqual(request.agent, "Claude")
+        XCTAssertEqual(request.model, "opus")
+        XCTAssertEqual(request.purpose, "Tidy the layout.")
+        XCTAssertEqual(request.client, "claude-ai 0.1.0", "the client as its connection names it")
+        rig.approvals.allow(request.id, instructions: "  Only read; ask before any change.  ")
+
+        let allowed = try await answer.value
+        XCTAssertEqual(allowed.isError, false)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(allowed.text.utf8)) as? [String: Any])
+        XCTAssertEqual(body["instructions"] as? String, "Only read; ask before any change.", "word for word, trimmed")
+        XCTAssertEqual(body["session"] as? String, request.id.uuidString)
+        XCTAssertEqual(body["alreadyStarted"] as? Bool, false)
+        XCTAssertEqual(body["sessionEndsAfterIdle"] as? String, "1 hour")
+        let r1 = try await rig.call(5, "echo")
+        XCTAssertEqual(r1.isError, false, "the session's tools now work")
+
+        let again = try await rig.startSession(6, ["agent": "Claude"]).value
+        XCTAssertTrue(again.text.contains("\"alreadyStarted\":true"), again.text)
+        XCTAssertTrue(rig.approvals.asking.isEmpty, "a second start_session does not ask again")
+    }
+
+    func testDeclinedMeansNoTools() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        rig.approvals.deny(try await rig.asking().id)
+        let declined = try await answer.value
+        XCTAssertEqual(declined.isError, true)
+        XCTAssertTrue(declined.text.hasPrefix("sessionDeclined"), declined.text)
+        let r2 = try await rig.call(5, "echo")
+        XCTAssertTrue(r2.text.hasPrefix("sessionRequired"))
+    }
+
+    func testTheSameBridgeKeepsItsSessionWhenTheAppRestarts() async throws {
+        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-sessions-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let secret = AgentSession.newRelaySecret()
+        do {
+            let rig = try await GateRig.make(file: file, secret: secret)
+            let answer = rig.startSession(4, ["agent": "Claude"])
+            rig.approvals.allow(try await rig.asking().id, instructions: "Go ahead.")
+            _ = try await answer.value
+        }
+        // The app quits and starts again: a new server and a new read of the kept sessions; the bridge reconnects.
+        let relaunched = try await GateRig.make(file: file, secret: secret)
+        let r3 = try await relaunched.call(5, "echo")
+        XCTAssertEqual(r3.isError, false, "allowed before the restart: not asked again")
+        let other = try await GateRig.make(file: file, secret: AgentSession.newRelaySecret())
+        let r4 = try await other.call(6, "echo")
+        XCTAssertTrue(r4.text.hasPrefix("sessionRequired"), "another bridge is another assistant")
+    }
+
+    func testASessionEndsWhenIdleOrWhenThePersonEndsIt() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        rig.approvals.allow(try await rig.asking().id, instructions: "")
+        _ = try await answer.value
+        rig.clock.now.addTimeInterval(61 * 60)
+        let idle = try await rig.call(5, "echo")
+        XCTAssertTrue(idle.text.contains("Your session ended after 1 hour without calls."), idle.text)
+
+        let again = rig.startSession(6, ["agent": "Claude"])
+        let asked = try await rig.asking()
+        rig.approvals.allow(asked.id, instructions: "")
+        _ = try await again.value
+        rig.approvals.end(asked.id, why: .byPerson)
+        let r5 = try await rig.call(7, "echo")
+        XCTAssertTrue(r5.text.contains("The person ended your session."))
+    }
+
+    func testTurningAgentsOffEndsEverySessionAndAnswersWhoeverIsAsking() async throws {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        _ = try await rig.asking()
+        rig.approvals.endAll(why: .agentsTurnedOff)
+        let r6 = try await answer.value.text.hasPrefix("sessionDeclined")
+        XCTAssertTrue(r6, "a waiting request is answered, not left hanging")
+        XCTAssertTrue(rig.approvals.asking.isEmpty)
+    }
+
+    func testARequestWithdrawnByItsConnectionLeavesTheWindow() async throws {
+        let rig = try await GateRig.make()
+        _ = rig.startSession(4, ["agent": "Claude"])
+        _ = try await rig.asking()
+        await rig.bridge.close()
+        let deadline = Date().addingTimeInterval(3)
+        while !rig.approvals.asking.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(rig.approvals.asking.isEmpty, "nobody is left to answer")
+    }
+
+    func testADevelopmentHarnessCanSkipTheWindowButSaysSo() async throws {
+        let rig = try await GateRig.make(autoApprove: true)
+        let started = try await rig.startSession(4, ["agent": "QA harness"]).value
+        XCTAssertTrue(started.text.contains("without asking"), started.text)
+        XCTAssertTrue(rig.approvals.asking.isEmpty)
+        let r7 = try await rig.call(5, "echo")
+        XCTAssertEqual(r7.isError, false)
+        XCTAssertFalse(SessionApprovals.developmentAutoApprove, "never on unless VERBINAL_MCP_AUTOAPPROVE=1 in a dev binary")
+    }
+
+    func testStartSessionNeedsAnAgentName() async throws {
+        let rig = try await GateRig.make()
+        let reply = try await rig.raw(8, "tools/call", ["name": "start_session", "arguments": ["purpose": "x"]])
+        XCTAssertNotNil(reply["error"], "missing `agent` is a -32602, not a window")
+        XCTAssertTrue(rig.approvals.asking.isEmpty)
+    }
+}
+
+// MARK: - Rig
+
+private final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+private struct NoReply: Error { let id: Int }
+
+/// A server with a session gate, reached through a bridge-shaped in-memory connection.
+@MainActor
+private final class GateRig {
+    let clock = Clock()
+    let approvals: SessionApprovals
+    let agents = AgentConnections()
+    let server: MCPServer
+    let bridge: InMemoryTransport
+    private let app: InMemoryTransport
+    private let inbox: Inbox
+
+    init(file: URL? = nil, secret: String = AgentSession.newRelaySecret(), autoApprove: Bool = false) throws {
+        let clock = self.clock
+        approvals = SessionApprovals(file: file, defaults: UserDefaults(suiteName: "verbinal-sessions-test-\(UUID().uuidString)")!,
+                                     autoApprove: autoApprove, now: { clock.now })
+        let tools = [
+            VerbinalTool(name: "start_session", description: "start", inputSchema: [
+                "type": "object", "required": ["agent"],
+                "properties": ["agent": ["type": "string"], "model": ["type": "string"], "purpose": ["type": "string"]]],
+                invoke: { _ in "via a connection" }),
+            VerbinalTool(name: "describe_app", description: "d", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "the app" }),
+            VerbinalTool(name: "echo", description: "e", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "echo" }),
+        ]
+        server = MCPServer(tools: tools, agents: agents, approvals: approvals)
+        (app, bridge) = InMemoryTransport.pair()
+        inbox = Inbox(bridge)
+        let server = server, app = app
+        Task { await server.serve(on: app) }
+    }
+
+    /// A rig whose bridge has introduced itself and shaken hands — in that order, as a real bridge does.
+    static func make(file: URL? = nil, secret: String = AgentSession.newRelaySecret(), autoApprove: Bool = false) async throws -> GateRig {
+        let rig = try GateRig(file: file, secret: secret, autoApprove: autoApprove)
+        try await rig.bridge.send(AgentSession.relayIntroduction(secret: secret, identity: .current()))
+        _ = try await rig.raw(1, "initialize", ["protocolVersion": "2025-06-18",
+                                                "clientInfo": ["name": "claude-ai", "version": "0.1.0"]])
+        return rig
+    }
+
+    func raw(_ id: Int, _ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+        try await bridge.send(rpc(id, method, params))
+        guard let reply = await inbox.next(where: { $0["id"] as? Int == id }) else { throw NoReply(id: id) }
+        return reply
+    }
+
+    func call(_ id: Int, _ tool: String, _ args: [String: Any] = [:]) async throws -> (isError: Bool?, text: String) {
+        let reply = try await raw(id, "tools/call", ["name": tool, "arguments": args])
+        let result = try XCTUnwrap(reply["result"] as? [String: Any], "\(reply)")
+        let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
+        return (result["isError"] as? Bool, text)
+    }
+
+    func startSession(_ id: Int, _ args: [String: Any]) -> Task<(isError: Bool?, text: String), Error> {
+        Task { try await self.call(id, "start_session", args) }
+    }
+
+    /// The request the window would show, once it arrives.
+    func asking() async throws -> SessionApprovals.Request {
+        let deadline = Date().addingTimeInterval(3)
+        while approvals.asking.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        return try XCTUnwrap(approvals.asking.first, "no one asked")
+    }
+}

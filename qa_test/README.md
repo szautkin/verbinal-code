@@ -15,6 +15,10 @@ Test that **every MCP tool** works, on **any repo** — and that it stays fast, 
 1. **Build the app from the current code** (the tool catalog is compiled in — a stale build lacks newer tools; the harness's `tools/list` check flags this):
    - SwiftPM: `swift build --package-path native` → binary at `native/.build/debug/VerbinalCode`, **or** rebuild + relaunch the Xcode app.
 2. **Run the app** and **enable the MCP server**: Settings → **"Allow external AI agents"** (it's opt-in; once on, the app advertises the App-Group socket sidecar the bridge needs). Open a repo (or pass `--repo`).
+   The harness starts an assistant **session** first (`start_session`), which the app asks you to allow in its
+   "An assistant wants to start a session" window. For unattended runs, launch the **dev binary** with
+   `VERBINAL_MCP_AUTOAPPROVE=1` (e.g. `VERBINAL_MCP=1 VERBINAL_MCP_AUTOAPPROVE=1 native/.build/debug/VerbinalCode`):
+   it allows sessions without asking and says so in their log. The packaged app never does.
 3. **(Optional) editing:** launch the app with `VERBINAL_MCP_ALLOW_EDIT=1` and pass `--edit` to also test `apply_edit`/`save_file` (on a throwaway file).
 
 ## Run

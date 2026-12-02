@@ -21,6 +21,8 @@ final class AgentConnections: ObservableObject {
         var calls = 0
         var lastCall: Date?
         var lastTool: String?
+        /// Its session (A2): the bridge's earlier one after a restart, or a new one.
+        var session: UUID?
 
         /// "Claude", "claude-ai 0.1.0", or the bridge's parent app — the best name the connection gives.
         var title: String { client ?? relay?.parentName ?? "An unnamed client" }
@@ -28,6 +30,10 @@ final class AgentConnections: ObservableObject {
 
     @Published private(set) var connections: [Connection] = []
     private var transports: [UUID: any MCPTransport] = [:]
+    /// Told the session of a connection the person closes: it ends too.
+    var onClosedByPerson: ((_ session: UUID) -> Void)?
+
+    func assignSession(_ id: UUID, _ session: UUID) { update(id) { $0.session = session } }
 
     func opened(_ transport: any MCPTransport, at now: Date = Date()) -> UUID {
         let id = UUID()
@@ -70,6 +76,7 @@ final class AgentConnections: ObservableObject {
     /// server end rather than a silent reconnect.
     func close(_ id: UUID, reason: String) async {
         guard let transport = transports[id] else { return }
+        if let session = connection(id)?.session { onClosedByPerson?(session) }
         try? await transport.send(AgentSession.relayClose(reason: reason))
         await transport.close()
         closed(id)

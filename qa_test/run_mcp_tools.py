@@ -59,7 +59,18 @@ class Bridge:
         r = self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                     "clientInfo": {"name": "qa", "version": "0"}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.start_session()
         return r
+
+    def start_session(self):
+        """Every tool but describe_app needs an allowed session. The person allows it in the app's window — or a dev
+        binary run with VERBINAL_MCP_AUTOAPPROVE=1 allows it at once (and says so in the session log)."""
+        saved, self.timeout = self.timeout, 180.0
+        try:
+            return self.rpc("tools/call", {"name": "start_session", "arguments": {
+                "agent": "Verbinal Code QA harness", "purpose": "Exercise every MCP tool against the repo under test."}})
+        finally:
+            self.timeout = saved
 
     def call(self, tool, args=None):
         """Returns (ok, payload, raw). payload = parsed result text (dict/list/str) or None."""

@@ -171,9 +171,13 @@ final class MCPServer {
     /// Who is connected — the registry Settings ▸ AI Agent and the toolbar show. `nonisolated` so the off-main
     /// serve loop can reach it (it is main-actor isolated itself, so every touch hops there).
     nonisolated let agents: AgentConnections
-    init(tools: [VerbinalTool], agents: AgentConnections? = nil) {
-        self.tools = tools; self.agents = agents ?? .shared
+    /// Who may call: the person's answers to `start_session` (A2).
+    nonisolated let approvals: SessionApprovals
+    init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil) {
+        self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared
         self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        let sessions = self.approvals
+        self.agents.onClosedByPerson = { [weak sessions] in sessions?.end($0, why: .closedByPerson) }
     }
 
     /// General description handed to the MCP client at `initialize` (clients surface it to the model as
@@ -206,8 +210,23 @@ final class MCPServer {
     /// debuggable instead of silently dropping the connection.
     nonisolated func serve(on transport: MCPTransport) async {
         let connection = await agents.opened(transport)
-        defer { Task { @MainActor [agents] in agents.closed(connection) } }
-        do { for try await frame in transport.incoming { if let resp = await route(frame, from: connection) { try? await transport.send(resp) } } }
+        defer {
+            Task { @MainActor [agents, approvals] in
+                if let session = agents.connection(connection)?.session { approvals.abandon(session) }   // stopped waiting
+                agents.closed(connection)
+            }
+        }
+        do {
+            for try await frame in transport.incoming {
+                if Self.waitsForThePerson(frame) {
+                    // Answered when the person decides — meanwhile the connection keeps reading, so a bridge that hangs
+                    // up while asking is noticed and its request leaves the window.
+                    Task { if let resp = await route(frame, from: connection) { try? await transport.send(resp) } }
+                } else if let resp = await route(frame, from: connection) {
+                    try? await transport.send(resp)
+                }
+            }
+        }
         catch let error as MCPTransportError {
             switch error {
             case .closed: break                                     // peer hung up while we were mid-stream
@@ -219,19 +238,99 @@ final class MCPServer {
         await transport.close()
     }
 
-    /// One frame from a connection: what the connection says about itself (the bridge's introduction, the client's
-    /// `initialize`, each call) goes to the registry; the request itself to `handle`.
-    func route(_ frame: Data, from connection: UUID) -> Data? {
-        if let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any], let method = obj["method"] as? String {
-            let params = obj["params"] as? [String: Any]
-            switch method {
-            case AgentSession.relayNotification: agents.introduced(connection, params: params); return nil
-            case "initialize": agents.initialized(connection, params: params)
-            case "tools/call": if let name = params?["name"] as? String { agents.called(connection, tool: name) }
-            default: break
+    /// One frame from a connection. What the connection says about itself (the bridge's introduction, the client's
+    /// `initialize`, each call) goes to the registry; a call needs an allowed session — `start_session` asks the person
+    /// for one — and the request itself goes to `handle`.
+    func route(_ frame: Data, from connection: UUID) async -> Data? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
+              let method = obj["method"] as? String else { return handle(frame) }
+        let params = obj["params"] as? [String: Any]
+        switch method {
+        case AgentSession.relayNotification:
+            agents.introduced(connection, params: params)
+            if agents.connection(connection)?.session == nil {   // a bridge's earlier session continues after a restart
+                agents.assignSession(connection, approvals.session(forRelay: agents.connection(connection)?.relayFingerprint))
             }
+            return nil
+        case "initialize":
+            agents.initialized(connection, params: params)
+        case "tools/call":
+            let name = params?["name"] as? String ?? ""
+            agents.called(connection, tool: name)
+            let session = session(of: connection)
+            if name == "start_session" {
+                return await startSession(obj["id"], params?["arguments"] as? [String: Any] ?? [:], connection: connection, session: session)
+            }
+            if !AgentSession.openBeforeSession.contains(name) {
+                switch approvals.state(of: session) {
+                case .active: approvals.touch(session)
+                case .none(let why): return toolError(obj["id"], "sessionRequired — \(why) \(AgentSession.instructions)")
+                }
+            }
+        default: break
         }
         return handle(frame)
+    }
+
+    /// A call that waits for the person (`start_session`).
+    nonisolated static func waitsForThePerson(_ frame: Data) -> Bool {
+        guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
+              obj["method"] as? String == "tools/call" else { return false }
+        return (obj["params"] as? [String: Any])?["name"] as? String == "start_session"
+    }
+
+    /// The connection's session — assigned at its bridge's introduction, or now for a client without a bridge.
+    private func session(of connection: UUID) -> UUID {
+        if let s = agents.connection(connection)?.session { return s }
+        let s = UUID()
+        agents.assignSession(connection, s)
+        return s
+    }
+
+    /// `start_session`: the person allows the session — with instructions — or declines; the call waits for them.
+    private func startSession(_ id: Any?, _ args: [String: Any], connection: UUID, session: UUID) async -> Data? {
+        if let schema = byName["start_session"]?.inputSchema {
+            if let missing = Self.missingRequired(args, schema: schema) {
+                return errorReply(id, -32602, "Invalid params for start_session: missing required `\(missing)`")
+            }
+            if let problem = Self.invalidArgument(args, schema: schema) {
+                return errorReply(id, -32602, "Invalid params for start_session: \(problem)")
+            }
+        }
+        func clip(_ value: Any?, _ max: Int) -> String? {
+            guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return String(text.prefix(max))
+        }
+        let c = agents.connection(connection)
+        let request = SessionApprovals.Request(
+            id: session, client: c?.client ?? "an unnamed client", mcpVersion: c?.protocolVersion,
+            agent: clip(args["agent"], 80) ?? "an unnamed assistant", model: clip(args["model"], 80),
+            purpose: clip(args["purpose"], 300), askedAt: Date())
+        let already = approvals.approval(for: session) != nil
+        switch await approvals.ask(request, relay: c?.relayFingerprint) {
+        case .allowed(let approval):
+            var out: [String: Any] = [
+                "session": session.uuidString, "alreadyStarted": already, "instructions": approval.instructions,
+                "allowedAt": ISO8601DateFormatter().string(from: approval.allowedAt),
+                "sessionEndsAfterIdle": SessionApprovals.idleText(approvals.idleMinutes),
+                "log": "get_session_log reads every entry of this session."]
+            if already {
+                out["note"] = "Your session was already started and allowed: there is no need to call start_session again. When Verbinal Code restarts, your session continues while your client keeps the same `mcp` process."
+            } else if approval.automatic {
+                out["note"] = "Allowed without asking: a development build run with VERBINAL_MCP_AUTOAPPROVE=1."
+            }
+            let text = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
+        case .declined:
+            return toolError(id, "sessionDeclined — the person declined this session. Ask them in the conversation before trying again.")
+        case .abandoned:
+            return toolError(id, "sessionRequired — the request was withdrawn before the person answered. \(AgentSession.instructions)")
+        }
+    }
+
+    /// A tool-level failure the assistant reads (not a protocol error).
+    private func toolError(_ id: Any?, _ text: String) -> Data? {
+        reply(id, ["content": [["type": "text", "text": text]], "isError": true])
     }
 
     /// Pure request→response (testable). Returns nil for notifications.
@@ -250,7 +349,7 @@ final class MCPServer {
             serverInfo.merge(MCPServerIdentity.dict()) { a, _ in a }   // + pid / build / buildStamp (instance identity)
             return reply(id, ["protocolVersion": params["protocolVersion"] as? String ?? "2024-11-05",
                               "serverInfo": serverInfo,
-                              "instructions": Self.instructions,
+                              "instructions": AgentSession.instructions + "\n\n" + Self.instructions,
                               "capabilities": ["tools": ["listChanged": true]]])   // the bridge reports a change after the app restarts
         case "notifications/initialized", "initialized": return nil
         case "ping": return reply(id, [:])
@@ -384,6 +483,7 @@ final class MCPServerService {
     func stop() {
         // Every connected assistant's bridge is told why and ends — no silent reconnect after the person turned agents off.
         let agents = mcpServer.agents
+        mcpServer.approvals.endAll(why: .agentsTurnedOff)
         Task { await agents.closeAll(reason: "The person turned off AI agents in Verbinal Code.") }
         loopTask?.cancel(); loopTask = nil
         server?.stop(); server = nil

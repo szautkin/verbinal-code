@@ -5,6 +5,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var window: NSWindow!
     private var settingsWindow: NSWindow?
+    /// "An assistant wants to start a session" — shown whenever one asks (agent transparency, A2).
+    private var sessionApprovalWindow: SessionApprovalWindow?
     private var helpWindow: NSWindow?
     private var recentMenu: NSMenu?
     private var viewBarMenu: NSMenu?
@@ -23,7 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         buildMenu()
         // Decide (and log) git availability off the main thread now, not on the first repo open.
         Task.detached(priority: .utility) { _ = SystemGitRunner.isAvailable }
-        // Expose the app's actions over MCP — opt-in, persisted (starts only if the user enabled it).
+        // Expose the app's actions over MCP — opt-in, persisted (starts only if the user enabled it). Assistants must
+        // ask for a session first; the approval window answers for the person.
+        sessionApprovalWindow = SessionApprovalWindow(approvals: .shared)
         AppModel.shared.startMCPIfEnabled()
 
         let content = NSHostingView(rootView: ContentView())

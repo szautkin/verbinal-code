@@ -29,6 +29,8 @@ struct AppActions {
         recovered architectural role and HUE = its module's paradigm; a right panel has Files, Code, \
         Legend, Selection, and History tabs. Each opened repo is a persistent MetaRepo "project".
 
+        Start here: \(AgentSession.instructions) An allowed session ends after \(SessionApprovals.idleText(SessionApprovals.shared.idleMinutes)) without calls (the person's setting).
+
         Tool categories:
         • Projects — list_projects, get_current_project, open_project. One MetaRepo project per repo ever opened (persists notes / layout / overrides across reopen).
         • Query — describe_app, get_current_view, get_repo_summary, list_files, list_functions, read_file.

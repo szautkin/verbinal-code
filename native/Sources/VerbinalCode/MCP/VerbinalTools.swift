@@ -10,6 +10,7 @@ enum VerbinalTools {
     @MainActor static func all(model: AppModel) -> [VerbinalTool] {
         let actions = AppActions(model: model)   // the injected seam every tool closure dispatches through
         var t: [VerbinalTool] = []
+        t += session()
         t += query(actions)
         t += structure(actions)
         t += camera(actions)
@@ -27,6 +28,18 @@ enum VerbinalTools {
         t += projects(actions)
         if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit(actions) }
         return t
+    }
+
+    /// The assistant's session (dev_info/agent-transparency-plan.md, A2). Answered by the server's connection layer —
+    /// it needs the connection and waits for the person — so this entry is its listing and schema.
+    @MainActor private static func session() -> [VerbinalTool] {
+        [
+            tool("start_session", "Start your session with Verbinal Code — call this first: no other tool but describe_app works before it. Say who you are (`agent`, and `model` if you know it) and, in one sentence, your `purpose`. Verbinal Code asks the person, who allows the session — often with instructions for it — or declines; the call waits for their answer. Allowed, it answers `session`, the id every entry of your session's log carries, and `instructions`: the person's instructions for this session, which you must follow throughout. Call it once: when Verbinal Code restarts, your session continues while your client keeps the same `mcp` process, and a second call answers `alreadyStarted: true` without asking again. A session ends after a time without calls, set by the person; a call then fails with sessionRequired, saying why, and start_session asks the person again. Declined, it fails with sessionDeclined: ask the person in the conversation before trying again.",
+                 obj(["agent": str("your name, as the person should see it, e.g. \"Claude\" (≤ 80 characters)"),
+                      "model": str("your model, if you know it"),
+                      "purpose": str("what you are here to do, in one sentence (≤ 300 characters)")], required: ["agent"]))
+                { _ in "start_session is answered over an MCP connection: call it through Verbinal Code's `mcp` bridge." },
+        ]
     }
 
     /// Note-comments attached to code nodes — part of the project's persistent MetaRepo (the "git 3.0"

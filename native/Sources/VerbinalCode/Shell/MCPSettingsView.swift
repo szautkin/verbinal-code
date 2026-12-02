@@ -21,6 +21,7 @@ struct MCPSettingsView: View {
                 enableSection
                 if model.mcpEnabled {
                     GroupBox("Connected assistants") { ConnectedAssistantsList().padding(6) }
+                    GroupBox("Sessions") { AgentSessionsSettings().padding(6) }
                     claudeDesktopSection
                     claudeCodeSection
                     verifySection
