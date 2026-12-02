@@ -54,13 +54,16 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(expected.isSubset(of: names), "missing tools: \(expected.subtracting(names).sorted())")
     }
 
-    /// Code-editing tools appear only when the guard env var is set.
+    /// Code-editing tools are always listed — guarded by the person's permission for "Edit code" (asks by default), not
+    /// by an environment variable an App Store user could never set.
     @MainActor
-    func testEditToolsAreGuarded() {
+    func testEditToolsAreListedAndGuardedByPermission() {
         let names = Set(VerbinalTools.all(model: .shared).map { $0.name })
-        // The test process doesn't set VERBINAL_MCP_ALLOW_EDIT.
-        XCTAssertFalse(names.contains("apply_edit"))
-        XCTAssertFalse(names.contains("save_file"))
+        for tool in ["apply_edit", "save_file", "edit_lines", "rename_symbol", "move_function", "extract_function"] {
+            XCTAssertTrue(names.contains(tool), tool)
+            XCTAssertEqual(ToolClass.of(tool), .change(.editCode), tool)
+        }
+        XCTAssertFalse(ChangeKind.editCode.allowedByDefault, "editing code asks the person unless they allow it")
     }
 
     // MARK: description quality

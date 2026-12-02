@@ -123,9 +123,12 @@ struct ContentView: View {
                 buildProgressBar
                 AgentActivitySnackbar()   // Verbinal's "AI agent is working…" banner, top-centre over the board
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                ConnectedAssistantsButton()   // Verbinal's "N assistants" (robot), while any is connected
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(12)
+                HStack(spacing: 8) {
+                    PendingChangesButton()       // "N pending": an assistant's changes waiting for you
+                    ConnectedAssistantsButton()  // Verbinal's "N assistants" (robot), while any is connected
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(12)
                 rtsHUD   // selection-count + active-tool-mode pills (always know what's selected / what mode)
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)

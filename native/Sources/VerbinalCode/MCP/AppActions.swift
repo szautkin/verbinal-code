@@ -47,7 +47,7 @@ struct AppActions {
         • Legend/shape — promote_directory, set_category_style / clear_category_style, set_instance_override, clear_override, reset_legend.
         • Groups — create_group / create_group_from_selection, list_groups, select_group, add_to_group / remove_from_group, rename_group, delete_group. Saved logical groupings (explicit + rule-based) that never move files on disk.
         • Spray — set_spray, clear_spray (graffiti tags on file boxes).
-        • Code edit (present only with VERBINAL_MCP_ALLOW_EDIT) — apply_edit, save_file.
+        • Code edit — apply_edit, save_file, edit_lines, rename_symbol, move_function, extract_function. Changes: each takes a `why`; whether it applies at once or waits for the person (Pending) is their setting per kind (Settings ▸ AI Agent); anything that removes or resets always waits.
 
         Camera, scene, and layout changes apply on the next rendered frame.
         """
@@ -868,7 +868,7 @@ struct AppActions {
             // Saving to disk is a WRITE driven by a prompt-injectable agent, so confine it to the open
             // repo (the same boundary as apply_edit) — otherwise capture_scene is an arbitrary-write
             // primitive (e.g. clobbering ~/.zshrc). The PNG is still returned inline regardless.
-            // capture_scene is registered UNGATED (an imageTool, not behind VERBINAL_MCP_ALLOW_EDIT), so a
+            // capture_scene is a READ tool (an imageTool — no session permission beyond the session itself), so a
             // read-only agent could reach this write. Requiring a .png target means it can only ever create/
             // overwrite image files — it can't clobber source or dotfiles with PNG bytes (defense in depth
             // over the repo-confinement, which alone still allowed overwriting any file INSIDE the repo).
@@ -1240,7 +1240,7 @@ struct AppActions {
     }
     func clearSpray(_ path: String) -> String { m.setSpray(path, nil); return "cleared spray on \(path)" }
 
-    // MARK: code edit (guarded; registered only when VERBINAL_MCP_ALLOW_EDIT is set)
+    // MARK: code edit (always listed; a change of the kind “Edit code” — the person allows it or it waits in Pending)
     func applyEdit(_ path: String, _ content: String) -> String {
         guard let root = m.repo?.root else { return "no repo loaded" }
         guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }

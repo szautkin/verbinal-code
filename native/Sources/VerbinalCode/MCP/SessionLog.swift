@@ -283,6 +283,18 @@ extension SessionLogStore {
                                         outcome: failed == nil ? "done" : "failed", seconds: seconds))
     }
 
+    /// A change the assistant made, with its why and how it came to apply.
+    func change(_ session: UUID, tool: String, summary: String, why: String, how: String, failed: String?) {
+        let line = failed.map { "\(summary) — \(how), but it failed: \(String($0.prefix(200)))" } ?? "\(summary) — \(how)"
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .change, line: line, who: .assistant, tool: tool,
+                                        outcome: failed == nil ? "done" : "failed", why: why))
+    }
+
+    /// A rule the app applied, or the person's answer to a held change.
+    func decision(_ session: UUID, _ line: String, why: String? = nil) {
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .decision, line: line, who: .app, why: why))
+    }
+
     func app(_ session: UUID, _ line: String) {
         append(session, SessionLogEntry(token: 0, at: now(), kind: .app, line: line, who: .app))
     }

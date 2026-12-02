@@ -1,8 +1,7 @@
 import Foundation
 
-/// The verbinal MCP tool set. Query / camera / selection / navigation / legend / spray / capture are
-/// always available; the code-editing tools (the only disk-writing surface) are opt-in via the
-/// VERBINAL_MCP_ALLOW_EDIT environment variable. Every tool and parameter carries a description; the
+/// The verbinal MCP tool set. Every tool is listed; what a CHANGE does is the person's call — each tool's class
+/// (`ToolClass`) decides whether it applies at once or waits for them, and changes take a `why`. Every tool and parameter carries a description; the
 /// protocol-level overview is `MCPServer.instructions` (sent at `initialize`) + the `describe_app` tool.
 enum VerbinalTools {
     // Built in small per-category chunks: a single ~27-element literal of tools (closures + nested
@@ -26,7 +25,7 @@ enum VerbinalTools {
         t += diagnostics(actions)
         t += grammar(actions)
         t += projects(actions)
-        if ProcessInfo.processInfo.environment["VERBINAL_MCP_ALLOW_EDIT"] != nil { t += edit(actions) }
+        t += edit(actions)   // always listed: the person decides per kind (Settings ▸ AI Agent; Edit code asks by default)
         return t
     }
 
@@ -43,6 +42,12 @@ enum VerbinalTools {
                  obj(["only": str("all (default) | changes | failures | calls"),
                       "since": ["type": "integer", "description": "return only entries after this token (an earlier answer's `now`)"]]))
                 { _ in "get_session_log is answered over an MCP connection." },
+            tool("list_proposals", "Your changes waiting for the person (Pending) and the ones they decided lately — each with its id, tool, what it would do, your why, its state (pending | applied | rejected | withdrawn) and, once applied, what it answered.",
+                 obj()) { _ in "list_proposals is answered over an MCP connection." },
+            tool("get_proposal", "One of your proposals by id (from a `pending` answer or list_proposals): its state, and what applying it answered.",
+                 obj(["proposal": str("the proposal id")], required: ["proposal"])) { _ in "get_proposal is answered over an MCP connection." },
+            tool("withdraw_proposal", "Take back one of your changes still waiting in Pending — e.g. when the conversation moved on. Fails when it is already decided.",
+                 obj(["proposal": str("the proposal id")], required: ["proposal"])) { _ in "withdraw_proposal is answered over an MCP connection." },
             tool("list_session_logs", "List the session logs kept on this Mac (newest first, up to 100): each session's assistant, purpose, client, when it opened and was last active, its calls, changes and failures, whether it is still open, how it ended, and which one is yours.",
                  obj())
                 { _ in "list_session_logs is answered over an MCP connection." },

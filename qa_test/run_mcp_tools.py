@@ -13,9 +13,21 @@ Notes:
   - Use a FRESHLY BUILT binary (the MCP catalog is compiled in). A stale running instance may
     lack newer tools; the tools/list count check catches that.
   - --repo loads that repo first (else the currently-open repo is used).
-  - --edit also tests apply_edit/save_file (the binary must run with VERBINAL_MCP_ALLOW_EDIT=1).
+  - --edit also tests apply_edit/save_file. Code edits wait for the person (Edit code: Ask me) unless the dev
+    binary runs with VERBINAL_MCP_AUTOAPPROVE=1, which applies every change without asking (and logs that).
 """
 import argparse, json, os, select, subprocess, sys, time
+
+
+# Changes take a `why` (the server lists it as required for every change tool). The harness gives one to every such call
+# itself, so each phase keeps calling tools exactly as before. Learned from tools/list right after the handshake.
+QA_WHY = "Verbinal Code QA harness: exercising this tool against a test repo (restored afterwards)."
+def with_why(params, needs_why):
+    if params and params.get("name") in needs_why:
+        args = dict(params.get("arguments") or {})
+        args.setdefault("why", QA_WHY)
+        params = dict(params, arguments=args)
+    return params
 
 class Bridge:
     def __init__(self, binpath, timeout=8.0):
@@ -24,6 +36,7 @@ class Bridge:
                                   stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
         self.timeout = timeout
         self._id = 0
+        self.needs_why = set()
 
     def _send(self, obj):
         self.p.stdin.write(json.dumps(obj) + "\n")
@@ -52,6 +65,7 @@ class Bridge:
     def rpc(self, method, params=None):
         self._id += 1
         rid = self._id
+        if method == "tools/call": params = with_why(params, self.needs_why)
         self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
         return self._recv(rid, self.timeout)
 
@@ -60,6 +74,8 @@ class Bridge:
                                     "clientInfo": {"name": "qa", "version": "0"}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.start_session()
+        listed = self.rpc("tools/list").get("result", {}).get("tools", [])
+        self.needs_why = {t["name"] for t in listed if "why" in (t.get("inputSchema") or {}).get("required", [])}
         return r
 
     def start_session(self):
@@ -412,8 +428,8 @@ class QA:
         print("\n[Phase 14] edit (gated)")
         names = self.ctx.get("tool_names", set())
         if "apply_edit" not in names:
-            self.rec("apply_edit", "SKIP", "ungated (VERBINAL_MCP_ALLOW_EDIT unset)")
-            self.rec("save_file", "SKIP", "ungated")
+            self.rec("apply_edit", "SKIP", "not listed (a build older than the always-listed edit tools)")
+            self.rec("save_file", "SKIP", "not listed")
             return
         scratch = "qa_scratch.txt"
         self.t("apply_edit", {"path": scratch, "content": "qa\n"})
@@ -484,7 +500,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", required=True, help="path to the freshly-built VerbinalCode binary")
     ap.add_argument("--repo", help="optional repo path to load_repo first")
-    ap.add_argument("--edit", action="store_true", help="also run the edit phase (needs VERBINAL_MCP_ALLOW_EDIT=1)")
+    ap.add_argument("--edit", action="store_true", help="also run the edit phase (unattended: run the dev app with VERBINAL_MCP_AUTOAPPROVE=1)")
     ap.add_argument("--timeout", type=float, default=8.0)
     args = ap.parse_args()
 

@@ -284,7 +284,7 @@ harness prints a **field-level diff** on any mismatch (so "material left glossy"
 
 ---
 
-## 13. Edit surface (gated; opt-in, `VERBINAL_MCP_ALLOW_EDIT=1`)
+## 13. Edit surface (always listed; "Edit code" asks the person unless allowed — unattended: `VERBINAL_MCP_AUTOAPPROVE=1`)
 
 - **Absent when ungated:** `tools/list` excludes `apply_edit`/`save_file`; calling them → `-32602` unknown tool.
 - **Confinement (the security boundary):** `apply_edit` rejects `../escape`, absolute paths, and symlink-to-parent

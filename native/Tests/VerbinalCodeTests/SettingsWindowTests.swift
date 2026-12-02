@@ -72,3 +72,41 @@ final class SessionLogsViewTests: XCTestCase {
         XCTAssertEqual(store.list().count, 1)
     }
 }
+
+/// B: Pending Changes and the permissions section draw (VERBINAL_SETTINGS_PNG=dir keeps the images).
+@MainActor
+final class PendingChangesViewTests: XCTestCase {
+    private func render<V: View>(_ view: V, _ size: NSSize, _ name: String) throws {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Color(nsColor: .windowBackgroundColor)))
+        host.frame = NSRect(origin: .zero, size: size)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let keep = ProcessInfo.processInfo.environment["VERBINAL_SETTINGS_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: keep).appendingPathComponent(name))
+        }
+    }
+
+    func testPendingChangesAndPermissionsDraw() async throws {
+        let queue = ProposalQueue()
+        let session = UUID()
+        for (tool, cls, args, why) in [
+            ("apply_edit", ToolClass.change(.editCode), ["path": "Sources/Payments/Ledger.swift", "content": String(repeating: "x", count: 2400)] as [String: Any], "Fix the rounding bug the failing test points at."),
+            ("delete_group", ToolClass.destructive, ["group": "legacy-adapters"], "The group is empty since the adapters moved to their own island."),
+        ] {
+            let p = ProposalQueue.Proposal(id: UUID(), session: session, agent: "Claude", client: "claude-ai 0.1.0", tool: tool,
+                                           toolClass: cls, summary: ProposalQueue.summary(tool, args), why: why, at: Date())
+            Task { _ = await queue.propose(p, wait: .seconds(30)) { nil } }
+        }
+        while queue.pending.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try render(PendingChangesView(queue: queue), NSSize(width: 560, height: 420), "pending-changes.png")
+        let perms = ChangePermissions(defaults: UserDefaults(suiteName: "perm-render-\(UUID().uuidString)")!)
+        try render(Form { ChangePermissionsSection(permissions: perms) }.formStyle(.grouped), NSSize(width: 600, height: 520), "permissions.png")
+        XCTAssertEqual(queue.pending.count, 2)
+        for p in queue.pending { queue.reject(p.id) }
+    }
+}

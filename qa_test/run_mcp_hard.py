@@ -17,17 +17,29 @@ Exit code 0 only when GREEN (no FAIL/HBUG, baseline restored).
 """
 import argparse, json, os, select, subprocess, sys, time, hashlib, base64, threading, datetime
 
+
+# Changes take a `why` (the server lists it as required for every change tool). The harness gives one to every such call
+# itself, so each phase keeps calling tools exactly as before. Learned from tools/list right after the handshake.
+QA_WHY = "Verbinal Code QA harness: exercising this tool against a test repo (restored afterwards)."
+def with_why(params, needs_why):
+    if params and params.get("name") in needs_why:
+        args = dict(params.get("arguments") or {})
+        args.setdefault("why", QA_WHY)
+        params = dict(params, arguments=args)
+    return params
+
 # ---- one bridge = one VerbinalCode-mcp subprocess = one socket connection to the app ----------
 class Bridge:
     def __init__(self, binpath):
         self.p = subprocess.Popen([binpath, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True, bufsize=1, env=dict(os.environ))
-        self._id = 0; self.dead = False
+        self._id = 0; self.dead = False; self.needs_why = set()
     def _send(self, obj):
         self.p.stdin.write(json.dumps(obj) + "\n"); self.p.stdin.flush()
     def send(self, method, params=None):
         """Send a request, return its id WITHOUT waiting (for interleaving). None if the bridge is dead."""
         self._id += 1; rid = self._id
+        if method == "tools/call": params = with_why(params, self.needs_why)
         try:
             self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
         except (BrokenPipeError, OSError, ValueError):
@@ -58,6 +70,9 @@ class Bridge:
         self.rpc("tools/call", {"name": "start_session", "arguments": {
             "agent": "Verbinal Code QA hard harness", "purpose": "Stress the MCP tools against the repo under test."}},
             timeout=180.0)
+        listed, _ = self.rpc("tools/list", timeout=10)
+        self.needs_why = {t["name"] for t in (listed.get("result") or {}).get("tools", [])
+                          if "why" in (t.get("inputSchema") or {}).get("required", [])}
         return r
     def close(self):
         try: self.p.stdin.close()

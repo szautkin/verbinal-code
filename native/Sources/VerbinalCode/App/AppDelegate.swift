@@ -6,6 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var window: NSWindow!
     /// "An assistant wants to start a session" — shown whenever one asks (agent transparency, A2).
     private var sessionApprovalWindow: SessionApprovalWindow?
+    /// "Pending Changes" — an assistant's changes waiting for the person (agent transparency, B).
+    private(set) var pendingChangesWindow: PendingChangesWindow?
     private var helpWindow: NSWindow?
     private var recentMenu: NSMenu?
     private var viewBarMenu: NSMenu?
@@ -27,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Expose the app's actions over MCP — opt-in, persisted (starts only if the user enabled it). Assistants must
         // ask for a session first; the approval window answers for the person.
         sessionApprovalWindow = SessionApprovalWindow(approvals: .shared)
+        pendingChangesWindow = PendingChangesWindow(queue: .shared)
         // Session logs: closed ones past 10 days (or past 10 MB in all) go; an open session's never does.
         SessionLogStore.shared.applyRetention(isOpen: { SessionApprovals.shared.approval(for: $0) != nil })
         AppModel.shared.startMCPIfEnabled()

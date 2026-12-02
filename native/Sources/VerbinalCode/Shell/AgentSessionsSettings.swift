@@ -94,3 +94,53 @@ struct AutonomySection: View {
         }
     }
 }
+
+/// Settings ▸ AI Agent ▸ What an assistant may do without asking: a row per kind of change, **Allowed** or **Ask me**;
+/// what removes or resets always asks. Verbinal's ChangePermissionsSection.
+struct ChangePermissionsSection: View {
+    @ObservedObject var permissions: ChangePermissions = .shared
+
+    var body: some View {
+        Section {
+            ForEach(ChangeKind.allCases, id: \.self) { kind in
+                LabeledContent {
+                    Picker(kind.title, selection: Binding(get: { permissions.allows(kind) }, set: { permissions.set(kind, allowed: $0) })) {
+                        Text("Allowed").tag(true)
+                        Text("Ask me").tag(false)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(kind.title)
+                        Text(kind.summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("What an assistant may do without asking")
+        } footer: {
+            Text("Allowed: an assistant's change of this kind applies at once, with its reason in the session log. Ask me: it waits in Pending until you apply it.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        Section {
+            LabeledContent {
+                Text("Always asks").foregroundStyle(.secondary)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Delete or reset")
+                    Text("Deleting a note, group or slab; resetting the layout, plates or legend.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("What removes or resets")
+        } footer: {
+            HStack(alignment: .top) {
+                Text("You confirm these twice. Every change an assistant makes carries its reason in the session log.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button("Restore Defaults") { permissions.restoreDefaults() }
+                    .controlSize(.small).disabled(permissions.isDefault)
+            }
+        }
+    }
+}

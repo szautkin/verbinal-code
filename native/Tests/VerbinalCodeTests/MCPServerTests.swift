@@ -30,7 +30,7 @@ final class MCPServerTests: XCTestCase {
         let names = Set((tools ?? []).compactMap { $0["name"] as? String })
         XCTAssertTrue(names.isSuperset(of: ["camera_orbit", "select_function", "get_current_view",
                                             "set_view_mode", "set_category_style", "show_info"]))
-        XCTAssertFalse(names.contains("apply_edit"), "code-edit tools must be off unless VERBINAL_MCP_ALLOW_EDIT")
+        XCTAssertTrue(names.contains("apply_edit"), "code-edit tools are always listed; the person decides per kind (Edit code asks by default)")
     }
 
     func testToolCallDescribe() {
@@ -211,7 +211,7 @@ final class MCPServerTests: XCTestCase {
         let selectFileReq = (byName["select_file"]?["inputSchema"] as? [String: Any])?["required"] as? [String]
         XCTAssertEqual(selectFileReq, ["path"])
         let setConstructReq = Set((byName["set_construct"]?["inputSchema"] as? [String: Any])?["required"] as? [String] ?? [])
-        XCTAssertEqual(setConstructReq, ["node", "construct"])
+        XCTAssertEqual(setConstructReq, ["node", "construct", "why"], "a change also requires its `why`")
         // …and an all-optional tool advertises none.
         XCTAssertNil((byName["set_view_mode"]?["inputSchema"] as? [String: Any])?["required"],
                      "a tool with a meaningful default must not declare `required`")

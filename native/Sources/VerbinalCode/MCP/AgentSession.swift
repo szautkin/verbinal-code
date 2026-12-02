@@ -9,7 +9,8 @@ enum AgentSession {
     /// The tools that work before a session: starting one, and learning how.
     static let openBeforeSession: Set<String> = ["start_session", "describe_app"]
     /// The tools the server answers itself, because they need the caller's connection and session.
-    static let connectionTools: Set<String> = ["start_session", "get_session_log", "list_session_logs"]
+    static let connectionTools: Set<String> = ["start_session", "get_session_log", "list_session_logs",
+                                               "list_proposals", "get_proposal", "withdraw_proposal"]
 
     /// What every assistant is told first — in `initialize`, in `describe_app` and in AGENTS.md.
     static let instructions = "Call `start_session` first, saying who you are and your purpose. The person approves it in Verbinal Code and may give you instructions for the session: follow them. Its `session` id identifies every entry of your session's log; `get_session_log` reads them. Without a session, no other tool works but `describe_app`. Call it once: when Verbinal Code restarts, your session continues while your client keeps the same `mcp` process; a new one starts a new session."

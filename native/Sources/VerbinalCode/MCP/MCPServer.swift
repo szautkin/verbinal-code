@@ -175,15 +175,35 @@ final class MCPServer {
     nonisolated let approvals: SessionApprovals
     /// Every session's log (A3): what happened, who did it, and why.
     nonisolated let log: SessionLogStore
-    init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil) {
+    /// What the person lets an assistant change without asking, and the changes waiting for them (B).
+    nonisolated let permissions: ChangePermissions
+    nonisolated let proposals: ProposalQueue
+    /// How long a change waiting for the person holds the assistant's call before answering `pending`.
+    var proposalWait: Duration = .seconds(120)
+    init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil,
+         permissions: ChangePermissions? = nil, proposals: ProposalQueue? = nil) {
         self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared; self.log = log ?? .shared
+        self.permissions = permissions ?? .shared; self.proposals = proposals ?? .shared
         self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let sessions = self.approvals, logs = self.log
         self.agents.onClosedByPerson = { [weak sessions] in sessions?.end($0, why: .closedByPerson) }
         sessions.onStarted = { [weak logs] in logs?.started($0) }
         sessions.onDeclined = { [weak logs] in logs?.declined($0) }
-        sessions.onEnded = { [weak logs, weak sessions] id, why, at in
+        let queue = self.proposals
+        sessions.onEnded = { [weak logs, weak sessions, weak queue] id, why, at in
             logs?.ended(id, why: why, at: at, idleMinutes: sessions?.idleMinutes ?? SessionApprovals.defaultIdleMinutes)
+            queue?.withdrawAll(of: id)                       // what it was still waiting on goes with it
+        }
+        queue.onProposed = { [weak logs] p in
+            logs?.decision(p.session, "Held for the person (\(p.toolClass.title)): \(p.summary)", why: p.why)
+        }
+        queue.onDecided = { [weak logs] p in
+            switch p.state {
+            case .applied: logs?.change(p.session, tool: p.tool, summary: p.summary, why: p.why, how: "applied by the person", failed: p.result?.hasPrefix("failed") == true ? p.result : nil)
+            case .rejected: logs?.decision(p.session, "The person rejected: \(p.summary)", why: p.why)
+            case .withdrawn: logs?.decision(p.session, "Withdrawn before the person answered: \(p.summary)", why: p.why)
+            case .pending: break
+            }
         }
     }
 
@@ -203,7 +223,8 @@ final class MCPServer {
     shape legend, promote directories, and paint graffiti tags; browse commit history (list_commits / \
     highlight_commit / view_repo_at_commit); show an info banner; and capture CodeWorld to a PNG. Call \
     describe_app for a categorized tour. Camera/scene/layout changes apply on the next rendered frame. \
-    Code-editing tools are present only when the app was launched with VERBINAL_MCP_ALLOW_EDIT.
+    A change (layout, notes and marks, code edits, projects) takes a `why`: it applies at once when the person \
+    allows its kind, otherwise it waits for them in Pending; anything that removes or resets always waits.
     """
 
     /// `nonisolated` so the socket read/send runs OFF the main actor; only `handle` (and the tool invoke
@@ -287,14 +308,72 @@ final class MCPServer {
                 }
             }
             let begun = Date()
-            let response = AgentSession.connectionTools.contains(name)
-                ? sessionLogTool(name, obj["id"], params?["arguments"] as? [String: Any] ?? [:], session: session)
-                : handle(frame)
+            let response: Data?
+            if active, let toolClass = ToolClass.of(name), toolClass.proposesChange, byName[name] != nil {
+                response = await change(name, toolClass, obj, connection: connection, session: session)
+            } else if AgentSession.connectionTools.contains(name) {
+                response = sessionLogTool(name, obj["id"], params?["arguments"] as? [String: Any] ?? [:], session: session)
+            } else {
+                response = handle(frame)
+            }
             if active { log.call(session, tool: name, failed: Self.failure(in: response), seconds: Date().timeIntervalSince(begun)) }
             return response
         default: break
         }
         return handle(frame)
+    }
+
+    /// A change: it needs a `why`. Allowed (the person's setting for its kind) → applied now and logged with the why;
+    /// otherwise held in Pending, the call waiting a while for the person's Apply / Reject.
+    private func change(_ name: String, _ toolClass: ToolClass, _ obj: [String: Any], connection: UUID, session: UUID) async -> Data? {
+        let id = obj["id"]
+        var params = obj["params"] as? [String: Any] ?? [:]
+        var args = params["arguments"] as? [String: Any] ?? [:]
+        let why = (args.removeValue(forKey: "why") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !why.isEmpty else {
+            return toolError(id, "whyRequired — this is a change (\(toolClass.title)): say in `why`, in one sentence, why you make it. The person sees it, and your session's log keeps it.")
+        }
+        params["arguments"] = args
+        var stripped = obj
+        stripped["params"] = params
+        guard let frame = try? JSONSerialization.data(withJSONObject: stripped) else { return errorReply(id, -32603, "internal error") }
+        // Malformed arguments fail now, not after the person pressed Apply.
+        if let tool = byName[name] {
+            if let missing = Self.missingRequired(args, schema: tool.inputSchema) {
+                return errorReply(id, -32602, "Invalid params for \(name): missing required `\(missing)`")
+            }
+            if let problem = Self.invalidArgument(args, schema: tool.inputSchema) {
+                return errorReply(id, -32602, "Invalid params for \(name): \(problem)")
+            }
+        }
+        let summary = ProposalQueue.summary(name, args)
+        let clip = String(why.prefix(300))
+        if approvals.autoApproves || permissions.appliesAtOnce(toolClass) {
+            let reply = handle(frame)
+            let how: String
+            if approvals.autoApproves { how = "applied without asking (a development build run with VERBINAL_MCP_AUTOAPPROVE)" }
+            else if case .change(let kind) = toolClass { how = "applied at once — the person allows “\(kind.title)”" }
+            else { how = "applied" }
+            log.change(session, tool: name, summary: summary, why: clip, how: how, failed: Self.failure(in: reply))
+            return reply
+        }
+        let c = agents.connection(connection)
+        let agentName = approvals.approval(for: session)?.request.agent ?? c?.title ?? "An assistant"
+        let proposal = ProposalQueue.Proposal(id: UUID(), session: session, agent: agentName, client: c?.client ?? "an unnamed client",
+                                              tool: name, toolClass: toolClass, summary: summary, why: clip, at: Date())
+        switch await proposals.propose(proposal, wait: proposalWait, perform: { [weak self] in self?.handle(frame) }) {
+        case .applied(let reply):
+            return reply ?? toolError(id, "The person applied it, but it gave no answer.")
+        case .rejected:
+            return toolError(id, "rejected — the person rejected this change (\(summary)). Ask them in the conversation before trying it another way.")
+        case .withdrawn:
+            return toolError(id, "withdrawn — this change was withdrawn before the person answered.")
+        case .stillPending:
+            let out: [String: Any] = ["pending": true, "proposal": proposal.id.uuidString, "kind": toolClass.title,
+                                      "note": "It waits in Pending for the person, who has not answered yet. get_proposal follows it; withdraw_proposal takes it back. It applies when they press Apply."]
+            let text = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
+        }
     }
 
     /// What went wrong in a reply, for the session log: a protocol error's message, or a tool error's text.
@@ -312,7 +391,30 @@ final class MCPServer {
         }
         let iso = ISO8601DateFormatter()
         var out: [String: Any]
+        func proposalJSON(_ p: ProposalQueue.Proposal) -> [String: Any] {
+            var o: [String: Any] = ["proposal": p.id.uuidString, "tool": p.tool, "kind": p.toolClass.title, "summary": p.summary,
+                                    "why": p.why, "state": p.state.rawValue, "at": iso.string(from: p.at), "yours": p.session == session]
+            if let d = p.decidedAt { o["decidedAt"] = iso.string(from: d) }
+            if let r = p.result { o["result"] = r }
+            return o
+        }
         switch name {
+        case "list_proposals":
+            out = ["pending": proposals.pending.filter { $0.session == session }.map(proposalJSON),
+                   "recent": proposals.recent.filter { $0.session == session }.prefix(20).map(proposalJSON)]
+        case "get_proposal", "withdraw_proposal":
+            guard let raw = args["proposal"] as? String, let pid = UUID(uuidString: raw),
+                  let p = proposals.proposal(pid), p.session == session else {
+                return toolError(id, "noProposal — no proposal of yours with that id (list_proposals lists them).")
+            }
+            if name == "withdraw_proposal" {
+                guard proposals.withdraw(pid, by: session) else {
+                    return toolError(id, "notPending — it is \(p.state.rawValue) already; nothing to withdraw.")
+                }
+                out = proposalJSON(proposals.proposal(pid) ?? p)
+            } else {
+                out = proposalJSON(p)
+            }
         case "get_session_log":
             guard let (header, entries) = log.read(session) else { return toolError(id, "noLog — this session has no log yet.") }
             let only = args["only"] as? String ?? "all"
@@ -352,8 +454,9 @@ final class MCPServer {
     /// A call that waits for the person (`start_session`).
     nonisolated static func waitsForThePerson(_ frame: Data) -> Bool {
         guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
-              obj["method"] as? String == "tools/call" else { return false }
-        return (obj["params"] as? [String: Any])?["name"] as? String == "start_session"
+              obj["method"] as? String == "tools/call",
+              let name = (obj["params"] as? [String: Any])?["name"] as? String else { return false }
+        return name == "start_session" || ToolClass.of(name)?.proposesChange == true   // a change may wait in Pending
     }
 
     /// The connection's session — assigned at its bridge's introduction, or now for a client without a bridge.
@@ -431,7 +534,7 @@ final class MCPServer {
         case "notifications/initialized", "initialized": return nil
         case "ping": return reply(id, [:])
         case "tools/list":
-            return reply(id, ["tools": tools.map { ["name": $0.name, "description": $0.description, "inputSchema": $0.inputSchema] }])
+            return reply(id, ["tools": tools.map(Self.listing)])
         case "tools/call":
             let name = params["name"] as? String ?? ""
             guard let tool = byName[name] else { return errorReply(id, -32602, "Unknown tool: \(name)") }
@@ -451,6 +554,22 @@ final class MCPServer {
             return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
         default: return id == nil ? nil : errorReply(id, -32601, "Method not found: \(method)")   // a notification gets no reply
         }
+    }
+
+    /// A tool as `tools/list` shows it. A change also takes `why` (required) and says what happens to it.
+    static func listing(_ tool: VerbinalTool) -> [String: Any] {
+        guard let toolClass = ToolClass.of(tool.name), toolClass.proposesChange else {
+            return ["name": tool.name, "description": tool.description, "inputSchema": tool.inputSchema]
+        }
+        var schema = tool.inputSchema
+        var props = schema["properties"] as? [String: Any] ?? [:]
+        props["why"] = ["type": "string", "description": "why you make this change, in one sentence — the person sees it, and your session's log keeps it"]
+        schema["properties"] = props
+        schema["required"] = ((schema["required"] as? [String]) ?? []) + ["why"]
+        let rule = toolClass == .destructive
+            ? " [Removes or resets: always waits for the person, who confirms it. Needs `why`.]"
+            : " [A change — \(toolClass.title): applies at once if the person allows this kind, otherwise waits for them in Pending. Needs `why`.]"
+        return ["name": tool.name, "description": tool.description + rule, "inputSchema": schema]
     }
 
     private func reply(_ id: Any?, _ result: [String: Any]) -> Data? {

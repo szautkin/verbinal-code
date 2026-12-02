@@ -8,7 +8,7 @@
 
 Exercise **every MCP tool** against **any repository**, confirming each returns a sane result with no error, light semantic checks pass, and every mutation is restored. Repo-agnostic: all inputs are *derived from the repo under test* (first file, first base, first commit, …), so the plan runs unchanged on any checkout.
 
-- **Surface under test:** **99 always-on tools + 2 edit-gated** (`apply_edit`, `save_file`, only present when `VERBINAL_MCP_ALLOW_EDIT` is set) = **101 total**. Authoritative list in [§Appendix A](#appendix-a--full-tool-checklist).
+- **Surface under test:** **99 always-on tools + 2 edit-gated** (`apply_edit`, `save_file`, always listed since 2026-12-01; they wait for the person unless allowed — see below; formerly gated by an environment variable) = **101 total**. Authoritative list in [§Appendix A](#appendix-a--full-tool-checklist).
 - **Automation:** [`run_mcp_tools.py`](run_mcp_tools.py) implements the automatable phases; this doc is the spec + the manual/guided checklist.
 - **Owner/date:** fill on each run (see [§Results template](#results-template)).
 
@@ -21,7 +21,7 @@ Exercise **every MCP tool** against **any repository**, confirming each returns 
    - the Xcode app build (rebuild + relaunch so the running instance has the latest tools).
    - ⚠️ A previously-running instance may pre-date new tools (e.g. `set_bases`, `focus_base`) — `tools/list` count in Phase 1 catches this.
 2. **A git repository to test against.** Any repo. Either already open in the app, or pass its path to `load_repo` (Phase 12) / the harness `--repo` flag.
-3. **(Optional) editing:** to test `apply_edit`/`save_file`, launch with `VERBINAL_MCP_ALLOW_EDIT=1`. The plan edits only a dedicated throwaway file it creates and deletes.
+3. **(Optional) editing:** to test `apply_edit`/`save_file` unattended, run the dev binary with `VERBINAL_MCP_AUTOAPPROVE=1` (changes then apply without asking; the session log says so). `VERBINAL_MCP_ALLOW_EDIT` no longer exists. The plan edits only a dedicated throwaway file it creates and deletes.
 
 ---
 
@@ -249,7 +249,7 @@ Record baseline from Phase 1; restore at end (see Cleanup).
 
 ## 14. Phase 14 — Edit (gated; opt-in)
 
-Only when launched with `VERBINAL_MCP_ALLOW_EDIT=1`, and only on a **throwaway** file.
+Always listed; unattended runs use `VERBINAL_MCP_AUTOAPPROVE=1` (dev binary). Only on a **throwaway** file.
 
 1. Create `qa_scratch.txt` in the repo (outside MCP, or via `apply_edit` on a new path).
 2. `apply_edit` `{path:"qa_scratch.txt", content:"hello\n"}` → file written; `read_file` confirms.
@@ -325,4 +325,4 @@ Tick each as PASS / FAIL / SKIP. **Always-on (99):**
 
 `describe_app` ▢ · `get_current_view` ▢ · `get_repo_summary` ▢ · `list_files` ▢ · `list_functions` ▢ · `read_file` ▢ · `get_structure` ▢ · `get_node` ▢ · `find_nodes` ▢ · `get_dependencies` ▢ · `select_node` ▢ · `camera_orbit` ▢ · `camera_pan` ▢ · `camera_zoom` ▢ · `camera_reset` ▢ · `camera_set_projection` ▢ · `camera_frame` ▢ · `select_function` ▢ · `select_file` ▢ · `clear_selection` ▢ · `deselect_node` ▢ · `select_nodes` ▢ · `open_file` ▢ · `set_view_mode` ▢ · `set_panel_tab` ▢ · `show_info` ▢ · `hide_info` ▢ · `set_link_visibility` ▢ · `set_tier_visibility` ▢ · `set_move_mode` ▢ · `set_rotate_mode` ▢ · `set_edit_mode` ▢ · `set_watch` ▢ · `set_people` ▢ · `set_plates` ▢ · `set_galaxy` ▢ · `set_noise_display` ▢ · `set_background` ▢ · `set_material` ▢ · `set_lighting` ▢ · `set_light_param` ▢ · `reset_lights` ▢ · `set_plate_shape` ▢ · `move_plate` ▢ · `reset_plates` ▢ · `reanalyze` ▢ · `rotate_plate` ▢ · `focus_plate` ▢ · `load_repo` ▢ · `set_view_3d` ▢ · `capture_scene` ▢ · `promote_directory` ▢ · `set_category_style` ▢ · `clear_category_style` ▢ · `set_category_color` ▢ · `set_instance_override` ▢ · `set_function_type_style` ▢ · `clear_override` ▢ · `reset_legend` ▢ · `create_group` ▢ · `create_group_from_selection` ▢ · `list_groups` ▢ · `select_group` ▢ · `move_group` ▢ · `apply_onion_layout` ▢ · `reset_layout` ▢ · `scatter_group` ▢ · `add_to_group` ▢ · `remove_from_group` ▢ · `rename_group` ▢ · `delete_group` ▢ · `list_bases` ▢ · `cluster_into_bases` ▢ · `set_bases` ▢ · `set_base_collapsed` ▢ · `collapse_all_bases` ▢ · `set_dir_excluded` ▢ · `list_skipped` ▢ · `focus_base` ▢ · `list_commits` ▢ · `get_commit` ▢ · `highlight_commit` ▢ · `clear_commit_highlight` ▢ · `view_repo_at_commit` ▢ · `return_to_live` ▢ · `set_spray` ▢ · `clear_spray` ▢ · `add_note` ▢ · `list_notes` ▢ · `update_note` ▢ · `delete_note` ▢ · `find_cycles` ▢ · `highlight_cycles` ▢ · `classify_node` ▢ · `set_construct` ▢ · `list_paradigms` ▢ · `set_paradigm_hue` ▢ · `list_projects` ▢ · `get_current_project` ▢ · `open_project` ▢
 
-**Edit-gated (2, only with `VERBINAL_MCP_ALLOW_EDIT`):** `apply_edit` ▢ · `save_file` ▢
+**Edit (2, always listed; "Edit code" asks the person by default):** `apply_edit` ▢ · `save_file` ▢

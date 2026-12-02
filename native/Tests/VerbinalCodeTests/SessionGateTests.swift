@@ -141,6 +141,8 @@ private final class GateRig {
     let approvals: SessionApprovals
     let agents = AgentConnections()
     let log: SessionLogStore
+    let permissions = ChangePermissions(defaults: UserDefaults(suiteName: "verbinal-perms-test-\(UUID().uuidString)")!)
+    let proposals = ProposalQueue()
     let server: MCPServer
     let bridge: InMemoryTransport
     private let app: InMemoryTransport
@@ -157,10 +159,17 @@ private final class GateRig {
                 invoke: { _ in "via a connection" }),
             VerbinalTool(name: "describe_app", description: "d", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "the app" }),
             VerbinalTool(name: "echo", description: "e", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "echo" }),
+            // Stand-ins for the three kinds of change: layout (allowed by default), code (asks), destructive (always asks).
+            VerbinalTool(name: "rename_group", description: "r", inputSchema: ["type": "object", "required": ["group"],
+                         "properties": ["group": ["type": "string"]]], invoke: { a in "renamed \(a["group"] ?? "")" }),
+            VerbinalTool(name: "apply_edit", description: "a", inputSchema: ["type": "object", "required": ["path"],
+                         "properties": ["path": ["type": "string"], "content": ["type": "string"]]], invoke: { a in "wrote \(a["path"] ?? "")" }),
+            VerbinalTool(name: "delete_group", description: "d", inputSchema: ["type": "object", "required": ["group"],
+                         "properties": ["group": ["type": "string"]]], invoke: { a in "deleted \(a["group"] ?? "")" }),
         ]
         let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
         log = SessionLogStore(directory: logDir, now: { clock.now })
-        server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log)
+        server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals)
         (app, bridge) = InMemoryTransport.pair()
         inbox = Inbox(bridge)
         let server = server, app = app
@@ -317,5 +326,120 @@ extension SessionLogTests {
         guard AgentLiveActivity.shared.isEnabled else { throw XCTSkip("the activity snackbar is switched off here") }
         XCTAssertEqual(AgentLiveActivity.shared.banner?.latestTool, "echo")
         XCTAssertEqual(AgentLiveActivity.shared.banner?.origin, "claude-ai 0.1.0")
+    }
+}
+
+/// B: what an assistant may change without asking, and Pending for the rest.
+@MainActor
+final class ChangeGateTests: XCTestCase {
+
+    private func allowedRig(autoApprove: Bool = false) async throws -> (GateRig, UUID) {
+        let rig = try await GateRig.make(autoApprove: autoApprove)
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        var session: UUID
+        if autoApprove {
+            let body = try JSONSerialization.jsonObject(with: Data(try await answer.value.text.utf8)) as? [String: Any]
+            session = try XCTUnwrap(UUID(uuidString: body?["session"] as? String ?? ""))
+        } else {
+            let asked = try await rig.asking()
+            rig.approvals.allow(asked.id, instructions: "")
+            _ = try await answer.value
+            session = asked.id
+        }
+        return (rig, session)
+    }
+
+    private func pending(_ rig: GateRig) async throws -> ProposalQueue.Proposal {
+        let deadline = Date().addingTimeInterval(3)
+        while rig.proposals.pending.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        return try XCTUnwrap(rig.proposals.pending.first, "nothing waits in Pending")
+    }
+
+    func testAChangeNeedsAWhyAndAnAllowedKindAppliesAtOnceWithItLogged() async throws {
+        let (rig, session) = try await allowedRig()
+        let noWhy = try await rig.call(5, "rename_group", ["group": "g1"])
+        XCTAssertTrue(noWhy.text.hasPrefix("whyRequired"), noWhy.text)
+        let done = try await rig.call(6, "rename_group", ["group": "g1", "why": "Name it after its domain."])
+        XCTAssertEqual(done.text, "renamed g1", "layout is allowed by default: it applies at once")
+        let change = try XCTUnwrap(rig.log.read(session)?.entries.first { $0.kind == .change })
+        XCTAssertEqual(change.why, "Name it after its domain.")
+        XCTAssertTrue(change.line.contains("applied at once"), change.line)
+        XCTAssertTrue(rig.proposals.pending.isEmpty)
+    }
+
+    func testAnAskMeChangeWaitsForThePersonAndAppliesWhenTheyDo() async throws {
+        let (rig, session) = try await allowedRig()
+        let call = Task { try await rig.call(5, "apply_edit", ["path": "a.swift", "content": String(repeating: "x", count: 500), "why": "Fix the typo."]) }
+        let p = try await pending(rig)
+        XCTAssertEqual(p.agent, "Claude")
+        XCTAssertEqual(p.why, "Fix the typo.")
+        XCTAssertTrue(p.summary.contains("path: a.swift") && p.summary.contains("‹500 characters›"), p.summary)
+        rig.proposals.apply(p.id)
+        let reply = try await call.value
+        XCTAssertEqual(reply.text, "wrote a.swift", "the call answers with the tool's own reply once applied")
+        let kinds = try XCTUnwrap(rig.log.read(session)?.entries.map(\.kind))
+        XCTAssertTrue(kinds.contains(.decision) && kinds.contains(.change), "held, then applied by the person — both logged: \(kinds)")
+    }
+
+    func testARejectedChangeTellsTheAssistant() async throws {
+        let (rig, _) = try await allowedRig()
+        let call = Task { try await rig.call(5, "apply_edit", ["path": "a.swift", "why": "Refactor."]) }
+        rig.proposals.reject(try await pending(rig).id)
+        let reply = try await call.value
+        XCTAssertEqual(reply.isError, true)
+        XCTAssertTrue(reply.text.hasPrefix("rejected"), reply.text)
+    }
+
+    func testWhatRemovesAlwaysAsksEvenWhenEverythingIsAllowed() async throws {
+        let (rig, _) = try await allowedRig()
+        for kind in ChangeKind.allCases { rig.permissions.set(kind, allowed: true) }
+        let call = Task { try await rig.call(5, "delete_group", ["group": "g1", "why": "Unused."]) }
+        let p = try await pending(rig)
+        XCTAssertTrue(p.isDestructive)
+        rig.proposals.apply(p.id)
+        let deleted = try await call.value
+        XCTAssertEqual(deleted.text, "deleted g1")
+        let edit = try await rig.call(6, "apply_edit", ["path": "b.swift", "why": "Allowed now."])
+        XCTAssertEqual(edit.text, "wrote b.swift", "Edit code switched to Allowed: at once")
+    }
+
+    func testPastTheWaitItAnswersPendingAndTheAssistantCanFollowOrWithdrawIt() async throws {
+        let (rig, session) = try await allowedRig()
+        rig.server.proposalWait = .milliseconds(150)
+        let reply = try await rig.call(5, "apply_edit", ["path": "a.swift", "why": "Later is fine."])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(reply.text.utf8)) as? [String: Any])
+        XCTAssertEqual(body["pending"] as? Bool, true)
+        let id = try XCTUnwrap(body["proposal"] as? String)
+        let got = try await rig.call(6, "get_proposal", ["proposal": id])
+        XCTAssertTrue(got.text.contains("\"state\":\"pending\""), got.text)
+        let gone = try await rig.call(7, "withdraw_proposal", ["proposal": id])
+        XCTAssertTrue(gone.text.contains("\"state\":\"withdrawn\""), gone.text)
+        XCTAssertTrue(rig.proposals.pending.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(rig.log.read(session)?.entries).contains { $0.line.hasPrefix("Withdrawn") })
+    }
+
+    func testEndingASessionWithdrawsWhatItWasWaitingOn() async throws {
+        let (rig, session) = try await allowedRig()
+        let call = Task { try await rig.call(5, "apply_edit", ["path": "a.swift", "why": "x"]) }
+        _ = try await pending(rig)
+        rig.approvals.end(session, why: .byPerson)
+        let withdrawn = try await call.value
+        XCTAssertTrue(withdrawn.text.hasPrefix("withdrawn"), withdrawn.text)
+        XCTAssertTrue(rig.proposals.pending.isEmpty)
+    }
+
+    func testMalformedArgumentsFailBeforeReachingThePerson() async throws {
+        let (rig, _) = try await allowedRig()
+        let reply = try await rig.raw(5, "tools/call", ["name": "apply_edit", "arguments": ["why": "x"]])
+        XCTAssertNotNil(reply["error"], "missing `path` is a -32602 now, not after Apply")
+        XCTAssertTrue(rig.proposals.pending.isEmpty)
+    }
+
+    func testADevelopmentHarnessAppliesChangesWithoutAskingAndSaysSo() async throws {
+        let (rig, session) = try await allowedRig(autoApprove: true)
+        let reply = try await rig.call(5, "delete_group", ["group": "g1", "why": "QA."])
+        XCTAssertEqual(reply.text, "deleted g1")
+        let change = try XCTUnwrap(rig.log.read(session)?.entries.first { $0.kind == .change })
+        XCTAssertTrue(change.line.contains("without asking"), change.line)
     }
 }

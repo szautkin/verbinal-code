@@ -19,7 +19,7 @@ Test that **every MCP tool** works, on **any repo** — and that it stays fast, 
    "An assistant wants to start a session" window. For unattended runs, launch the **dev binary** with
    `VERBINAL_MCP_AUTOAPPROVE=1` (e.g. `VERBINAL_MCP=1 VERBINAL_MCP_AUTOAPPROVE=1 native/.build/debug/VerbinalCode`):
    it allows sessions without asking and says so in their log. The packaged app never does.
-3. **(Optional) editing:** launch the app with `VERBINAL_MCP_ALLOW_EDIT=1` and pass `--edit` to also test `apply_edit`/`save_file` (on a throwaway file).
+3. **(Optional) editing:** pass `--edit` to also test `apply_edit`/`save_file` (on a throwaway file). Code edits are always listed now, but they wait for the person ("Edit code: Ask me") — for an unattended run use the dev binary with `VERBINAL_MCP_AUTOAPPROVE=1`, which applies every change without asking and logs that it did. Changes take a `why`; the harnesses supply one.
 
 ## Run
 

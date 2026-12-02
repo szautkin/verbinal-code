@@ -95,6 +95,9 @@ final class SessionApprovals: ObservableObject {
     private let now: () -> Date
     private static let logger = Logger(subsystem: "com.codebg.Verbinal.apps.code", category: "sessions")
 
+    /// A development harness's session: changes apply without asking too (and the log says so).
+    var autoApproves: Bool { autoApprove }
+
     /// Where the app keeps them: beside the session logs, in the app's own container.
     static var productionFile: URL {
         AppContainer.writableBase.appendingPathComponent("AgentSessions/sessions.json")

@@ -134,6 +134,7 @@ struct AgentSettingsTab: View {
             }
             if model.mcpEnabled {
                 Section("Connected Assistants") { ConnectedAssistantsList() }
+                ChangePermissionsSection()
                 AutonomySection()
                 SessionsSection()
                 SessionInstructionsSection()
