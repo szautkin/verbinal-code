@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ActivityFeeds.shared.start(model: AppModel.shared)   // first: the activity bar hears the launch load too
         buildMenu()
         // Decide (and log) git availability off the main thread now, not on the first repo open.
         Task.detached(priority: .utility) { _ = SystemGitRunner.isAvailable }

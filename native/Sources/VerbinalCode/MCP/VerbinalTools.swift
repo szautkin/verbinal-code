@@ -16,6 +16,7 @@ enum VerbinalTools {
         t += camera(actions).in("camera")
         t += navigation(actions).in("board")
         t += showing().in("ui")
+        t += activity().in("activity")
         t += capture(actions).in("capture")
         t += legend(actions).in("legend")
         t += group(actions).in("groups")
@@ -39,6 +40,7 @@ enum VerbinalTools {
         ("graph", "Code graph", "The canonical code graph: structure tree, nodes, dependency edges; select by id."),
         ("camera", "Camera", "Moving the view: orbit, pan, zoom, frame, fly to a node, back."),
         ("ui", "Showing the person", "What is on screen, pointing at it, hints and tours, selecting a tab or an entry, opening a section, panel or window, Settings where something is set — it shows, never presses."),
+        ("activity", "Activity", "What the app is doing — the activity bar: loads and analyses, who started them, how far they got, why one failed; pause, resume, retry."),
         ("board", "Board & editor", "Selection, the Code editor (open, definitions, callers, diagnostics), panels, view modes, overlays, appearance and lights, plates, watching and reloading."),
         ("capture", "Capture", "CodeWorld as an image."),
         ("legend", "Legend", "How code looks: category styles, per-element overrides, promoted folders."),
@@ -452,6 +454,27 @@ enum VerbinalTools {
                  obj(["area": str("home | files | code | search | legend | selection | history | bases | slabs (or the menu's title)")], required: ["area"])) { ui.navigate($0) },
             tool("copy_to_clipboard", "Put `text` on the person's clipboard — a node id, a path, a snippet, a command — for them to paste. `copied: false` means the clipboard refused it.",
                  obj(["text": ["type": "string", "minLength": 1, "maxLength": 100000, "description": "What to copy."]], required: ["text"])) { ui.copy($0) },
+        ]
+    }
+
+    /// The activity bar — Verbinal's list_activity and its pause / resume / retry, plus get_job_status.
+    @MainActor private static func activity() -> [VerbinalTool] {
+        let registry = TaskRegistry.shared
+        let id: [String: Any] = ["type": "integer", "description": "The task's `id` from list_activity."]
+        let reason = str("Why, in a sentence — the bar shows it.")
+        return [
+            tool("list_activity", "What the app is doing — the activity bar at the bottom of the window: its slow work (opening a repository through its phases, analysing again), newest first, each with who started it (`startedBy`: the person, an assistant — `agent` names it — or the app), its `id`, its stage while running (\"Resolving call graph\") and, when it counts, how far it has got (`done` of `total`), how long it has taken, and a failure's reason (`message`) — readable here after its alert is gone. A failed one that can be tried again is `retryable` (retry_activity, or Retry on the bar); one that can wait is `pausable`. Finished work stays until the person clears it. For everything that happened while you are connected, with why, read get_session_log.",
+                 obj(["limit": ["type": "integer", "minimum": 1, "maximum": 60, "description": "How many (default 20)."]])) { a in
+                ActivityTools.list(registry, limit: (a["limit"] as? NSNumber)?.intValue)
+            },
+            tool("get_job_status", "One task on the activity bar, as it stands now — by its `id` from list_activity: status, stage, how far, how long, why it failed.",
+                 obj(["id": id], required: ["id"])) { a in ActivityTools.status(registry, id: (a["id"] as? NSNumber)?.intValue ?? -1) },
+            tool("pause_activity", "Pause a task that can wait (`pausable` in list_activity) where it is, as the person's Pause on the bar does; it stays paused until someone resumes it. The bar says your assistant paused it. Answers the task as it now stands.",
+                 obj(["id": id, "reason": reason], required: ["id"])) { a in ActivityTools.act(registry, "pause", id: (a["id"] as? NSNumber)?.intValue ?? -1, why: a["reason"] as? String) },
+            tool("resume_activity", "Resume a paused task — as the person's Resume does. A task the person paused was their choice: resume it only when they ask.",
+                 obj(["id": id, "reason": reason], required: ["id"])) { a in ActivityTools.act(registry, "resume", id: (a["id"] as? NSNumber)?.intValue ?? -1, why: a["reason"] as? String) },
+            tool("retry_activity", "Try a failed task again now (`retryable` in list_activity — a repository that failed to open is opened again), as the person's Retry on the bar does. The new attempt is a task of its own.",
+                 obj(["id": id], required: ["id"])) { a in ActivityTools.act(registry, "retry", id: (a["id"] as? NSNumber)?.intValue ?? -1, why: nil) },
         ]
     }
 

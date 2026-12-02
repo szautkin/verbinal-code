@@ -95,7 +95,8 @@ follow them; a session that ends withdraws what it was waiting on.
 |---|---|---|
 | *Assistant Session* window | who asks, the instructions; Allow / Deny | `start_session` asks; the answer is the person's alone |
 | Board, top | "AI agent is working…" — the robot, N tool calls · last tool | — (every call shows) |
-| Board, bottom-right | "N assistants" (robot) → Connected Assistants: client, bridge, calls; **Close** | `describe_app` → your own connection |
+| Window, bottom: the activity bar | what the app is doing in one line (Opening x — Resolving call graph, 120 of 288), how many failed; a click lists them, newest first, who started each, a failure's reason, **Retry**, **Pause** / **Resume**, Clear Finished | `list_activity`, `get_job_status`, `retry_activity`, `pause_activity`, `resume_activity` |
+| Activity bar, right | "N assistants" (robot) → Connected Assistants: client, bridge, calls; **Close** | `describe_app` → your own connection |
 | Board, bottom-right | "N pending" → *Pending Changes*: Apply / Reject | `list_proposals`, `get_proposal`, `withdraw_proposal` |
 | Settings ▸ AI Agent ▸ MCP Server | Allow external AI agents | — the person's alone |
 | Settings ▸ AI Agent ▸ What an assistant may do without asking | Allowed / Ask me per kind; Restore Defaults | `man` / `describe_app` say what applies now |

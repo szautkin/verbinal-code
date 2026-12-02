@@ -17,12 +17,16 @@ final class AppEvents {
         /// A code for the log (`repoOpened`, `filesChanged`, `personSaved` …).
         let tag: String
         let who: SessionLogEntry.Who
+        /// What it is about, when a listener acts on it: a load's root (Retry reopens it).
+        var subject: String? = nil
     }
 
     private struct Weak { weak var listener: AppEventListener? }
     private var listeners: [Weak] = []
     private var assistantDepth = 0
     private var appDepth = 0
+    /// The assistant whose call is being applied, by name — who the activity bar says started work it sets going.
+    private(set) var actingAgent: String?
 
     func listen(_ listener: AppEventListener) {
         listeners.removeAll { $0.listener == nil || $0.listener === listener }
@@ -34,24 +38,28 @@ final class AppEvents {
         return listeners.compactMap(\.listener)
     }
 
-    func post(_ line: String, tag: String, who: SessionLogEntry.Who = .app) {
-        let event = Event(line: line, tag: tag, who: who)
+    func post(_ line: String, tag: String, who: SessionLogEntry.Who = .app, subject: String? = nil) {
+        let event = Event(line: line, tag: tag, who: who, subject: subject)
         for l in live { l.appEvent(event) }
     }
 
     /// An assistant's call is being applied: what changes meanwhile is the assistant's doing.
     var assistantIsActing: Bool { assistantDepth > 0 }
 
-    func duringAssistantCall<T>(_ body: () -> T) -> T {
+    func duringAssistantCall<T>(agent: String? = nil, _ body: () -> T) -> T {
         assistantDepth += 1
-        defer { assistantDepth -= 1 }
+        let before = actingAgent
+        actingAgent = agent ?? before
+        defer { assistantDepth -= 1; actingAgent = before }
         return body()
     }
 
     /// The same, for a call that waits on the screen (the UI pointer's).
-    func duringAssistantCall<T>(_ body: () async -> T) async -> T {
+    func duringAssistantCall<T>(agent: String? = nil, _ body: () async -> T) async -> T {
         assistantDepth += 1
-        defer { assistantDepth -= 1 }
+        let before = actingAgent
+        actingAgent = agent ?? before
+        defer { assistantDepth -= 1; actingAgent = before }
         return await body()
     }
 

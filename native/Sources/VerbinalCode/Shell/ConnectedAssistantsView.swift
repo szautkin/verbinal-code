@@ -72,6 +72,8 @@ private struct ConnectedAssistantRow: View {
 /// ConnectedAssistantsButton — there beside the activity bar, here at the board's bottom-right corner.
 struct ConnectedAssistantsButton: View {
     @ObservedObject var agents: AgentConnections = .shared
+    /// In the activity bar (Verbinal's place for it): flat, the bar's height.
+    var inBar = false
     @State private var showList = false
 
     var body: some View {
@@ -80,13 +82,15 @@ struct ConnectedAssistantsButton: View {
             Button { showList.toggle() } label: {
                 Label { Text(count == 1 ? "1 assistant" : "\(count) assistants") } icon: { AgentIcon.image }
                     .font(.caption)
-                    .padding(.horizontal, 10).frame(height: 24)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.quaternary))
+                    .padding(.horizontal, 10).frame(height: inBar ? 22 : 24)
+                    .background(inBar ? AnyShapeStyle(.clear) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                    .overlay(Capsule().strokeBorder(inBar ? AnyShapeStyle(.clear) : AnyShapeStyle(.quaternary)))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .help("The assistants connected now")
+            .pointable("activity.assistants", opens: "Connected Assistants")
+            .uiPresented("Connected Assistants", .popover, isPresented: $showList)
             .popover(isPresented: $showList, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Connected Assistants").font(.headline)

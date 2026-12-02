@@ -1523,6 +1523,7 @@ final class AppModel: ObservableObject {
         // again, so a whole-repo load never silently carries over to the next folder.
         if switchingRepo, fileLimit <= 0 { fileLimit = Self.defaultFileLimit }
         loadGen += 1; let gen = loadGen   // join the supersede protocol so a stale load can't win
+        AppEvents.shared.post("Opening \((root as NSString).lastPathComponent)…", tag: "repoLoading", subject: root)
         buildProgress = BuildProgress(phase: .reading)
         let cap = effectiveFileLimit   // read on the main actor; the detached load must not touch the model
         let threshold = Self.aggregateAboveFiles

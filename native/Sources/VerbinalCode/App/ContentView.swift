@@ -123,9 +123,6 @@ struct ContentView: View {
                 buildProgressBar
                 AgentActivitySnackbar()   // Verbinal's "AI agent is working…" banner, top-centre over the board
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                ConnectedAssistantsButton()  // Verbinal's "N assistants" (robot), while any is connected; pending → the toolbar robot
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(12)
                 rtsHUD   // selection-count + active-tool-mode pills (always know what's selected / what mode)
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -181,6 +178,8 @@ struct ContentView: View {
 
             if model.inspectorVisible { RightPanel(model: model) }
         }
+        // Verbinal's bottom activity bar: what the app is doing, what went wrong — and "N assistants" beside it.
+        .safeAreaInset(edge: .bottom, spacing: 0) { ActivityStatusBar() }
         .frame(minWidth: 960, minHeight: 600)
         // Drop a repo folder anywhere on the window to open it — the native first move a Mac user tries
         // before hunting for a menu. (The Dock icon can't take drops as a bare SwiftPM binary — no

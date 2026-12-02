@@ -396,7 +396,8 @@ final class MCPServer {
             } else if active {
                 // A view call can touch the authored work too (plate shapes, bases): the assistant's, not the person's.
                 noticePersonChanges()
-                response = await events.duringAssistantCall { await dispatch(frame) }
+                let agent = approvals.approval(for: session)?.request.agent ?? agents.connection(connection)?.title
+                response = await events.duringAssistantCall(agent: agent) { await dispatch(frame) }
                 absorbWork()
             } else {
                 response = await dispatch(frame)
@@ -487,7 +488,7 @@ final class MCPServer {
         defer { absorbWork() }
         if tool == "undo_last_change" { return undoLast(frame, session: session) }
         let before = work?.authoredState, madeByBefore = work?.madeBy ?? [:]
-        let reply = events.duringAssistantCall { handle(frame) }
+        let reply = events.duringAssistantCall(agent: agent) { handle(frame) }
         guard Self.failure(in: reply) == nil else { return reply }
         for other in approvals.active where other.session != session {   // each open session hears it (K2)
             log.change(other.session, tool: tool, summary: "\(agent): \(summary)", why: why, how: "by another assistant",
