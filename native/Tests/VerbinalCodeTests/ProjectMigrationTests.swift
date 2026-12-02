@@ -86,6 +86,6 @@ final class ProjectMigrationTests: XCTestCase {
                       "the activated project is listed and marked current")
         let cur = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(actions.currentProject().utf8)) as? [String: Any])
         XCTAssertEqual(cur["repoRoot"] as? String, "/tmp/verbinal-mcp-proj")
-        XCTAssertEqual(actions.openProject("does-not-exist"), "no such project: does-not-exist (use list_projects for ids)")
+        XCTAssertEqual(actions.openProject("does-not-exist"), ToolOutcome.fail("no such project: does-not-exist (use list_projects for ids)"))
     }
 }

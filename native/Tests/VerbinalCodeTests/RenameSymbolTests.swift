@@ -158,9 +158,9 @@ final class RenameSymbolTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let a = AppActions(model: m)
         XCTAssertEqual(a.editLines("f.py", "delete", 9999, nil),
-                       "start 9999 is past the end of the file (3 line(s))",
+                       ToolOutcome.fail("start 9999 is past the end of the file (3 line(s))"),
                        "a destructive op must not clamp onto the last line")
-        XCTAssertEqual(a.editLines("f.py", "delete", 2, 1), "start/end must be 1-based with end ≥ start")
+        XCTAssertEqual(a.editLines("f.py", "delete", 2, 1), ToolOutcome.fail("start/end must be 1-based with end ≥ start"))
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
                        "one\ntwo\n", "nothing was touched")
     }
@@ -193,7 +193,7 @@ final class RenameSymbolTests: XCTestCase {
         XCTAssertEqual(a.editLines("f.py", "duplicate", 3, nil), "applied duplicate to lines 3–3 of f.py")
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/f.py"), encoding: .utf8),
                        "# one\n# two\nthree\nthree\n")
-        XCTAssertTrue(a.editLines("f.py", "bogus", 1, nil).hasPrefix("unknown op"))
+        XCTAssertTrue(a.editLines("f.py", "bogus", 1, nil).hasPrefix(ToolOutcome.fail("unknown op")))
         XCTAssertTrue(a.editLines("../evil.py", "delete", 1, nil).contains("cannot read"), "confined to the repo")
 
         // The OPEN buffer variant transforms in place (dirty-safe), not via disk.

@@ -75,6 +75,6 @@ final class MCPHostileInputTests: XCTestCase {
         try Data(count: 500_000).write(to: big)   // > 400 KB cap
         let m = freshModel(); m.repo = RepoModel(root: dir.path, files: [FileEntry(path: "big.txt", loc: 1, bytes: 500_000)])
         let out = AppActions(model: m).readFile("big.txt", nil, nil)
-        XCTAssertEqual(out, "could not read big.txt (larger than ~400 KB)", "oversize file rejected before load")
+        XCTAssertEqual(out, ToolOutcome.fail("could not read big.txt (larger than ~400 KB)"), "oversize file rejected before load")
     }
 }

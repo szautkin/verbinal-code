@@ -209,6 +209,6 @@ final class ProjectSearchTests: XCTestCase {
         let files = try XCTUnwrap(obj["files"] as? [[String: Any]])
         XCTAssertEqual(files.map { $0["path"] as? String }, ["x.py", "y.py"], "case-insensitive finds BETA too")
         XCTAssertEqual(a.searchText("x", caseSensitive: false, limit: nil),
-                       "query too short — pass at least 2 characters")
+                       ToolOutcome.fail("query too short — pass at least 2 characters"))
     }
 }

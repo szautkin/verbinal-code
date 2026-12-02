@@ -385,7 +385,7 @@ class QA:
         self.t("set_instance_override", {"id": "file:" + FILE, "shape": "cylinder"}, skip_if=not FILE, skip_note="no file")
         self.t("clear_override", {"id": "file:" + FILE}, skip_if=not FILE, skip_note="no file")
         self.t("set_function_type_style", {"type": "pure", "colorHex": "#33cc88"})
-        self.t("set_construct", {"node": FUNC, "construct": "service"}, skip_if=not FUNC, skip_note="no function")
+        self.t("set_construct", {"node": FUNC, "construct": "handler"}, skip_if=not FUNC, skip_note="no function")
         self.t("reset_legend")
 
     def phase9_notes_spray_history_diag(self):
@@ -394,7 +394,8 @@ class QA:
         nid = None
         if FILE:
             ok, made, _ = self.b.call("add_note", {"target": "file:" + FILE, "body": "QA note"})
-            nid = made.strip().split()[-1] if isinstance(made, str) else None
+            # add_note answers "added <id> on <target>": the id is the second word (the last one is the target)
+            nid = made.strip().split()[1] if isinstance(made, str) and made.startswith("added ") else None
         self.rec("add_note", "PASS" if nid else "SKIP", f"id={nid}" if nid else "no file")
         self.t("list_notes", {"target": "file:" + FILE} if FILE else {}, want=lambda p: p is not None)
         self.t("update_note", {"id": nid, "body": "QA note 2"}, skip_if=not nid, skip_note="no note")

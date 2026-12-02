@@ -56,9 +56,9 @@ final class NotesActionsTests: XCTestCase {
 
     func testMCPAddRejectsEmptyTargetOrBody() {
         let actions = AppActions(model: m)
-        let msg = "target (canonical NodeID) and body are required"
+        let msg = ToolOutcome.fail("target (canonical NodeID) and body are required")
         XCTAssertEqual(actions.addNote("", "body", nil), msg)
         XCTAssertEqual(actions.addNote("file:a.swift", "   ", nil), msg)
-        XCTAssertEqual(actions.updateNote("note:x", "  "), "body is required")
+        XCTAssertEqual(actions.updateNote("note:x", "  "), ToolOutcome.fail("body is required"))
     }
 }

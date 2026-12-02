@@ -33,7 +33,9 @@ enum AppContainer {
     /// length limits; this is the simpler "one writable base" the MetaRepo store builds its `Projects/` dir
     /// under.)
     static func managedBase() -> URL {
-        groupContainer() ?? supportDirectory()
+        writableBase   // the group container when this process may write it, else Application Support — never a
+                       // path where writes silently vanish (a `swift run` binary's protected group container lost
+                       // every project's layout and notes until the tool-failure convention exposed it)
     }
 
     /// The first base the process can really WRITE to — the App Group container, else Application Support. An

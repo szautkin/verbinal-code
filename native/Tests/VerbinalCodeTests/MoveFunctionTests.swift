@@ -168,6 +168,6 @@ final class MoveFunctionTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: root + "/b.py"), encoding: .utf8),
                        "def hop():\n    pass\n")
         XCTAssertEqual(a.moveFunction("nope", from: nil, to: "b.py", afterLine: nil, apply: true),
-                       "move failed: no definition of nope in the analyzed repo — see find_definitions")
+                       ToolOutcome.fail("move failed: no definition of nope in the analyzed repo — see find_definitions"))
     }
 }

@@ -72,7 +72,7 @@ final class NoiseDisplayTests: XCTestCase {
         XCTAssertTrue(actions.setNoiseDisplay("hidden").contains("hiding"))
         XCTAssertEqual(m.noiseDisplay, .hidden)
         XCTAssertEqual(actions.setNoiseDisplay("real"), "showing real LOC-based size for all files")
-        XCTAssertEqual(actions.setNoiseDisplay("bogus"), "unknown mode: bogus — use shrunk | real | hidden")
+        XCTAssertEqual(actions.setNoiseDisplay("bogus"), ToolOutcome.fail("unknown mode: bogus — use shrunk | real | hidden"))
     }
 
     /// End to end: a giant lockfile gets a far smaller footprint than a modest code file under .shrunk,

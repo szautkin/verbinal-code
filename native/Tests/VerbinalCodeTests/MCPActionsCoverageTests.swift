@@ -76,7 +76,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         seedRepo(m)
 
         XCTAssertEqual(a.assignToSlab("slab:does-not-exist", ["src/alpha/a.ts"]),
-                       "unknown slab slab:does-not-exist — see list_slabs")
+                       ToolOutcome.fail("unknown slab slab:does-not-exist — see list_slabs"))
         XCTAssertTrue(m.overlay.slabs.isEmpty, "the unknown-id guard made no slab and moved nothing")
 
         let id = a.createSlab("Hand", nil, nil, nil, nil, nil, nil)
@@ -129,7 +129,7 @@ final class MCPActionsCoverageTests: XCTestCase {
     /// moveToIsland with an empty island arg → "missing island" (before any file work). Error path.
     func testMoveToIslandMissingIsland() {
         let m = freshModel(); let a = AppActions(model: m)
-        XCTAssertEqual(a.moveToIsland("", ["src/alpha/a.ts"]), "missing island")
+        XCTAssertEqual(a.moveToIsland("", ["src/alpha/a.ts"]), ToolOutcome.fail("missing island"))
     }
 
     /// moveToIsland with no explicit files AND an empty selection → "no files …". Edge: the
@@ -142,7 +142,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         // key would error as "unknown island" instead of reaching the no-files path).
         let island = try XCTUnwrap(m.effectivePartition.keyByFile.values.first)
         let reply = a.moveToIsland(island, [])
-        XCTAssertEqual(reply, "no files — pass `files`, or select some first")
+        XCTAssertEqual(reply, ToolOutcome.fail("no files — pass `files`, or select some first"))
     }
 
     /// moveToIsland onto a BASE target records a per-file base PIN: the file's entry in
@@ -304,7 +304,7 @@ final class MCPActionsCoverageTests: XCTestCase {
     /// setDirExcluded with an empty dir → "missing dir" (error path), no mutation.
     func testSetDirExcludedMissingDir() {
         let m = freshModel(); let a = AppActions(model: m)
-        XCTAssertEqual(a.setDirExcluded("", true), "missing dir")
+        XCTAssertEqual(a.setDirExcluded("", true), ToolOutcome.fail("missing dir"))
         XCTAssertTrue(m.overlay.excludedDirs.isEmpty)
     }
 
@@ -378,11 +378,11 @@ final class MCPActionsCoverageTests: XCTestCase {
         m.selection = ["file:src/alpha/a.ts"]                  // a known prior selection to prove it's untouched
 
         // Unrecognized scheme → "unknown node id …".
-        XCTAssertEqual(a.selectNode("garbage-no-prefix"), "unknown node id garbage-no-prefix")
+        XCTAssertEqual(a.selectNode("garbage-no-prefix"), ToolOutcome.fail("unknown node id garbage-no-prefix"))
         // dir: is recognized-but-not-selectable → its own message (not a crash, not "unknown").
         XCTAssertEqual(a.selectNode("dir:src/alpha"), "folders aren't directly selectable yet (dir:src/alpha)")
         // A well-formed-but-nonexistent function id → the no-match message.
-        XCTAssertEqual(a.selectNode("fn:does/not/exist.ts#nope#0"), "no function with id does/not/exist.ts#nope#0")
+        XCTAssertEqual(a.selectNode("fn:does/not/exist.ts#nope#0"), ToolOutcome.fail("no function with id does/not/exist.ts#nope#0"))
 
         XCTAssertEqual(m.selection, ["file:src/alpha/a.ts"], "none of the misses mutated the selection")
     }
@@ -416,7 +416,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         let m = freshModel(); let a = AppActions(model: m)
         let cam = Camera()
         m.boardCamera = cam
-        XCTAssertEqual(a.cameraBack(), "no earlier camera spot recorded", "empty history is reported, not a crash")
+        XCTAssertEqual(a.cameraBack(), ToolOutcome.fail("no earlier camera spot recorded"), "empty history is reported, not a crash")
         cam.flyTo(target: SIMD3<Float>(30, 0, -10), distance: 8, now: 0)
         XCTAssertEqual(a.cameraBack(), "flying back to the previous camera spot")
     }

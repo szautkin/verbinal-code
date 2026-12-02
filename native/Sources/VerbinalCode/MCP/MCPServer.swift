@@ -632,8 +632,9 @@ final class MCPServer {
                 let r = rich(args)
                 return reply(id, ["content": r.content, "isError": r.isError])
             }
+            // A tool that could not do what was asked says so with `fail(_:)` (ToolOutcome): an error the assistant reads.
             let text = tool.invoke(args)
-            return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
+            return reply(id, ["content": [["type": "text", "text": ToolOutcome.message(text)]], "isError": ToolOutcome.isFailure(text)])
         default: return id == nil ? nil : errorReply(id, -32601, "Method not found: \(method)")   // a notification gets no reply
         }
     }

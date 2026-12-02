@@ -124,14 +124,14 @@ struct AppActions {
     /// file can't flood the wire.
     func readFile(_ path: String, _ start: Int?, _ end: Int?) -> String {
         noteReading("file:" + path)
-        guard let root = m.repo?.root else { return "no repo loaded" }
-        guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        guard let url = AppActions.confinedURL(root: root, path: path) else { return fail("path escapes the repository: \(path)") }
         // Stat the size BEFORE reading — `Data(contentsOf:)` would otherwise pull a multi-GB file fully
         // into RAM before the cap rejected it (an agent-triggerable OOM).
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
-        guard size < 400_000 else { return "could not read \(path) (larger than ~400 KB)" }
+        guard size < 400_000 else { return fail("could not read \(path) (larger than ~400 KB)") }
         guard let data = try? Data(contentsOf: url), let content = String(data: data, encoding: .utf8) else {
-            return "could not read \(path) (missing or not UTF-8)"
+            return fail("could not read \(path) (missing or not UTF-8)")
         }
         if start == nil && end == nil { return content }
         let lines = content.components(separatedBy: "\n")
@@ -228,7 +228,7 @@ struct AppActions {
         if let p = NodeID.filePath(id) { return selectFile(p) }
         if id.hasPrefix("pkg:") || id.hasPrefix("ch:") { m.selectedFunction = nil; m.selectedPath = nil; m.selectedFocusID = id; m.selection = [id]; noteReading(id); return "focused \(id)" }
         if id.hasPrefix("dir:") { return "folders aren't directly selectable yet (\(id))" }
-        return "unknown node id \(id)"
+        return fail("unknown node id \(id)")
     }
 
     // MARK: camera (board free-runs → next frame applies the change)
@@ -258,33 +258,33 @@ struct AppActions {
 
     /// Fly back to the pose before the last camera jump (focus/frame/minimap/home) — the B key's MCP form.
     func cameraBack() -> String {
-        guard let cam = m.boardCamera else { return "no board camera" }
-        return cam.goBack(now: CACurrentMediaTime()) ? "flying back to the previous camera spot" : "no earlier camera spot recorded"
+        guard let cam = m.boardCamera else { return fail("no board camera") }
+        return cam.goBack(now: CACurrentMediaTime()) ? "flying back to the previous camera spot" : fail("no earlier camera spot recorded")
     }
     /// Bulk file MARKS — the Selection tab's Mark menu as one call: spray and/or colour and/or shape over
     /// many files (or the current selection), one rebuild. Empty-string fields CLEAR that mark.
     func markFiles(_ files: [String], spray: String?, color: String?, shape: String?) -> String {
         let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
-        guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
+        guard !use.isEmpty else { return fail("no files — pass `files`, or select some first") }
         var did: [String] = []
         if let spray {
             if spray.isEmpty { m.sprayFiles(use, colorIndex: nil); did.append("sprays cleared") }
             else if let idx = sprayIndex(named: spray) { m.sprayFiles(use, colorIndex: idx); did.append("sprayed \(spray)") }
-            else { return "unknown spray colour “\(spray)” — use red|orange|yellow|green|cyan|pink|white|blue|purple|teal|brown|slate (or empty to clear)" }
+            else { return fail("unknown spray colour “\(spray)” — use red|orange|yellow|green|cyan|pink|white|blue|purple|teal|brown|slate (or empty to clear)") }
         }
         if let color {
             if color.isEmpty { m.setFilesColor(use, nil); did.append("colours cleared") }
             else if let rgb = BoardLayout.parseHexColor(color) { m.setFilesColor(use, rgb); did.append("coloured \(color)") }
-            else { return "bad color “\(color)” — pass #RRGGBB or empty to clear" }
+            else { return fail("bad color “\(color)” — pass #RRGGBB or empty to clear") }
         }
         if let shape {
             if shape.isEmpty { m.setFilesShape(use, nil); did.append("shapes reset to box") }
             else if let s = ShapeClass.allCases.first(where: { $0.label.lowercased() == shape.lowercased() }) {
                 m.setFilesShape(use, s); did.append("shaped \(s.label)")
-            } else { return "unknown shape “\(shape)” — one of: \(ShapeClass.allCases.map { $0.label }.joined(separator: "|")) (or empty to reset)" }
+            } else { return fail("unknown shape “\(shape)” — one of: \(ShapeClass.allCases.map { $0.label }.joined(separator: "|")) (or empty to reset)") }
         }
-        guard !did.isEmpty else { return "nothing to change — pass spray, color and/or shape" }
+        guard !did.isEmpty else { return fail("nothing to change — pass spray, color and/or shape") }
         return "\(use.count) file(s): " + did.joined(separator: ", ")
     }
     private func sprayIndex(named: String) -> Int? { sprayNames.firstIndex(of: named.lowercased()) }   // SSOT beside sprayRGB
@@ -295,7 +295,7 @@ struct AppActions {
         // NodeIDs (`file:…` / `fn:…`) every read tool returns — find_nodes → camera_frame must chain.
         let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id   // strip file:/fn: to the legacy picker key, else raw
         guard let box = m.boardRenderProxy?.focusBox(forID: id) ?? m.boardRenderProxy?.focusBox(forID: raw)
-        else { return "no board element with id \(id)" }
+        else { return fail("no board element with id \(id)") }
         let center = (box.mn + box.mx) * 0.5
         let now = CACurrentMediaTime()
         // FIT the element, don't just center it: at the whole-repo load distance a "framed" file was a
@@ -314,6 +314,8 @@ struct AppActions {
 
     // MARK: selection / navigation
     func selectFunction(_ id: String) -> String {
+        // Accepts the canonical node id (`fn:<id>`, as find_nodes / get_node give it) as well as the bare id.
+        let id = id.hasPrefix("fn:") ? String(id.dropFirst(3)) : id
         for fns in m.functionsByFile.values where !fns.isEmpty {
             if let f = fns.first(where: { $0.id == id }) {
                 m.selectedFunction = f; m.selectedPath = f.filePath; m.selectedFocusID = f.id; m.rightTab = .code
@@ -322,7 +324,7 @@ struct AppActions {
                 return "selected \(f.name)"
             }
         }
-        return "no function with id \(id)"
+        return fail("no function with id \(id)")
     }
     func selectFile(_ path: String) -> String { m.selectFile(path); noteReading("file:\(path)"); return "selected \(path)" }   // same fan-out as a Files-tree click
     func clearSelection() -> String { m.clearSelection(); return "cleared" }   // same method the Selection panel's Clear button uses
@@ -343,20 +345,20 @@ struct AppActions {
     }
     func setTab(_ tab: String) -> String {
         if let t = AppModel.RightTab(rawValue: tab) { m.rightTab = t; return "tab=\(tab)" }
-        return "unknown tab \(tab)"
+        return fail("unknown tab \(tab)")
     }
     func showInfo(_ text: String) -> String { m.mcpInfo = text; return "shown" }
     func hideInfo() -> String { m.mcpInfo = nil; return "hidden" }
     /// Declutter: show/hide a link kind (imports|calls|external|base) or all of them (kind: "all").
     func setLinkVisibility(_ kind: String, _ visible: Bool) -> String {
         if kind == "all" { m.showLinks = visible; return "links \(visible ? "on" : "off")" }
-        guard let k = LinkKind(rawValue: kind) else { return "unknown link kind \(kind) (imports|calls|external|base|all)" }
+        guard let k = LinkKind(rawValue: kind) else { return fail("unknown link kind \(kind) (imports|calls|external|base|all)") }
         m.setLinkKind(k, visible: visible)
         return "\(kind) links \(visible ? "shown" : "hidden")"
     }
     /// Show/hide a spatial tier (sky | surface | underground). Hidden tiers aren't drawn or selectable.
     func setTierVisibility(_ tier: String, _ visible: Bool) -> String {
-        guard let t = Tier(rawValue: tier) else { return "unknown tier \(tier) (sky|surface|underground)" }
+        guard let t = Tier(rawValue: tier) else { return fail("unknown tier \(tier) (sky|surface|underground)") }
         m.setTierVisible(t, visible)
         return "\(tier) \(visible ? "shown" : "hidden")"
     }
@@ -386,7 +388,7 @@ struct AppActions {
              + "(\(m.basePartition.links.count) inter-base link(s)); use cluster_into_bases to also tag them as groups"
     }
     func setNoiseDisplay(_ mode: String) -> String {
-        guard let m2 = NoiseDisplay(rawValue: mode) else { return "unknown mode: \(mode) — use shrunk | real | hidden" }
+        guard let m2 = NoiseDisplay(rawValue: mode) else { return fail("unknown mode: \(mode) — use shrunk | real | hidden") }
         m.setNoiseDisplay(m2)
         let n = m.repo?.files.filter { FileSignal.isLowSignal(path: $0.path, loc: $0.loc) }.count ?? 0
         switch m2 {
@@ -396,17 +398,17 @@ struct AppActions {
         }
     }
     func setBackground(_ s: String) -> String {
-        guard let style = BackgroundStyle(rawValue: s) else { return "unknown background: \(s) — use studio | light | dark | neutral" }
+        guard let style = BackgroundStyle(rawValue: s) else { return fail("unknown background: \(s) — use studio | light | dark | neutral") }
         m.setBackgroundStyle(style)
         return "background = \(style.rawValue) (\(style.label))"
     }
     func setMaterial(_ s: String) -> String {
-        guard let finish = MaterialFinish(rawValue: s) else { return "unknown finish: \(s) — use matte | satin | glossy" }
+        guard let finish = MaterialFinish(rawValue: s) else { return fail("unknown finish: \(s) — use matte | satin | glossy") }
         m.setMaterialFinish(finish)
         return "material finish = \(finish.rawValue)"
     }
     func setLighting(_ s: String) -> String {
-        guard let mode = LightMode(rawValue: s) else { return "unknown lighting: \(s) — use headlight | studio | flat" }
+        guard let mode = LightMode(rawValue: s) else { return fail("unknown lighting: \(s) — use headlight | studio | flat") }
         m.setLightMode(mode)
         return "lighting = \(mode.rawValue) (\(mode.label))"
     }
@@ -419,11 +421,11 @@ struct AppActions {
         case "azimuth":  m.setKeyAzimuth(f);    return "studio key azimuth = \(f)°"
         case "elevation":m.setKeyElevation(f);  return "studio key elevation = \(f)°"
         case "label":    m.setLabelScale(f);    return "library label size = \(f)×"
-        default: return "unknown light param: \(name) — use key | ambient | glow | azimuth | elevation | label"
+        default: return fail("unknown light param: \(name) — use key | ambient | glow | azimuth | elevation | label")
         }
     }
     func setPlateShape(_ s: String, module: String? = nil, all: Bool = false) -> String {
-        guard let shape = PlateShape(rawValue: s) else { return "unknown shape: \(s) — use rect | circle | octagon" }
+        guard let shape = PlateShape(rawValue: s) else { return fail("unknown shape: \(s) — use rect | circle | octagon") }
         if all, module?.isEmpty != false {   // "All plates → this shape": set the default AND drop per-plate overrides
             m.setAllPlateShapes(shape)
             return "ALL plates → \(shape.rawValue) (per-plate overrides cleared)"
@@ -445,13 +447,13 @@ struct AppActions {
     func deselectNode(_ id: String) -> String { m.selection.remove(id); return "deselected \(id) (\(m.selection.count) remain)" }
     /// Toggle a category's COLOUR override on/off (the Legend 'Color' switch) without touching its shape/material.
     func setCategoryColor(_ cat: String, _ on: Bool) -> String {
-        guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat) — use function | file | module | package" }
+        guard let category = PrimitiveCategory(rawValue: cat) else { return fail("unknown category \(cat) — use function | file | module | package") }
         m.setCategoryColorEnabled(category, on)
         return on ? "\(cat) shows its category colour" : "\(cat) colour off — inherits the default hue"
     }
     /// Nudge a plate (top-level module) in 3D, layered on the auto plate/galaxy layout. dy lifts it.
     func movePlate(_ module: String, _ dx: Double, _ dz: Double, _ dy: Double) -> String {
-        guard !module.isEmpty else { return "module is required (a top-level directory — see list_files)" }
+        guard !module.isEmpty else { return fail("module is required (a top-level directory — see list_files)") }
         m.movePlate(module, dx: Float(dx), dy: Float(dy), dz: Float(dz))
         noteReading("dir:" + module)
         return "moved plate '\(module)' by (dx \(dx), dz \(dz), dy \(dy))"
@@ -461,8 +463,8 @@ struct AppActions {
     /// about Z), composed onto its current rotation and layered on the auto layout. Persisted; reset_plates
     /// clears. `degrees` alone = the classic vertical-axis spin.
     func rotatePlate(_ module: String, _ degrees: Double, pitch: Double = 0, roll: Double = 0) -> String {
-        guard m.platesEnabled || m.galaxyMode else { return "no plate layout — turn on set_plates or set_galaxy first" }
-        guard !module.isEmpty else { return "module is required (a top-level directory — see list_files)" }
+        guard m.platesEnabled || m.galaxyMode else { return fail("no plate layout — turn on set_plates or set_galaxy first") }
+        guard !module.isEmpty else { return fail("module is required (a top-level directory — see list_files)") }
         let d2r = Float.pi / 180
         let q = simd_quatf(angle: Float(roll) * d2r, axis: SIMD3<Float>(0, 0, 1))
               * simd_quatf(angle: Float(pitch) * d2r, axis: SIMD3<Float>(1, 0, 0))
@@ -475,7 +477,7 @@ struct AppActions {
     /// Select/focus a plate: it pops, the others dim, and the camera re-centres its orbit on it. Empty
     /// module deselects (restores all, recentres on the whole scene). Needs a plate/galaxy layout active.
     func focusPlate(_ module: String) -> String {
-        guard m.platesEnabled || m.galaxyMode else { return "no plate layout — turn on set_plates or set_galaxy first" }
+        guard m.platesEnabled || m.galaxyMode else { return fail("no plate layout — turn on set_plates or set_galaxy first") }
         if module.isEmpty { m.focusPlate(nil); return "plate selection cleared — all plates restored" }
         m.focusPlate(module)   // explicit focus → also re-centres the camera (a plain board click does not)
         noteReading("dir:" + module)
@@ -489,7 +491,7 @@ struct AppActions {
     func addNote(_ target: String, _ body: String, _ author: String?) -> String {
         let t = target.trimmingCharacters(in: .whitespaces)
         let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !b.isEmpty else { return "target (canonical NodeID) and body are required" }
+        guard !t.isEmpty, !b.isEmpty else { return fail("target (canonical NodeID) and body are required") }
         noteReading(t)   // an agent annotating a node is attention there → a devnion walks over to inspect
         return "added \(m.addNote(target: t, body: b, author: author ?? "agent").id) on \(t)"
     }
@@ -499,11 +501,11 @@ struct AppActions {
     }
     func updateNote(_ id: String, _ body: String) -> String {
         let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !b.isEmpty else { return "body is required" }
-        return m.updateNote(id, body: b) ? "updated \(id)" : "no such note: \(id)"
+        guard !b.isEmpty else { return fail("body is required") }
+        return m.updateNote(id, body: b) ? "updated \(id)" : fail("no such note: \(id)")
     }
     func deleteNote(_ id: String) -> String {
-        m.deleteNote(id) ? "deleted \(id)" : "no such note: \(id)"
+        m.deleteNote(id) ? "deleted \(id)" : fail("no such note: \(id)")
     }
 
     // MARK: diagnostics (analysis overlays)
@@ -559,7 +561,7 @@ struct AppActions {
     func setConstruct(_ id: String, _ construct: String) -> String {
         let raw = NodeID.functionID(id) ?? id
         guard let c = Construct(rawValue: construct) else {
-            return "unknown construct: \(construct) — try one of: \(Construct.allCases.map(\.rawValue).joined(separator: ", "))"
+            return fail("unknown construct: \(construct) — try one of: \(Construct.allCases.map(\.rawValue).joined(separator: ", "))")
         }
         var style = m.legend.instanceOverrides[raw] ?? PrimitiveStyle()
         style.shape = c.shape
@@ -598,7 +600,7 @@ struct AppActions {
     /// Switch to a project by id (loads its repo).
     func openProject(_ id: String) -> String {
         guard let p = m.projectStore.projects.first(where: { $0.id == id }) else {
-            return "no such project: \(id) (use list_projects for ids)"
+            return fail("no such project: \(id) (use list_projects for ids)")
         }
         if m.document.isDirty { _ = m.document.save() }   // switching repos must not silently orphan unsaved editor edits
         m.load(root: p.repoRoot, interactive: false)
@@ -615,29 +617,29 @@ struct AppActions {
         })
     }
     func getCommit(_ sha: String) -> String {
-        guard let root = m.repo?.root else { return "no repo open" }
+        guard let root = m.repo?.root else { return fail("no repo open") }
         // Gate on a VALIDATED commit and pass its 40-hex sha (from git log) to affectedFiles — the raw
         // agent string went straight into `diff-tree … <sha>` as a positional arg (argument injection:
         // a `--output=`-style value could write/truncate a file).
-        guard let c = commit(for: sha) else { return "unknown commit \(sha)" }
+        guard let c = commit(for: sha) else { return fail("unknown commit \(sha)") }
         return json(["sha": c.shortSHA, "subject": c.subject, "author": c.author,
                      "date": c.date, "affectedFiles": GitTimeline.affectedFiles(root: root, sha: c.sha)])
     }
     func highlightCommit(_ sha: String) -> String {
-        guard let c = commit(for: sha) else { return "unknown commit \(sha)" }
+        guard let c = commit(for: sha) else { return fail("unknown commit \(sha)") }
         m.rightTab = .history; m.selectCommit(c)
         return "highlighting \(c.shortSHA): \(c.subject)"
     }
     func clearCommitHighlight() -> String { m.clearCommitSelection(); return "cleared commit highlight" }
     func viewRepoAt(_ sha: String) -> String {
-        guard let c = commit(for: sha) else { return "unknown commit \(sha)" }
+        guard let c = commit(for: sha) else { return fail("unknown commit \(sha)") }
         m.viewRepoAtCommit(c)
         return "reconstructing the board at \(c.shortSHA)"
     }
     func returnToLive() -> String { m.returnToLive(); return "returned to the live working tree" }
     func loadRepo(_ path: String) -> String {
         let p = (path as NSString).expandingTildeInPath
-        guard !p.isEmpty else { return "no path" }
+        guard !p.isEmpty else { return fail("no path") }
         let root = RepoLoader.gitToplevel(of: p) ?? p
         if m.document.isDirty { _ = m.document.save() }   // don't drop unsaved editor edits when switching repos
         m.load(root: root, interactive: false)
@@ -676,7 +678,7 @@ struct AppActions {
     /// The ⌃⌘K data as a query — the SAME call-graph walk the editor uses (AppModel.callers).
     func findCallersOf(_ name: String, from path: String?) -> String {
         guard let r = m.callers(of: name, from: path) else {
-            return "no definition of \(name) in the analyzed repo — see find_definitions"
+            return fail("no definition of \(name) in the analyzed repo — see find_definitions")
         }
         let gate = m.callersQueryScope(forFile: r.target.filePath)   // per island past the gate — see AppModel.findCallers
         if let refusal = gate.refusal { return refusal }
@@ -700,9 +702,9 @@ struct AppActions {
     /// Tier 2, agent form: enter an island of a repo whose whole-repo call graph is off — expand it and build its
     /// own call graph (off the main actor; poll find_callers / get_repo_summary).
     func enterIsland(_ id: String) -> String {
-        guard m.repo != nil else { return "no repo loaded" }
-        guard m.callGraphOff else { return "the whole-repo call graph is built — every island already has call links" }
-        guard Set(m.effectivePartition.keyByFile.values).contains(id) else { return "no such island: \(id) — see list_bases" }
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard m.callGraphOff else { return fail("the whole-repo call graph is built — every island already has call links") }
+        guard Set(m.effectivePartition.keyByFile.values).contains(id) else { return fail("no such island: \(id) — see list_bases") }
         if case .tooLarge = m.callScope(forIsland: id), let dir = m.openableFolder(ofIsland: id) {
             m.openFolder(dir)   // too large to enter → open it into its sub-folder islands
             return "\(m.islandName(id)) is past the \(m.callGraphFileLimit.formatted())-file call-graph limit — opening it into "
@@ -732,7 +734,9 @@ struct AppActions {
             ? "note: scope-safe context needs BOTH path and line — the half you sent was ignored. " : ""
         // dryRun is the inverse of apply: an agent's preview must NEVER write — not even the
         // scope-safe or same-file fast paths a ⇧F6 user gets applied immediately.
-        let note = contextWarning + m.renameSymbol(name, to: to, force: apply, context: context, dryRun: !apply)
+        let result = m.renameSymbol(name, to: to, force: apply, context: context, dryRun: !apply)
+        if ToolOutcome.isFailure(ToolOutcome.classify(result)) { return fail(contextWarning + result) }
+        let note = contextWarning + result
         if !apply, let plan = m.pendingRename {
             return json(["status": "preview", "note": note, "total": plan.totalOccurrences,
                          "files": plan.files.map { ["path": $0.path, "occurrences": $0.occurrences.count] },
@@ -744,17 +748,17 @@ struct AppActions {
     /// The Edit menu's structured line operations (edit-gated) — the SAME IndentEngine the keys use,
     /// on the open buffer when `path` is the open file (dirty-safe), else on disk.
     func editLines(_ path: String, _ op: String, _ start: Int, _ endIn: Int?) -> String {
-        guard m.repo?.root != nil else { return "no repo loaded" }
-        guard start >= 1 else { return "start must be ≥ 1" }
+        guard m.repo?.root != nil else { return fail("no repo loaded") }
+        guard start >= 1 else { return fail("start must be ≥ 1") }
         let end = endIn ?? start
-        guard end >= start else { return "start/end must be 1-based with end ≥ start" }
-        guard let text = m.refactorText(of: path) else { return "cannot read \(path)" }
+        guard end >= start else { return fail("start/end must be 1-based with end ≥ start") }
+        guard let text = m.refactorText(of: path) else { return fail("cannot read \(path)") }
         // rangeOfLines clamps past-EOF (right for Go-to-Line, WRONG for a mutation): refuse instead
         // of silently hitting the last line with a destructive op.
         let lineCount = IndentEngine.lineCol(text: text, caret: (text as NSString).length).line
-        guard start <= lineCount else { return "start \(start) is past the end of the file (\(lineCount) line(s))" }
+        guard start <= lineCount else { return fail("start \(start) is past the end of the file (\(lineCount) line(s))") }
         let isOpen = m.document.path == path && !m.document.isPlaceholder
-        guard let sel = IndentEngine.rangeOfLines(start...min(end, lineCount), in: text) else { return "the file is empty" }
+        guard let sel = IndentEngine.rangeOfLines(start...min(end, lineCount), in: text) else { return fail("the file is empty") }
         let lang = Language.detect(path: path)
         let edit: IndentEngine.Edit?
         switch op {
@@ -765,25 +769,25 @@ struct AppActions {
         case "move_down":      edit = IndentEngine.moveLines(text: text, selection: sel, up: false)
         case "duplicate":      edit = IndentEngine.duplicateLines(text: text, selection: sel)
         case "delete":         edit = IndentEngine.deleteLines(text: text, selection: sel)
-        default: return "unknown op \(op) — toggle_comment | indent | outdent | move_up | move_down | duplicate | delete"
+        default: return fail("unknown op \(op) — toggle_comment | indent | outdent | move_up | move_down | duplicate | delete")
         }
         guard let e = edit else {
-            return "nothing to do — \(op) isn't applicable there (no line comments for this language, or at the buffer edge)"
+            return fail("nothing to do — \(op) isn't applicable there (no line comments for this language, or at the buffer edge)")
         }
         let ns = NSMutableString(string: text)
         ns.replaceCharacters(in: e.range, with: e.replacement)
         let newText = ns as String
-        guard m.refactorWrite(path, newText) else { return "write failed: \(path)" }
+        guard m.refactorWrite(path, newText) else { return fail("write failed: \(path)") }
         return "applied \(op) to lines \(start)–\(end) of \(path)\(isOpen ? " (open buffer)" : "")"
     }
 
     /// Move a function's block to another file (edit-gated). apply=false previews by running the
     /// REAL plan through the model's own guard seam — a move that would fail says so now, not on apply.
     func moveFunction(_ name: String, from: String?, to: String, afterLine: Int?, apply: Bool) -> String {
-        guard !name.isEmpty else { return "missing function name — pass `function` (or its alias `name`)" }
-        guard !apply else { return m.moveFunction(named: name, from: from, to: to, afterLine: afterLine) }
+        guard !name.isEmpty else { return fail("missing function name — pass `function` (or its alias `name`)") }
+        guard !apply else { return ToolOutcome.classify(m.moveFunction(named: name, from: from, to: to, afterLine: afterLine)) }
         switch m.moveFunctionPlan(named: name, from: from, to: to, afterLine: afterLine) {
-        case .failure(let why): return "move would fail: \(why.message)"
+        case .failure(let why): return fail("move would fail: \(why.message)")
         case .success(let (fn, plan)):
             return json(["status": "preview",
                          "function": plan.functionName, "sourcePath": fn.filePath,
@@ -797,11 +801,11 @@ struct AppActions {
     /// ⌥⌘M, agent form (edit-gated): extract lines into a new function; the preview rides the SAME
     /// model guard seam as apply, so the two can never disagree.
     func extractFunction(_ path: String, _ start: Int, _ end: Int, name: String, apply: Bool) -> String {
-        guard !name.isEmpty else { return "missing new-function name — pass `name` (or its alias `new_name`)" }
-        guard start >= 1, end >= start else { return "start/end must be 1-based with end ≥ start" }
-        if apply { return m.extractFunction(path: path, lines: start...end, newName: name) }
+        guard !name.isEmpty else { return fail("missing new-function name — pass `name` (or its alias `new_name`)") }
+        guard start >= 1, end >= start else { return fail("start/end must be 1-based with end ≥ start") }
+        if apply { return ToolOutcome.classify(m.extractFunction(path: path, lines: start...end, newName: name)) }
         switch m.extractFunctionPlan(path: path, lines: start...end, newName: name) {
-        case .failure(let why): return "extract would fail: \(why.message)"
+        case .failure(let why): return fail("extract would fail: \(why.message)")
         case .success(let (fn, plan)):
             return json(["status": "preview", "enclosingFunction": fn.name, "newFunction": plan.newName,
                          "params": plan.params, "returns": plan.returns,
@@ -821,9 +825,9 @@ struct AppActions {
     /// binary skip / one hit per line). Synchronous; `limit` is clamped small enough to stay snappy
     /// even on a large repo.
     func searchText(_ query: String, caseSensitive: Bool, limit: Int?) -> String {
-        guard let repo = m.repo else { return "no repo open" }
+        guard let repo = m.repo else { return fail("no repo open") }
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard q.count >= 2 else { return "query too short — pass at least 2 characters" }
+        guard q.count >= 2 else { return fail("query too short — pass at least 2 characters") }
         let cap = max(1, min(limit ?? 100, 500))
         let result = ProjectSearch.run(root: repo.root, paths: repo.files.map(\.path),
                                        query: q, caseSensitive: caseSensitive, maxHits: cap,
@@ -904,7 +908,7 @@ struct AppActions {
 
     func promoteDir(_ dir: String, _ on: Bool) -> String { m.setDirectoryPromoted(dir, on); return "ok" }
     func setCategoryStyle(_ cat: String, _ patch: StylePatch) -> String {
-        guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat)" }
+        guard let category = PrimitiveCategory(rawValue: cat) else { return fail("unknown category \(cat)") }
         var s = m.legend.categories[category] ?? PrimitiveStyle()
         applyStyle(&s, patch)
         m.setCategoryStyle(category, s)
@@ -913,7 +917,7 @@ struct AppActions {
     /// Drop a category's style override so it inherits the built-in look again (the per-category "disable" the
     /// Legend panel offers; reset_legend clears EVERY category at once).
     func clearCategoryStyle(_ cat: String) -> String {
-        guard let category = PrimitiveCategory(rawValue: cat) else { return "unknown category \(cat) — use function | file | module | package" }
+        guard let category = PrimitiveCategory(rawValue: cat) else { return fail("unknown category \(cat) — use function | file | module | package") }
         m.clearCategoryStyle(category)
         return "cleared \(cat) category style — inherits the default"
     }
@@ -946,7 +950,7 @@ struct AppActions {
         }
         let kinds = FunctionKind.allCases.map { $0.rawValue }.joined(separator: "|")
         let cons = Construct.allCases.filter { $0 != .plain }.map { $0.rawValue }.joined(separator: "|")
-        return "unknown function type '\(type)'. kinds: \(kinds); constructs: \(cons). Prefix kind:/construct: to disambiguate factory & component."
+        return fail("unknown function type '\(type)'. kinds: \(kinds); constructs: \(cons). Prefix kind:/construct: to disambiguate factory & component.")
     }
 
     // MARK: groups (the editable overlay — explicit + rule-based; never touches the filesystem)
@@ -954,7 +958,7 @@ struct AppActions {
         "created \(m.createGroup(name: name.isEmpty ? "Group" : name, members: Set(members), rule: ruleFrom(kind, query, under, imports), colorHex: color))"
     }
     func createGroupFromSelection(_ name: String, _ color: String?) -> String {
-        guard !m.selection.isEmpty else { return "selection is empty — nothing to group" }
+        guard !m.selection.isEmpty else { return fail("selection is empty — nothing to group") }
         return "created \(m.createGroupFromSelection(name: name.isEmpty ? "Group" : name, colorHex: color))"
     }
     func deleteGroup(_ id: String) -> String { m.deleteGroup(id); return "deleted \(id)" }
@@ -972,7 +976,7 @@ struct AppActions {
     }
     func selectGroup(_ id: String) -> String {
         let members = m.groupMembers(id)
-        guard !members.isEmpty else { return "group \(id) has no resolvable members" }
+        guard !members.isEmpty else { return fail("group \(id) has no resolvable members") }
         m.selection = members
         return "selected \(members.count) member(s) of \(id)"
     }
@@ -1003,7 +1007,7 @@ struct AppActions {
         })
     }
     func updateSlab(_ id: String, _ name: String?, _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?) -> String {
-        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "unknown slab \(id) — see list_slabs" }
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return fail("unknown slab \(id) — see list_slabs") }
         if let name, !name.isEmpty { m.renameSlab(id, name) }
         if kind != nil || query != nil || under != nil || imports != nil { m.setSlabRule(id, ruleFrom(kind, query, under, imports)) }
         if let color { m.setSlabColor(id, color.isEmpty ? nil : color) }
@@ -1031,7 +1035,7 @@ struct AppActions {
     }
     func deleteSlab(_ id: String) -> String { m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases" }
     func assignToSlab(_ id: String, _ files: [String]) -> String {
-        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "unknown slab \(id) — see list_slabs" }
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return fail("unknown slab \(id) — see list_slabs") }
         m.assignToSlab(id, Set(files.map { NodeID.ensureFile($0) }))
         return "moved \(files.count) file(s) onto \(id)"
     }
@@ -1047,9 +1051,9 @@ struct AppActions {
     func sendToAutoBase(_ files: [String]) -> String {
         let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
-        guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
+        guard !use.isEmpty else { return fail("no files — pass `files`, or select some first") }
         let n = m.sendToAutoBase(use)
-        return n > 0 ? "sent \(n) file(s) back to auto-base" : "no island overrides on those files"
+        return n > 0 ? "sent \(n) file(s) back to auto-base" : fail("no island overrides on those files")
     }
 
     /// Resolve an island reference an agent might reasonably pass: an EXACT id (slab:UUID / base:path),
@@ -1074,7 +1078,7 @@ struct AppActions {
     }
 
     func moveToIsland(_ island: String, _ files: [String]) -> String {
-        guard !island.isEmpty else { return "missing island" }
+        guard !island.isEmpty else { return fail("missing island") }
         let key: String
         switch resolveIslandKey(island) {
         case .key(let k): key = k
@@ -1082,7 +1086,7 @@ struct AppActions {
         }
         let explicit = Set(files.map { NodeID.ensureFile($0) })
         let use = explicit.isEmpty ? m.selectionFileIDs() : explicit
-        guard !use.isEmpty else { return "no files — pass `files`, or select some first" }
+        guard !use.isEmpty else { return fail("no files — pass `files`, or select some first") }
         m.moveFilesToIsland(key, use)
         return "moved \(use.count) file(s) onto \(m.islandDisplayName(key)) (\(key))"
     }
@@ -1098,7 +1102,7 @@ struct AppActions {
         if let color { m.setIslandColor(id, color); did.append(color.isEmpty ? "color cleared" : "color \(color)") }
         if let name { m.setIslandName(id, name); did.append(name.isEmpty ? "name restored" : "renamed “\(name)”") }
         if let caption { m.setIslandCaption(id, caption); did.append(caption.isEmpty ? "caption cleared" : "caption “\(caption)”") }
-        guard !did.isEmpty else { return "nothing to change — pass color, name and/or caption" }
+        guard !did.isEmpty else { return fail("nothing to change — pass color, name and/or caption") }
         noteReading(id)
         return "\(m.islandDisplayName(id)): " + did.joined(separator: ", ")
     }
@@ -1106,7 +1110,7 @@ struct AppActions {
     /// Where the authored layout lives: toggle the committable in-repo copy (`.verbinal-code/overlay.json`)
     /// on/off, or report the current location when `on` is omitted.
     func layoutStorage(_ on: Bool?) -> String {
-        guard m.repo != nil else { return "no repo open" }
+        guard m.repo != nil else { return fail("no repo open") }
         if let on { m.setRepoStorage(on) }
         return m.repoStorageEnabled
             ? "layout stored IN THE REPO at \(RepoOverlayStore.relPath) (commit it to share; a pulled change applies live) + mirrored in the app"
@@ -1145,7 +1149,7 @@ struct AppActions {
     /// (named "Base: …") first. Never moves files on disk.
     func clusterIntoBases() -> String {
         let p = m.basePartition
-        guard !p.bases.isEmpty else { return "no repo / no files to cluster" }
+        guard !p.bases.isEmpty else { return fail("no repo / no files to cluster") }
         for id in m.overlay.groups.filter({ $0.name.hasPrefix("Base: ") }).map({ $0.id }) { m.deleteGroup(id) }
         for b in p.bases {
             let name = "Base: " + b.name + (b.isHub ? " (hub)" : "")
@@ -1157,7 +1161,7 @@ struct AppActions {
     }
     /// LOD: collapse one base to its bare octagon slab (member glyphs hidden) or expand it. `base` = a base id.
     func setBaseCollapsed(_ base: String, _ collapsed: Bool) -> String {
-        guard !base.isEmpty else { return "missing base id (see list_bases)" }
+        guard !base.isEmpty else { return fail("missing base id (see list_bases)") }
         m.setBaseCollapsed(base, collapsed)
         return "\(base) \(collapsed ? "collapsed → bare slab" : "expanded")"
     }
@@ -1170,7 +1174,7 @@ struct AppActions {
     /// become islands). Works on both layers — an explicit skip and the built-in default skip-list (un-skipping
     /// a default-hidden dir records a per-repo override). The raw Files tree is unaffected.
     func setDirExcluded(_ dir: String, _ excluded: Bool) -> String {
-        guard !dir.isEmpty else { return "missing dir" }
+        guard !dir.isEmpty else { return fail("missing dir") }
         m.setDirExcluded(dir, excluded)
         let n = m.skippableDirs().filter { $0.excluded }.count
         return excluded ? "skipping \(dir) — hidden from board + bases (\(n) dir(s) skipped)"
@@ -1201,7 +1205,7 @@ struct AppActions {
             files = m.effectivePartition.keyByFile.compactMap { $0.value == id ? $0.key : nil }
             name = slab.name
         } else {
-            return "unknown island \(id) — see list_bases / list_slabs"
+            return fail("unknown island \(id) — see list_bases / list_slabs")
         }
         m.focusPlate(id, fit: true)   // fit: the agent's next capture should show the island FILLING the shot
         m.selection = Set(files.map { NodeID.file($0) })
@@ -1242,9 +1246,9 @@ struct AppActions {
 
     // MARK: code edit (always listed; a change of the kind “Edit code” — the person allows it or it waits in Pending)
     func applyEdit(_ path: String, _ content: String) -> String {
-        guard let root = m.repo?.root else { return "no repo loaded" }
-        guard let url = AppActions.confinedURL(root: root, path: path) else { return "path escapes the repository: \(path)" }
-        do { try Data(content.utf8).write(to: url, options: .atomic) } catch { return "write failed: \(error.localizedDescription)" }
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        guard let url = AppActions.confinedURL(root: root, path: path) else { return fail("path escapes the repository: \(path)") }
+        do { try Data(content.utf8).write(to: url, options: .atomic) } catch { return fail("write failed: \(error.localizedDescription)") }
         if m.document.path == path {
             // Don't silently clobber the user's unsaved keystrokes with an agent's disk write.
             if m.document.isDirty {
@@ -1258,9 +1262,9 @@ struct AppActions {
         switch m.document.save() {   // prose, not raw enum cases — agents need the "what now"
         case .saved:            return "saved"
         case .noChange:         return "nothing to save (no changes, or the buffer is a placeholder)"
-        case .noFile:           return "no file is open in the editor"
-        case .externalConflict: return "not saved — the file changed on disk since it was loaded; re-open it first"
-        case .failed(let why):  return "save failed: \(why)"
+        case .noFile:           return fail("no file is open in the editor")
+        case .externalConflict: return fail("not saved — the file changed on disk since it was loaded; re-open it first")
+        case .failed(let why):  return fail("save failed: \(why)")
         }
     }
 

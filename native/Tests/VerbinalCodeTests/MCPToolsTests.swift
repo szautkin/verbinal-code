@@ -177,7 +177,7 @@ final class MCPToolsTests: XCTestCase {
         let actions = AppActions(model: m)
         XCTAssertTrue(actions.cameraFrame("a/b.swift").hasPrefix("framed a/b.swift"), "raw file path still works")
         XCTAssertTrue(actions.cameraFrame("file:a/b.swift").hasPrefix("framed file:a/b.swift"), "canonical file: id resolves via the raw-key fallback")
-        XCTAssertEqual(actions.cameraFrame("file:missing.swift"), "no board element with id file:missing.swift", "unknown ids still report cleanly")
+        XCTAssertEqual(actions.cameraFrame("file:missing.swift"), ToolOutcome.fail("no board element with id file:missing.swift"), "unknown ids still report cleanly")
     }
 
     /// camera_frame FITS the element (flies the distance in), not just centers it — at the whole-repo
@@ -255,9 +255,9 @@ final class MCPToolsTests: XCTestCase {
         m.repo = RepoModel(root: dir, files: [FileEntry(path: "ok.txt", loc: 1, bytes: 7)])
 
         XCTAssertEqual(actions.readFile("ok.txt", nil, nil), "in-repo")
-        XCTAssertTrue(actions.readFile("../../../../etc/passwd", nil, nil).hasPrefix("path escapes"))
-        XCTAssertTrue(actions.readFile("/etc/passwd", nil, nil).hasPrefix("path escapes"))
-        XCTAssertTrue(actions.applyEdit("../escape.txt", "x").hasPrefix("path escapes"))
+        XCTAssertTrue(actions.readFile("../../../../etc/passwd", nil, nil).hasPrefix(ToolOutcome.fail("path escapes")))
+        XCTAssertTrue(actions.readFile("/etc/passwd", nil, nil).hasPrefix(ToolOutcome.fail("path escapes")))
+        XCTAssertTrue(actions.applyEdit("../escape.txt", "x").hasPrefix(ToolOutcome.fail("path escapes")))
     }
 
     /// The security boundary itself, tested directly: `confinedURL` is the single gate every file tool

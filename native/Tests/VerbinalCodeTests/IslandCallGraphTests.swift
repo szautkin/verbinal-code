@@ -119,6 +119,6 @@ final class IslandCallGraphTests: XCTestCase {
         XCTAssertTrue(m.islandGraphsBuilding.isEmpty, "nothing is built for it")
         XCTAssertEqual(m.callScope(forFile: "a/y.swift"), .tooLarge(id: "base:a", files: 2))
         XCTAssertTrue(AppActions(model: m).enterIsland("base:a").contains("past the 1-file call-graph limit"))
-        XCTAssertTrue(AppActions(model: m).enterIsland("base:nope").hasPrefix("no such island"))
+        XCTAssertTrue(AppActions(model: m).enterIsland("base:nope").hasPrefix(ToolOutcome.fail("no such island")))
     }
 }

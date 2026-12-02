@@ -88,7 +88,7 @@ final class CallGraphGateSurfaceTests: XCTestCase {
         let m = model(files: 3, limit: 3)
         let a = AppActions(model: m)
         XCTAssertNotNil(try JSONSerialization.jsonObject(with: Data(a.findCycles().utf8)) as? [String: Any])
-        XCTAssertEqual(a.findCallersOf("nope", from: nil), "no definition of nope in the analyzed repo — see find_definitions")
+        XCTAssertEqual(a.findCallersOf("nope", from: nil), ToolOutcome.fail("no definition of nope in the analyzed repo — see find_definitions"))
     }
 
     // MARK: the watcher respects it

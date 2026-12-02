@@ -159,6 +159,7 @@ private final class GateRig {
                 invoke: { _ in "via a connection" }),
             VerbinalTool(name: "describe_app", description: "d", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "the app" }),
             VerbinalTool(name: "echo", description: "e", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "echo" }),
+            VerbinalTool(name: "boom", description: "b", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in ToolOutcome.fail("it broke") }),
             // Stand-ins for the three kinds of change: layout (allowed by default), code (asks), destructive (always asks).
             VerbinalTool(name: "rename_group", description: "r", inputSchema: ["type": "object", "required": ["group"],
                          "properties": ["group": ["type": "string"]]], invoke: { a in "renamed \(a["group"] ?? "")" }),
@@ -453,5 +454,18 @@ extension SessionLogTests {
         XCTAssertTrue(text.contains("The person's instructions: Only read."), text)
         XCTAssertTrue(text.contains("Your connection: claude-ai 0.1.0"), text)
         XCTAssertTrue(text.contains("Edit code: waits for the person"), text)
+    }
+}
+
+extension SessionLogTests {
+    /// J1: a tool that fails is an error to the assistant AND a failed call in the session log.
+    func testAFailingToolIsAnErrorAndAFailedCallInTheLog() async throws {
+        let (rig, session) = try await allowedRig()
+        let r = try await rig.call(9, "boom")
+        XCTAssertEqual(r.isError, true)
+        XCTAssertEqual(r.text, "it broke")
+        let entry = try XCTUnwrap(rig.log.read(session)?.entries.last { $0.tool == "boom" })
+        XCTAssertEqual(entry.outcome, "failed")
+        XCTAssertTrue(entry.line.contains("it broke"), entry.line)
     }
 }
