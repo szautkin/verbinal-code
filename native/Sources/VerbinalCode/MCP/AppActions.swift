@@ -368,6 +368,11 @@ struct AppActions {
         m.setWatchEnabled(on)
         return on ? "watching the repo for changes (running: \(m.watchRunning))" : "stopped watching the repo"
     }
+    /// Settings ▸ General ▸ Map huge repositories by folder.
+    func setFolderMap(_ on: Bool) -> String {
+        m.aggregateHugeRepos = on
+        return on ? "huge repositories open with their folders as islands" : "huge repositories open whole (every file on one board)"
+    }
     func setPeople(_ on: Bool) -> String {
         m.setShowPeople(on)
         return on ? "little developers will visit changed files" : "little developers off"

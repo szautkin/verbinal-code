@@ -68,7 +68,7 @@ enum ChangeKind: String, CaseIterable, Codable, Sendable {
         case .editCode: "Changing source files: edits, saves, renames, moving or extracting a function."
         case .newFiles: "A new file in the repository — as a new file, never over one."
         case .projects: "Opening a repository, or switching to another project."
-        case .settings: "The watcher, auto-save, skipped folders, where the layout is stored."
+        case .settings: "The watcher, auto-save, skipped folders, the folder map for huge repositories, where the layout is stored."
         case .standingInstruction: "Guide tools and tool descriptions every later assistant reads. Always waits."
         case .removeAssistantMade: "Anything an assistant made, as the record shows — never yours."
         case .removeNotesMarks: "Your notes, sprays, legend styles and overrides, groups, slabs and session logs."
@@ -184,7 +184,7 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.editCode), ["save_file", "rename_symbol", "move_function", "extract_function", "edit_lines"])
         set(.change(.overwriteCode), ["apply_edit"])   // resolved per call: a new path is New files
         set(.change(.projects), ["open_project", "load_repo"])
-        set(.change(.settings), ["set_watch", "set_autosave", "set_dir_excluded", "layout_storage"])
+        set(.change(.settings), ["set_watch", "set_autosave", "set_dir_excluded", "layout_storage", "set_folder_map"])
         set(.change(.stopWork), ["close_repository"])
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
                                          "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade

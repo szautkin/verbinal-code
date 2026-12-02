@@ -70,7 +70,7 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | Edit code | Ask me | `save_file`, `edit_lines`, `rename_symbol`, `move_function`, `extract_function` |
 | New files in the repository | Allowed | `apply_edit` to a new path — never over a file |
 | Open or switch projects | Ask me | `open_project`, `load_repo` |
-| Verbinal Code's settings | Ask me | `set_watch`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
+| Verbinal Code's settings | Ask me | `set_watch`, `set_folder_map`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
 | What every assistant is told | Always asks | `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` |
 
 | What removes, replaces or stops | Default | Tools |
@@ -115,6 +115,150 @@ follow them; a session that ends withdraws what it was waiting on.
 | Settings ▸ AI Agent ▸ AI Guide ▸ Show AI Guide… | your guides — tools every assistant sees, answering with your instructions — and your description of any tool, by area, searchable | `list_guide_tools`; a guide is called by its name; changes are proposals that always wait |
 | Settings ▸ MCP Clients | Diagnostics (each link, with a fix), Claude Desktop, Claude Code, other assistants, a setup prompt | — |
 | Help ▸ Connect an AI Agent… | opens Settings ▸ MCP Clients | — |
+
+## Every interaction — its tool, or why it is the person's alone
+
+Every control in Verbinal Code, and what an assistant uses for it. `InteractionMatrixTests` keeps this true: every
+registered tool is here, every tool named here is registered, and every item of the menu bar is here. "The person's"
+means no tool does it, on purpose — the reason is given.
+
+### Menu bar
+
+| Menu ▸ item | Tool | Kind |
+|---|---|---|
+| Verbinal Code ▸ About Verbinal Code | `open_ui` "About Verbinal Code" | view |
+| Verbinal Code ▸ Settings… | `open_settings` (`section`), `close_settings` | view |
+| Verbinal Code ▸ Services, Hide Verbinal Code, Hide Others, Show All, Quit Verbinal Code | — the person's: macOS's own, and quitting ends every assistant's connection | — |
+| File ▸ Open Folder… | `open_project`, `load_repo` (a path; the folder panel is the person's) | change: Open or switch projects |
+| File ▸ Open Recent | `list_projects`, `get_current_project`, `open_project` | read; change |
+| File ▸ Close Repository | `close_repository` | change: Close the repository |
+| File ▸ Close Window | — the person's (`close_ui` closes what is presented over a window) | — |
+| File ▸ Save | `save_file` | change: Edit code |
+| File ▸ Save As… | — the person's: where a copy goes is their choice; `apply_edit` writes inside the repository | — |
+| File ▸ Export Board Image… | `capture_scene` (`path`: a .png in the repository; the save panel is the person's) | read |
+| File ▸ Re-analyze Repo | `reanalyze` | view |
+| File ▸ Auto-Save Code Edits | `set_autosave` | change: Verbinal Code's settings |
+| Edit ▸ Undo, Redo | — the person's undo; an assistant takes back its own change with `undo_last_change` | — |
+| Edit ▸ Cut, Copy, Paste, Select All | — the person's clipboard and selection; `copy_to_clipboard` puts text there | — |
+| Edit ▸ Find in Project… | `search_text`; the Search tab: `navigate_to` "search" | read; view |
+| Edit ▸ Find…, Find Next, Find Previous, Find and Replace…, Use Selection for Find | `search_text` (the whole project); the editor's find bar is the person's | read |
+| Edit ▸ Toggle Comment, Shift Right, Shift Left, Move Line Up, Move Line Down, Duplicate Line, Delete Line | `edit_lines` (`op`: toggle_comment, indent, outdent, move_up, move_down, duplicate, delete) | change: Edit code |
+| Edit ▸ Go to Line… | `open_file` (`line`) | view |
+| Edit ▸ Expand Selection, Shrink Selection, Add Next Occurrence, Select All Occurrences, Complete | — the person's typing aids at their caret; an assistant edits with `edit_lines`, `apply_edit` | — |
+| Edit ▸ Jump to Definition | `find_definitions` | read |
+| Edit ▸ Find Callers | `find_callers` | read |
+| Edit ▸ Rename Symbol… | `rename_symbol` (preview, then `apply`) | change: Edit code |
+| Edit ▸ Extract Function… | `extract_function`; moving one to another file: `move_function` | change: Edit code |
+| View ▸ Files View, Functions View | `set_view_mode` | view |
+| View ▸ Isolated Islands (Archipelago) | `set_bases`, `cluster_into_bases` | view |
+| View ▸ Spatial Plates | `set_plates` | view |
+| View ▸ Volatility Galaxy | `set_galaxy` | view |
+| View ▸ 3D View | `set_view_3d`, `camera_set_projection` | view |
+| View ▸ Paradigm Hue | `set_paradigm_hue`, `list_paradigms` | view |
+| View ▸ Little Developers ✨ | `set_people` | view |
+| View ▸ Watch Repo for Changes | `set_watch` | change: Verbinal Code's settings |
+| View ▸ Show Inspector | `set_inspector_visible`, `open_ui` "Inspector" | view |
+| View ▸ Show Toolbar, Customize Toolbar…, Enter Full Screen | — the person's window chrome | — |
+| Go ▸ Home | `navigate_to` "home", `camera_reset` | view |
+| Go ▸ Files, Code, Search, Legend, Selection, Bases, Slabs, History | `navigate_to`, `set_panel_tab` | view |
+| Go ▸ Back | `camera_back` | view |
+| Go ▸ Frame Selection | `frame_selection`, `camera_frame` | view |
+| Window ▸ Minimize, Zoom, Bring All to Front | — the person's window management; `open_ui` "Main Window" brings it back | — |
+| Help ▸ What Verbinal Code Can Do… | `describe_app`, `list_apps`, `search_tools`, `man` | read |
+| Help ▸ Connect an AI Agent… | `open_settings` `mcpClients` | view |
+| Help ▸ Verbinal Code Help, Report an Issue | — the person's: they open the website and Mail, other apps | — |
+
+### Toolbar
+
+| Control | Tool | Kind |
+|---|---|---|
+| Project (switcher) | `list_projects`, `open_project` | read; change |
+| Navigate (Back · Frame) | `camera_back`, `frame_selection` | view |
+| Granularity (Files · Functions) | `set_view_mode` | view |
+| Tool (select · move plates · rotate · move files) | `set_move_mode`, `set_rotate_mode`; files: `move_to_island` | view; change |
+| Arrange ▸ Group from Selection, Gather Group, Spread Group More, Onion Layout (All Groups), Reset Layout, Reset Plates, Re-analyze Repo | `create_group_from_selection`, `move_group`, `scatter_group`, `apply_onion_layout`, `reset_layout`, `reset_plates`, `reanalyze` | change: Layout & islands; resets: Clear or reset everything at once |
+| Snapshot | `capture_scene`; the window as the person sees it: `capture_view` | read |
+| Lights (mode, key position and brightness, ambient, glow) | `set_lighting`, `set_light_param`, `reset_lights` | view |
+| Edit (restyle shapes on the board) | `set_edit_mode`, `set_instance_override`, `set_plate_shape` | view; change: Notes, marks & legend |
+| View ▸ Layout | `set_bases`, `set_plates`, `set_galaxy`, `set_view_3d` | view |
+| View ▸ Overlays (Imports, Calls, External I/O, All Links, Islands: Bundles Only) | `set_link_visibility`, `set_bundles_only` | view |
+| View ▸ Overlays (Sky, Surface, Underground) | `set_tier_visibility` | view |
+| View ▸ Appearance (background, material) | `set_background`, `set_material` | view |
+| View ▸ Data (low-signal files: Real Size, Shrink, Hide) | `set_noise_display` | view |
+| View ▸ Skip Directories | `set_dir_excluded`, `list_skipped` | change: Verbinal Code's settings |
+| Inspector | `set_inspector_visible` | view |
+| Help | `describe_app` | read |
+| AI Agent (robot) | `open_ui` "AI Agent"; what waits: `list_proposals`, `get_proposal`, `withdraw_proposal` | view; read |
+| Settings (gear) | `open_settings` | view |
+| About | `open_ui` "About Verbinal Code" | view |
+
+### CodeWorld (the board)
+
+| Interaction | Tool | Kind |
+|---|---|---|
+| Drag to orbit, scroll to zoom, ⌥-drag / two-finger pan | `camera_orbit`, `camera_zoom`, `camera_pan` | view |
+| Click a glyph — select it | `select_node`, `select_function`, `select_file`; `get_node` | view; read |
+| ⇧ / ⌘-drag — select several | `select_nodes`, `deselect_node`, `clear_selection` | view |
+| Hover — the info card | `get_node`, `classify_node`, `get_dependencies` | read |
+| Fly to a node | `reveal_node` | view |
+| Drag a plate · rotate it | `move_plate`, `rotate_plate`, `focus_plate` | change: Layout & islands; view |
+| Drag selected files onto an island · right-click an island ▸ Move here | `move_to_island`, `send_to_auto_base` | change: Layout & islands |
+| Double-click a folder island — open it | `enter_island`, `close_folder` | view |
+| Edit popover on a shape | `set_instance_override`, `clear_override`, `set_plate_shape` | change: Notes, marks & legend |
+| Cycles highlighted | `find_cycles`, `highlight_cycles` | read; view |
+| The info strip over the board | `show_info`, `hide_info` | view |
+| Minimap — click or drag to move | `camera_pan`, `camera_frame` | view |
+| The structure behind the board | `get_structure`, `find_nodes`, `get_repo_summary`, `get_current_view`, `list_files`, `list_functions` | read |
+
+### Cards
+
+| Card ▸ control | Tool | Kind |
+|---|---|---|
+| File card ▸ MARK (colour, shape) | `mark_files` | change: Notes, marks & legend |
+| File card ▸ SPRAY (words, colour, clear) | `set_spray`, `clear_spray` | change: Notes, marks & legend; removal |
+| Function card ▸ open, callers, definition | `open_file`, `find_callers`, `find_definitions` | view; read |
+| Plate card ▸ focus, shape | `focus_plate`, `set_plate_shape` | view |
+
+### Right panel
+
+| Tab ▸ control | Tool | Kind |
+|---|---|---|
+| Files ▸ the tree, a file | `list_files`, `select_file`, `open_file` | read; view |
+| Code ▸ the editor (read, edit, save) | `read_file`, `apply_edit`, `edit_lines`, `save_file` | read; change: Edit code |
+| Code ▸ diagnostics | `list_diagnostics`, `reveal_diagnostic` | read; view |
+| Code ▸ Auto-save | `set_autosave` | change: Verbinal Code's settings |
+| Search ▸ the project search | `search_text` | read |
+| Search ▸ a rename's preview, Apply | `rename_symbol` | change: Edit code |
+| Legend ▸ a category's style, colour, on/off | `set_category_style`, `set_category_color`, `clear_category_style` | change: Notes, marks & legend |
+| Legend ▸ function types, roles | `set_function_type_style`, `set_construct` | change: Notes, marks & legend |
+| Legend ▸ modules (promote a folder) | `promote_directory` | change: Layout & islands |
+| Legend ▸ Reset legend to defaults | `reset_legend` | change: Clear or reset everything at once |
+| Selection ▸ marks, sprays, shapes | `mark_files`, `set_spray`, `set_instance_override` | change: Notes, marks & legend |
+| Selection ▸ slab, island | `assign_to_slab`, `unassign_from_slab`, `move_to_island`, `send_to_auto_base` | change: Layout & islands |
+| Selection ▸ groups | `create_group`, `add_to_group`, `remove_from_group`, `rename_group`, `delete_group`, `list_groups`, `select_group` | change; read |
+| Selection ▸ notes (add, delete) | `add_note`, `update_note`, `delete_note`, `list_notes` | change: Notes, marks & legend; removal |
+| Bases ▸ the islands, collapse, focus, hide | `list_bases`, `set_base_collapsed`, `collapse_all_bases`, `focus_base`, `set_dir_excluded` | read; view; change |
+| Bases ▸ island style | `set_island_style` | change: Layout & islands |
+| Slabs ▸ + Add, a slab's filter, colour, order, shape and size, delete | `create_slab`, `update_slab`, `set_slab_color`, `set_slab_order`, `set_slab_geometry`, `delete_slab`, `list_slabs` | change: Layout & islands; removal |
+| Slabs ▸ Store layout in repo | `layout_storage` | change: Verbinal Code's settings |
+| History ▸ commits, one highlighted, the repository at it, back to live | `list_commits`, `get_commit`, `highlight_commit`, `clear_commit_highlight`, `view_repo_at_commit`, `return_to_live` | read; view |
+
+### Windows and Settings
+
+| Where ▸ control | Tool | Kind |
+|---|---|---|
+| Activity bar ▸ the line, the list, Retry, Pause, Resume | `list_activity`, `get_job_status`, `retry_activity`, `pause_activity`, `resume_activity` | read; view |
+| Activity bar ▸ N assistants | `describe_app` (your own connection) | read |
+| Settings ▸ General ▸ Watch, Map huge repositories by folder, Auto-save | `set_watch`, `set_folder_map`, `set_autosave` | change: Verbinal Code's settings |
+| Settings ▸ General ▸ Show the Control Hints Again | — the person's: hints for their first minutes | — |
+| Settings ▸ AI Agent ▸ every section | see *The person's side* above — the switch, permissions, sessions and autonomy are the person's; logs: `get_session_log`, `explain_log_entry`, `export_session_log`, `delete_session_logs`, `list_session_logs`; the AI Guide: `list_guide_tools`, `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` | read; change |
+| Settings ▸ MCP Clients | — the person's: setting up a client is done from outside an assistant's session | — |
+| Assistant Session window ▸ Allow, Deny | `start_session` asks; the answer is the person's alone | — |
+| Pending Changes ▸ Apply, Reject | `list_proposals`, `get_proposal`, `withdraw_proposal`; `list_events` says when it is decided | read |
+| Your own change, taken back | `undo_last_change` | change: Remove what an assistant made |
+| Where the person is, shown | `list_ui_targets`, `point_at_ui`, `show_ui_hints`, `clear_ui_hints`, `select_ui`, `open_ui`, `close_ui`, `copy_to_clipboard` | read; view |
+| The person's code, changed by an assistant | `apply_edit`, `save_file`, `move_function`, `edit_lines` | change: Edit code / New files / Overwrite |
+| A session | `start_session` | session |
 
 ## Intentionally not exposed
 

@@ -120,7 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    @MainActor private func buildMenu() {
+    @MainActor private func buildMenu() { NSApp.mainMenu = makeMainMenu() }
+
+    /// The app's menu bar, built — what `buildMenu` installs, and what InteractionMatrixTests walks: every item must be
+    /// in docs/agent-ui-parity.md's matrix, with its tool or why it is the person's alone.
+    @MainActor func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
         // App menu
@@ -139,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(.separator())
         let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
         services.submenu = NSMenu(title: "Services")
-        NSApp.servicesMenu = services.submenu
+        NSApp?.servicesMenu = services.submenu   // NSApp is nil when a test builds the menu
         appMenu.addItem(services)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Verbinal Code", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -309,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
-        NSApp.windowsMenu = windowMenu
+        NSApp?.windowsMenu = windowMenu
 
         // Help menu — Verbinal's: in-app discovery first (the controls reference the toolbar's "?" shows, and setting
         // up an AI agent), then the web help and a way to report an issue. macOS adds its search field on top.
@@ -330,9 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let report = NSMenuItem(title: "Report an Issue", action: #selector(reportIssue), keyEquivalent: "")
         report.target = self
         helpMenu.addItem(report)
-        NSApp.helpMenu = helpMenu
+        NSApp?.helpMenu = helpMenu
 
-        NSApp.mainMenu = mainMenu
+        return mainMenu
     }
 
     // Rebuild dynamic menus fresh each time they open — recents from the ProjectStore, View toggles
