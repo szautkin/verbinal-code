@@ -189,6 +189,13 @@ final class MCPServer {
         return FileManager.default.fileExists(atPath: url.path)
     }
     var madeByAssistant: (String) -> Bool = { _ in false }
+    /// The person's authored work (the model): snapshot before / after each applied change — what it made, and the
+    /// way back (`undo_last_change`). Nil → changes still apply, untracked.
+    var work: AuthoredWork? {
+        didSet { madeByAssistant = { [weak work] key in work?.madeBy[key] != nil } }
+    }
+    /// Each session's applied changes, newest last — what `undo_last_change` takes back (in memory; the last 20).
+    private var undoSteps: [UUID: [UndoStep]] = [:]
 
     /// The class of this call — the static table, refined by what the call touches.
     func resolvedClass(_ name: String, _ args: [String: Any]) -> ToolClass? {
@@ -207,6 +214,10 @@ final class MCPServer {
         sessions.onEnded = { [weak logs, weak sessions, weak queue] id, why, at in
             logs?.ended(id, why: why, at: at, idleMinutes: sessions?.idleMinutes ?? SessionApprovals.defaultIdleMinutes)
             queue?.withdrawAll(of: id)                       // what it was still waiting on goes with it
+        }
+        queue.performer = { [weak self] p in
+            guard let frame = p.frame else { return nil }
+            return self?.applyTracked(frame, tool: p.tool, kind: p.kind, session: p.session, agent: p.agent, why: p.why, summary: p.summary)
         }
         queue.onProposed = { [weak logs] p in
             logs?.decision(p.session, "Held for the person — \(p.kind.heldBecause): \(p.summary)", why: p.why)
@@ -365,18 +376,21 @@ final class MCPServer {
         }
         let summary = ProposalQueue.summary(name, args)
         let clip = String(why.prefix(300))
+        let c = agents.connection(connection)
+        let agentName = approvals.approval(for: session)?.request.agent ?? c?.title ?? "An assistant"
+        let apply = { [weak self] () -> Data? in
+            self?.applyTracked(frame, tool: name, kind: kind, session: session, agent: agentName, why: clip, summary: summary)
+        }
         if approvals.autoApproves || permissions.allows(kind) {
-            let reply = handle(frame)
+            let reply = apply()
             let how = approvals.autoApproves ? "applied without asking (a development build run with VERBINAL_MCP_AUTOAPPROVE)"
                                              : "applied at once — the person allows “\(kind.title)”"
             log.change(session, tool: name, summary: summary, why: clip, how: how, failed: Self.failure(in: reply))
             return reply
         }
-        let c = agents.connection(connection)
-        let agentName = approvals.approval(for: session)?.request.agent ?? c?.title ?? "An assistant"
         let proposal = ProposalQueue.Proposal(id: UUID(), session: session, agent: agentName, client: c?.client ?? "an unnamed client",
-                                              tool: name, kind: kind, summary: summary, why: clip, at: Date())
-        switch await proposals.propose(proposal, wait: proposalWait, perform: { [weak self] in self?.handle(frame) }) {
+                                              tool: name, kind: kind, summary: summary, why: clip, at: Date(), frame: frame)
+        switch await proposals.propose(proposal, wait: proposalWait, perform: apply) {
         case .applied(let reply):
             return reply ?? toolError(id, "The person applied it, but it gave no answer.")
         case .rejected:
@@ -389,6 +403,53 @@ final class MCPServer {
             let text = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return reply(id, ["content": [["type": "text", "text": text]], "isError": false])
         }
+    }
+
+    /// Applies a change and keeps its trace: what it made (stamped with who made it) and the step back. Every
+    /// assistant change goes through here — at once, or later from Pending (also after a relaunch).
+    func applyTracked(_ frame: Data, tool: String, kind: ChangeKind, session: UUID, agent: String, why: String, summary: String) -> Data? {
+        if tool == "undo_last_change" { return undoLast(frame, session: session) }
+        let before = work?.authoredState, madeByBefore = work?.madeBy ?? [:]
+        let reply = handle(frame)
+        guard Self.failure(in: reply) == nil else { return reply }
+        let after = work?.authoredState
+        let authored = before != nil && before != after
+        if authored, let before, let after, let work {
+            let made = MadeBy(session: session, agent: agent, at: Date(), tool: tool, why: why)
+            for key in after.entityKeys.subtracting(before.entityKeys) { work.madeBy[key] = made }
+            for key in before.entityKeys.subtracting(after.entityKeys) where work.madeBy[key] != nil { work.madeBy[key] = nil }
+        }
+        let outside: String? = switch kind {
+        case .editCode, .overwriteCode, .newFiles: "edited code — undo it in the editor or with git"
+        case .projects, .stopWork: "opened, switched or closed the project — reopen it"
+        case .settings: "changed a setting — set it back in Settings"
+        default: authored ? nil : "changed nothing undo can restore"
+        }
+        var steps = undoSteps[session, default: []]
+        steps.append(UndoStep(tool: tool, summary: summary, before: authored ? before : nil, after: authored ? after : nil,
+                              madeByBefore: madeByBefore, notUndoable: outside))
+        undoSteps[session] = Array(steps.suffix(20))
+        return reply
+    }
+
+    /// `undo_last_change`: the session's last applied change, taken back — only if nothing changed since (the person's
+    /// later work is never discarded), and never the person's own change.
+    private func undoLast(_ frame: Data, session: UUID) -> Data? {
+        let id = ((try? JSONSerialization.jsonObject(with: frame)) as? [String: Any])?["id"]
+        guard var steps = undoSteps[session], let step = steps.last else {
+            return toolError(id, "nothingToUndo — no change of yours to undo in this session.")
+        }
+        if let reason = step.notUndoable {
+            return toolError(id, "notUndoable — your last change (\(step.tool)) \(reason); nothing was undone.")
+        }
+        guard let work, let before = step.before, let after = step.after, work.authoredState == after else {
+            return toolError(id, "changedSince — the work changed after your last change (\(step.tool)), by the person or another change, so undoing it would discard that. Ask the person.")
+        }
+        work.restoreAuthored(before)
+        work.madeBy = step.madeByBefore
+        steps.removeLast()
+        undoSteps[session] = steps
+        return reply(id, ["content": [["type": "text", "text": "undid \(step.summary)"]], "isError": false])
     }
 
     /// describe_app over a connection: the overview (or one area), then this build, the caller's session and
@@ -739,6 +800,8 @@ final class MCPServerService {
     private(set) var lastError: String?
 
     init(tools: [VerbinalTool]) { mcpServer = MCPServer(tools: tools) }
+    /// The model whose authored work assistant changes are tracked against (made-by stamps, undo).
+    func attach(work: AuthoredWork) { mcpServer.work = work }
 
     /// Bind the socket in the first writable host dir (App Group container → Application Support → temp).
     /// An unentitled build can get a non-nil but unwritable App Group path, so we must try the next dir

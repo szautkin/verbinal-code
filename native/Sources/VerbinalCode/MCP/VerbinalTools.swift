@@ -94,6 +94,8 @@ enum VerbinalTools {
                  obj(["proposal": str("the proposal id")], required: ["proposal"])) { _ in "get_proposal is answered over an MCP connection." },
             tool("withdraw_proposal", "Take back one of your changes still waiting in Pending — e.g. when the conversation moved on. Fails when it is already decided.",
                  obj(["proposal": str("the proposal id")], required: ["proposal"])) { _ in "withdraw_proposal is answered over an MCP connection." },
+            tool("undo_last_change", "Take back your own last change in this session — restores the layout, notes, marks or legend exactly as they were before it, and its made-by record. Refused when the work changed after it (by the person or another change — undoing would discard theirs), and for changes outside the authored work (code edits: the editor or git; projects; settings). A change of the kind “Remove what an assistant made” — never the person's own.",
+                 obj()) { _ in "undo_last_change is answered over an MCP connection." },
             tool("list_session_logs", "List the session logs kept on this Mac (newest first, up to 100): each session's assistant, purpose, client, when it opened and was last active, its calls, changes and failures, whether it is still open, how it ended, and which one is yours.",
                  obj())
                 { _ in "list_session_logs is answered over an MCP connection." },

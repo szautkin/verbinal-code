@@ -220,6 +220,8 @@ final class AppModel: ObservableObject {
     // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
     // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.
     @Published var notes: NoteBook = .default
+    /// What assistants made in this project — entity key → who, when, why (agent transparency L2; `AuthoredWork`).
+    @Published var madeBy: [String: MadeBy] = [:] { didSet { if madeBy != oldValue { projectStore.saveMadeBy(madeBy) } } }
 
     // Link declutter — a global on/off + which kinds are hidden (visibility-only; no scene rebuild needed,
     // the @Published change re-feeds the EdgePass). Transient view prefs.
@@ -675,7 +677,10 @@ final class AppModel: ObservableObject {
     }
     func setMCPEnabled(_ on: Bool) { mcpEnabled = on }
     private func ensureMCP() {
-        if mcpService == nil { mcpService = makeMCPService(VerbinalTools.all(model: self)) }
+        if mcpService == nil {
+            mcpService = makeMCPService(VerbinalTools.all(model: self))
+            mcpService?.attach(work: self)   // assistant changes: who made what, and the way back
+        }
         mcpService?.start()
     }
 
@@ -1672,6 +1677,7 @@ final class AppModel: ObservableObject {
         repoStorageEnabled = projectStore.repoStorageEnabled
         legend = projectStore.loadLegend(legacy: .standard) ?? .default
         notes = projectStore.loadNotes() ?? .default   // not pruned — a note survives its target's absence
+        madeBy = projectStore.loadMadeBy() ?? [:]
         let loaded = projectStore.loadSprays(legacy: .standard) ?? [:]
         let pruned = loaded.isEmpty ? loaded : loaded.filter { validPaths().contains($0.key) }
         sprays = pruned
@@ -2878,6 +2884,15 @@ final class AppModel: ObservableObject {
         return true
     }
     private func notesChanged() { projectStore.saveNotes(notes) }   // the @Published mutation already notified
+
+    /// Puts the authored work back as it was (an assistant undoing its own change) — through the same save paths a
+    /// person's edit takes, so the board, the files on disk and the committable copies all follow.
+    func restoreAuthored(_ s: AuthoredState) {
+        if overlay != s.overlay { overlay = s.overlay; overlayChanged() }
+        if legend != s.legend { legend = s.legend; legendChanged() }
+        if notes != s.notes { notes = s.notes; notesChanged() }
+        if sprays != s.sprays { sprays = s.sprays; projectStore.saveSprays(sprays); scheduleRepoMarksSave() }
+    }
 
     // MARK: cycle diagnostic overlay
 

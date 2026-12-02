@@ -60,6 +60,12 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | Close the repository | Ask me | `close_repository` |
 | Clear or reset everything at once | Ask me | `reset_layout`, `reset_plates`, `reset_legend` |
 
+Everything an assistant makes (a note, a group, a slab, a spray, a style) is stamped with who made it — its session,
+name, tool, time and why — in the project's `made-by` record; removing such a thing is *Remove what an assistant made*.
+`undo_last_change` takes back the assistant's own last change exactly — only if nothing changed after it (the person's
+later work is never discarded); code edits, project switches and settings are undone in the editor, git or Settings.
+Pending Changes survives a relaunch: Apply then replays the kept call.
+
 A held call waits up to two minutes for the person: applied → the tool's own answer; rejected / withdrawn → a tool
 error saying so; no answer yet → `pending` with the proposal id. `list_proposals`, `get_proposal`, `withdraw_proposal`
 follow them; a session that ends withdraws what it was waiting on.

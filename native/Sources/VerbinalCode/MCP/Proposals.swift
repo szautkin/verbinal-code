@@ -10,10 +10,10 @@ import Combine
 /// dev_info/agent-transparency-plan.md, B.
 @MainActor
 final class ProposalQueue: ObservableObject {
-    static let shared = ProposalQueue()
+    static let shared = ProposalQueue(file: AppContainer.writableBase.appendingPathComponent("AgentSessions/proposals.json"))
 
-    struct Proposal: Identifiable, Equatable {
-        enum State: String { case pending, applied, rejected, withdrawn }
+    struct Proposal: Identifiable, Equatable, Codable {
+        enum State: String, Codable { case pending, applied, rejected, withdrawn }
         let id: UUID
         let session: UUID
         /// Who asked, as the assistant presents itself, and its client.
@@ -30,6 +30,8 @@ final class ProposalQueue: ObservableObject {
         var decidedAt: Date?
         /// What applying it answered — "applied", or the failure.
         var result: String?
+        /// The call itself (its `why` taken out), so Apply can replay it after a relaunch (Verbinal's ProposalJournal).
+        var frame: Data? = nil
         var isDestructive: Bool { kind.isDestructive }
     }
 
@@ -51,11 +53,34 @@ final class ProposalQueue: ObservableObject {
 
     private var perform: [UUID: () -> Data?] = [:]
     private var waiters: [UUID: CheckedContinuation<Outcome, Never>] = [:]
+    /// Applies a proposal kept from before a relaunch (its waiting call is gone; its `frame` remains). Set by the server.
+    var performer: ((Proposal) -> Data?)?
+    private let file: URL?
+
+    /// `file` keeps pending and recent proposals across relaunches (the app's); nil keeps them in memory (tests).
+    init(file: URL? = nil) {
+        self.file = file
+        guard let file, let data = try? Data(contentsOf: file),
+              let kept = try? Self.decoder.decode(Kept.self, from: data) else { return }
+        pending = kept.pending
+        recent = kept.recent
+    }
+
+    private struct Kept: Codable { var pending: [Proposal]; var recent: [Proposal] }
+
+    private func save() {
+        guard let file, let data = try? Self.encoder.encode(Kept(pending: pending, recent: recent)) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+    private static let encoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
+    private static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 
     /// Holds `proposal` and waits up to `wait` for the person; `perform` applies it when they press Apply — now or later.
     func propose(_ proposal: Proposal, wait: Duration, perform: @escaping () -> Data?) async -> Outcome {
         pending.append(proposal)
         self.perform[proposal.id] = perform
+        save()
         onProposed?(proposal)
         return await withCheckedContinuation { continuation in
             waiters[proposal.id] = continuation
@@ -69,7 +94,8 @@ final class ProposalQueue: ObservableObject {
     /// The person applies it.
     func apply(_ id: UUID) {
         guard let i = pending.firstIndex(where: { $0.id == id }) else { return }
-        let reply = perform.removeValue(forKey: id)?()
+        let p = pending[i]
+        let reply = perform.removeValue(forKey: id)?() ?? performer?(p)   // kept from before a relaunch → replayed
         decide(i, .applied, result: MCPServer.failure(in: reply).map { "failed: \($0)" } ?? "applied")
         waiters.removeValue(forKey: id)?.resume(returning: .applied(reply))
     }
@@ -108,6 +134,7 @@ final class ProposalQueue: ObservableObject {
         p.result = result
         recent.insert(p, at: 0)
         if recent.count > 50 { recent.removeLast(recent.count - 50) }
+        save()
         onDecided?(p)
     }
 

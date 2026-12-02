@@ -126,8 +126,8 @@ enum ToolClass: Equatable, Sendable {
             guard let path = args["path"] as? String, !path.isEmpty else { return base }
             return fileExists(path) ? .change(.overwriteCode) : .change(.newFiles)
         case "delete_note": return removing(args["id"] as? String)
-        case "delete_group": return removing((args["id"] as? String).map { "group:\($0)" })
-        case "delete_slab": return removing((args["id"] as? String).map { "slab:\($0)" })
+        case "delete_group": return removing((args["id"] as? String).map { AuthoredState.key("group", $0) })
+        case "delete_slab": return removing((args["id"] as? String).map { AuthoredState.key("slab", $0) })
         case "clear_spray": return removing((args["path"] as? String).map { "spray:\($0)" })
         case "clear_override": return removing((args["id"] as? String).map { "override:\($0)" })
         case "clear_category_style": return removing((args["category"] as? String).map { "style:\($0)" })
@@ -179,6 +179,7 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
                                          "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade
         set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
+        set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
         return t
     }()
 }

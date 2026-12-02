@@ -132,6 +132,15 @@ final class SessionGateTests: XCTestCase {
 // MARK: - Rig
 
 private final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+
+/// The model's authored work, as the agent layer sees it (AuthoredWork) — sprays are enough to watch it change.
+@MainActor
+private final class FakeWork: AuthoredWork {
+    var state = AuthoredState(overlay: .default, legend: .default, notes: .default, sprays: [:])
+    var authoredState: AuthoredState { state }
+    func restoreAuthored(_ s: AuthoredState) { state = s }
+    var madeBy: [String: MadeBy] = [:]
+}
 private struct NoReply: Error { let id: Int }
 
 /// A server with a session gate, reached through a bridge-shaped in-memory connection.
@@ -142,6 +151,7 @@ private final class GateRig {
     let agents = AgentConnections()
     let log: SessionLogStore
     let permissions = ChangePermissions(defaults: UserDefaults(suiteName: "verbinal-perms-test-\(UUID().uuidString)")!)
+    let work = FakeWork()
     let proposals = ProposalQueue()
     let server: MCPServer
     let bridge: InMemoryTransport
@@ -152,6 +162,7 @@ private final class GateRig {
         let clock = self.clock
         approvals = SessionApprovals(file: file, defaults: UserDefaults(suiteName: "verbinal-sessions-test-\(UUID().uuidString)")!,
                                      autoApprove: autoApprove, now: { clock.now })
+        let work = self.work
         let tools = [
             VerbinalTool(name: "start_session", description: "start", inputSchema: [
                 "type": "object", "required": ["agent"],
@@ -165,6 +176,13 @@ private final class GateRig {
                          "properties": ["group": ["type": "string"]]], invoke: { a in "renamed \(a["group"] ?? "")" }),
             VerbinalTool(name: "apply_edit", description: "a", inputSchema: ["type": "object", "required": ["path"],
                          "properties": ["path": ["type": "string"], "content": ["type": "string"]]], invoke: { a in "wrote \(a["path"] ?? "")" }),
+            VerbinalTool(name: "set_spray", description: "s", inputSchema: ["type": "object", "required": ["path"],
+                         "properties": ["path": ["type": "string"], "text": ["type": "string"]]],
+                         invoke: { a in work.state.sprays[a["path"] as? String ?? ""] = SprayTag(text: a["text"] as? String ?? "tag", colorIndex: 1); return "sprayed" }),
+            VerbinalTool(name: "clear_spray", description: "c", inputSchema: ["type": "object", "required": ["path"],
+                         "properties": ["path": ["type": "string"]]],
+                         invoke: { a in work.state.sprays[a["path"] as? String ?? ""] = nil; return "cleared" }),
+            VerbinalTool(name: "undo_last_change", description: "u", inputSchema: ["type": "object", "properties": [:]], invoke: { _ in "via a connection" }),
             VerbinalTool(name: "delete_group", description: "d", inputSchema: ["type": "object", "required": ["id"],
                          "properties": ["id": ["type": "string"]]], invoke: { a in "deleted \(a["id"] ?? "")" }),   // as the real tool: `id`
         ]
@@ -172,6 +190,7 @@ private final class GateRig {
         log = SessionLogStore(directory: logDir, now: { clock.now })
         server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals)
         server.fileExists = { _ in true }          // apply_edit over an existing file: "Overwrite or delete code" (asks)
+        server.work = work
         (app, bridge) = InMemoryTransport.pair()
         inbox = Inbox(bridge)
         let server = server, app = app
@@ -483,5 +502,100 @@ extension SessionLogTests {
         let entry = try XCTUnwrap(rig.log.read(session)?.entries.last { $0.tool == "boom" })
         XCTAssertEqual(entry.outcome, "failed")
         XCTAssertTrue(entry.line.contains("it broke"), entry.line)
+    }
+}
+
+/// L-b: who made it, removing an assistant's own work, undo, Pending across a relaunch, and the person never gated.
+@MainActor
+final class ProvenanceUndoTests: XCTestCase {
+    private func allowedRig() async throws -> (GateRig, UUID) {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        let asked = try await rig.asking()
+        rig.approvals.allow(asked.id, instructions: "")
+        _ = try await answer.value
+        return (rig, asked.id)
+    }
+
+    func testWhatAnAssistantMakesIsStampedWithWhoMadeItAndWhy() async throws {
+        let (rig, session) = try await allowedRig()
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "text": "TODO", "why": "Mark the hotspot."])
+        let made = try XCTUnwrap(rig.work.madeBy["spray:a.swift"])
+        XCTAssertEqual(made.session, session)
+        XCTAssertEqual(made.agent, "Claude")
+        XCTAssertEqual(made.tool, "set_spray")
+        XCTAssertEqual(made.why, "Mark the hotspot.")
+    }
+
+    func testRemovingItsOwnWorkGoesAheadButRemovingThePersonsAsks() async throws {
+        let (rig, _) = try await allowedRig()
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        let own = try await rig.call(6, "clear_spray", ["path": "a.swift", "why": "Mine, no longer needed."])
+        XCTAssertEqual(own.text, "cleared", "Remove what an assistant made: allowed by default")
+        XCTAssertNil(rig.work.madeBy["spray:a.swift"], "the record goes with the thing")
+        rig.work.state.sprays["b.swift"] = SprayTag(text: "MINE", colorIndex: 2)   // the person's own spray
+        let call = Task { try await rig.call(7, "clear_spray", ["path": "b.swift", "why": "Tidy."]) }
+        let deadline = Date().addingTimeInterval(3)
+        while rig.proposals.pending.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(rig.proposals.pending.first?.kind, .removeNotesMarks, "the person's: asks")
+        rig.proposals.reject(try XCTUnwrap(rig.proposals.pending.first).id)
+        _ = try await call.value
+        XCTAssertNotNil(rig.work.state.sprays["b.swift"])
+    }
+
+    func testUndoTakesBackTheLastChangeExactly() async throws {
+        let (rig, _) = try await allowedRig()
+        let before = rig.work.state
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        let undone = try await rig.call(6, "undo_last_change", ["why": "Wrong file."])
+        XCTAssertEqual(undone.isError, false, undone.text)
+        XCTAssertEqual(rig.work.state, before)
+        XCTAssertTrue(rig.work.madeBy.isEmpty)
+        let again = try await rig.call(7, "undo_last_change", ["why": "And again."])
+        XCTAssertTrue(again.text.hasPrefix("nothingToUndo"), again.text)
+    }
+
+    func testUndoNeverDiscardsThePersonsLaterWork() async throws {
+        let (rig, _) = try await allowedRig()
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        rig.work.state.sprays["c.swift"] = SprayTag(text: "LATER", colorIndex: 3)   // the person, afterwards
+        let refused = try await rig.call(6, "undo_last_change", ["why": "Oops."])
+        XCTAssertTrue(refused.text.hasPrefix("changedSince"), refused.text)
+        XCTAssertNotNil(rig.work.state.sprays["c.swift"], "the person's later work stays")
+        XCTAssertNotNil(rig.work.state.sprays["a.swift"])
+    }
+
+    func testUndoSaysHowToUndoACodeEdit() async throws {
+        let (rig, _) = try await allowedRig()
+        rig.server.fileExists = { _ in false }
+        _ = try await rig.call(5, "apply_edit", ["path": "new.swift", "why": "A helper."])
+        let refused = try await rig.call(6, "undo_last_change", ["why": "Oops."])
+        XCTAssertTrue(refused.text.hasPrefix("notUndoable") && refused.text.contains("git"), refused.text)
+    }
+
+    func testPendingSurvivesARelaunchAndAppliesThen() async throws {
+        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-proposals-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let frame = Data(#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"delete_group","arguments":{"id":"g1"}}}"#.utf8)
+        let p = ProposalQueue.Proposal(id: UUID(), session: UUID(), agent: "Claude", client: "c", tool: "delete_group",
+                                       kind: .removeNotesMarks, summary: "delete_group — id: g1", why: "Unused.", at: Date(), frame: frame)
+        let first = ProposalQueue(file: file)
+        _ = await first.propose(p, wait: .milliseconds(20)) { nil }
+        let relaunched = ProposalQueue(file: file)
+        XCTAssertEqual(relaunched.pending.map(\.id), [p.id], "still waiting after the relaunch")
+        var replayed: Data?
+        relaunched.performer = { replayed = $0.frame; return nil }
+        relaunched.apply(p.id)
+        XCTAssertEqual(replayed, frame, "Apply replays the kept call")
+        XCTAssertEqual(ProposalQueue(file: file).recent.first?.state, .applied, "and the decision is kept too")
+    }
+
+    /// L5: only calls over MCP go through permissions — the same action in the app applies at once.
+    func testThePersonsOwnActionsAreNeverGated() async throws {
+        let rig = try await GateRig.make()
+        let frame = Data(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_group","arguments":{"id":"g1"}}}"#.utf8)
+        let reply = try XCTUnwrap(rig.server.handle(frame))
+        XCTAssertTrue(String(decoding: reply, as: UTF8.self).contains("deleted g1"))
+        XCTAssertTrue(rig.proposals.pending.isEmpty)
     }
 }

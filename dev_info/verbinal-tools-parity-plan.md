@@ -4,7 +4,7 @@ User: "we need all tools" — parity with Verbinal (canfar-mac) for the AI-agent
 permissions + Pending, the tool map, capture_view, diagnostics, recipes, Settings / menus / toolbar / robot
 (dev_info/agent-transparency-plan.md, dev_info/verbinal-ui-parity-plan.md, docs/agent-ui-parity.md).
 
-**Progress.** J1 ✅ (failure convention) · L-a ✅ (Verbinal's kinds, two lists, per-call resolution, why it waits) ·
+**Progress.** J1 ✅ (failure convention) · L ✅ (Verbinal's kinds, two lists, per-call resolution, why it waits; who made it, undo, Pending across relaunch, the person never gated) ·
 
 **Method.** Verbinal registers 287 tools; most are CANFAR's own domain (Portal sessions, VOSpace storage, FITS / cube /
 spectra, archive search, sign-in, endpoints) and have no Verbinal Code counterpart — this app has its own domain tools

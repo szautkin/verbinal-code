@@ -110,6 +110,8 @@ final class ProjectStore: ObservableObject {
 
     func loadNotes() -> NoteBook? { load(.notes) }          // new shard — no legacy UserDefaults to migrate
     func saveNotes(_ n: NoteBook) { save(n, .notes) }
+    func loadMadeBy() -> [String: MadeBy]? { load(.madeBy) }
+    func saveMadeBy(_ m: [String: MadeBy]) { save(m, .madeBy) }
 
     private func load<T: Decodable>(_ shard: Shard) -> T? {
         guard let id = current?.id else { return nil }

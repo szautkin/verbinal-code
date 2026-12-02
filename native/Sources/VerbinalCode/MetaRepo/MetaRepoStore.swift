@@ -39,6 +39,7 @@ enum Shard: CaseIterable {
     case legend     // authored: shape / color / material mapping
     case sprays     // authored: graffiti tags
     case notes      // authored: note-comments attached to code nodes
+    case madeBy     // authored-by-whom: what an assistant made (session, agent, when, why) — agent transparency L2
 
     var filename: String {
         switch self {
@@ -47,6 +48,7 @@ enum Shard: CaseIterable {
         case .legend:   return "legend.json"
         case .sprays:   return "sprays.json"
         case .notes:    return "notes.json"
+        case .madeBy:   return "made-by.json"
         }
     }
     /// Only the bulky snapshot is gzipped; the small authored shards stay human-readable / diffable.
