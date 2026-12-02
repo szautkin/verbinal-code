@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// One MCP tool: a name + description + JSON-Schema, and a main-actor invoke. Most tools return a text
@@ -180,6 +181,10 @@ final class MCPServer {
     /// What the person lets an assistant change without asking, and the changes waiting for them (B).
     nonisolated let permissions: ChangePermissions
     nonisolated let proposals: ProposalQueue
+    /// What assistants did that the person would look for later (K4), the audit stream (K5), and the app's events (K6).
+    let activity: AgentActivityHistory
+    let audit: AgentAudit
+    let events: AppEvents
     /// How long a change waiting for the person holds the assistant's call before answering `pending`.
     var proposalWait: Duration = .seconds(120)
     /// What `ToolClass.resolve` asks about a call: whether a repo-relative path names a file that exists (writing it is
@@ -192,19 +197,31 @@ final class MCPServer {
     /// The person's authored work (the model): snapshot before / after each applied change — what it made, and the
     /// way back (`undo_last_change`). Nil → changes still apply, untracked.
     var work: AuthoredWork? {
-        didSet { madeByAssistant = { [weak work] key in work?.madeBy[key] != nil } }
+        didSet {
+            madeByAssistant = { [weak work] key in work?.madeBy[key] != nil }
+            absorbWork()
+            // A drag sends many changes: the person's are told once it settles.
+            watchingWork = work?.authoredChanged.debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
+                .sink { [weak self] in MainActor.assumeIsolated { self?.noticePersonChanges() } }
+        }
     }
     /// Each session's applied changes, newest last — what `undo_last_change` takes back (in memory; the last 20).
     private var undoSteps: [UUID: [UndoStep]] = [:]
+    /// The work as last accounted for — after the assistant's last call, the app's last load, or the person's last
+    /// change already told. What differs from it, outside any call, is the person's (K2).
+    private var seen: (project: String?, state: AuthoredState)?
+    private var watchingWork: AnyCancellable?
 
     /// The class of this call — the static table, refined by what the call touches.
     func resolvedClass(_ name: String, _ args: [String: Any]) -> ToolClass? {
         ToolClass.resolve(name, args, fileExists: fileExists, madeByAssistant: madeByAssistant)
     }
     init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil,
-         permissions: ChangePermissions? = nil, proposals: ProposalQueue? = nil) {
+         permissions: ChangePermissions? = nil, proposals: ProposalQueue? = nil, activity: AgentActivityHistory? = nil,
+         audit: AgentAudit? = nil, events: AppEvents? = nil) {
         self.tools = tools; self.agents = agents ?? .shared; self.approvals = approvals ?? .shared; self.log = log ?? .shared
         self.permissions = permissions ?? .shared; self.proposals = proposals ?? .shared
+        self.activity = activity ?? .shared; self.audit = audit ?? .shared; self.events = events ?? .shared
         self.byName = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         let sessions = self.approvals, logs = self.log
         self.agents.onClosedByPerson = { [weak sessions] in sessions?.end($0, why: .closedByPerson) }
@@ -220,7 +237,19 @@ final class MCPServer {
             return self?.applyTracked(frame, tool: p.tool, kind: p.kind, session: p.session, agent: p.agent, why: p.why, summary: p.summary)
         }
         queue.onProposed = { _ in }   // the server logs the hold itself, with the call it came from
-        queue.onDecided = { [weak logs] p in
+        let history = self.activity
+        queue.onDecided = { [weak logs, weak history] p in
+            let failed = p.result?.hasPrefix("failed") == true
+            let outcome: AgentActivityEntry.Outcome? = switch p.state {
+            case .applied: failed ? .failed : .appliedByPerson
+            case .rejected: .rejected
+            case .withdrawn: .withdrawn
+            case .pending: nil
+            }
+            if let outcome {
+                history?.append(AgentActivityEntry(at: p.decidedAt ?? Date(), session: p.session, agent: p.agent, tool: p.tool,
+                                                   kind: p.kind, summary: p.summary, outcome: outcome, proposal: p.id))
+            }
             switch p.state {
             case .applied: logs?.change(p.session, tool: p.tool, summary: p.summary, why: p.why, how: "applied by the person",
                                         failed: p.result?.hasPrefix("failed") == true ? p.result : nil, proposal: p.id, tag: "approved")
@@ -229,6 +258,7 @@ final class MCPServer {
             case .pending: break
             }
         }
+        self.events.listen(self)
     }
 
     /// General description handed to the MCP client at `initialize` (clients surface it to the model as
@@ -330,6 +360,7 @@ final class MCPServer {
                 if !AgentSession.openBeforeSession.contains(name) {
                     // Lands only in a session that had a log (ended, not never-started): the refusal is a decision.
                     log.decision(session, "Refused \(name): \(why)", tag: "refused:sessionRequired", retry: "afterStartSession")
+                    record(name, params, connection: connection, session: nil, outcome: "refused", since: Date())
                     return toolError(obj["id"], "sessionRequired — \(why) \(AgentSession.instructions)")
                 }
             }
@@ -343,14 +374,21 @@ final class MCPServer {
                 response = describeApp(obj["id"], params?["arguments"] as? [String: Any] ?? [:], connection: connection, session: session, frame: frame)
             } else if AgentSession.connectionTools.contains(name) {
                 response = sessionLogTool(name, obj["id"], params?["arguments"] as? [String: Any] ?? [:], session: session)
+            } else if active {
+                // A view call can touch the authored work too (plate shapes, bases): the assistant's, not the person's.
+                noticePersonChanges()
+                response = events.duringAssistantCall { handle(frame) }
+                absorbWork()
             } else {
                 response = handle(frame)
             }
+            let pending = response.flatMap { String(data: $0, encoding: .utf8) }?.contains(#"\"pending\":true"#) == true
             if active {
-                let pending = response.flatMap { String(data: $0, encoding: .utf8) }?.contains(#"\"pending\":true"#) == true
                 log.call(session, tool: name, failed: Self.failure(in: response), seconds: Date().timeIntervalSince(begun),
                          call: callID, retry: pending ? "later" : nil)
             }
+            record(name, params, connection: connection, session: active ? session : nil,
+                   outcome: pending ? "held" : Self.failure(in: response) == nil ? "done" : "failed", since: begun, call: callID)
             return response
         default: break
         }
@@ -392,8 +430,11 @@ final class MCPServer {
             let reply = apply()
             let how = approvals.autoApproves ? "applied without asking (a development build run with VERBINAL_MCP_AUTOAPPROVE)"
                                              : "applied at once — the person allows “\(kind.title)”"
-            log.change(session, tool: name, summary: summary, why: clip, how: how, failed: Self.failure(in: reply), call: call,
+            let failed = Self.failure(in: reply)
+            log.change(session, tool: name, summary: summary, why: clip, how: how, failed: failed, call: call,
                        tag: approvals.autoApproves ? "allowed:development" : "allowed:\(kind.rawValue)")
+            activity.append(AgentActivityEntry(at: Date(), session: session, agent: agentName, tool: name, kind: kind, summary: summary,
+                                               outcome: failed != nil ? .failed : name == "undo_last_change" ? .undone : .applied))
             return reply
         }
         let proposal = ProposalQueue.Proposal(id: UUID(), session: session, agent: agentName, client: c?.client ?? "an unnamed client",
@@ -418,11 +459,17 @@ final class MCPServer {
     /// Applies a change and keeps its trace: what it made (stamped with who made it) and the step back. Every
     /// assistant change goes through here — at once, or later from Pending (also after a relaunch).
     func applyTracked(_ frame: Data, tool: String, kind: ChangeKind, session: UUID, agent: String, why: String, summary: String) -> Data? {
-        if tool == "undo_last_change" { return undoLast(frame, session: session) }
         if tool == "delete_session_logs" { return deleteLogs(frame, session: session) }
+        noticePersonChanges()   // what the person changed before this call is theirs, not this change's
+        defer { absorbWork() }
+        if tool == "undo_last_change" { return undoLast(frame, session: session) }
         let before = work?.authoredState, madeByBefore = work?.madeBy ?? [:]
-        let reply = handle(frame)
+        let reply = events.duringAssistantCall { handle(frame) }
         guard Self.failure(in: reply) == nil else { return reply }
+        for other in approvals.active where other.session != session {   // each open session hears it (K2)
+            log.change(other.session, tool: tool, summary: "\(agent): \(summary)", why: why, how: "by another assistant",
+                       failed: nil, tag: "anotherAssistant", who: .anotherAssistant)
+        }
         let after = work?.authoredState
         let authored = before != nil && before != after
         if authored, let before, let after, let work {
@@ -442,6 +489,30 @@ final class MCPServer {
         undoSteps[session] = Array(steps.suffix(20))
         return reply
     }
+
+    /// K5: the audit stream's entry for a routed call — never its arguments, only their hash.
+    private func record(_ tool: String, _ params: [String: Any]?, connection: UUID, session: UUID?, outcome: String, since: Date,
+                        call: UUID = UUID()) {
+        let args = params?["arguments"] as? [String: Any] ?? [:]
+        audit.record(AuditEntry(call: call, at: Date(), session: session, origin: agents.connection(connection)?.title ?? "unknown",
+                                tool: tool, toolClass: resolvedClass(tool, args)?.code ?? "unknown", outcome: outcome,
+                                ms: Int(Date().timeIntervalSince(since) * 1000), hash: AuditEntry.hash(args)))
+    }
+
+    /// K2: what changed in the authored work since it was last accounted for, outside any assistant's call and any
+    /// load — the person's change. Told to each open session; what the person removed is no longer an assistant's.
+    func noticePersonChanges() {
+        guard let work, !events.assistantIsActing else { return }
+        let now = work.authoredState, project = work.authoredProject
+        defer { seen = (project, now) }
+        guard let seen, seen.project == project, seen.state != now else { return }
+        for key in seen.state.entityKeys.subtracting(now.entityKeys) where work.madeBy[key] != nil { work.madeBy[key] = nil }
+        let line = "You " + AuthoredState.describe(from: seen.state, to: now)
+        for s in approvals.active { log.personChanged(s.session, line) }
+    }
+
+    /// The work as it is now is accounted for (an assistant's call, or the app's own load).
+    private func absorbWork() { seen = work.map { ($0.authoredProject, $0.authoredState) } }
 
     /// One log entry as the assistant reads it — with its links and codes.
     static func entryJSON(_ e: SessionLogEntry, _ iso: ISO8601DateFormatter) -> [String: Any] {
@@ -870,6 +941,11 @@ final class MCPServerService {
     private(set) var socketPath: String?
     private(set) var lastError: String?
 
+    /// The bridge's trace (`VERBINAL_MCP_TRACE=1`) goes to the client's log, beside its `[mcp]` lines.
+    nonisolated static let traceToStandardError: @Sendable (String) -> Void = { line in
+        FileHandle.standardError.write(Data("[mcp trace] \(line)\n".utf8))
+    }
+
     init(tools: [VerbinalTool]) { mcpServer = MCPServer(tools: tools) }
     /// The model whose authored work assistant changes are tracked against (made-by stamps, undo).
     func attach(work: AuthoredWork) { mcpServer.work = work }
@@ -969,7 +1045,8 @@ enum MCPStdioBridge {
             manifest: .init(urls: manifestURLs), configuration: configuration,
             log: { line in
                 FileHandle.standardError.write(Data("[mcp] \(line)\n".utf8))
-            })
+            },
+            trace: ProcessInfo.processInfo.environment["VERBINAL_MCP_TRACE"] == "1" ? MCPServerService.traceToStandardError : nil)
         // The app may be mid-launch; the bridge looks again by itself. Say once, in the client's log, what to open.
         Task {
             try? await Task.sleep(for: .seconds(4))
@@ -1001,6 +1078,15 @@ enum MCPStdioBridge {
 
         """
     }
+}
+
+/// K6: the app's events go to every open session's log; a load or an adopted file is the app's change, not the person's.
+extension MCPServer: AppEventListener {
+    func appEvent(_ event: AppEvents.Event) {
+        for s in approvals.active { log.app(s.session, event.line, tag: event.tag, who: event.who) }
+    }
+    func workWillChangeByApp() { noticePersonChanges() }
+    func workDidChangeByApp() { absorbWork() }
 }
 
 /// get_session_log's filters (Verbinal's `only`, `who`, `about`, `text`, `from`, `to`) — one place the person's view and

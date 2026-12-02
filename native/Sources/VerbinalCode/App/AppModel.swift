@@ -1193,7 +1193,16 @@ final class AppModel: ObservableObject {
     // The Code panel's editing buffer (load/dirty/save). Owned here so ⌘S (a menu action) reaches it.
     let document = EditorDocument()
     /// Wire the editor's save/autosave to the re-analysis choke (set once in init).
-    private func wireDocumentReanalysis() { document.onWroteToDisk = { [weak self] p in self?.scheduleReanalysis(p) } }
+    private func wireDocumentReanalysis() {
+        document.onWroteToDisk = { [weak self] p in
+            self?.scheduleReanalysis(p)
+            // The person's save — an assistant's (save_file, edits) is already in its own log (K6).
+            guard !AppEvents.shared.assistantIsActing else { return }
+            let root = self?.repo?.root ?? ""
+            let shown = !root.isEmpty && p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : (p as NSString).lastPathComponent
+            AppEvents.shared.post("You saved \(shown)", tag: "personSaved", who: .person)
+        }
+    }
 
     // The per-repo MetaRepo: opening a folder creates/activates a project under the app's managed
     // container, the analyzed representation persists there (instant warm reopen), and the authored
@@ -1572,6 +1581,7 @@ final class AppModel: ObservableObject {
             Logger(subsystem: "com.codebg.Verbinal.apps.code", category: "load").notice(
                 "opened \((root as NSString).lastPathComponent, privacy: .private): \(r.model.files.count) files via \(r.viaWalk ? "walk" : "git", privacy: .public)")
             setRepo(r.model, seed: seed)
+            AppEvents.shared.post("Opened \((root as NSString).lastPathComponent): \(r.model.files.count) files", tag: "repoOpened")
             // Be straight about what's on screen: a git-less walk shows the folder (no history/
             // change-tracking), and a truncated load shows only the first slice of a huge folder.
             var notes: [String] = []
@@ -1603,6 +1613,7 @@ final class AppModel: ObservableObject {
             title = "Couldn’t open that folder"
             message = "“\((root as NSString).lastPathComponent)” has no readable files to show — pick a folder that contains source code."
         }
+        AppEvents.shared.post("\(title) — \(message)", tag: "repoFailed")
         if interactive, NSApp?.isRunning == true {   // `NSApp` is nil in a headless process (tests): never trap on it
             let a = NSAlert()
             a.messageText = title
@@ -1666,6 +1677,9 @@ final class AppModel: ObservableObject {
     /// per-repo UserDefaults keys. Spray tags for files renamed/deleted since are pruned so the shard
     /// can't accumulate dead keys.
     private func loadAuthoredState(files: [FileEntry]) {
+        AppEvents.shared.appChanges { loadAuthoredStateNow(files: files) }   // a load is the app's, never the person's change
+    }
+    private func loadAuthoredStateNow(files: [FileEntry]) {
         // The path set is only needed to prune sprays / marks — built on first use, so a repo with neither never
         // pays for hashing every path on the main actor (0.2 s+ on a half-million-file checkout).
         var built: Set<String>?
@@ -2323,6 +2337,7 @@ final class AppModel: ObservableObject {
     }
 
     private func closeRepositoryTeardown() {
+        if let root = repo?.root { AppEvents.shared.post("Closed \((root as NSString).lastPathComponent)", tag: "repoClosed") }
         stopWatching()
         analysisTask?.cancel()
         loadGen += 1            // supersede EVERY in-flight load/analysis/incremental-apply: task cancel is
@@ -2370,7 +2385,9 @@ final class AppModel: ObservableObject {
         guard let root = repo?.root,
               let fresh = projectStore.repoStore.loadMarksIfExternallyChanged(root: root),
               fresh != currentRepoMarks else { return }
-        adoptRepoMarks(fresh, validPaths: Set(repo?.files.map { $0.path } ?? []))
+        AppEvents.shared.appChanges("The marks file (\(RepoOverlayStore.marksRelPath)) changed on disk — adopted", tag: "marksFileChanged") {
+            adoptRepoMarks(fresh, validPaths: Set(repo?.files.map { $0.path } ?? []))
+        }
     }
 
     /// A watcher batch touched `.verbinal-code/overlay.json`. Our own debounced saves echo back through
@@ -2382,9 +2399,11 @@ final class AppModel: ObservableObject {
         guard let fresh = projectStore.repoStore.loadIfExternallyChanged(root: root),
               fresh != overlay else { return }
         let dirsChanged = fresh.excludedDirs != overlay.excludedDirs || fresh.includedDirs != overlay.includedDirs
-        overlay = fresh
-        if dirsChanged { analysisVersion += 1 }   // excludedDirs/includedDirs feed analysisRepo → re-graph
-        overlayChanged()   // rebuild + persist to the shard (the repo re-write is byte-identical → skipped)
+        AppEvents.shared.appChanges("The layout file (\(RepoOverlayStore.relPath)) changed on disk — adopted", tag: "overlayFileChanged") {
+            overlay = fresh
+            if dirsChanged { analysisVersion += 1 }   // excludedDirs/includedDirs feed analysisRepo → re-graph
+            overlayChanged()   // rebuild + persist to the shard (the repo re-write is byte-identical → skipped)
+        }
     }
 
     private var overlaySaveWork: DispatchWorkItem?
@@ -3214,6 +3233,11 @@ final class AppModel: ObservableObject {
         changed = changed.filter { $0 != RepoOverlayStore.dirName && !$0.hasPrefix(RepoOverlayStore.dirName + "/") }
         if structural { Task { await GitMeta.shared.invalidate(root: r.root) } }   // a commit/checkout can change last-commit info
         if changed.isEmpty && !structural { return }
+        if !changed.isEmpty {
+            let shown = changed.sorted()
+            AppEvents.shared.post("Files changed on disk: " + shown.prefix(3).joined(separator: ", ")
+                                  + (shown.count > 3 ? " (+\(shown.count - 3) more)" : ""), tag: "filesChanged")
+        }
         let root = r.root
         let oldFiles = r.files
         let store = projectStore.fileStore

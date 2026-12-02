@@ -53,7 +53,7 @@ enum ChangeKind: String, CaseIterable, Codable, Sendable {
         case .settings: "Verbinal Code's settings"
         case .standingInstruction: "What every assistant is told"
         case .removeAssistantMade: "Remove what an assistant made"
-        case .removeNotesMarks: "Remove notes, marks, groups and slabs"
+        case .removeNotesMarks: "Remove notes, marks, groups, slabs and logs"
         case .overwriteCode: "Overwrite or delete code"
         case .stopWork: "Close the repository"
         case .everythingAtOnce: "Clear or reset everything at once"
@@ -99,6 +99,16 @@ enum ToolClass: Equatable, Sendable {
     var proposesChange: Bool { if case .change = self { true } else { false } }
 
     var kind: ChangeKind? { if case .change(let k) = self { k } else { nil } }
+
+    /// A stable code for logs: read · view · session · change.<kind>.
+    var code: String {
+        switch self {
+        case .read: "read"
+        case .view: "view"
+        case .session: "session"
+        case .change(let kind): "change.\(kind.rawValue)"
+        }
+    }
 
     var title: String {
         switch self {
@@ -179,10 +189,10 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
                                          "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade
         set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
-        set(.change(.removeAssistantMade), ["undo_last_change"])
+        set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
         set(.read, ["explain_log_entry"])
         set(.view, ["export_session_log"])   // writes into the app's own container, never the person's work
-        set(.change(.removeNotesMarks), ["delete_session_logs"])   // takes back the assistant's own last change
+        set(.change(.removeNotesMarks), ["delete_session_logs"])
         return t
     }()
 }

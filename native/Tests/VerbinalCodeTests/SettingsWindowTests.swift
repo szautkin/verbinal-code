@@ -164,3 +164,39 @@ final class RobotGlyphTests: XCTestCase {
         XCTAssertNotNil(AgentIcon.nsImage)
     }
 }
+
+/// K-b: Settings ▸ AI Agent's Activity History, Recent Activity and Diagnostics' audit row.
+@MainActor
+final class ActivitySectionsTests: XCTestCase {
+    /// Activity History, Recent Activity and the audit row draw their entries (VERBINAL_SETTINGS_PNG=dir keeps the image).
+    func testActivitySectionsDraw() throws {
+        let history = AgentActivityHistory(file: nil), audit = AgentAudit()
+        let session = UUID()
+        history.append(AgentActivityEntry(at: Date().addingTimeInterval(-3600), session: session, agent: "Claude", tool: "set_spray",
+                                          kind: .notesMarks, summary: "set_spray — path: Sources/App.swift · text: TODO", outcome: .applied))
+        history.append(AgentActivityEntry(at: Date().addingTimeInterval(-60), session: session, agent: "Claude", tool: "apply_edit",
+                                          kind: .overwriteCode, summary: "apply_edit — path: Sources/Model.swift", outcome: .rejected))
+        for (tool, outcome, ms) in [("get_repo_summary", "done", 12), ("apply_edit", "held", 4), ("set_spray", "done", 3)] {
+            audit.record(AuditEntry(call: UUID(), at: Date(), session: session, origin: "claude-ai", tool: tool, toolClass: "read",
+                                    outcome: outcome, ms: ms, hash: AuditEntry.hash(["tool": tool])))
+        }
+        let view = Form {
+            ActivityHistorySection(history: history)
+            RecentActivitySection(audit: audit)
+            Section("Diagnostics") { AuditStreamRow() }
+        }.formStyle(.grouped)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 620)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let keep = ProcessInfo.processInfo.environment["VERBINAL_SETTINGS_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: keep).appendingPathComponent("settings-activity.png"))
+        }
+        XCTAssertEqual(history.entries.count, 2)
+    }
+}

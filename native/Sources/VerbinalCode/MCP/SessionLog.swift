@@ -324,7 +324,13 @@ extension SessionLogStore {
         return first.range(of: #"^[a-z]+[A-Za-z]*$"#, options: .regularExpression) != nil && first.count > 3 ? first : "failed"
     }
 
-    func app(_ session: UUID, _ line: String) {
-        append(session, SessionLogEntry(token: 0, at: now(), kind: .app, line: line, who: .app))
+    func app(_ session: UUID, _ line: String, tag: String? = nil, who: SessionLogEntry.Who = .app) {
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .app, line: line, who: who, tag: tag))
+    }
+
+    /// A change to the authored work made outside any assistant's call — the person's (K2): told to each open session,
+    /// never counted as the assistant's.
+    func personChanged(_ session: UUID, _ line: String) {
+        append(session, SessionLogEntry(token: 0, at: now(), kind: .change, line: line, who: .person, outcome: "done", tag: "person"))
     }
 }

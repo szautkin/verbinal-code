@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 import TestSupport
 @testable import VerbinalCode
@@ -136,7 +137,10 @@ private final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000)
 /// The model's authored work, as the agent layer sees it (AuthoredWork) — sprays are enough to watch it change.
 @MainActor
 private final class FakeWork: AuthoredWork {
-    var state = AuthoredState(overlay: .default, legend: .default, notes: .default, sprays: [:])
+    var state = AuthoredState(overlay: .default, legend: .default, notes: .default, sprays: [:]) { didSet { changed.send() } }
+    let changed = PassthroughSubject<Void, Never>()
+    var authoredChanged: AnyPublisher<Void, Never> { changed.eraseToAnyPublisher() }
+    var authoredProject: String? = "/repo"
     var authoredState: AuthoredState { state }
     func restoreAuthored(_ s: AuthoredState) { state = s }
     var madeBy: [String: MadeBy] = [:]
@@ -153,6 +157,9 @@ private final class GateRig {
     let permissions = ChangePermissions(defaults: UserDefaults(suiteName: "verbinal-perms-test-\(UUID().uuidString)")!)
     let work = FakeWork()
     let proposals = ProposalQueue()
+    let activity = AgentActivityHistory(file: nil)
+    let audit = AgentAudit()
+    let events = AppEvents()
     let server: MCPServer
     let bridge: InMemoryTransport
     private let app: InMemoryTransport
@@ -192,7 +199,8 @@ private final class GateRig {
         ]
         let logDir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-session-logs-\(UUID().uuidString)")
         log = SessionLogStore(directory: logDir, now: { clock.now })
-        server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals)
+        server = MCPServer(tools: tools, agents: agents, approvals: approvals, log: log, permissions: permissions, proposals: proposals,
+                           activity: activity, audit: audit, events: events)
         server.fileExists = { _ in true }          // apply_edit over an existing file: "Overwrite or delete code" (asks)
         server.work = work
         (app, bridge) = InMemoryTransport.pair()
@@ -420,7 +428,7 @@ final class ChangeGateTests: XCTestCase {
         let call = Task { try await rig.call(5, "delete_group", ["id": "g1", "why": "Unused."]) }
         let p = try await pending(rig)
         XCTAssertTrue(p.isDestructive)
-        XCTAssertEqual(p.kind.heldBecause, "Remove notes, marks, groups and slabs: Ask me", "Pending says why it waits")
+        XCTAssertEqual(p.kind.heldBecause, "Remove notes, marks, groups, slabs and logs: Ask me", "Pending says why it waits")
         rig.proposals.apply(p.id)
         let deleted = try await call.value
         XCTAssertEqual(deleted.text, "deleted g1")
@@ -694,5 +702,143 @@ final class LogModelTests: XCTestCase {
         XCTAssertTrue(deleted.text.contains("deleted 1") && deleted.text.contains("kept 1"), deleted.text)
         XCTAssertNil(rig.log.read(closed))
         XCTAssertNotNil(rig.log.read(session), "an open session's log is never deleted")
+    }
+}
+
+/// K-b: the person's changes, the app's own, other assistants', the app's events; Activity History; the audit stream.
+@MainActor
+final class ChangeLogTests: XCTestCase {
+    private func allowedRig() async throws -> (GateRig, UUID) {
+        let rig = try await GateRig.make()
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        let asked = try await rig.asking()
+        rig.approvals.allow(asked.id, instructions: "")
+        _ = try await answer.value
+        return (rig, asked.id)
+    }
+    private func entries(_ rig: GateRig, _ session: UUID) throws -> [SessionLogEntry] { try XCTUnwrap(rig.log.read(session)?.entries) }
+
+    func testThePersonsChangeIsToldAsTheirsAndTheAssistantsIsNot() async throws {
+        let (rig, session) = try await allowedRig()
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        rig.server.noticePersonChanges()
+        XCTAssertFalse(try entries(rig, session).contains { $0.tag == "person" }, "the assistant's change is not the person's")
+
+        rig.work.state.sprays["b.swift"] = SprayTag(text: "MINE", colorIndex: 2)
+        rig.server.noticePersonChanges()
+        let told = try XCTUnwrap(try entries(rig, session).last)
+        XCTAssertEqual(told.kind, .change)
+        XCTAssertEqual(told.who, .person)
+        XCTAssertEqual(told.tag, "person")
+        XCTAssertTrue(told.line.contains("marks") && told.line.contains("spray:b.swift"), told.line)
+    }
+
+    func testThePersonsChangeJustBeforeACallStaysTheirs() async throws {
+        let (rig, session) = try await allowedRig()
+        rig.work.state.sprays["b.swift"] = SprayTag(text: "MINE", colorIndex: 2)   // not yet noticed (the debounce)
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        XCTAssertNil(rig.work.madeBy["spray:b.swift"], "the person's spray is never stamped as the assistant's")
+        XCTAssertNotNil(rig.work.madeBy["spray:a.swift"])
+        XCTAssertTrue(try entries(rig, session).contains { $0.tag == "person" && $0.line.contains("spray:b.swift") })
+    }
+
+    func testThePersonRemovingWhatAnAssistantMadeTakesItsStampAway() async throws {
+        let (rig, _) = try await allowedRig()
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        rig.work.state.sprays["a.swift"] = nil
+        rig.server.noticePersonChanges()
+        XCTAssertNil(rig.work.madeBy["spray:a.swift"], "a spray the person makes there later is theirs")
+    }
+
+    func testTheAppsOwnChangesAreNeverThePersonsAndItsEventsReachTheLog() async throws {
+        let (rig, session) = try await allowedRig()
+        rig.events.appChanges("The layout file changed on disk — adopted", tag: "overlayFileChanged") {
+            rig.work.state.sprays["pulled.swift"] = SprayTag(text: "TEAM", colorIndex: 3)
+        }
+        rig.server.noticePersonChanges()
+        rig.events.post("Opened repo: 3 files", tag: "repoOpened")
+        let all = try entries(rig, session)
+        XCTAssertFalse(all.contains { $0.tag == "person" }, "a pulled file is not the person's change")
+        XCTAssertTrue(all.contains { $0.kind == .app && $0.tag == "overlayFileChanged" })
+        XCTAssertTrue(all.contains { $0.kind == .app && $0.tag == "repoOpened" && $0.line == "Opened repo: 3 files" })
+    }
+
+    func testASwitchOfProjectIsNotAChange() async throws {
+        let (rig, session) = try await allowedRig()
+        rig.work.authoredProject = "/other"
+        rig.work.state.notes = .default
+        rig.work.state.sprays = ["x.swift": SprayTag(text: "OTHER", colorIndex: 1)]
+        rig.server.noticePersonChanges()
+        XCTAssertFalse(try entries(rig, session).contains { $0.tag == "person" })
+    }
+
+    func testAnotherAssistantsChangeIsToldToEachOpenSession() async throws {
+        let (rig, first) = try await allowedRig()
+        let (app2, bridge2) = InMemoryTransport.pair()
+        let inbox2 = Inbox(bridge2)
+        let server = rig.server
+        Task { await server.serve(on: app2) }
+        try await bridge2.send(AgentSession.relayIntroduction(secret: AgentSession.newRelaySecret(), identity: .current()))
+        try await bridge2.send(rpc(1, "initialize", ["protocolVersion": "2025-06-18", "clientInfo": ["name": "codex", "version": "1"]]))
+        _ = await inbox2.next(where: { $0["id"] as? Int == 1 })
+        try await bridge2.send(rpc(2, "tools/call", ["name": "start_session", "arguments": ["agent": "Codex"]]))
+        let asked = try await rig.asking()
+        rig.approvals.allow(asked.id, instructions: "")
+        _ = await inbox2.next(where: { $0["id"] as? Int == 2 })
+        try await bridge2.send(rpc(3, "tools/call", ["name": "set_spray", "arguments": ["path": "c.swift", "why": "Codex marks it."]]))
+        _ = await inbox2.next(where: { $0["id"] as? Int == 3 })
+        let heard = try XCTUnwrap(try entries(rig, first).first { $0.who == .anotherAssistant })
+        XCTAssertTrue(heard.line.hasPrefix("Codex: set_spray"), heard.line)
+        XCTAssertEqual(heard.why, "Codex marks it.")
+        XCTAssertFalse(try entries(rig, asked.id).contains { $0.who == .anotherAssistant }, "not told to itself")
+    }
+
+    func testActivityHistoryKeepsAppliedRejectedAndUndoneAcrossARelaunch() async throws {
+        let (rig, _) = try await allowedRig()
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "why": "x"])
+        _ = try await rig.call(6, "undo_last_change", ["why": "Oops."])
+        let call = Task { try await rig.call(7, "apply_edit", ["path": "a.swift", "why": "Fix."]) }
+        let deadline = Date().addingTimeInterval(3)
+        while rig.proposals.pending.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        rig.proposals.reject(try XCTUnwrap(rig.proposals.pending.first).id)
+        _ = try await call.value
+        XCTAssertEqual(rig.activity.entries.map(\.outcome), [.rejected, .undone, .applied], "newest first")
+        XCTAssertEqual(rig.activity.entries.first?.kind, .overwriteCode)
+
+        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-activity-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let kept = AgentActivityHistory(file: file)
+        for e in rig.activity.entries.reversed() { kept.append(e) }
+        let relaunched = AgentActivityHistory(file: file).entries   // whole seconds on disk (ISO 8601)
+        XCTAssertEqual(relaunched.map(\.id), rig.activity.entries.map(\.id), "kept across a relaunch")
+        XCTAssertEqual(relaunched.map(\.outcome), rig.activity.entries.map(\.outcome))
+        XCTAssertEqual(relaunched.map(\.summary), rig.activity.entries.map(\.summary))
+        kept.clear()
+        XCTAssertTrue(AgentActivityHistory(file: file).entries.isEmpty)
+    }
+
+    func testTheAuditStreamRecordsEveryCallButNeverItsArguments() async throws {
+        let rig = try await GateRig.make()
+        _ = try await rig.call(3, "echo")                                     // before a session: refused
+        XCTAssertEqual(rig.audit.recent.first?.outcome, "refused")
+        let answer = rig.startSession(4, ["agent": "Claude"])
+        rig.approvals.allow(try await rig.asking().id, instructions: "")
+        _ = try await answer.value
+        _ = try await rig.call(5, "set_spray", ["path": "a.swift", "text": "SECRET-WORD", "why": "x"])
+        let e = try XCTUnwrap(rig.audit.recent.first)
+        XCTAssertEqual(e.tool, "set_spray")
+        XCTAssertEqual(e.outcome, "done")
+        XCTAssertEqual(e.toolClass, "change.notesMarks")
+        XCTAssertEqual(e.hash.count, 64)
+        XCTAssertFalse(e.line().contains("SECRET") || e.line().contains("a.swift"), e.line())
+        XCTAssertTrue(e.line().contains("tool=set_spray") && e.line().contains("hash=\(e.hash.prefix(8))"))
+        XCTAssertEqual(AuditEntry.hash(["a": 1, "b": 2]), AuditEntry.hash(["b": 2, "a": 1]), "canonical: key order does not matter")
+    }
+
+    func testTheBridgeTraceSaysMethodIdAndSizeNeverTheContent() {
+        let line = ResilientBridge.traceLine("→", ["jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                                                   "params": ["name": "set_spray", "arguments": ["text": "SECRET"]]], bytes: 120, app: true)
+        XCTAssertEqual(line, "→ tools/call id=5 120 bytes")
+        XCTAssertEqual(ResilientBridge.traceLine("←", ["id": 5, "result": [:]], bytes: 40, app: true), "← result id=5 40 bytes")
     }
 }

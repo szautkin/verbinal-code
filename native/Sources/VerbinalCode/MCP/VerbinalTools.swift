@@ -105,7 +105,7 @@ enum VerbinalTools {
                  obj(["token": ["type": "integer", "description": "the entry's token, from get_session_log"]], required: ["token"])) { _ in "explain_log_entry is answered over an MCP connection." },
             tool("export_session_log", "Write your session's log to a file — text (as the Session Logs window exports it) or JSON Lines — and answer its path (in Verbinal Code's own container).",
                  obj(["format": str("text (default) | jsonl")])) { _ in "export_session_log is answered over an MCP connection." },
-            tool("delete_session_logs", "Delete session logs — by id (`sessions`, from list_session_logs) or every closed one (`allClosed`). Never an open session's. The person's record, so a change of the kind “Remove notes, marks, groups, slabs and session logs”.",
+            tool("delete_session_logs", "Delete session logs — by id (`sessions`, from list_session_logs) or every closed one (`allClosed`). Never an open session's. The person's record, so a change of the kind “Remove notes, marks, groups, slabs and logs”.",
                  obj(["sessions": ["type": "array", "items": ["type": "string"], "description": "session ids to delete"],
                       "allClosed": ["type": "boolean", "description": "delete every closed session's log"]])) { _ in "delete_session_logs is answered over an MCP connection." },
             tool("list_session_logs", "List the session logs kept on this Mac (newest first, up to 100): each session's assistant, purpose, client, when it opened and was last active, its calls, changes and failures, whether it is still open, how it ended, and which one is yours.",

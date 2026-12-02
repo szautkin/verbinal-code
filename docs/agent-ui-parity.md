@@ -17,8 +17,11 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
    when they end it or close the connection, or when they turn agents off — the next call says which.
 3. **Change things with a `why`.** Every change takes a one-sentence `why`. Whether it applies at once or waits for the
    person is **their** setting, per kind (below). Anything that removes or resets always waits.
-4. **Read your own log.** `get_session_log` — every call with its outcome, every change and why, the person's
-   decisions — filtered (`only`) and incremental (`since`).
+4. **Read your own log.** `get_session_log` — every call with its outcome, every change and why, the app's decisions
+   with their rule, the person's answers — and what happened around you: the person's own changes ("You changed the
+   layout — added group:…"), other assistants' changes, a repository opened or closed, files changed on disk, a file
+   the person saved, a layout or marks file adopted from git. Filtered (`only`, `who`, `about`, `text`, `from` / `to`),
+   incremental (`since`); `explain_log_entry` follows an entry's links.
 
 ## Finding your way
 
@@ -33,14 +36,14 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
 | CodeWorld (the 3D board) rendered at any size | `capture_scene` | read |
 
 Every tool has a class (`ToolClass`, enforced by `ToolClassTests`): **read** · **view** (camera, selection, panels,
-highlights, appearance — applies at once, like a click) · **a change of a kind** · **removes or resets** · **session**.
+highlights, appearance — applies at once, like a click) · **a change of a kind** (below) · **session**.
 
 ## What an assistant may change — the person's setting
 
 Settings ▸ AI Agent — Verbinal's two lists, each kind **Allowed** (applies at once, logged with its why) or **Ask me**
 (waits in **Pending Changes**, which says why it waits). Some calls are classed by what they touch: writing a path that
 does not exist is *New files*, over an existing file *Overwrite or delete code*; removing something an assistant made
-is *Remove what an assistant made*, removing the person's is *Remove notes, marks, groups and slabs*.
+is *Remove what an assistant made*, removing the person's is *Remove notes, marks, groups, slabs and logs*.
 
 | What adds or changes | Default | Tools |
 |---|---|---|
@@ -55,7 +58,7 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | What removes, replaces or stops | Default | Tools |
 |---|---|---|
 | Remove what an assistant made | Allowed | a removal of something an assistant made, as its record shows — never the person's |
-| Remove notes, marks, groups and slabs | Ask me | `delete_note`, `delete_group`, `delete_slab`, `clear_spray`, `clear_override`, `clear_category_style` |
+| Remove notes, marks, groups, slabs and logs | Ask me | `delete_note`, `delete_group`, `delete_slab`, `clear_spray`, `clear_override`, `clear_category_style`, `delete_session_logs` |
 | Overwrite or delete code | Ask me | `apply_edit` over an existing file |
 | Close the repository | Ask me | `close_repository` |
 | Clear or reset everything at once | Ask me | `reset_layout`, `reset_plates`, `reset_legend` |
@@ -81,9 +84,12 @@ follow them; a session that ends withdraws what it was waiting on.
 | Settings ▸ AI Agent ▸ MCP Server | Allow external AI agents | — the person's alone |
 | Settings ▸ AI Agent ▸ What an assistant may do without asking | Allowed / Ask me per kind; Restore Defaults | `man` / `describe_app` say what applies now |
 | Settings ▸ AI Agent ▸ Autonomy | the activity snackbar; agent sounds (start / stop) | — the person's alone |
+| Settings ▸ AI Agent ▸ Activity History | what assistants changed — applied, rejected, withdrawn, failed, undone — kept across relaunches (200); **Clear** | — the person's alone |
+| Settings ▸ AI Agent ▸ Recent Activity | the last calls: tool, outcome, client, time — hashes and outcomes only, never arguments | — |
 | Settings ▸ AI Agent ▸ Sessions | idle time; the allowed sessions; **End Session** | `describe_app` says the idle time |
 | Settings ▸ AI Agent ▸ Session Instructions | the default every session window starts from | the session's instructions come with `start_session` |
 | Settings ▸ AI Agent ▸ Session Logs | every session's log: All · Changes · Decisions · Failures · Calls, who / why / rule / retry on each entry, export (text / JSON Lines), delete, End Session | `get_session_log` (yours; `only`, `who`, `about`, `text`, `from`, `to`, `since`), `explain_log_entry` (causes and effects through the entry's call and proposal links), `export_session_log`, `delete_session_logs` (a change — never an open session's), `list_session_logs` |
+| Settings ▸ AI Agent ▸ Diagnostics | the socket; the audit stream's command (`/usr/bin/log stream … com.codebg.Verbinal.apps.code.agent`, Copy) — every routed call: tool, class code, outcome, ms, argument hash | — |
 | Settings ▸ MCP Clients | Diagnostics (each link, with a fix), Claude Desktop, Claude Code, other assistants, a setup prompt | — |
 | Help ▸ Connect an AI Agent… | opens Settings ▸ MCP Clients | — |
 
@@ -92,7 +98,8 @@ follow them; a session that ends withdraws what it was waiting on.
 - **Approving a session, Apply / Reject, End Session, Close** — the person's decisions; an assistant asks, never answers.
 - **Permissions, the agent switch, the banner and sounds** — what an assistant may do stays a person's choice; tools
   report the settings, never set them.
-- **Deleting session logs** — the record of what assistants did is the person's to keep or delete.
+- **Clearing Activity History** — the person's record; an assistant may ask to delete session logs
+  (`delete_session_logs`, which asks by default and never touches an open session's).
 
 ## Connecting a client
 
@@ -112,6 +119,9 @@ Every client launches the same bridge: command `/Applications/Verbinal Code.app/
 Then restart the client, and turn on **Allow external AI agents** in Verbinal Code. Settings ▸ MCP Clients ▸
 Diagnostics checks each link — agents allowed, server running, a bridge can find it, the Claude Desktop entry, leftover
 sockets, a live round trip — and fixes what it can.
+
+**Tracing a bridge.** `VERBINAL_MCP_TRACE=1` in the client's environment traces each frame the bridge relays to the
+client's log — direction, method, id, size; never the content.
 
 **Development.** A `swift run` binary (never the packaged app) honours `VERBINAL_MCP_AUTOAPPROVE=1`: sessions are
 allowed and changes applied without asking, and every log entry says so — for the QA harnesses in `qa_test/`.

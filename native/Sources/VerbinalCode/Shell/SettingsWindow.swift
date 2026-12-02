@@ -136,6 +136,8 @@ struct AgentSettingsTab: View {
                 Section("Connected Assistants") { ConnectedAssistantsList() }
                 ChangePermissionsSection()
                 AutonomySection()
+                ActivityHistorySection()
+                RecentActivitySection()
                 SessionsSection()
                 SessionInstructionsSection()
             }
@@ -146,10 +148,11 @@ struct AgentSettingsTab: View {
                         Text(model.mcpSocketPath.map { ($0 as NSString).lastPathComponent } ?? "—")
                             .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     }
+                    AuditStreamRow()
                 } header: {
                     Text("Diagnostics")
                 } footer: {
-                    Text("View live activity in Console.app via `log show --predicate 'subsystem == \"com.codebg.Verbinal.apps.code\"'`.")
+                    Text("A bridge's frames are traced to its client's log with VERBINAL_MCP_TRACE=1 — method, id and size, never the content.")
                         .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }

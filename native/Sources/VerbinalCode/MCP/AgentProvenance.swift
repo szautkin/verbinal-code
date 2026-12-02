@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Who made something an assistant made: its session, its name, when, with what tool, and why. Kept per project (the
@@ -32,6 +33,24 @@ struct AuthoredState: Equatable {
         return keys
     }
 
+    /// What changed from `a` to `b`, in a sentence for the log: the areas, then what was added and removed.
+    static func describe(from a: AuthoredState, to b: AuthoredState) -> String {
+        var areas: [String] = []
+        if a.overlay != b.overlay { areas.append("the layout") }
+        if a.notes != b.notes { areas.append("notes") }
+        if a.sprays != b.sprays { areas.append("marks") }
+        if a.legend != b.legend { areas.append("the legend") }
+        func list(_ keys: Set<String>) -> String {
+            let sorted = keys.sorted()
+            return sorted.prefix(3).joined(separator: ", ") + (sorted.count > 3 ? " (+\(sorted.count - 3) more)" : "")
+        }
+        let added = b.entityKeys.subtracting(a.entityKeys), removed = a.entityKeys.subtracting(b.entityKeys)
+        var line = "changed " + (areas.isEmpty ? "nothing" : ListFormatter.localizedString(byJoining: areas))
+        if !added.isEmpty { line += " — added \(list(added))" }
+        if !removed.isEmpty { line += (added.isEmpty ? " — " : "; ") + "removed \(list(removed))" }
+        return line
+    }
+
     /// An entity key from a tool's id argument: ids that already carry their prefix ("group:…") are kept as they are.
     static func key(_ prefix: String, _ id: String) -> String {
         id.hasPrefix(prefix + ":") ? id : "\(prefix):\(id)"
@@ -44,10 +63,19 @@ protocol AuthoredWork: AnyObject {
     var authoredState: AuthoredState { get }
     func restoreAuthored(_ state: AuthoredState)
     var madeBy: [String: MadeBy] { get set }
+    /// Fires when the work changes, by anyone (the server tells the person's changes apart: K2).
+    var authoredChanged: AnyPublisher<Void, Never> { get }
+    /// Which project the work belongs to: a switch is not a change.
+    var authoredProject: String? { get }
 }
 
 extension AppModel: AuthoredWork {
     var authoredState: AuthoredState { AuthoredState(overlay: overlay, legend: legend, notes: notes, sprays: sprays) }
+    var authoredChanged: AnyPublisher<Void, Never> {
+        Publishers.Merge4($overlay.map { _ in () }, $legend.map { _ in () }, $notes.map { _ in () }, $sprays.map { _ in () })
+            .eraseToAnyPublisher()
+    }
+    var authoredProject: String? { repo?.root }
 }
 
 /// One applied change an assistant can take back: the work before and after it, and the made-by record before it.

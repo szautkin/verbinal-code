@@ -66,6 +66,8 @@ actor ResilientBridge {
     private let manifest: ManifestCache
     private let configuration: Configuration
     private let log: @Sendable (String) -> Void
+    /// The concise per-frame trace (`VERBINAL_MCP_TRACE=1`): direction, method, id, size — never a frame's content.
+    private let trace: (@Sendable (String) -> Void)?
 
     private var app: (any MCPTransport)?
     /// Bumped per app connection so a late frame from a closed one is ignored.
@@ -87,9 +89,17 @@ actor ResilientBridge {
     private let relaySecret = AgentSession.newRelaySecret()
 
     init(client: any MCPTransport, connect: @escaping @Sendable () async -> (any MCPTransport)?,
-         manifest: ManifestCache, configuration: Configuration, log: @escaping @Sendable (String) -> Void = { _ in }) {
+         manifest: ManifestCache, configuration: Configuration, log: @escaping @Sendable (String) -> Void = { _ in },
+         trace: (@Sendable (String) -> Void)? = nil) {
         self.client = client; self.connect = connect; self.manifest = manifest
-        self.configuration = configuration; self.log = log
+        self.configuration = configuration; self.log = log; self.trace = trace
+    }
+
+    /// One trace line: `→` assistant to app, `←` app to assistant.
+    static func traceLine(_ arrow: String, _ object: [String: Any]?, bytes: Int, app attached: Bool) -> String {
+        let method = object?["method"] as? String ?? (object?["error"] != nil ? "error" : "result")
+        let id = object?["id"].map { "\($0)" } ?? "-"
+        return "\(arrow) \(method) id=\(id) \(bytes) bytes\(attached ? "" : " (app closed)")"
     }
 
     /// Relays until the assistant hangs up, or the bridge is stopped.
@@ -135,6 +145,7 @@ actor ResilientBridge {
         let method = request?["method"] as? String
         let id = request?["id"].flatMap { $0 is NSNull ? nil : $0 }
         let isRequest = method != nil && id != nil
+        trace?(Self.traceLine("→", request, bytes: frame.count, app: app != nil))
         if method == "initialize", isRequest { clientInitialize = request?["params"] as? [String: Any] ?? [:] }
         if method == "notifications/initialized" { clientSentInitialized = true }
 
@@ -182,6 +193,7 @@ actor ResilientBridge {
     private func fromApp(_ frame: Data, generation gen: Int) async {
         guard gen == generation else { return }
         let object = Self.object(frame)
+        trace?(Self.traceLine("←", object, bytes: frame.count, app: true))
         // The app closing this bridge: for the bridge, not the assistant.
         if let reason = AgentSession.closeReason(object) { await stop(reason); return }
         if let object, object["method"] == nil, let id = object["id"], let key = Self.key(id) {

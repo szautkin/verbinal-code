@@ -144,3 +144,91 @@ struct ChangePermissionsSection: View {
         }
     }
 }
+
+/// Settings ▸ AI Agent ▸ Activity History — what assistants did that you would look for later (changes applied,
+/// rejected, withdrawn, failed, undone), kept across relaunches, 200 at most; Clear erases it. Verbinal's section.
+struct ActivityHistorySection: View {
+    @ObservedObject var history: AgentActivityHistory = .shared
+
+    var body: some View {
+        Section {
+            HStack {
+                Label("\(history.entries.count) \(history.entries.count == 1 ? "entry" : "entries")", systemImage: "clock.arrow.circlepath")
+                    .font(.callout)
+                Spacer()
+                Button("Clear", role: .destructive) { history.clear() }
+                    .controlSize(.small)
+                    .disabled(history.entries.isEmpty)
+                    .help("Erase the activity history (the session logs keep their own record)")
+            }
+            ForEach(history.entries.prefix(5)) { e in
+                HStack(spacing: 8) {
+                    Image(systemName: e.outcome.symbol).foregroundStyle(e.outcome == .failed ? .orange : .secondary).frame(width: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(e.summary).font(.caption).lineLimit(1).truncationMode(.middle)
+                        Text("\(e.agent) · \(e.outcome.words)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(e.at, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+        } header: {
+            Text("Activity History")
+        } footer: {
+            Text("What assistants changed — applied, rejected, withdrawn, failed or undone — kept across relaunches. Only the summary Pending Changes shows is stored, never a file's contents.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Settings ▸ AI Agent ▸ Recent Activity — the last calls, as the audit stream records them. Verbinal's section.
+struct RecentActivitySection: View {
+    @ObservedObject var audit: AgentAudit = .shared
+
+    var body: some View {
+        Section {
+            if audit.recent.isEmpty {
+                Text("No agent calls yet.").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(audit.recent.prefix(5)) { e in
+                    HStack(spacing: 8) {
+                        Image(systemName: e.outcome == "failed" || e.outcome == "refused" ? "exclamationmark.circle" : e.outcome == "held" ? "hourglass" : "checkmark.circle")
+                            .foregroundStyle(e.outcome == "failed" || e.outcome == "refused" ? .orange : .secondary).frame(width: 18)
+                        Text(e.tool).font(.caption.monospaced())
+                        Text(AgentAudit.words(e.outcome)).font(.caption2).foregroundStyle(.secondary)
+                        Text(e.origin).font(.caption2).foregroundStyle(.tertiary)
+                        Spacer()
+                        Text("\(e.ms) ms").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+                if audit.recent.count > 5 { Text("Showing the 5 most recent").font(.caption2).foregroundStyle(.tertiary) }
+            }
+        } header: {
+            Text("Recent Activity")
+        } footer: {
+            Text("Hashes and outcomes only — call arguments are never logged.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Settings ▸ AI Agent ▸ Diagnostics' audit-stream row: the command that shows every routed call (Verbinal's "Watching
+/// live activity").
+struct AuditStreamRow: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Every assistant call is in the unified log (Console.app, subsystem \(AgentAudit.subsystem)):")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(AgentAudit.streamCommand).font(.caption2.monospaced()).textSelection(.enabled).lineLimit(2)
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(AgentAudit.streamCommand, forType: .string)
+                }
+                .controlSize(.small)
+                .help("Copy the Terminal command that shows assistant calls as they happen")
+            }
+        }
+    }
+}
