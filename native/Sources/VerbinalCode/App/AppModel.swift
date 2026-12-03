@@ -594,7 +594,7 @@ final class AppModel: ObservableObject {
                 guard !importsByFile.isEmpty else { return [] }   // no imports yet — skip hashing every path to learn that
                 return BaseClustering.importEdges(importsByFile, knownFiles: Set(analysisRepo?.files.map(\.path) ?? []))
             }
-            return BaseClustering.fileEdges(codeGraph, knownFiles: Set(basePartition.baseByFile.keys)).directed
+            return BaseClustering.fileEdges(codeGraph, knownFiles: Set(basePartition.baseByFile.keys)).links   // the island links (per-file evidence)
         }
     }
 

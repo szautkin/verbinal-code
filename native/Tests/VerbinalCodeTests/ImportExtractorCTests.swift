@@ -230,7 +230,7 @@ final class ImportExtractorCTests: XCTestCase {
                                 importsByFile: importsByFile, callEdges: [], externalRefs: [])
 
         // Resolved quoted includes become file→file edges — with no call graph in play at all.
-        let (directed, _) = BaseClustering.fileEdges(g, knownFiles: Set(files.map(\.path)))
+        let (directed, _, _) = BaseClustering.fileEdges(g, knownFiles: Set(files.map(\.path)))
         XCTAssertTrue(directed.contains { $0.from == "net/socket.cc" && $0.to == "base/logging.h" },
                       "net depends on base via a quoted include")
         XCTAssertTrue(directed.contains { $0.from == "ui/window.cc" && $0.to == "base/logging.h" })

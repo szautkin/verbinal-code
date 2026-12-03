@@ -70,7 +70,8 @@ struct BasesPanel: View {
                 HStack(spacing: 6) {
                     Text("\(p.bases.count) islands")
                     if p.bases.contains(where: { $0.isHub }) { Text("· \(p.bases.filter { $0.isHub }.count) hub") }
-                    Text("· \(p.links.count) links")
+                    Text("· \(p.links.count) island link\(p.links.count == 1 ? "" : "s")")   // the bundles between islands — not a selection's arcs
+                        .help("Dependencies between islands, bundled — one per pair, thicker for more")
                     Spacer()
                     let allCollapsed = !p.bases.isEmpty && model.collapsedBases.count >= p.bases.count
                     Button(allCollapsed ? "Expand all" : "Collapse all") { model.collapseAllBases(!allCollapsed) }

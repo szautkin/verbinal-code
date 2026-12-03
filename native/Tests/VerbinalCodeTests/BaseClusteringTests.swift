@@ -171,4 +171,33 @@ final class BaseClusteringTests: XCTestCase {
         XCTAssertNil(BaseClustering.resolveInternalImport(importer: "src/a.ts", spec: "react", known: known), "non-relative → nil")
         XCTAssertNil(BaseClustering.resolveInternalImport(importer: "src/a.ts", spec: "./missing", known: known))
     }
+
+    /// QA-11: a mixed repository — a vendored C grammar whose quoted #includes resolve (this repository's
+    /// tree-sitter parsers), Swift folders that only CALL each other (Swift files never import one another). The
+    /// Swift islands' links come from their calls; the C includes no longer silence them. The partition is unchanged.
+    func testCallLinksCountForFilesWithoutResolvedImports() {
+        var files = ["grammar/parser.c", "grammar/tree_sitter/parser.h"].map { FileEntry(path: $0, loc: 120, bytes: 3000) }
+        for d in ["app/Model", "app/View"] { for i in 0..<3 { files.append(FileEntry(path: "\(d)/F\(i).swift", loc: 300, bytes: 9000)) } }
+        let repo = RepoModel(root: "/r", files: files)
+        let fns = (0..<3).map { mkFn("app/Model/F\($0).swift", "m\($0)") } + (0..<3).map { mkFn("app/View/F\($0).swift", "v\($0)") }
+        let calls = (0..<3).map { CallEdge(fromID: "app/View/F\($0).swift#v\($0)#0", toID: "app/Model/F\($0).swift#m\($0)#0") }
+            + [CallEdge(fromID: "app/Model/F0.swift#m0#0", toID: "app/Model/F1.swift#m1#0"),
+               CallEdge(fromID: "app/View/F0.swift#v0#0", toID: "app/View/F1.swift#v1#0")]
+        let imports: [String: [ImportSpec]] = ["grammar/parser.c": [ImportSpec(module: "tree_sitter/parser.h", isExternal: false)]]
+        let mixed = BaseClustering.cluster(CodeGraph.build(repo: repo, functionsByFile: Dictionary(grouping: fns, by: \.filePath),
+                                                           importsByFile: imports, callEdges: calls, externalRefs: []))
+        let viewIsland = mixed.base(forFile: "app/View/F0.swift"), modelIsland = mixed.base(forFile: "app/Model/F0.swift")
+        if let v = viewIsland, let m = modelIsland, v != m {
+            XCTAssertTrue(mixed.links.contains { $0.from == v && $0.to == m }, "View → Model from its calls: \(mixed.links)")
+        } else {
+            XCTAssertFalse(mixed.links.isEmpty, "the Swift files' calls cross islands: \(mixed.bases.map(\.id))")
+        }
+        XCTAssertTrue(BaseClustering.fileEdges(CodeGraph.build(repo: repo, functionsByFile: [:], importsByFile: imports,
+                                                               callEdges: [], externalRefs: []),
+                                                knownFiles: Set(files.map(\.path))).directed.contains { $0.from == "grammar/parser.c" },
+                      "precondition: the C include resolves (that is what silenced the calls)")
+        let importsOnly = BaseClustering.cluster(CodeGraph.build(repo: repo, functionsByFile: Dictionary(grouping: fns, by: \.filePath),
+                                                                 importsByFile: imports, callEdges: [], externalRefs: []))
+        XCTAssertEqual(mixed.bases.map(\.id), importsOnly.bases.map(\.id), "the same islands either way")
+    }
 }

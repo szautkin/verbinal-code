@@ -147,7 +147,7 @@ enum BaseClustering {
         // signal — so it can't drive the split/hub decisions. Resolved INTERNAL imports are the clean
         // module-dependency truth. Use imports for `coupling`/`directed` whenever the repo has any; the call
         // graph is the fallback only for repos with no resolvable imports.
-        let (directed, coupling) = fileEdges(g, knownFiles: Set(allFiles))
+        let (directed, coupling, linkEdges) = fileEdges(g, knownFiles: Set(allFiles))
 
         // ---- Path helpers ---------------------------------------------------------------------
         func under(_ file: String, _ dir: String) -> Bool { file.hasPrefix(dir + "/") }
@@ -211,7 +211,7 @@ enum BaseClustering {
 
         let baseDirs = splitAndPrune(index, hubSet: hubSet, options: o, childrenDecoupled: childrenDecoupled)
         let (bases, baseByFile) = materialize(allFiles, weight: locByFile, index: index, baseDirs: baseDirs, hubSet: hubSet)
-        return BasePartition(bases: bases, links: bundleLinks(directed, assignment: baseByFile), baseByFile: baseByFile)
+        return BasePartition(bases: bases, links: bundleLinks(linkEdges, assignment: baseByFile), baseByFile: baseByFile)
     }
 
     /// The **structure-only** partition: the same split-biggest / prune-tiny directory clustering as `cluster`,
@@ -360,7 +360,7 @@ enum BaseClustering {
     /// undirected coupling map the split/decoupling test uses. Extracted so the EFFECTIVE slab partition can
     /// bundle inter-island links from the same edges (`bundleLinks`).
     static func fileEdges(_ g: CodeGraph, knownFiles: Set<String>)
-        -> (directed: [(from: String, to: String, w: Int)], coupling: [String: Int]) {
+        -> (directed: [(from: String, to: String, w: Int)], coupling: [String: Int], links: [(from: String, to: String, w: Int)]) {
         var importCoupling: [String: Int] = [:], callCoupling: [String: Int] = [:]
         var importDirected: [(from: String, to: String, w: Int)] = []
         var callDirected: [(from: String, to: String, w: Int)] = []
@@ -377,7 +377,14 @@ enum BaseClustering {
             importCoupling[importer < target ? importer + "\t" + target : target + "\t" + importer, default: 0] += e.weight
         }
         let useImports = !importDirected.isEmpty
-        return (useImports ? importDirected : callDirected, useImports ? importCoupling : callCoupling)
+        // The island LINKS decide per FILE (QA-11: this repository showed "12 islands · 0 links"): a file whose
+        // imports resolve keeps that stronger evidence; a file with none — Swift, whose files never import each
+        // other, in a repo where a vendored C grammar's #includes resolve — contributes its call edges instead of
+        // nothing. The clustering (`directed` for hubs, `coupling` for splits) keeps the repo-wide choice, so no
+        // island is reshuffled and nothing saved against an island id is orphaned.
+        let importers = Set(importDirected.map(\.from))
+        let links = useImports ? importDirected + callDirected.filter { !importers.contains($0.from) } : callDirected
+        return (useImports ? importDirected : callDirected, useImports ? importCoupling : callCoupling, links)
     }
 
     /// Directed file→file IMPORT edges resolved straight from `importsByFile` — the import branch of `fileEdges`
