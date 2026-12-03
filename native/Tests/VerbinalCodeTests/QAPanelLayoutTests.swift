@@ -46,4 +46,36 @@ final class QAPanelLayoutTests: XCTestCase {
         let contains = try XCTUnwrap(fields.first { $0.placeholderString == "e.g. .test." })
         XCTAssertGreaterThan(under.frame.width, contains.frame.width, "the folder gets the room")
     }
+
+    /// QA-10: with the selection pill, the tool pill, an assistant at work and an assistant's note all up at once,
+    /// nothing at the top of the board covers anything else.
+    func testTheTopOfTheBoardStacksInsteadOfOverlapping() async throws {
+        try await AXReadable.require()
+        let m = AppModel.shared
+        let savedSel = m.selection, savedInfo = m.mcpInfo, savedTool = m.boardTool
+        defer { m.selection = savedSel; m.mcpInfo = savedInfo; m.boardTool = savedTool; AgentLiveActivity.shared.dismiss() }
+        m.selection = ["file:a.swift", "file:b.swift", "file:c.swift", "file:d.swift", "file:e.swift"]
+        m.mcpInfo = "QA: how Verbinal Code renders a repo"
+        m.boardTool = .moveFiles
+        AgentLiveActivity.shared.record(origin: "qa", tool: "show_info")
+
+        let (window, _) = Self.host(BoardTopHUD(model: m).frame(height: 400).uiWindowPlace(.main), width: 900)
+        window.setFrameOrigin(NSPoint(x: 140, y: 140))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let presenter = UIHintPresenter(store: UIHintStore(), source: AXElementSource(screenName: { _, _, _ in "board" }),
+                                        screenSignature: { "board" })
+        await presenter.ready()
+        try await Task.sleep(for: .milliseconds(400))
+        let elements = presenter.snapshot().elements
+        func frame(_ needle: String) throws -> CGRect {
+            try XCTUnwrap(elements.first { ($0.name ?? "").contains(needle) }?.frame,
+                          "\(needle) is on the board: \(elements.compactMap(\.name))")
+        }
+        let items = try [frame("5 selected"), frame("MOVE FILES"), frame("QA: how Verbinal Code"), frame("AI agent used")]
+        for i in items.indices { for j in items.indices where j > i {
+            XCTAssertFalse(items[i].intersects(items[j]), "\(items[i]) overlaps \(items[j])")
+        } }
+        XCTAssertLessThan(items[0].minY, items[2].minY, "the person's own state sits above the messages (screen y grows down)")
+    }
 }

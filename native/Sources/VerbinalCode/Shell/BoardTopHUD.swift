@@ -1,0 +1,105 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import SwiftUI
+
+/// Everything that speaks from the top of the board, in ONE column — so nothing up there can cover anything else.
+/// (QA-10: four overlays each picked their own top offset — pills at 40, the info banner at 56, the scale notices at
+/// 56/96, the agent banner at 8 — and the info banner sat on the "N selected" pill.)
+///
+/// Order: the person's own state first — what is selected, which tool is on, what is being dragged — at a place that
+/// never moves (Norman: visibility of system status, and no mode the person can't see). The transient messages stack
+/// below it: an assistant at work, an assistant's note, then the standing notices about the repository's scale.
+struct BoardTopHUD: View {
+    @ObservedObject var model: AppModel
+
+    static let topInset: CGFloat = 8
+    static let spacing: CGFloat = 6
+
+    var body: some View {
+        VStack(spacing: Self.spacing) {
+            BoardStatusPills(model: model)
+            AgentActivitySnackbar()
+            if let info = model.mcpInfo {
+                InfoBanner(text: info) { model.mcpInfo = nil }
+                    .transition(.opacity)
+            }
+            if RepoScaleNotices.isShowing(model) {
+                RepoScaleNotices(model: model)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, Self.topInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(.easeInOut(duration: 0.15), value: model.mcpInfo)
+    }
+}
+
+/// The person's state on the board: a live file drag, the selection count, the active tool. Cyan = the selection,
+/// amber = the active tool, green = a drop in progress — so no two read alike. App state, not a screen point, so it
+/// survives orbit and zoom. Read-only: it never takes a click meant for the board.
+struct BoardStatusPills: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: BoardTopHUD.spacing) {
+            if model.fileDragActive {   // how many are riding the cursor + where to drop them
+                let n = model.selectionFileIDs().count
+                Self.pill("Moving \(n) file\(n == 1 ? "" : "s") — drop on an island", icon: "hand.draw.fill",
+                          tint: Color(red: 0.3, green: 1.0, blue: 0.5))   // green = the live drop (matches the command flash)
+            }
+            if !model.selection.isEmpty {
+                Self.pill("\(model.selection.count) selected", icon: "square.dashed",
+                          tint: Color(red: 0.25, green: 1.0, blue: 0.85))
+            }
+            if let mode = Self.activeMode(model) {
+                Self.pill(mode.text, icon: mode.icon, tint: Color(red: 1.0, green: 0.72, blue: 0.2))
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.15), value: model.selection.count)
+        .animation(.easeInOut(duration: 0.15), value: model.fileDragActive)
+    }
+
+    /// Each mode's pill wears its toolbar button's icon, so the board says which button is on (one icon per tool).
+    static func activeMode(_ model: AppModel) -> (text: String, icon: String)? {
+        if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "rectangle.2.swap") }
+        if model.moveMode   { return ("MOVE — drag the plate · ⌥ tumbles", "arrow.up.and.down.and.arrow.left.and.right") }
+        if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "rotate.right") }
+        if model.resizeMode { return ("RESIZE — drag the slab edge", "arrow.up.left.and.arrow.down.right") }
+        return nil
+    }
+
+    static func pill(_ text: String, icon: String, tint: Color) -> some View {
+        HStack(spacing: 6) { Image(systemName: icon); Text(text) }
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 11).padding(.vertical, 5)
+            .background(.black.opacity(0.55), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+    }
+}
+
+/// An assistant's note on the board (`show_info`), closable.
+struct InfoBanner: View {
+    let text: String
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill").foregroundStyle(.blue)
+            Text(text).font(.system(size: 11, design: .monospaced)).lineLimit(3)
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close note")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.black.opacity(0.6), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
+    }
+}

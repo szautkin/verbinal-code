@@ -121,9 +121,7 @@ struct ContentView: View {
                 }
                 if model.repo == nil { emptyState }
                 buildProgressBar
-                AgentActivitySnackbar()   // Verbinal's "AI agent is working…" banner, top-centre over the board
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                rtsHUD   // selection-count + active-tool-mode pills (always know what's selected / what mode)
+                BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(12)
@@ -131,29 +129,6 @@ struct ContentView: View {
                     ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, 16)
-                        .transition(.opacity)
-                }
-                if let info = model.mcpInfo {
-                    VStack {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle.fill").foregroundStyle(.blue)
-                            Text(info).font(.system(size: 11, design: .monospaced)).lineLimit(3)
-                            Button { model.mcpInfo = nil } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            }.buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
-                        .padding(.top, 56)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity)
-                    .transition(.opacity)
-                }
-                if RepoScaleNotices.isShowing(model) {
-                    RepoScaleNotices(model: model)
-                        .frame(maxWidth: .infinity, alignment: .top)
                         .transition(.opacity)
                 }
                 if let et = editTarget {
@@ -205,47 +180,6 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
-    }
-
-    // MARK: RTS HUD — selection count + active tool mode, stacked top-centre below the MCP badge. Cyan = the
-    // SELECTION, amber = the active ISLAND/mode, so the two never read alike. Camera-independent (app state,
-    // not a frozen screen point), so it survives orbit/zoom unlike the hover card.
-    @ViewBuilder private var rtsHUD: some View {
-        VStack(spacing: 6) {
-            if model.fileDragActive {   // a live file-drag: how many are riding the cursor + where to drop them
-                let n = model.selectionFileIDs().count
-                hudPill("Moving \(n) file\(n == 1 ? "" : "s") — drop on an island", icon: "hand.draw.fill",
-                        tint: Color(red: 0.3, green: 1.0, blue: 0.5))   // green = the live drop action (matches the command-flash)
-            }
-            if !model.selection.isEmpty {
-                hudPill("\(model.selection.count) selected", icon: "square.dashed",
-                        tint: Color(red: 0.25, green: 1.0, blue: 0.85))
-            }
-            if let mode = activeModeLabel {
-                hudPill(mode.text, icon: mode.icon, tint: Color(red: 1.0, green: 0.72, blue: 0.2))
-            }
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, 40).allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.15), value: model.selection.count)
-        .animation(.easeInOut(duration: 0.15), value: model.fileDragActive)
-    }
-    /// Each mode's pill wears its toolbar button's icon, so the board says which button is on (one icon per tool).
-    private var activeModeLabel: (text: String, icon: String)? {
-        if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "rectangle.2.swap") }
-        if model.moveMode   { return ("MOVE — drag the plate · ⌥ tumbles", "arrow.up.and.down.and.arrow.left.and.right") }
-        if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "rotate.right") }
-        if model.resizeMode { return ("RESIZE — drag the slab edge", "arrow.up.left.and.arrow.down.right") }
-        return nil
-    }
-    private func hudPill(_ text: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: 6) { Image(systemName: icon); Text(text) }
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(.black.opacity(0.55), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
     }
 
     // The single card: appears (fading in) once the cursor is still on a box for Self.cardShowDelay, then sticks —

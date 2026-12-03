@@ -109,17 +109,16 @@ struct ConnectedAssistantsButton: View {
 struct AgentActivitySnackbar: View {
     @ObservedObject var live: AgentLiveActivity = .shared
 
+    /// Content only — it takes its place in the board's top column (`BoardTopHUD`), which does the positioning.
     var body: some View {
-        VStack {
+        VStack(spacing: 0) {
             if let banner = live.banner {
                 content(banner)
                     .id(banner.id)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                Spacer()
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: live.banner?.id)
-        .allowsHitTesting(live.banner != nil)
     }
 
     private func content(_ banner: AgentLiveActivity.Banner) -> some View {
@@ -150,7 +149,6 @@ struct AgentActivitySnackbar: View {
         .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(.quaternary))
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        .padding(.top, 8)
         .accessibilityElement(children: .contain)
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The board's PERSISTENT scale notices, stacked under the top bar. Each states something the board cannot
+/// The board's PERSISTENT scale notices, in the board's top column (`BoardTopHUD`). Each states something the board cannot
 /// show by itself — what is missing is invisible — and each carries the action that changes it. A transient
 /// `flashInfo` toast says it for four seconds and leaves no trace; on a half-million-file checkout these
 /// facts have to stay on screen while the user is looking at the result.
@@ -22,8 +22,7 @@ struct RepoScaleNotices: View {
                 if model.isRepoTruncated { TruncatedRepoBanner(model: model) }
                 if model.callGraphOff { CallGraphOffBanner(model: model) }
             }
-        }
-        .padding(.top, model.mcpInfo == nil ? 56 : 96)   // clear the info banner when both are up
+        }   // placed by the board's top column (BoardTopHUD) — no offset of its own to collide with
     }
 }
 
