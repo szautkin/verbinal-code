@@ -430,16 +430,25 @@ struct BoardViewport: NSViewRepresentable {
         // risers down to each island's package basement (`.imports` → the underground / libraries) and channel
         // beams up to its sky anchors (`.external` → the heavens) — ARE the three-strata grammar, local to each
         // plate, not the blob; they stay. So declutter trims only the call-arc tangle (toggle: declutterBaseLinks).
-        var hidden = hiddenLinkKinds
-        if AppModel.shared.basesMode, AppModel.shared.declutterBaseLinks { hidden.insert(.calls) }
+        let hidden = Self.hiddenAmbientKinds(hiddenLinkKinds)
         let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
         if coord.appliedLinkSig == sig { return }
         coord.appliedLinkSig = sig
-        var segs: [LineSeg] = []
-        if showLinks {
-            for k in LinkKind.allCases where !hidden.contains(k) { segs += coord.segmentsByKind[k] ?? [] }
-        }
-        if let dev = coord.device { coord.edgePass?.setSegments(segs, device: dev) }
+        if let dev = coord.device { coord.edgePass?.setSegments(Self.ambientLinks(coord, show: showLinks, hidden: hidden), device: dev) }
+    }
+
+    /// The link kinds the ambient pass leaves out: the per-kind toggles plus the islands-mode declutter (`.calls`).
+    @MainActor static func hiddenAmbientKinds(_ toggled: Set<LinkKind>) -> Set<LinkKind> {
+        var hidden = toggled
+        if AppModel.shared.basesMode, AppModel.shared.declutterBaseLinks { hidden.insert(.calls) }
+        return hidden
+    }
+
+    /// The ambient links as drawn — visible kinds, density-attenuated (LinkDensity). ONE source for the steady board
+    /// and a live plate drag, so a drag never re-shows (or re-brightens) what the board had quieted.
+    @MainActor static func ambientLinks(_ coord: Coordinator, show: Bool, hidden: Set<LinkKind>) -> [LineSeg] {
+        guard show else { return [] }
+        return LinkDensity.attenuate(LinkKind.allCases.filter { !hidden.contains($0) }.flatMap { coord.segmentsByKind[$0] ?? [] })
     }
 
     /// A tinted footprint outline per group, around the bounding box of its members' pick AABBs (which the
@@ -498,16 +507,10 @@ struct BoardViewport: NSViewRepresentable {
         }
         if !coord.platePreviewActive {
             renderer.beginPlatePreview(module: mod); coord.platePreviewActive = true
-            // Capture EXACTLY the links the board is currently rendering — same `hidden` set as rebuildVisibleLinks
-            // (per-kind toggles PLUS the bases-mode declutter that hides .calls). Using only hiddenLinkKinds here
-            // re-showed the decluttered call-arcs mid-drag (a bright burst) that then "disappeared" on rebuild.
-            if m.showLinks {
-                var hidden = m.hiddenLinkKinds
-                if m.basesMode, m.declutterBaseLinks { hidden.insert(.calls) }
-                coord.previewBaseLinks = LinkKind.allCases.filter { !hidden.contains($0) }.flatMap { coord.segmentsByKind[$0] ?? [] }
-            } else {
-                coord.previewBaseLinks = []
-            }
+            // Capture EXACTLY the links the board is currently rendering — the same source as rebuildVisibleLinks
+            // (per-kind toggles + the bases-mode declutter + density). A different set here re-showed decluttered
+            // call-arcs mid-drag (a bright burst) that then "disappeared" on rebuild.
+            coord.previewBaseLinks = Self.ambientLinks(coord, show: m.showLinks, hidden: Self.hiddenAmbientKinds(m.hiddenLinkKinds))
             coord.previewBaseDecals = coord.currentDecals
             coord.previewBaseGlows = coord.plateGlow?.glows
             coord.previewBaseSelLinks = coord.appliedSelectionID.flatMap { coord.linksBySelectable[$0] } ?? []
