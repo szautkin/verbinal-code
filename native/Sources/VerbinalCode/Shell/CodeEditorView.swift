@@ -103,6 +103,7 @@ struct CodeEditorView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let coord = context.coordinator
         guard let tv = coord.textView else { return }
+        let revealPending = coord.appliedRevealRequest != document.revealRequest
         coord.spotlight = highlight
         coord.language = language
         (tv as? EditorTextView)?.editorLanguage = language
@@ -138,11 +139,12 @@ struct CodeEditorView: NSViewRepresentable {
             coord.onBufferReplaced(sameFileReplace: sameFile)
             // Pin to the top on a file switch too (not just first mount), so a previously-scrolled
             // file doesn't open mid-document. A spotlight, if set, is centered by applyForeground.
-            coord.pinViewport(hasSpotlight: highlight != nil)
+            // A reveal waiting for this very file scrolls instead — the pin to the top must not undo it (it runs later).
+            coord.pinViewport(hasSpotlight: highlight != nil || (revealPending && coord.revealIsReady(for: document)))
         } else {
             coord.refreshSpotlight()
         }
-        if coord.appliedRevealRequest != document.revealRequest {
+        if revealPending, coord.revealIsReady(for: document) {
             coord.appliedRevealRequest = document.revealRequest
             coord.revealRequested()
         }
@@ -317,6 +319,12 @@ struct CodeEditorView: NSViewRepresentable {
         /// Consume a bumped revealRequest: scroll to + select the document's reveal target — a line
         /// (with an optional in-line match to select: a search hit / a definition's name), or, with
         /// no target, the earliest diagnostic (the badge's "click to jump").
+        /// A reveal names its file; it waits until that file's text is the one in the view (QA2-05b).
+        func revealIsReady(for document: EditorDocument) -> Bool {
+            guard let p = document.revealTarget?.path else { return true }
+            return p == document.path && appliedPath == document.path && appliedBufferVersion == document.bufferVersion
+        }
+
         func revealRequested() {
             guard let tv = textView, let scroll = scrollView else { return }
             let ns = tv.string as NSString

@@ -1935,7 +1935,7 @@ final class AppModel: ObservableObject {
     func revealInCode(path: String, line: Int, match: String? = nil) {
         selectFile(path)                     // same fan-out as a Files-tree click (board glow included)
         rightTab = .code
-        document.requestReveal(line: line, match: match)
+        document.requestReveal(line: line, match: match, path: path)   // held until this file's text is in
     }
 
     // MARK: rename symbol (⇧F6 / rename_symbol) — preview-then-apply, buffer-aware

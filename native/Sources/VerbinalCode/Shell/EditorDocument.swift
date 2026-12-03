@@ -122,8 +122,10 @@ final class EditorDocument: ObservableObject {
 
     /// What a bumped `revealRequest` should scroll to: a specific line (optionally selecting the
     /// first `match` occurrence on it — a search hit / a definition's name), or nil → the first
-    /// diagnostic (the status badge's behavior).
-    struct RevealTarget: Equatable { let line: Int; let match: String? }
+    /// diagnostic (the status badge's behavior). `path` names the file it is for: the editor holds the reveal until
+    /// THAT file's text is in (QA2-05b: asked for before a file switch landed, it scrolled the old file, then the
+    /// switch put the new one at its top).
+    struct RevealTarget: Equatable { let line: Int; let match: String?; var path: String? = nil }
     private(set) var revealTarget: RevealTarget?
 
     /// Ask the editor to scroll to (and select) the first diagnostic — wired to the status badge.
@@ -132,8 +134,8 @@ final class EditorDocument: ObservableObject {
     /// Ask the editor to scroll to `line` (1-based; clamped past-EOF) once the buffer is in — set
     /// BEFORE or AFTER `load`, the coordinator consumes it against the loaded text. Search hits and
     /// jump-to-definition land here.
-    func requestReveal(line: Int, match: String? = nil) {
-        revealTarget = RevealTarget(line: line, match: match)
+    func requestReveal(line: Int, match: String? = nil, path: String? = nil) {
+        revealTarget = RevealTarget(line: line, match: match, path: path)
         revealRequest += 1
     }
 

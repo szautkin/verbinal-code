@@ -81,7 +81,7 @@ final class ProjectSearchTests: XCTestCase {
         m.openSearchHit(path: "m.py", hit: .init(line: 3, column: 3, lineText: "c needle"))
         XCTAssertEqual(m.rightTab, .code)
         XCTAssertEqual(m.selectedPath, "m.py")
-        XCTAssertEqual(m.document.revealTarget, .init(line: 3, match: "needle"))
+        XCTAssertEqual(m.document.revealTarget, .init(line: 3, match: "needle", path: "m.py"), "it names its file (QA2-05b)")
     }
 
     // MARK: identifier at caret (the definition/caller commands' anchor)
@@ -120,7 +120,7 @@ final class ProjectSearchTests: XCTestCase {
         XCTAssertTrue(m.jumpToDefinition(named: "run", from: "a.py"))
         XCTAssertEqual(m.rightTab, .code)
         XCTAssertEqual(m.selectedPath, "a.py", "the same-file candidate wins over b.py's run")
-        XCTAssertEqual(m.document.revealTarget, .init(line: 10, match: "run"))
+        XCTAssertEqual(m.document.revealTarget, .init(line: 10, match: "run", path: "a.py"))
         XCTAssertEqual(m.selectedFunction?.id, m.functionsByFile["a.py"]?.first?.id, "spotlight re-armed")
     }
 
@@ -169,7 +169,7 @@ final class ProjectSearchTests: XCTestCase {
         let reply = AppActions(model: m).openFile("m.py", line: 2, match: "needle")
         XCTAssertEqual(reply, "opened m.py at line 2, selecting “needle”")
         XCTAssertEqual(m.rightTab, .code)
-        XCTAssertEqual(m.document.revealTarget, .init(line: 2, match: "needle"))
+        XCTAssertEqual(m.document.revealTarget, .init(line: 2, match: "needle", path: "m.py"))
     }
 
     /// find_definitions / find_callers: the ⌃⌘J/⌃⌘K data as JSON queries.
