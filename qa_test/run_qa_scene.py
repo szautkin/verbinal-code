@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--bin", required=True, help="the VerbinalCode binary (app and bridge)")
     ap.add_argument("--out", default=os.path.join(HERE, "out"), help="where the captures go")
     ap.add_argument("--label", default=time.strftime("%Y%m%d-%H%M%S"), help="file name prefix, e.g. before/after")
+    ap.add_argument("--frame", help="a node id to frame before capturing, e.g. file:native/Sources/VerbinalCode/MCP/MCPServer.swift")
     a = ap.parse_args()
     scratch = tempfile.mkdtemp(prefix="verbinal-qa-scene-")
     os.makedirs(a.out, exist_ok=True)
@@ -89,6 +90,10 @@ def main():
             print("could not connect: is the binary current, and may it show windows here?")
             return 2
         build(r)
+        if a.frame:
+            ok, text = r.call("camera_frame", {"id": a.frame})
+            r.check(f"camera_frame {a.frame}", ok, text)
+            time.sleep(1.5)   # the eased flight lands
         for name, args, suffix in [("capture_scene", {"width": 1600}, "scene"),
                                    ("capture_view", {"maxWidth": 1600}, "window")]:
             png = image_of(r, name, args)

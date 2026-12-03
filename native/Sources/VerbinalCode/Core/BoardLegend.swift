@@ -37,6 +37,7 @@ struct ResolvedStyle {
     var roughness: Float
     var metalness: Float
     var heightScale: Float
+    var chosenColor = false   // the colour came from the legend (a person's or an assistant's choice), not the built-in
 }
 
 struct BoardLegend: Codable, Equatable {
@@ -86,12 +87,14 @@ struct BoardLegend: Codable, Equatable {
         let cat = categories[category]
         let ov = id.flatMap { instanceOverrides[$0] }
         let mat = Self.builtinMaterial(category)
+        let chosen = ov?.color ?? cat?.color
         return ResolvedStyle(
             shape: ov?.shape ?? cat?.shape ?? builtinShape,
-            color: ov?.color ?? cat?.color ?? builtinColor,
+            color: chosen ?? builtinColor,
             roughness: ov?.roughness ?? cat?.roughness ?? mat.roughness,
             metalness: ov?.metalness ?? cat?.metalness ?? mat.metalness,
-            heightScale: ov?.heightScale ?? cat?.heightScale ?? 1.0)
+            heightScale: ov?.heightScale ?? cat?.heightScale ?? 1.0,
+            chosenColor: chosen != nil)
     }
 
     // MARK: legend-editor seed values + helpers (lifted out of the SwiftUI @ViewBuilder closures so
@@ -119,11 +122,13 @@ struct BoardLegend: Codable, Equatable {
         let ks = functionKindStyles[kind]
         let cat = categories[.function]
         let mat = Self.builtinMaterial(.function)
+        let chosen = ov?.color ?? cs?.color ?? ks?.color ?? cat?.color
         return ResolvedStyle(
             shape: ov?.shape ?? cs?.shape ?? ks?.shape ?? cat?.shape ?? builtinShape,
-            color: ov?.color ?? cs?.color ?? ks?.color ?? cat?.color ?? builtinColor,
+            color: chosen ?? builtinColor,
             roughness: ov?.roughness ?? cs?.roughness ?? ks?.roughness ?? cat?.roughness ?? mat.roughness,
             metalness: ov?.metalness ?? cs?.metalness ?? ks?.metalness ?? cat?.metalness ?? mat.metalness,
-            heightScale: ov?.heightScale ?? cs?.heightScale ?? ks?.heightScale ?? cat?.heightScale ?? 1.0)
+            heightScale: ov?.heightScale ?? cs?.heightScale ?? ks?.heightScale ?? cat?.heightScale ?? 1.0,
+            chosenColor: chosen != nil)
     }
 }

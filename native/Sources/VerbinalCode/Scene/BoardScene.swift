@@ -277,15 +277,17 @@ enum BoardScene {
                 // the prism) — the "custom shapes for files" the Edit/Mark UIs offer. Default stays striped.
                 if fr.shape != .prism {
                     let c = fileColorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
-                    let (inst, mn, mx) = shapeInstance(in: fileRect, height: h, shape: fr.shape, color: c,
+                    var (inst, mn, mx) = shapeInstance(in: fileRect, height: h, shape: fr.shape, color: c,
                                                        rough: fr.roughness, metal: fr.metalness, originY: elevation)
+                    if fileColorOverride != nil { inst.chroma = 1 }
                     s.emit(fr.shape, inst, mn, mx, .file(file.path))
                 } else if let solid = r.legend.instanceOverrides[file.path]?.color {
                     // A per-file COLOUR mark paints the WHOLE body solid — the mark's job is to stand out
                     // at a glance, not to stay anatomical (zebra-tinted stripes read as "sort of coloured").
                     // The spray decal still sits on the top face; category-level colour keeps the stripes.
-                    let (inst, mn, mx) = fileBox(in: fileRect, height: h, color: solid,
+                    var (inst, mn, mx) = fileBox(in: fileRect, height: h, color: solid,
                                                  rough: fr.roughness, metal: fr.metalness, originY: elevation)
+                    inst.chroma = 1
                     s.emit(.prism, inst, mn, mx, .file(file.path))
                 } else {
                     emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
@@ -342,8 +344,9 @@ enum BoardScene {
                         let importance = min(Float(2.2), 0.8 + 0.2 * sqrt(Float(max(1, layout.fanIn[fn.id] ?? 0))))
                         let h = funcHeight(fn.loc) * rf.heightScale * importance
                         maxH = max(maxH, h)
-                        let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: rf.shape, color: rf.color,
+                        var (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: rf.shape, color: rf.color,
                                                            rough: rf.roughness, metal: rf.metalness, originY: elevation)
+                        if rf.chosenColor { inst.chroma = 1 }   // a chosen colour keeps its saturation (QA-05)
                         s.emit(rf.shape, inst, mn, mx, .function(fn))
                         s.positions[fn.id] = SIMD3<Float>(rects[k].centerX, elevation + h + 0.15, rects[k].centerZ)
                     }

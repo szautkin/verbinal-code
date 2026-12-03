@@ -41,7 +41,7 @@ struct GPUInstance {
     var metalness: Float = 0.0  // PBR metalness (0 = dielectric)
     var appearDelay: Float = 0  // seconds before this instance rises in during the assemble-in reveal
     var emissive: Float = 0     // glow strength added post-lighting (channels/beacons bloom); was pad0
-    var pad1: Float = 0         // → stride 112 (7×16), matches MSL `Instance`
+    var chroma: Float = 0       // 1 = a colour the person chose (legend/mark): it keeps its saturation; was pad1 → stride 112 (7×16)
 }
 
 struct GPUUniforms {

@@ -8,7 +8,7 @@ using namespace metal;
 struct VertexIn { float3 position; float3 normal; };
 static_assert(sizeof(VertexIn) == \(MemoryLayout<GPUVertex>.stride), "VertexIn vs GPUVertex layout drift");
 struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
-                  float roughness; float metalness; float appearDelay; float emissive; float pad1; };
+                  float roughness; float metalness; float appearDelay; float emissive; float chroma; };
 \(sharedUniformsMSL)
 \(sharedHelpersMSL)   // PI, POISSON12, pcfShadow, hash13/vnoise, applyFog, fillAndRim (shared SSOT)
 // Instance is scene-only (overlays don't read it); the shared Uniforms def above carries its own assert.
@@ -37,6 +37,7 @@ struct VOut {
     float reveal [[flat]];
     float emissive [[flat]];
     float boxTint [[flat]];   // per-instance value variation (hash of the box centre) — breaks the flat-Lego look
+    float chroma [[flat]];    // 1 = a colour the person chose: it keeps its saturation (QA-05)
     uint flags [[flat]];
 };
 
@@ -73,6 +74,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.reveal = reveal;
     o.emissive = inst.emissive;
     o.boxTint = hash13(inst.model.columns[3].xyz);   // stable per-instance value (box world centre)
+    o.chroma = inst.chroma;
     o.flags = inst.flags;
     return o;
 }
@@ -129,7 +131,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     // saturation for emissives, so the boxes read as painted resin, not raw primaries), vary each box's
     // value by a per-instance hash, and darken the chamfer bevels so edges read as defined seams.
     float aLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
-    albedo = mix(float3(aLuma), albedo, 0.84);
+    albedo = mix(float3(aLuma), albedo, mix(0.84, 1.0, in.chroma));   // a CHOSEN colour keeps its full saturation
     albedo *= mix(0.82, 1.14, in.boxTint);
     float edge = 1.0 - max(max(abs(N.x), abs(N.y)), abs(N.z));   // 0 on faces → ~0.3 on bevels/corners
     albedo *= 1.0 - edge * 0.32;
@@ -197,6 +199,13 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 rgb = ambient + direct + fillAndRim(albedo, N, ndv, metalness, u);
     float e = in.emissive / (1.0 + in.emissive * 0.45) * u.appearance.z;   // soft knee × user glow level (0 = no glow)
     rgb += mix(albedo, float3(1.0), 0.28) * e;             // beacon: hot core + colored halo (bounded)
+    // A colour the person (or an assistant for them) chose must be the colour they see (QA-05): the grey sky
+    // ambient, the specular sheen and the AO in a dense cluster had halved its saturation (#10B981 drew #469372).
+    // Restore the chroma lighting washed out, and add a small floor of its own hue so a shaded face still says it.
+    if (in.chroma > 0.0) {
+        float l = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        rgb = max(mix(float3(l), rgb, 1.0 + 0.55 * in.chroma), 0.0) + albedo * (0.10 * in.chroma);
+    }
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     // Interaction highlight — a VALUE, not a bitmask (states are mutually exclusive per instance):
     //   1 = selected · 2 = drop-target island · 3 = dragged glyph, valid drop · 4 = dragged glyph, will snap back
