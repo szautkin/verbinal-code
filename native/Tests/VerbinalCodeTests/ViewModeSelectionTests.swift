@@ -25,3 +25,26 @@ final class ViewModeSelectionTests: XCTestCase {
         XCTAssertEqual(m.selection.count, 5, "and back again")
     }
 }
+
+/// QA-11: two islands never share a name on screen.
+final class IslandNameTests: XCTestCase {
+    private func base(_ dir: String?, name: String? = nil) -> Base {
+        Base(id: "base:" + (dir ?? "·root"), name: name ?? dir.map { String($0.split(separator: "/").last!) } ?? "·root",
+             rootPath: dir, files: [], loc: 1, isHub: false, origin: .topLevel)
+    }
+
+    func testSameFolderNamesAreToldApartByTheirPath() {
+        let p = BasePartition(bases: [base("native/ParserKit/Sources"), base("native/Sources"), base("native/Tests"),
+                                      base("native/ParserKit/Tests"), base("docs"), base(nil)],
+                              links: [], baseByFile: [:])
+        XCTAssertEqual(p.bases.map(\.name), ["ParserKit/Sources", "native/Sources", "native/Tests", "ParserKit/Tests", "docs", "·root"])
+        XCTAssertEqual(p.bases.map(\.id), ["base:native/ParserKit/Sources", "base:native/Sources", "base:native/Tests",
+                                           "base:native/ParserKit/Tests", "base:docs", "base:·root"], "ids never change")
+        XCTAssertEqual(Set(p.bases.map(\.name)).count, p.bases.count)
+    }
+
+    func testADeeperCollisionReachesFurtherBack() {
+        let p = BasePartition(bases: [base("a/x/src"), base("b/x/src"), base("c/y/src")], links: [], baseByFile: [:])
+        XCTAssertEqual(p.bases.map(\.name), ["a/x/src", "b/x/src", "y/src"])
+    }
+}

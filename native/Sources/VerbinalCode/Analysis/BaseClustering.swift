@@ -32,6 +32,10 @@ struct Base: Equatable, Sendable {
     let loc: Int             // Σ member-file LOC
     let isHub: Bool          // a high-inbound hub (kept whole; the layout places it central)
     let origin: BaseOrigin   // why this directory became its own island (for the plate info card)
+
+    func renamed(_ name: String) -> Base {
+        Base(id: id, name: name, rootPath: rootPath, files: files, loc: loc, isHub: isHub, origin: origin)
+    }
 }
 
 /// A bundled dependency link between two bases — one fat edge per ordered pair, weight = Σ crossing edges.
@@ -49,6 +53,36 @@ struct BasePartition: Equatable, Sendable {
     let links: [BaseLink]
     let baseByFile: [String: String]    // file path → owning base id
     static let empty = BasePartition(bases: [], links: [], baseByFile: [:])
+
+    /// Every partition is built here, so every island the person sees has a name of its own: bases that share a
+    /// folder name are told apart by the shortest end of their path that differs (`ParserKit/Sources`,
+    /// `native/Sources` — QA-11). Display only: ids, files and layout are untouched.
+    init(bases: [Base], links: [BaseLink], baseByFile: [String: String]) {
+        self.bases = Self.distinctNames(bases)
+        self.links = links
+        self.baseByFile = baseByFile
+    }
+
+    /// `bases` with colliding names replaced by their shortest distinguishing path suffix. Order and ids kept.
+    static func distinctNames(_ bases: [Base]) -> [Base] {
+        var byName: [String: [Int]] = [:]
+        for (i, b) in bases.enumerated() { byName[b.name, default: []].append(i) }
+        var out = bases
+        for (_, indices) in byName where indices.count > 1 {
+            let paths = indices.map { bases[$0].rootPath?.split(separator: "/").map(String.init) ?? [] }
+            let longest = paths.map(\.count).max() ?? 1
+            for (k, i) in indices.enumerated() where !paths[k].isEmpty {
+                // the shortest tail of this path that no other same-named base ends with
+                var depth = 2
+                while depth < paths[k].count,
+                      paths.indices.contains(where: { $0 != k && paths[$0].suffix(depth) == paths[k].suffix(depth) }) {
+                    depth += 1
+                }
+                out[i] = bases[i].renamed(paths[k].suffix(min(depth, longest)).joined(separator: "/"))
+            }
+        }
+        return out
+    }
 
     func base(forFile path: String) -> String? { baseByFile[path] }
 
