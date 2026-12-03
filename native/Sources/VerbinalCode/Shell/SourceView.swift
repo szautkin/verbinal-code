@@ -63,11 +63,11 @@ struct SourceView: View {
             Image(systemName: "chevron.left.forwardslash.chevron.right")
                 .font(.panelBody)
                 .foregroundStyle(.secondary)
-            Text(document.path ?? "No file selected")
-                .font(.cadBody)
-                .foregroundStyle(document.path == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let path = document.path {
+                PathTitle(path: path).layoutPriority(1)   // the file name never truncates; its folder gives way (QA-12)
+            } else {
+                Text("No file selected").font(.cadBody).foregroundStyle(.tertiary).lineLimit(1)
+            }
             if document.isDirty {
                 Circle().fill(.orange).frame(width: 6, height: 6).help("Unsaved changes")
             }

@@ -59,15 +59,7 @@ final class QAPanelLayoutTests: XCTestCase {
         m.boardTool = .moveFiles
         AgentLiveActivity.shared.record(origin: "qa", tool: "show_info")
 
-        let (window, _) = Self.host(BoardTopHUD(model: m).frame(height: 400).uiWindowPlace(.main), width: 900)
-        window.setFrameOrigin(NSPoint(x: 140, y: 140))
-        window.orderFrontRegardless()
-        defer { window.close() }
-        let presenter = UIHintPresenter(store: UIHintStore(), source: AXElementSource(screenName: { _, _, _ in "board" }),
-                                        screenSignature: { "board" })
-        await presenter.ready()
-        try await Task.sleep(for: .milliseconds(400))
-        let elements = presenter.snapshot().elements
+        let elements = await readOnScreen(BoardTopHUD(model: m).frame(height: 400), width: 900)
         func frame(_ needle: String) throws -> CGRect {
             try XCTUnwrap(elements.first { ($0.name ?? "").contains(needle) }?.frame,
                           "\(needle) is on the board: \(elements.compactMap(\.name))")
@@ -77,5 +69,40 @@ final class QAPanelLayoutTests: XCTestCase {
             XCTAssertFalse(items[i].intersects(items[j]), "\(items[i]) overlaps \(items[j])")
         } }
         XCTAssertLessThan(items[0].minY, items[2].minY, "the person's own state sits above the messages (screen y grows down)")
+    }
+
+    /// Lays `view` out in an on-screen window at `width` and reads it the way the UI pointer does.
+    private func readOnScreen<V: View>(_ view: V, width: CGFloat) async -> [UIElement] {
+        let (window, _) = Self.host(view.uiWindowPlace(.main), width: width)
+        window.setFrameOrigin(NSPoint(x: 140, y: 140))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let presenter = UIHintPresenter(store: UIHintStore(), source: AXElementSource(screenName: { _, _, _ in "qa" }),
+                                        screenSignature: { "qa" })
+        await presenter.ready()
+        try? await Task.sleep(for: .milliseconds(300))
+        return presenter.snapshot().elements
+    }
+
+    /// QA-12: in a narrow code header the file NAME stays whole; only its folder gives way.
+    func testTheCodeHeaderNeverCutsTheFileName() async throws {
+        try await AXReadable.require()
+        let path = "native/Sources/VerbinalCode/App/AppModel.swift"
+        func header() -> some View {
+            HStack(spacing: 6) {
+                PathTitle(path: path).layoutPriority(1)
+                Spacer()
+                Text("Ln 120, Col 4").font(.cadCaption)
+            }
+        }
+        let wide = await readOnScreen(header(), width: 900)
+        let narrow = await readOnScreen(header(), width: 230)
+        let wideName = try XCTUnwrap(wide.first { $0.name == "AppModel.swift" }?.frame)
+        let narrowName = try XCTUnwrap(narrow.first { $0.name == "AppModel.swift" }?.frame,
+                                       "the name is its own text: \(narrow.compactMap(\.name))")
+        XCTAssertEqual(narrowName.width, wideName.width, accuracy: 0.5, "the name keeps its full width at 230 pt")
+        let wideFolder = try XCTUnwrap(wide.first { $0.name == "native/Sources/VerbinalCode/App/" }?.frame)
+        let narrowFolder = try XCTUnwrap(narrow.first { $0.name == "native/Sources/VerbinalCode/App/" }?.frame)
+        XCTAssertLessThan(narrowFolder.width, wideFolder.width, "the folder is what gives way")
     }
 }
