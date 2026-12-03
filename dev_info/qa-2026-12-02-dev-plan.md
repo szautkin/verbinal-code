@@ -224,3 +224,76 @@ the pre-push gate.
 3. **CodeFlow `persist` mode.** Should an assistant be able to save a flow straight into the repository's
    `.verbinal-code/flows/` (a change: `why` + permission), or only the person, through **Keep**?
 4. **The QA captures** (5 MB of PNGs in `qa_reports/`): commit them, or keep only the Markdown in git?
+
+---
+
+## 10. Status — complete (2026-12-03)
+
+Every item above is built, tested and committed on feat/scene-graph — **locally only**: nothing pushed, because
+GitHub Actions minutes are exhausted. Final checks:
+- The pre-push gate run by hand: native tests, ParserKit tests, no tree-sitter in the binary, release perf
+  budgets — all green.
+- Full suite: 1,114 tests, 0 failures. The 33 skips are the accessibility-tree tests, which skip while macOS's
+  accessibility service isn't answering (a locked screen); they passed earlier in the same session.
+- The Xcode app scheme builds with all of it.
+- The on-screen pointer harness skipped for the same reason. **Re-run it at the screen:**
+  `python3 qa_test/run_pointer_onscreen.py --bin native/.build/debug/VerbinalCode`.
+
+| Item | Commit | Evidence |
+| :-- | :-- | :-- |
+| Phase 0 — the QA scene in one command | 8e43067 | `qa_test/run_qa_scene.py [--frame <id>]` rebuilds the report's scene in a throwaway clone. Also removed 130 leaked test preference files; 11 test sites now use the self-cleaning helper. |
+| A1 · QA-13 `apply_edit` folders | 6a79a65 | `RepoPaths.write` is the one confined writer. Test: a new folder is created inside the repo; `../` creates nothing outside. |
+| A2 · QA-09 Slabs clipping | 6903172 | Real AppKit frames: the old 48 pt well overlapped the name by 4 pt (test fails on the old code). |
+| A3 · QA-10 top overlays | 633d05e | `BoardTopHUD`: four overlays at once, no two frames intersect. |
+| A4 · QA-12a code header | 873e21e | `PathTitle`: the name keeps its full width at 230 pt. |
+| A5 · QA-08 selection on view switch | 03e68a5 | The selection is mapped, not cleared. |
+| A6 · QA-11a duplicate names | 0bf403d | `ParserKit/Sources` vs `native/Sources`; ids unchanged. |
+| B1 · QA-02 line widths | 4689de2 | GPU: 6 px close up, 2 px far away; 48 px without the clamp. |
+| B2 · QA-01 white fog | 06bd5dd | QA scene with every call arc on: near-white pixels over the board 6.41 % → 0.09 %. |
+| B3 · QA-04 slab names | 4d85f4e | The name's quad clears every building; names ride their island by owner. |
+| B4 · QA-03 overlaps | ebe7c14 | 7 slabs created near one spot plus 5 auto islands: every drawn plate is clear. The QA scene's minimap is clean. |
+| C1 · QA-05 role colours | 877a1cc | QA close-up: `#10B981` drew `#469372` → now `#22A868` (saturation 0.46 → 0.74). Default glyphs unchanged. |
+| C2 · QA-06 names without hover | 0977642 | Close-up: 13 names, none overlapping; packages hidden under an island are not named. |
+| C3 · QA-07 framing | b776888 | A 3,368-line file spans 45–62 % of the view, below the HUD band. |
+| C4 · QA-12b avatars | 3da738b | 10 s of roaming never goes over the water (the old code did at 1.5 s). |
+| C5 · QA-11b "0 links" | 53006ca | This repo: same 12 islands, 0 → 21 island links. |
+| CF-01 temporary view | a7ae528 | Changes are live but never written; Exit restores; Keep saves. |
+| CF-04 + CF-03 `present_code_flow` + player | 4c92d3a | Live on a clone: 3 steps, code opened, 0 slabs left after Exit. |
+| CF-02 data flow | dfd2421 | Arcs, moving beads (still under Reduce Motion), hop names. Live: Analyzer → BoardScene with "CodeGraph". |
+| CF-05 saved flows | 2524ae7 | `.verbinal-code/flows/<slug>.json`, byte-identical when re-saved; Flows tab (⌘9). |
+| GIT-01 working-tree state | f77b4b6 | Parsers tested on canned git output and on a real repository. |
+| GIT-02 glow | 534be05 | GPU: warm when edited, gold when staged, off is off; kept across a new board. |
+| GIT-03 + GIT-04 settings, legend, History, MCP | 630c1df, adfacde | Live: orange and gold with the glow on, plain with it off. A flow can turn the glow on, and Exit restores it. |
+
+**Decisions from §9, taken as recommended:**
+1. **Untracked files** are working changes, called "new". Their default colour is the unstaged orange, and they
+   breathe; the card and the legend say "new". Cold blue was not needed: ignored files are not on the board.
+2. **Git glow** is on by default. Turn it off in Settings ▸ General ▸ Git glow, or with `set_git_glow`.
+3. **Saving a flow:**
+   - An assistant may save a flow (`save_code_flow`). That is a change of kind New files, so it needs a `why`
+     and follows the person's permissions.
+   - Without a slug it never replaces an existing flow; naming the slug makes it an Overwrite.
+   - The person saves with the walk-through bar's Save.
+4. **The QA captures** in `qa_reports/` are left untracked for you to decide.
+
+**Where the build differs from the plan, and why:**
+- **B2:** ego-only beams and per-island beam bundles were not built. The light budget alone took the fog from
+  6.41 % to 0.09 %, and islands mode already hides call arcs by default. More would be machinery without a measured
+  need.
+- **C1:** the measurement showed the colours did reach their glyphs. Most glyphs are slate because most functions
+  aren't in the five styled roles. The fix restores a *chosen* colour's saturation, not a global "semantic"
+  material preset.
+- **C2:** package floor decals were left as they were. The new names cover them, so moving the decals had no
+  purpose.
+- **CF-02:** per-node "what it does" badges were not built. Each step's caption carries that, and the hop names say
+  what travels.
+- **A3:** the top column stacks but doesn't collapse low-priority items. With the items that exist it stays under
+  a third of the board's height.
+- **History:** its amber cages are gone; a picked commit glows amber in the same language.
+
+**Found and fixed along the way:**
+- 130 leaked test preference plists.
+- A rubber-band gap: auto-island names were left behind during a live drag.
+- The minimap and walk-through bar ran under the activity bar; they now share one bottom inset.
+- A step without a highlight kept the previous step's.
+- A Swift 6 warning in LegalTextTests.
