@@ -12,6 +12,7 @@ import simd
 /// built board, placement from a projection the caller supplies, so both are tested without a window.
 struct BoardLabelAnchor: Equatable {
     enum Kind: Int, Comparable {
+        case flow = -1                    // what travels along a code-flow hop: always named first
         case channel = 0, package, file   // also the order of precedence when two labels would overlap
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
@@ -26,7 +27,7 @@ struct BoardLabelAnchor: Equatable {
 enum BoardLabels {
     /// How big an object must look (points) before its name is worth the room.
     static func minScreenSize(_ kind: BoardLabelAnchor.Kind) -> CGFloat {
-        switch kind { case .channel: 14; case .package: 22; case .file: 46 }
+        switch kind { case .flow: 0; case .channel: 14; case .package: 22; case .file: 46 }
     }
     static let maxLabels = 40
     static let maxFileCandidates = 300
@@ -118,7 +119,7 @@ enum BoardLabels {
 
     /// The pill's size for `text` (11 pt rounded semibold; an icon for channels and packages).
     static func labelSize(_ text: String, kind: BoardLabelAnchor.Kind) -> CGSize {
-        let icon: CGFloat = kind == .file ? 0 : 14
+        let icon: CGFloat = kind == .file ? 0 : 14   // flow, channel and package pills carry an icon
         return CGSize(width: CGFloat(text.count) * 6.6 + 16 + icon, height: 19)
     }
 }

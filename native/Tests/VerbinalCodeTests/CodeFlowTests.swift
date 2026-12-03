@@ -59,6 +59,7 @@ final class CodeFlowTests: XCTestCase {
         XCTAssertEqual(m.selection, ["file:parse/Parser.swift", "file:parse/Lexer.swift"], "step 1 highlights its nodes")
 
         XCTAssertTrue(a.codeFlowStep("next").contains("step 2 of 2"))
+        XCTAssertTrue(m.selection.isEmpty, "step 2 lights nothing: step 1's highlight is gone")
         XCTAssertTrue(a.codeFlowStep(3).hasPrefix(ToolOutcome.fail("")), "no step 3")
         XCTAssertTrue(a.codeFlowStep("prev").contains("step 1 of 2"))
 

@@ -16,11 +16,11 @@ struct BoardLabelsOverlay: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        if model.showBoardNames, !model.boardLabelAnchors.isEmpty, let camera = model.boardCamera {
+        let anchors = model.flowLabelAnchors + (model.showBoardNames ? model.boardLabelAnchors : [])   // a flow's hops first
+        if !anchors.isEmpty, let camera = model.boardCamera {
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-                    let placed = Self.placed(model.boardLabelAnchors, plates: model.boardLabelPlates, camera: camera,
-                                             viewport: geo.size)
+                    let placed = Self.placed(anchors, plates: model.boardLabelPlates, camera: camera, viewport: geo.size)
                     ZStack(alignment: .topLeading) {
                         ForEach(placed, id: \.anchor.id) { p in
                             Self.pill(p.anchor).position(x: p.rect.midX, y: p.rect.midY)
@@ -61,6 +61,7 @@ struct BoardLabelsOverlay: View {
     @ViewBuilder static func pill(_ a: BoardLabelAnchor) -> some View {
         HStack(spacing: 4) {
             switch a.kind {
+            case .flow: Image(systemName: "arrow.right.circle.fill").accessibilityHidden(true)
             case .channel: Image(systemName: "antenna.radiowaves.left.and.right").accessibilityHidden(true)
             case .package: Image(systemName: "shippingbox").accessibilityHidden(true)
             case .file: EmptyView()
@@ -70,9 +71,11 @@ struct BoardLabelsOverlay: View {
         .font(.system(size: 11, weight: .semibold, design: .rounded))
         .foregroundStyle(a.kind == .file ? Color.white : Color.white.opacity(0.9))
         .padding(.horizontal, 7).frame(height: 19)
-        .background(.black.opacity(a.kind == .file ? 0.5 : 0.62), in: Capsule())
+        .background(a.kind == .flow ? AnyShapeStyle(Color.accentColor.opacity(0.85)) : AnyShapeStyle(.black.opacity(a.kind == .file ? 0.5 : 0.62)),
+                    in: Capsule())
         .fixedSize()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(a.kind == .channel ? "\(a.text) channel" : a.kind == .package ? "\(a.text) package" : a.text)
+        .accessibilityLabel(a.kind == .channel ? "\(a.text) channel" : a.kind == .package ? "\(a.text) package"
+                            : a.kind == .flow ? "\(a.text) travels here" : a.text)
     }
 }

@@ -109,8 +109,9 @@ extension AppActions {
         m.codeFlow = flow
         let step = flow.spec.steps[i]
         if let focus = step.focus { frameCodeFlowNode(focus) }
+        // Each step says what is lit: a step with no highlight clears the last one's, so its focus ribbons don't linger.
         let lit = (step.highlight ?? []).compactMap { canonicalNode($0) }
-        if !lit.isEmpty { m.selection = Set(lit) }
+        if lit.isEmpty { m.clearSelection() } else { m.selection = Set(lit) }
         if let code = step.openCode { _ = openFile(code.path, line: code.line) }
     }
 

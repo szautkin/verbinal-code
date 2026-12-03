@@ -715,6 +715,8 @@ final class AppModel: ObservableObject {
     @Published var lens: ViewLens?
     /// The guided walk-through shown in the lens (CF-03/04), if any.
     @Published var codeFlow: CodeFlowState?
+    /// What travels along the shown step's hops, named at each arc's top (BoardLabelsOverlay).
+    @Published var flowLabelAnchors: [BoardLabelAnchor] = []
     @Published var boardLabelPlates: [BoardLabels.Plate] = []   // the plates that can hide an underground name
     var lastChangedFiles: [String] = []
     func setShowPeople(_ on: Bool) { showPeople = on }

@@ -75,6 +75,7 @@ struct BoardViewport: NSViewRepresentable {
             // put). Hysteresis (±0.05 on the side-on cosine) so orbiting along the boundary can't flap; a
             // live plate drag owns the decal set, so the flip waits for the next tick after it ends.
             renderer.onFrameTick = { [weak coord = context.coordinator] in
+                coord?.animateFlowBeads()   // a code flow's beads travel along its hops (CF-02) — a no-op without one
                 guard let coord, let cam = coord.camera, !coord.platePreviewActive,
                       !coord.packageLabelSource.isEmpty else { return }
                 let side = cos(cam.azimuth - Self.atlasReadAzimuth)
@@ -99,6 +100,10 @@ struct BoardViewport: NSViewRepresentable {
             commitHighlight.halfWidth = 0.055; commitHighlight.brightness = 2.2    // History: amber affected-file cages
             let cycleHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
+            let flowTrack = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            flowTrack.halfWidth = 0.05; flowTrack.brightness = 1.6                 // a code flow's hop arcs (CF-02)
+            let flowBeads = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth, softGlow: true)
+            flowBeads.halfWidth = 0.09; flowBeads.pixelHalfWidth = SIMD2(1.5, 5)   // the beads travelling them: hot, blooming
             let decals = try DecalPass(device: device, colorFormat: hdr, depthFormat: depth)
             let plateGlow = try PlateGlowPass(device: device, colorFormat: hdr, depthFormat: depth)
             let contactShadow = try ContactShadowPass(device: device, colorFormat: hdr, depthFormat: depth)
@@ -111,7 +116,7 @@ struct BoardViewport: NSViewRepresentable {
             // shadow is the deliberate INVERSE: a subtractive dark disc that grounds each plate. (plateGlow is
             // still built/wired so the drag rubber-band keeps compiling; just not rendered.)
             _ = plateGlow
-            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, selectionOutline])
+            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, flowTrack, flowBeads, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -299,6 +304,8 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.selectionOutline = selectionOutline
             context.coordinator.commitHighlight = commitHighlight
             context.coordinator.cycleHighlight = cycleHighlight
+            context.coordinator.flowTrack = flowTrack
+            context.coordinator.flowBeads = flowBeads
             context.coordinator.decalPass = decals
             context.coordinator.plateGlow = plateGlow
             context.coordinator.contactShadow = contactShadow
@@ -420,6 +427,43 @@ struct BoardViewport: NSViewRepresentable {
         rebuildGroupOutlines(coord)
         rebuildVisibleLinks(coord)
         rebuildDecals(coord)
+        rebuildFlow(coord)
+    }
+
+    /// The shown code-flow step's hops (CF-02): an arc per hop from node to node, its beads, and what travels named
+    /// at the arc's top. Rebuilt when the step changes or the board does (the nodes may have moved).
+    private func rebuildFlow(_ coord: Coordinator) {
+        let m = AppModel.shared
+        let sig = m.codeFlow.map { "\($0.spec.title)#\($0.index)#\(version)" } ?? ""
+        guard coord.appliedFlowSig != sig, let dev = coord.device else { return }
+        coord.appliedFlowSig = sig
+        var paths: [FlowHopPath] = []
+        for hop in m.codeFlow?.step?.flow ?? [] {
+            guard let a = Self.flowPoint(hop.from, coord), let b = Self.flowPoint(hop.to, coord) else { continue }
+            paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b),
+                                     color: BoardLayout.groupColor(hop.color, hop.from + "→" + hop.to), label: hop.label))
+        }
+        coord.flowPaths = paths
+        coord.flowTrack?.setSegments(paths.flatMap(FlowPaths.track), device: dev)
+        if paths.isEmpty { coord.flowBeads?.setSegments([], device: dev) }
+        let anchors = paths.enumerated().compactMap { i, p -> BoardLabelAnchor? in
+            guard let label = p.label, let top = p.points.max(by: { $0.y < $1.y }) else { return nil }
+            return BoardLabelAnchor(id: "flow:\(i)", text: label, kind: .flow, point: top, size: 1, weight: 1)
+        }
+        if m.flowLabelAnchors != anchors { DispatchQueue.main.async { m.flowLabelAnchors = anchors } }
+    }
+
+    /// Where a flow names a node: the top of a file or function, an island's centre, or a folder's files' centre.
+    @MainActor static func flowPoint(_ id: String, _ coord: Coordinator) -> SIMD3<Float>? {
+        guard let r = coord.renderer else { return nil }
+        func top(_ b: (mn: SIMD3<Float>, mx: SIMD3<Float>)) -> SIMD3<Float> { SIMD3((b.mn.x + b.mx.x) / 2, b.mx.y, (b.mn.z + b.mx.z) / 2) }
+        if let key = AppActions(model: .shared).islandKey(id) { return r.focusPoint(forID: key) }
+        if let dir = NodeID.dirPath(id) {
+            let ids = Set((AppModel.shared.repo?.files ?? []).map(\.path).filter { $0.hasPrefix(dir + "/") }.map(NodeID.file))
+            return r.boundingBox(ofIDs: ids).map { top((mn: $0.min, mx: $0.max)) }
+        }
+        let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id
+        return (r.focusBox(forID: id) ?? r.focusBox(forID: raw)).map(top)
     }
 
     /// Feed the ambient EdgePass only the links whose kind is visible (per-kind declutter), or none when
@@ -950,6 +994,19 @@ struct BoardViewport: NSViewRepresentable {
         var appliedHighlight: Set<String> = []
         var cycleHighlight: EdgePass?
         var appliedCycles: Set<String> = []
+        var flowTrack: EdgePass?               // the shown code-flow step's hop arcs (CF-02)
+        var flowBeads: EdgePass?               // …and the beads travelling them, re-set every frame
+        var flowPaths: [FlowHopPath] = []
+        var appliedFlowSig = ""
+
+        /// Moves the beads along the hops — once per frame from the renderer's tick; still markers under Reduce Motion.
+        func animateFlowBeads() {
+            guard !flowPaths.isEmpty, let dev = device else { return }
+            let t = Float(CACurrentMediaTime().truncatingRemainder(dividingBy: 10_000))
+            flowBeads?.setSegments(FlowPaths.beads(flowPaths, time: t,
+                                                   reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),
+                                   device: dev)
+        }
         var decalPass: DecalPass?
         var plateGlow: PlateGlowPass?
         var contactShadow: ContactShadowPass?
