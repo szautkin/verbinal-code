@@ -105,12 +105,13 @@ final class SprayDecalTests: XCTestCase {
         XCTAssertFalse(cache.captionTexture(text: "src", muted: false) === t, "bright is its own cache entry")
     }
 
-    // The atlas-label flip: with `flipped`, a MUTED faceUp label (the cartographic island name on the
-    // sea) yaws exactly 180° in place; a user's bright floor caption is PAINT and must not move.
-    func testAtlasLabelFlipYawsOnlyMutedCaptions() throws {
+    // The atlas-label flip: with `flipped`, an ATLAS label (an island's name on the sea — muted or the person's
+    // own) yaws exactly 180° in place to face the reader; a faceUp decal that isn't one is PAINT and must not move.
+    func testAtlasLabelFlipYawsOnlyAtlasLabels() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
         let cache = SprayTextureCache(device: device)
-        let atlas = PackageLabel(center: SIMD3<Float>(3, 0.04, 7), half: 2, text: "docs", faceUp: true, muted: true)
+        let atlas = PackageLabel(center: SIMD3<Float>(3, 0.04, 7), half: 2, text: "docs", faceUp: true, muted: false,
+                                 owner: "base:docs", atlas: true)
         let user = PackageLabel(center: SIMD3<Float>(-4, 0.04, 1), half: 3, text: "mine", faceUp: true, muted: false)
 
         let plain = BoardViewport.packageDecals(from: [atlas, user], cache: cache, flipped: false)
@@ -125,7 +126,7 @@ final class SprayDecalTests: XCTestCase {
             XCTAssertEqual(simd_distance(turned[0].model[c], expectedAtlas[c]), 0, accuracy: 1e-5,
                            "the atlas label yaws exactly 180° in place (column \(c))")
             XCTAssertEqual(simd_distance(turned[1].model[c], plain[1].model[c]), 0, accuracy: 1e-5,
-                           "the user caption never reorients (column \(c))")
+                           "paint that is not a map label never reorients (column \(c))")
         }
     }
 

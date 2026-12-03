@@ -540,7 +540,9 @@ struct BoardViewport: NSViewRepresentable {
                 // (DecalPass.Decal is a Render-layer type, so the membership test rides via foot.contains here
                 // rather than a PlateRide overload, but it's the SAME footprint as the links/glows.)
                 // billboard: PROPAGATED — the rubber-band used to reset it, which would flatten a billboard decal mid-drag.
-                return foot.contains(c.x, c.z) ? DecalPass.Decal(model: xf * d.model, texture: d.texture, billboard: d.billboard) : d
+                // An island's name lies on the water beside it, outside the footprint: it rides by OWNER.
+                return foot.contains(c.x, c.z) || d.owner == mod
+                    ? DecalPass.Decal(model: xf * d.model, texture: d.texture, billboard: d.billboard, owner: d.owner) : d
             })
         }
         // The plate's light-pool AND its contact shadow ride too (both are separate per-plate overlays, not
@@ -686,12 +688,12 @@ struct BoardViewport: NSViewRepresentable {
                 // it stays painted on the surface as the island moves/tilts. Muted = auto-base default
                 // name; bright = user-authored (a named island still reads as "mine").
                 guard let tex = cache?.captionTexture(text: label.text, muted: label.muted) else { return nil }
-                let flip = (flipped && label.muted)
+                let flip = (flipped && label.atlas)   // a map label turns to face the reader
                     ? rotationMatrix(simd_quatf(angle: .pi, axis: SIMD3<Float>(0, 1, 0)))
                     : matrix_identity_float4x4
                 return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
                                               * flip * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
-                                       texture: tex)
+                                       texture: tex, owner: label.owner)
             }
             guard let tex = cache?.texture(text: label.text, colorIndex: 6) else { return nil }
             // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble

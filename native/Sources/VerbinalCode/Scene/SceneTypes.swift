@@ -85,6 +85,9 @@ struct PackageLabel {
     var rotation: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)   // the plate's tumble (stored quat) → label stays rigid on its package
     var faceUp: Bool = false   // false = package label under the board (reads from below); true = slab name caption floating ON its island (reads from above)
     var muted: Bool = false    // faceUp only: auto-base name (dim slate) vs user-authored name (bright) — a NAMED-by-me island still reads as "mine"
+    var owner: String? = nil   // the plate key an island's name belongs to: it rides that island (drag, move) by KEY, not by position —
+                               // an atlas label lies on the water beside its island, outside the footprint a position test would use
+    var atlas: Bool = false    // printed on the water in front of its island (never under its buildings); turns to face the reader
 }
 
 // A custom slab's free-zone footprint (RTS-style): the island renders at THIS centre + radius regardless of

@@ -432,10 +432,10 @@ enum BoardScene {
     private static func applyPlateRotations(_ r: BoardBuildRequest, _ layout: LayoutPlan, in s: BuildState) {
         // Footprint pad + membership now live in PlateFootprint (the SSOT shared with the live-drag
         // instance/overlay previews) — so the `margin=3` literal exists once, not three times.
-        let rotated: [(R: simd_float4x4, q: simd_quatf, foot: PlateFootprint)] =
+        let rotated: [(key: String, R: simd_float4x4, q: simd_quatf, foot: PlateFootprint)] =
             r.rotations.compactMap { (mod, q) in
                 guard q.isMeaningfulRotation, let center = layout.plateCenters[mod], let b = layout.plateBounds[mod] else { return nil }
-                return (Self.rotationAbout(center, q), q, PlateFootprint(rect: b))
+                return (mod, Self.rotationAbout(center, q), q, PlateFootprint(rect: b))
             }
         if rotated.isEmpty { return }
         func plate(_ x: Float, _ z: Float) -> (R: simd_float4x4, q: simd_quatf)? {   // first plate whose footprint holds (x,z)
@@ -475,7 +475,11 @@ enum BoardScene {
         // built), so a caption stays stuck to its package face — not detaching (frozen) nor keeping a
         // world-fixed heading while the package spins under it (the "labels rotate independently" bug).
         for i in s.packageLabels.indices {
-            if let pr = plate(s.packageLabels[i].center.x, s.packageLabels[i].center.z) {
+            // An island's name rides ITS island (by owner) — it lies on the water beside it, maybe inside a
+            // neighbour's footprint, so position alone would hand it to the wrong plate. Others go by position.
+            let label = s.packageLabels[i]
+            let owned = label.owner.map { key in rotated.first { $0.key == key }.map { (R: $0.R, q: $0.q) } }
+            if let pr = owned ?? plate(label.center.x, label.center.z) {
                 s.packageLabels[i].center = plateRidePoint(pr.R, s.packageLabels[i].center)
                 s.packageLabels[i].rotation = pr.q.stored   // slab captions ride the plate too → the name sits FLAT on the island, tumbling with it
             }
@@ -956,30 +960,26 @@ enum BoardScene {
             let gc = district * (focused ? 0.30 : isHub ? 0.24 : 0.18)   // dimmed islands pool dimmer; the hub anchors a touch warmer
             plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - scale.y - 0.15, rect.centerZ, scale.x * 0.42),
                                         color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
-            // The slab's NAME, lying flat over its island so you can tell which island is which slab. Only user
-            // slabs are captioned (auto-bases stay anonymous → a NAMED island reads as "mine"). It floats a bit
-            // above the glyph carpet and is sized to the island, world-flat (rendered with faceUp in BoardViewport).
+            // The island's NAME is printed like a map label on the water just in FRONT of it — never on the plate,
+            // where its own buildings covered it (QA-04: "MCP & AGENT" ran through the glyph carpet). A name the
+            // person gave (a slab, a renamed island) prints in bright ink, an automatic one muted, so "named by me"
+            // still reads at a glance. Both belong to their island (`owner`): they ride it when it moves.
             let side = min(scale.x, scale.z) * 0.62
-            if let caption = plateCaptions[mod] {
-                // The island's NAME sprayed FLAT on its floor (a graffiti decal painted on the surface,
-                // not a 3-D billboard) — sized to fill most of the octagon, a hair above the top face.
-                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, rect.centerZ),
-                                                  half: side, text: caption, faceUp: true))
-            } else if let auto = plateAutoCaptions[mod] {
-                // An UN-NAMED auto-base gets its clustering name as an ATLAS LABEL — printed on the "sea"
-                // just south of the island, never under the glyph carpet (a floor caption centered on the
-                // plate hides beneath the boxes). Muted light ink (vs the bright user floor caption above)
-                // keeps the named-by-me distinction while the archipelago is readable on first load.
-                let half = side * (isHub ? 0.58 : 0.5)   // the hub's name prints a touch larger
-                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04,
-                                                                       rect.z + rect.d + half * 0.55),
-                                                  half: half, text: auto, faceUp: true, muted: true))
+            let front = rect.z + rect.d                       // the plate's front edge (the default read direction)
+            var nameBottom = front
+            if let name = plateCaptions[mod] ?? plateAutoCaptions[mod] {
+                let mine = plateCaptions[mod] != nil
+                let half = side * (mine ? 0.62 : isHub ? 0.58 : 0.5)   // a name the person gave prints largest; the hub's a touch larger
+                let z = front + half * 0.55
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, z), half: half, text: name,
+                                                  faceUp: true, muted: !mine, owner: mod, atlas: true))
+                nameBottom = z + half * 0.5
             }
             if let sub = plateSubcaptions[mod] {
-                // The CAPTION — a smaller second line sprayed UNDER the name (offset toward the island's
-                // front edge; when there is no name it still sits low, like a signature on the floor).
-                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, rect.centerZ + side * 0.55),
-                                                  half: side * 0.45, text: sub, faceUp: true))
+                // The CAPTION — a smaller second line under the name, on the water too (a signature under the title).
+                let half = side * 0.3
+                packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, nameBottom + half * 0.45),
+                                                  half: half, text: sub, faceUp: true, owner: mod, atlas: true))
             }
         }
     }

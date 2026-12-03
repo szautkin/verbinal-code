@@ -344,13 +344,14 @@ final class BoardSceneTests: XCTestCase {
         if let b = bySrc, let d = byDocs {
             XCTAssertLessThan(d.half, b.half, "the muted atlas label is smaller than a user caption")
         }
-        // The atlas label sits on the sea BESIDE its island (south of the plate), never under the glyph
-        // carpet; the user caption stays painted ON the plate.
+        // Both names sit on the sea BESIDE their island (south of the plate), never under the glyph carpet —
+        // the user's name too (QA-04: a name painted on the plate was buried under its own buildings).
         if let d = byDocs, let plate = board.plateBounds["base:docs"] {
             XCTAssertGreaterThan(d.center.z, plate.z + plate.d, "auto label prints south of the island edge")
         } else { XCTFail("docs plate bounds missing") }
         if let b = bySrc, let plate = board.plateBounds["base:src"] {
-            XCTAssertTrue(b.center.z > plate.z && b.center.z < plate.z + plate.d, "user caption stays on the plate")
+            XCTAssertGreaterThan(b.center.z, plate.z + plate.d, "the user's name prints south of the island edge too")
+            XCTAssertEqual(b.owner, "base:src", "and belongs to its island")
         } else { XCTFail("src plate bounds missing") }
     }
 
