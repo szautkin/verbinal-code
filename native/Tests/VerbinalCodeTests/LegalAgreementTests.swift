@@ -78,6 +78,7 @@ final class LegalTextTests: XCTestCase {
         XCTAssertEqual(Self.words(LegalText.english.plainText), Self.words(Self.markdown))
     }
 
+    @MainActor
     func testTheDateIsThePublishedOne() {
         XCTAssertTrue(Self.markdown.contains("**Last updated: \(LegalText.lastUpdated)**"))
         XCTAssertEqual(LegalAgreementService.currentVersion, LegalText.version)

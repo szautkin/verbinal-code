@@ -186,7 +186,7 @@ struct SlabsPanel: View {
 /// One custom slab with every control visible (no hide-behind-expand): recolour, rename, filter (contains /
 /// under), reshape, reprioritise, delete. "Files" focuses its island on the board and lists its files. Rule
 /// text is local @State committed on Enter so typing doesn't rebuild the board on every keystroke.
-private struct SlabRow: View {
+struct SlabRow: View {
     @ObservedObject var model: AppModel
     let slab: Slab
     let fileCount: Int
@@ -208,7 +208,7 @@ private struct SlabRow: View {
                 ColorPicker("", selection: Binding(
                     get: { BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor },
                     set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { model.setSlabColor(slab.id, hex) } }))
-                    .labelsHidden().frame(width: 28)
+                    .labelsHidden().fixedSize()   // the well at its own size: a 28 pt frame let it spill over the name (QA-09)
                 TextField("name", text: $name).textFieldStyle(.plain).font(.panelRowSubtitle)
                     .onSubmit { model.renameSlab(slab.id, name.isEmpty ? slab.name : name) }
                 MadeByBadge(model: model, key: slab.id)
@@ -218,8 +218,10 @@ private struct SlabRow: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Delete slab — its files return to their default islands")
             }
             HStack(spacing: 6) {
-                ruleField("contains", $contains, "e.g. .test.")
-                ruleField("under", $under, "e.g. src/hooks")
+                // `under` names the folder — the part that tells slabs apart — so it takes the room, and when it
+                // doesn't fit it loses its START, never the leaf (`…/VerbinalCode/MCP`). (QA-09)
+                ruleField("contains", $contains, "e.g. .test.").frame(width: 112)
+                ruleField("under", $under, "e.g. src/hooks", keepEnd: true)
             }
             HStack(spacing: 8) {
                 Picker("", selection: Binding(get: { model.plateShape(for: slab.id) },
@@ -257,10 +259,12 @@ private struct SlabRow: View {
         .onChange(of: slab.rule?.under) { _, u in under = u ?? "" }
     }
 
-    private func ruleField(_ label: String, _ text: Binding<String>, _ hint: String) -> some View {
+    private func ruleField(_ label: String, _ text: Binding<String>, _ hint: String, keepEnd: Bool = false) -> some View {
         HStack(spacing: 3) {
-            Text(label).font(.cadCaption).foregroundStyle(.secondary)
+            Text(label).font(.cadCaption).foregroundStyle(.secondary).fixedSize()
             TextField(hint, text: text).textFieldStyle(.roundedBorder).controlSize(.small)
+                .truncationMode(keepEnd ? .head : .tail)
+                .help(text.wrappedValue.isEmpty ? hint : text.wrappedValue)
                 .onSubmit { commitRule() }
         }
     }
@@ -295,7 +299,7 @@ private struct DefaultIslandRow: View {
                 ColorPicker("", selection: Binding(
                     get: { BoardLayout.groupColor(model.overlay.baseColors[base.id], base.id).swiftColor },
                     set: { c in let hex = SlabsPanel.hexString(c); DispatchQueue.main.async { model.setIslandColor(base.id, hex) } }))
-                    .labelsHidden().frame(width: 28)
+                    .labelsHidden().fixedSize()
                     .help("Island colour — overrides the automatic district tint")
                 Image(systemName: base.isHub ? "sun.max.fill" : "hexagon.fill")
                     .foregroundStyle(base.isHub ? Color.orange : Color.secondary).frame(width: 18)
