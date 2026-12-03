@@ -2923,11 +2923,21 @@ final class AppModel: ObservableObject {
     }
 
     /// Switch between function-level and file-level board granularity.
+    /// The selection carries across the switch (QA-08: it used to be cleared — five chosen files gone on a view
+    /// change the person didn't mean as "deselect"). Going to Files, a selected function becomes its file; going to
+    /// Functions, files stay files (they're on that board too).
     func toggleViewMode() {
         viewMode = viewMode.toggled
-        selectedFocusID = nil   // focus keys differ between modes
-        selection = []          // pick ids change between modes
+        selection = Self.selection(selection, carriedTo: viewMode)
+        if viewMode == .file, let fn = selectedFunction {   // the focused function isn't on the file board: focus its file
+            selectedFunction = nil; selectedPath = fn.filePath; selectedFocusID = fn.filePath
+        }
         sceneVersion += 1       // rebuild the board at the new granularity
+    }
+    /// What a selection becomes on the other board. Pure, so it's tested without a board.
+    nonisolated static func selection(_ ids: Set<String>, carriedTo mode: ViewMode) -> Set<String> {
+        guard mode == .file else { return ids }
+        return Set(ids.map { id in NodeID.functionID(id) != nil ? (NodeID.fileOf(id).map(NodeID.file) ?? id) : id })
     }
 
     // MARK: selection (board click / marquee / MCP all funnel here)
