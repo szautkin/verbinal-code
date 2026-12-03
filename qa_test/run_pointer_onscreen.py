@@ -5,7 +5,8 @@ Verbinal Code — the pointing tools ON SCREEN (plan D, verified live 2026-12-02
 The unit tests read windows the test process makes; this drives the REAL app through a REAL bridge, as an assistant
 does: list_ui_targets, the toolbar's hand tags, point_at_ui (a tag, words, an area), show_ui_hints, open_ui/close_ui
 on popovers ("Lights", the robot's "AI Agent"), Settings, select_ui, the Inspector, clear_ui_hints, list_events.
-It launches its own app (VERBINAL_MCP=1, VERBINAL_MCP_AUTOAPPROVE=1) on a throwaway repo unless --repo is given.
+It launches its own app (VERBINAL_MCP=1, VERBINAL_MCP_AUTOAPPROVE=1, VERBINAL_TERMS_ACCEPTED=1 — the dev build only)
+on a throwaway repo unless --repo is given.
 
 Needs the person's screen: unlocked, with this app allowed to show windows. macOS's accessibility service does not
 answer while the screen is locked — the harness says so and exits 3.
@@ -29,7 +30,7 @@ ICON_WORDS = ("Light Bulb", "Question Mark", "Split View", "Cursor Arrow", "Grid
 class Run:
     def __init__(self, binary, repo, scratch):
         self.scratch, self.results, self.sampled, self.next_id = scratch, [], None, 100
-        env = {**os.environ, "VERBINAL_MCP": "1", "VERBINAL_MCP_AUTOAPPROVE": "1"}
+        env = {**os.environ, "VERBINAL_MCP": "1", "VERBINAL_MCP_AUTOAPPROVE": "1", "VERBINAL_TERMS_ACCEPTED": "1"}
         self.app = subprocess.Popen([binary, "--repo", repo], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.inbox, self.lock = [], threading.Lock()
         self.bridge = None

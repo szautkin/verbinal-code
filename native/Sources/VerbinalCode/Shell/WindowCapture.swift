@@ -47,6 +47,9 @@ enum WindowCapture {
     /// the buttons) on top, as the person sees them.
     private static func compositeBoard(into rep: NSBitmapImageRep, window: NSWindow, frameView: NSView) {
         let model = AppModel.shared
+        // Under the Terms gate the board is covered: its opaque backdrop is then "the most common colour", and the board
+        // would be painted over the gate — a picture of what the person cannot see (seen 2026-12-02).
+        guard LegalAgreementService.shared.hasAcceptedCurrent else { return }
         guard let board = model.boardView, board.window === window, let proxy = model.boardRenderProxy else { return }
         let rect = board.convert(board.bounds, to: frameView)
         let scale = Double(rep.pixelsWide) / Double(frameView.bounds.width)

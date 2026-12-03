@@ -35,7 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SessionLogStore.shared.applyRetention(isOpen: { SessionApprovals.shared.approval(for: $0) != nil })
         AppModel.shared.startMCPIfEnabled()
 
-        let content = NSHostingView(rootView: ContentView())
+        // The Terms gate (Verbinal's) covers the app until the person accepts the current Terms of Use.
+        let content = NSHostingView(rootView: TermsGated(legal: .shared) { ContentView() })
         window = NSWindow(
             // Generous first canvas (fits a 1440×900 laptop with margin): the 3-D board is the product —
             // at 1100×720 minus the right panel it opened as a ~760pt squarish porthole. Autosaved frame
@@ -53,6 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // document-style subtitle carrying the open repo's name.
         window.toolbar = AppToolbarController.shared.makeToolbar()
         window.toolbarStyle = .unified
+        // The toolbar is AppKit's, outside the gate: hidden while the Terms wait, back once they are accepted.
+        TermsGateChrome.apply(accepted: LegalAgreementService.shared.hasAcceptedCurrent, to: window)
+        LegalAgreementService.shared.$acceptedVersion
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in TermsGateChrome.apply(accepted: LegalAgreementService.shared.hasAcceptedCurrent, to: self?.window) }
+            .store(in: &subs)
         AppModel.shared.$repo
             .receive(on: RunLoop.main)
             .sink { [weak self] r in self?.window?.subtitle = r.map { ($0.root as NSString).lastPathComponent } ?? "" }

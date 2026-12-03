@@ -2,8 +2,9 @@
 
 **Last updated: 2026-12-02**
 
-<!-- Source of truth for https://verbinal.com/verbinal-code/terms (EN) and its /fr/ mirror. One paragraph depends on a
-     decision only the owner makes: see "Decision 1" in publishing/README.md. -->
+<!-- Source of truth for https://verbinal.com/verbinal-code/terms (EN) and its /fr/ mirror, published 2026-12-02 — and for
+     the Terms the app asks every person to accept (native/Sources/VerbinalCode/Legal/LegalText.swift; LegalTextTests
+     keeps the two the same). A material change here means a new LegalText.version, so everyone is asked again. -->
 
 These terms cover your use of Verbinal Code (“the app”), a macOS developer tool by Serhii Zautkin (“we”). By installing
 or using the app you agree to them.
@@ -14,15 +15,9 @@ If you got Verbinal Code from the Mac App Store, Apple's [Licensed Application E
 Agreement](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/) applies to that copy. These terms add to
 it; where the two differ, Apple's agreement governs the App Store copy.
 
-<!-- DECISION 1 — keep exactly ONE of the two paragraphs below and delete the other (and these comments). -->
-<!-- A: the source code is public -->
 **Source code.** The app's source code is available under the [Mozilla Public License
-2.0](https://www.mozilla.org/MPL/2.0/) at `<public repository URL>`. These terms do not limit any right that licence
-gives you over the source code.
-<!-- B: the source code stays private -->
-**Source code.** The app's source code is not published. Do not copy, modify, redistribute or reverse-engineer the app,
-except as Apple's agreement or the law allows.
-<!-- /DECISION 1 -->
+2.0](https://www.mozilla.org/MPL/2.0/) at [github.com/szautkin/verbinal-code](https://github.com/szautkin/verbinal-code).
+These terms do not limit any right that licence gives you over the source code.
 
 ## Your code stays yours
 

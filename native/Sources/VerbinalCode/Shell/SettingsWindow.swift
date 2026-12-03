@@ -186,6 +186,8 @@ struct AgentSettingsTab: View {
 // MARK: - About
 
 struct AboutSettingsTab: View {
+    @State private var showTerms = false
+
     var body: some View {
         VStack(spacing: 10) {
             Spacer()
@@ -203,9 +205,13 @@ struct AboutSettingsTab: View {
             HStack(spacing: 12) {
                 Button("Verbinal Code Help") { NSWorkspace.shared.open(AppLinks.help) }
                 Button("Privacy Policy") { NSWorkspace.shared.open(AppLinks.privacy) }
+                Button(LegalText.english.termsLink) { showTerms = true }   // the Terms the person accepted, in the app
+                    .pointable("settings.about.terms", opens: "Terms of Use")
                 Button("Report an Issue") { NSWorkspace.shared.open(AppLinks.reportIssue) }
             }
             .padding(.top, 6)
+            .sheet(isPresented: $showTerms) { LegalDocumentSheet() }
+            .uiPresented("Terms of Use", .sheet, isPresented: $showTerms)   // open_ui / close_ui "Terms of Use"
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

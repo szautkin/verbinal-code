@@ -10,10 +10,10 @@ It is written for two readers:
 
 | File | Becomes | Status |
 |---|---|---|
-| `product-page.md` | `https://verbinal.com/verbinal-code` (+ `/fr/…`), the App Store **Marketing URL** | update the drafted page |
-| `privacy-policy.md` | `https://verbinal.com/verbinal-code/privacy` (+ `/fr/…`), the App Store **Privacy Policy URL** | update the drafted page |
-| `support.md` | `https://verbinal.com/verbinal-code/support` (+ `/fr/…`), the App Store **Support URL** | update the drafted page |
-| `terms-of-use.md` | `https://verbinal.com/verbinal-code/terms` (+ `/fr/…`) | **new page**; needs Decision 1 first |
+| `product-page.md` | `https://verbinal.com/verbinal-code` (+ `/fr/…`), the App Store **Marketing URL** | live |
+| `privacy-policy.md` | `https://verbinal.com/verbinal-code/privacy` (+ `/fr/…`), the App Store **Privacy Policy URL** | live |
+| `support.md` | `https://verbinal.com/verbinal-code/support` (+ `/fr/…`), the App Store **Support URL** | live |
+| `terms-of-use.md` | `https://verbinal.com/verbinal-code/terms` (+ `/fr/…`), and the Terms the app asks people to accept | live |
 | `app-store-connect.md` | the App Store Connect fields (not a web page) | ready |
 
 The app links to `/verbinal-code/support` and `/verbinal-code/privacy` itself, through `AppLinks` in
@@ -71,29 +71,25 @@ the branch onto `main` first.
 
 ## Decisions only the owner makes
 
-1. **Is the source code public?** The app says it is open source:
-   - About and Settings ▸ About say “Open source under the Mozilla Public License 2.0 — see the LICENSE file”
-     (`AppInfo.licenseLine`);
-   - Info.plist's copyright line says “Licensed under MPL-2.0”;
-   - `native/README.md` says the same.
+Status 2026-12-02: the pages are **live** on verbinal.com (EN + FR: product, privacy, support, terms), and the app
+asks every person to accept the same Terms on first launch (Verbinal's gate, `native/Sources/VerbinalCode/Legal/`).
 
-   But this repository is **private**, and `LICENSE` is not in the app bundle, while Verbinal's repository
-   (canfar-macos) is public. The two paths:
-   - **Publish the source** before release. Every claim stays true, and the terms take paragraph A with the
-     repository URL.
-   - **Keep it private.** The terms take paragraph B, and the app's three MPL lines change (a small code change; ask
-     for it).
-
-   Decide before the Terms page goes live.
-2. **Push `verbinal-landing`**, which deploys verbinal.com. The App Store needs the Support and Privacy URLs live
-   before submission.
+1. ~~Is the source code public?~~ **Decided: yes (paragraph A)** — the live Terms say the source is available under
+   MPL-2.0 at github.com/szautkin/verbinal-code, and so do the app's About and its accepted Terms. **Open:** the
+   repository is still private, so that link answers 404 until it is made public (GitHub ▸ Settings ▸ General ▸
+   Danger Zone ▸ Change visibility). A history scan on 2026-12-02 found no keys, tokens or credential files in any
+   commit; commit metadata will show the author addresses used (a hostname-based one and a personal one).
+2. ~~Push `verbinal-landing`~~ **Done** — published 2026-12-02.
 3. **Price:** free or paid. App Store Connect ▸ Pricing; nothing in the kit depends on it.
-4. **The home page link:** whether, and when, verbinal.com's home page links to Verbinal Code. The drafts do not
-   touch it.
+4. **The home page link:** whether, and when, verbinal.com's home page links to Verbinal Code.
 5. **Apple silicon only, or universal.** The pages say Apple silicon. A universal build means testing on an Intel Mac
    first, then changing the requirement lines. `PublishedClaimsTests` fails until the pages say so.
 6. **Optional: a lawyer's read** of the terms and privacy policy. They are written plainly and checked against the
    code, but they are not legal advice.
+
+**Changing the Terms later:** edit `terms-of-use.md`, then the same words in `LegalText.swift` (`LegalTextTests`
+fails until they match), and raise `LegalText.version` if the change is material: everyone is asked to accept again
+on their next launch.
 
 ## Claims and where they are true
 

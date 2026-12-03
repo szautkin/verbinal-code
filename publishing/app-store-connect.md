@@ -124,8 +124,9 @@ There is no TLS, because the app has no networking code.
 >    panel. It then merges one entry into `claude_desktop_config.json`: a `.bak` backup is kept first, other keys are
 >    preserved, and the write is atomic. The entry points at this app's own signed binary in `mcp` mode. Nothing is
 >    downloaded or installed. For other assistants, the app only shows a snippet for the user to copy.
-> 6. **To test:** launch the app, choose File ▸ Open Folder…, and select any folder of source code. The 3D board
->    assembles. The right-panel tabs show the editor, search and history. Settings ▸ AI Agent shows the assistant
+> 6. **To test:** launch the app and accept the Terms of Use it shows on first launch (tick the box, then I Agree;
+>    the same Terms are published at verbinal.com/verbinal-code/terms). Then choose File ▸ Open Folder…, and select
+>    any folder of source code. The 3D board assembles. The right-panel tabs show the editor, search and history. Settings ▸ AI Agent shows the assistant
 >    controls; using them needs a separate MCP client app, which is not required to review the app.
 > 7. Very large folders (tens of thousands of files) open in stages: a structural preview first, then the full map.
 >    All of this is computed locally.

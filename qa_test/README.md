@@ -18,7 +18,8 @@ Test that **every MCP tool** works, on **any repo** — and that it stays fast, 
 2. **Run the app** and **enable the MCP server**: Settings → **"Allow external AI agents"** (it's opt-in; once on, the app advertises the App-Group socket sidecar the bridge needs). Open a repo (or pass `--repo`).
    The harness starts an assistant **session** first (`start_session`), which the app asks you to allow in its
    "An assistant wants to start a session" window. For unattended runs, launch the **dev binary** with
-   `VERBINAL_MCP_AUTOAPPROVE=1` (e.g. `VERBINAL_MCP=1 VERBINAL_MCP_AUTOAPPROVE=1 native/.build/debug/VerbinalCode`):
+   `VERBINAL_MCP_AUTOAPPROVE=1` (e.g. `VERBINAL_MCP=1 VERBINAL_MCP_AUTOAPPROVE=1 VERBINAL_TERMS_ACCEPTED=1 native/.build/debug/VerbinalCode`;
+   the last takes the Terms of Use as accepted, so the gate does not cover the window — dev build only):
    it allows sessions without asking and says so in their log. The packaged app never does.
 3. **(Optional) editing:** pass `--edit` to also test `apply_edit`/`save_file` (on a throwaway file). Code edits are always listed now, but they wait for the person ("Edit code: Ask me") — for an unattended run use the dev binary with `VERBINAL_MCP_AUTOAPPROVE=1`, which applies every change without asking and logs that it did. Changes take a `why`; the harnesses supply one.
 

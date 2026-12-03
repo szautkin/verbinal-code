@@ -260,6 +260,8 @@ means no tool does it, on purpose — the reason is given.
 | Settings ▸ AI Agent ▸ every section | see *The person's side* above — the switch, permissions, sessions and autonomy are the person's; logs: `get_session_log`, `explain_log_entry`, `export_session_log`, `delete_session_logs`, `list_session_logs`; the AI Guide: `list_guide_tools`, `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` | read; change |
 | Settings ▸ MCP Clients | — the person's: setting up a client is done from outside an assistant's session | — |
 | Assistant Session window ▸ Allow, Deny | `start_session` asks; the answer is the person's alone | — |
+| The Terms of Use gate (first launch, and whenever the Terms change) ▸ the agree box, I Agree, Quit | — the person's alone: no tool ticks the box (`select_ui` selects tabs, segments, rows — never a toggle) | — |
+| Settings ▸ About ▸ Terms of Use (the Terms the person accepted, read-only) | `open_ui` / `close_ui` "Terms of Use" | view |
 | Pending Changes ▸ Apply, Reject | `list_proposals`, `get_proposal`, `withdraw_proposal`; `list_events` says when it is decided | read |
 | Your own change, taken back | `undo_last_change` | change: Remove what an assistant made |
 | Where the person is, shown | `list_ui_targets`, `point_at_ui`, `show_ui_hints`, `clear_ui_hints`, `select_ui`, `open_ui`, `close_ui`, `copy_to_clipboard` | read; view |
