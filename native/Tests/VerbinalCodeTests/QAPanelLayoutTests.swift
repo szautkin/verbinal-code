@@ -88,21 +88,56 @@ final class QAPanelLayoutTests: XCTestCase {
     func testTheCodeHeaderNeverCutsTheFileName() async throws {
         try await AXReadable.require()
         let path = "native/Sources/VerbinalCode/App/AppModel.swift"
-        func header() -> some View {
-            HStack(spacing: 6) {
-                PathTitle(path: path).layoutPriority(1)
-                Spacer()
-                Text("Ln 120, Col 4").font(.cadCaption)
-            }
-        }
+        func header() -> some View { Self.codeHeader(path: path) }   // the REAL header line, not a stand-in (QA2-01)
         let wide = await readOnScreen(header(), width: 900)
-        let narrow = await readOnScreen(header(), width: 230)
+        let narrow = await readOnScreen(header(), width: RightPanelMinWidth.value)
         let wideName = try XCTUnwrap(wide.first { $0.name == "AppModel.swift" }?.frame)
         let narrowName = try XCTUnwrap(narrow.first { $0.name == "AppModel.swift" }?.frame,
                                        "the name is its own text: \(narrow.compactMap(\.name))")
-        XCTAssertEqual(narrowName.width, wideName.width, accuracy: 0.5, "the name keeps its full width at 230 pt")
+        XCTAssertEqual(narrowName.width, wideName.width, accuracy: 0.5, "the name keeps its full width at the panel's narrowest")
         let wideFolder = try XCTUnwrap(wide.first { $0.name == "native/Sources/VerbinalCode/App/" }?.frame)
         let narrowFolder = try XCTUnwrap(narrow.first { $0.name == "native/Sources/VerbinalCode/App/" }?.frame)
         XCTAssertLessThan(narrowFolder.width, wideFolder.width, "the folder is what gives way")
     }
+
+    /// The app's code header line with a busy state: a function selected, a caret deep in the file, the jump bar.
+    static func codeHeader(path: String) -> some View {
+        CodeHeaderLine(path: path, function: "applyGitWorking(_:forRoot:generation:)  ·  L1120–1188",
+                       caret: (line: 1204, col: 37)) {
+            EmptyView()
+        } trailing: {
+            Menu { Button("run") {} } label: { Label("313", systemImage: "function").font(.cadCaption) }
+                .menuStyle(.borderlessButton)
+        }
+    }
+
+    /// QA2-01: however narrow the panel, the header stays ONE line — its readouts never fold into a column. (Pass 1's
+    /// fix gave the path priority; the caret readout then wrapped a character per line and the header grew 8 lines.)
+    func testTheCodeHeaderStaysOneLine() {
+        for width: CGFloat in [900, 360, RightPanelMinWidth.value] {
+            let (window, hosting) = Self.host(Self.codeHeader(path: "native/Sources/VerbinalCode/App/AppModel.swift"), width: width)
+            defer { window.close() }
+            XCTAssertLessThanOrEqual(hosting.fittingSize.height, 32, "the header is one line at \(width) pt")
+        }
+    }
+
+    /// …and the caret readout is whole at its natural width, beside a whole file name.
+    func testTheCaretReadoutIsWholeInANarrowHeader() async throws {
+        try await AXReadable.require()
+        let path = "native/Sources/VerbinalCode/App/AppModel.swift"
+        let wide = await readOnScreen(Self.codeHeader(path: path), width: 900)
+        let narrow = await readOnScreen(Self.codeHeader(path: path), width: RightPanelMinWidth.value)
+        let caretWide = try XCTUnwrap(wide.first { $0.name == "Ln 1204, Col 37" }?.frame)
+        let caretNarrow = try XCTUnwrap(narrow.first { $0.name == "Ln 1204, Col 37" }?.frame,
+                                        "the caret readout is one text: \(narrow.compactMap(\.name))")
+        XCTAssertEqual(caretNarrow.width, caretWide.width, accuracy: 0.5, "never squeezed")
+        XCTAssertEqual(caretNarrow.height, caretWide.height, accuracy: 0.5, "never folded onto more lines")
+        let nameWide = try XCTUnwrap(wide.first { $0.name == "AppModel.swift" }?.frame)
+        let nameNarrow = try XCTUnwrap(narrow.first { $0.name == "AppModel.swift" }?.frame)
+        XCTAssertEqual(nameNarrow.width, nameWide.width, accuracy: 0.5, "the file name stays whole too")
+    }
 }
+
+
+/// The code panel's narrowest width — the right panel's minimum (`RightPanel.swift`): what a header must fit.
+enum RightPanelMinWidth { static let value: CGFloat = 340 }
