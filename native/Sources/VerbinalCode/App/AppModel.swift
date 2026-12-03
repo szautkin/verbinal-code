@@ -1174,7 +1174,7 @@ final class AppModel: ObservableObject {
     @Published var commits: [Commit] = []
     @Published var selectedCommit: Commit?
     @Published var commitAffectedFiles: [String] = []   // every path the selected commit touched
-    @Published var highlightedFiles: Set<String> = []   // affected files on the board → amber-outlined
+    @Published var highlightedFiles: Set<String> = []   // affected files on the board → they glow amber (the git glow, code 5)
     // Dependency-cycle diagnostic overlay: when on, files in a call-graph cycle are outlined (magenta).
     // Recomputed whenever the analysis changes (sceneVersion didSet) so it tracks live edits.
     @Published var cycleFiles: Set<String> = []

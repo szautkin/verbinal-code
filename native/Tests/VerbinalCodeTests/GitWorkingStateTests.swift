@@ -82,3 +82,39 @@ final class GitWorkingStateTests: XCTestCase {
         XCTAssertEqual(s.functions, [fns["a.swift"]![1].id: .unstaged], "only two() changed")
     }
 }
+
+/// GIT-03/04: what the board glows with, and the glow over MCP.
+@MainActor
+final class GitGlowControlTests: XCTestCase {
+    func testHistoryReplacesTheWorkingTreeAndOffIsOff() {
+        var w = GitWorkingState(); w.files = ["a.swift": .unstaged]
+        XCTAssertEqual(GitGlowStyle.boardCodes(history: [], working: w, style: .default), ["file:a.swift": 1])
+        XCTAssertEqual(GitGlowStyle.boardCodes(history: ["b.swift"], working: w, style: .default), ["file:b.swift": historyGlowCode],
+                       "a commit picked in History is what glows while it is up")
+        var off = GitGlowStyle.default; off.enabled = false
+        XCTAssertEqual(GitGlowStyle.boardCodes(history: [], working: w, style: off), [:])
+        XCTAssertEqual(GitGlowStyle.boardCodes(history: ["b.swift"], working: w, style: off).count, 1, "History shows even with the glow off")
+    }
+
+    func testTheStyleRoundTripsThroughSettingsAndDefaultsLeaveNoTrace() {
+        let d = ephemeralDefaults("gitglow")
+        var g = GitGlowStyle.default; g.stagedHex = "#22C55E"; g.breathe = false
+        g.save(d)
+        XCTAssertEqual(GitGlowStyle.load(d), g)
+        GitGlowStyle.default.save(d)
+        XCTAssertNil(d.object(forKey: GitGlowStyle.defaultsKey), "defaults are not written")
+    }
+
+    func testTheMCPToolsReadAndTune() {
+        let m = AppModel(defaults: ephemeralDefaults("gitglow-m"), autoLoadOnInit: false, liveWatcher: false)
+        m.repo = RepoModel(root: NSTemporaryDirectory(), files: [FileEntry(path: "a.swift", loc: 5, bytes: 50)])
+        m.gitWorking = { var w = GitWorkingState(); w.files = ["a.swift": .partial]; return w }()
+        let a = AppActions(model: m)
+        let status = a.getGitStatus()
+        XCTAssertTrue(status.contains("\"state\":\"partial\"") || status.contains("partial"), status)
+        XCTAssertTrue(a.setGitGlow(["on": false]).contains("off"))
+        XCTAssertFalse(m.gitGlow.enabled)
+        _ = a.setGitGlow(["reset": true])
+        XCTAssertEqual(m.gitGlow, .default)
+    }
+}

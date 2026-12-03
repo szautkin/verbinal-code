@@ -206,7 +206,8 @@ enum ToolClass: Equatable, Sendable {
         set(.view, ["pause_activity", "resume_activity", "retry_activity"])
         set(.view, ["present_code_flow", "code_flow_step", "end_code_flow", "play_code_flow"])   // resolved per call: persist / keep are changes
         set(.change(.newFiles), ["save_code_flow"])   // a file in the repository (resolved: an existing slug overwrites)
-        set(.read, ["list_code_flows"])   // the bar's own buttons: live and reversible
+        set(.read, ["list_code_flows", "get_git_status"])
+        set(.view, ["set_git_glow"])   // how the board looks, like set_lighting   // the bar's own buttons: live and reversible
         set(.view, ["point_at_ui", "show_ui_hints", "clear_ui_hints", "select_ui", "open_ui", "close_ui", "open_settings",
                     "close_settings"])   // shows and navigates, as a click would — never presses what acts
         set(.view, ["export_session_log"])   // writes into the app's own container, never the person's work

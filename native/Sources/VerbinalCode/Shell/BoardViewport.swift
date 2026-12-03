@@ -17,7 +17,7 @@ struct BoardViewport: NSViewRepresentable {
     let version: Int
     let selectedID: String?        // function id (function view) or file path (file view) — primary focus
     let selection: Set<String>     // canonical NodeIDs of the full selection set (drives multi-glow)
-    let highlightedFiles: Set<String>      // History tab: files a commit touched → amber outline
+    let highlightedFiles: Set<String>      // History tab: files a commit touched → they glow amber
     let cycleFiles: Set<String>            // dependency-cycle diagnostic: files in a call-graph cycle → magenta
     let groups: [AppModel.ResolvedGroup]   // logical groups → tinted footprint outlines
     let offsets: [String: SIMD2<Float>]    // file path → XZ rearrange offset (group moves)
@@ -96,8 +96,6 @@ struct BoardViewport: NSViewRepresentable {
             groupEdges.halfWidth = 0.04; groupEdges.brightness = 1.3   // tinted group footprint outlines
             let selectionOutline = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             selectionOutline.halfWidth = 0.07; selectionOutline.brightness = 2.6   // RTS-style selection marker
-            let commitHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
-            commitHighlight.halfWidth = 0.055; commitHighlight.brightness = 2.2    // History: amber affected-file cages
             let cycleHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
             let flowTrack = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
@@ -116,7 +114,7 @@ struct BoardViewport: NSViewRepresentable {
             // shadow is the deliberate INVERSE: a subtractive dark disc that grounds each plate. (plateGlow is
             // still built/wired so the drag rubber-band keeps compiling; just not rendered.)
             _ = plateGlow
-            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, commitHighlight, cycleHighlight, flowTrack, flowBeads, selectionOutline])
+            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, cycleHighlight, flowTrack, flowBeads, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -302,7 +300,6 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.selectionEdges = selectionEdges
             context.coordinator.groupEdges = groupEdges
             context.coordinator.selectionOutline = selectionOutline
-            context.coordinator.commitHighlight = commitHighlight
             context.coordinator.cycleHighlight = cycleHighlight
             context.coordinator.flowTrack = flowTrack
             context.coordinator.flowBeads = flowBeads
@@ -379,7 +376,9 @@ struct BoardViewport: NSViewRepresentable {
         if let r = coord.renderer {
             if r.gitGlow != m.gitGlow { r.gitGlow = m.gitGlow }
             r.gitBreathes = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            r.setGitCodes(m.gitGlow.enabled ? m.gitWorking.glowCodes : [:])
+            // A commit picked in History is shown in the same glow (steady amber) — it replaces the working tree's
+            // while it is up, as a deliberate look back; the working glow returns when History lets go.
+            r.setGitCodes(GitGlowStyle.boardCodes(history: highlightedFiles, working: m.gitWorking, style: m.gitGlow))
         }
         // Focus: the selected file/function's links go bold+bright; everything else dims.
         if coord.appliedSelectionID != selectedID {
@@ -409,17 +408,8 @@ struct BoardViewport: NSViewRepresentable {
             }
             if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
         }
-        // History tab: amber cages around the files the selected commit touched (independent of selection).
-        if coord.appliedHighlight != highlightedFiles {
-            coord.appliedHighlight = highlightedFiles
-            var segs: [LineSeg] = []
-            for path in highlightedFiles {
-                if let box = coord.renderer?.pickAABB(forID: NodeID.file(path)) {
-                    segs += Self.boxOutline(box, inflate: 0.085, color: SIMD3<Float>(1.0, 0.62, 0.16))   // warm amber
-                }
-            }
-            if let dev = coord.device { coord.commitHighlight?.setSegments(segs, device: dev) }
-        }
+        // History tab: the files the picked commit touched glow amber (the git glow's language — set above with the
+        // git codes); the separate amber cages it used to draw are gone, one visual language for git.
         // Diagnostics: magenta cages around files in a dependency cycle (independent of selection/commit).
         if coord.appliedCycles != cycleFiles {
             coord.appliedCycles = cycleFiles
@@ -567,7 +557,6 @@ struct BoardViewport: NSViewRepresentable {
             coord.previewBaseSelLinks = coord.appliedSelectionID.flatMap { coord.linksBySelectable[$0] } ?? []
             if let dev = coord.device {
                 coord.selectionOutline?.setSegments([], device: dev)   // drop the cages — the rebuild re-applies
-                coord.commitHighlight?.setSegments([], device: dev)    // amber (History) cages don't ride the drag either
                 coord.cycleHighlight?.setSegments([], device: dev)     // magenta (diagnostics) cages likewise
             }
         }
@@ -916,7 +905,6 @@ struct BoardViewport: NSViewRepresentable {
             // to be. Suppress them in every island layout; single board keeps its ground districts.
             coord.regionPass?.setRegions(platesOn ? [] : board.dirRegions + board.fileRegions, device: dev)
             coord.selectionEdges?.setSegments([], device: dev)   // cleared until something is selected
-            coord.commitHighlight?.setSegments([], device: dev)  // re-applied below against the rebuilt picks
             coord.cycleHighlight?.setSegments([], device: dev)   // re-applied below against the rebuilt picks
             coord.baseplate?.setExtent(Self.sceneHalfExtent(board), device: dev)   // grow the table to fit the layout
             // Plates/galaxy/bases: each module plate / island is its own foundation, so suppress the global
@@ -932,7 +920,6 @@ struct BoardViewport: NSViewRepresentable {
         coord.selectionEdges?.brightness = 1.5
         coord.appliedSelectionID = nil   // re-apply link focus against the rebuilt board
         coord.appliedSelection = []      // re-push the multi-glow (setScene cleared it)
-        coord.appliedHighlight = []      // re-apply the commit highlight against the rebuilt picks
         coord.appliedCycles = []         // re-apply the cycle highlight against the rebuilt picks
         coord.appliedGroupsSig = nil     // re-derive group outlines against the rebuilt pick AABBs
         coord.appliedLinkSig = nil       // re-feed the visible links against the rebuilt scene
@@ -997,8 +984,6 @@ struct BoardViewport: NSViewRepresentable {
         var selectionEdges: EdgePass?
         var groupEdges: EdgePass?
         var selectionOutline: EdgePass?
-        var commitHighlight: EdgePass?
-        var appliedHighlight: Set<String> = []
         var cycleHighlight: EdgePass?
         var appliedCycles: Set<String> = []
         var flowTrack: EdgePass?               // the shown code-flow step's hop arcs (CF-02)

@@ -54,6 +54,10 @@ struct GitGlowStyle: Codable, Equatable, Sendable {
     static let `default` = GitGlowStyle()
     static let defaultsKey = "VerbinalGitGlow"
 
+    /// The colour a change is drawn in (partly staged shows as staged + unstaged on the glyph; its swatch is staged).
+    func color(_ c: GitChange) -> SIMD3<Float> {
+        switch c { case .unstaged: unstaged; case .staged, .partial: staged; case .untracked: untracked }
+    }
     var unstaged: SIMD3<Float> { Self.rgb(unstagedHex) }
     var staged: SIMD3<Float> { Self.rgb(stagedHex) }
     var untracked: SIMD3<Float> { Self.rgb(untrackedHex) }
@@ -72,3 +76,13 @@ struct GitGlowStyle: Codable, Equatable, Sendable {
         else if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
     }
 }
+
+extension GitGlowStyle {
+    /// What the board glows with right now: a commit picked in History (steady amber, code 5) while one is up — a
+    /// deliberate look back replaces the working tree's — else the working tree's changes, when the glow is on.
+    static func boardCodes(history: Set<String>, working: GitWorkingState, style: GitGlowStyle) -> [String: Float] {
+        if !history.isEmpty { return Dictionary(uniqueKeysWithValues: history.map { (NodeID.file($0), historyGlowCode) }) }
+        return style.enabled ? working.glowCodes : [:]
+    }
+}
+

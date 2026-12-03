@@ -106,6 +106,7 @@ struct GeneralSettingsTab: View {
                 Text("Watching redraws CodeWorld when files change on disk. A repository over 60,000 files opens with its folders as islands — open one to see the calls inside it; smaller ones get islands inferred from how the code depends on itself.")
                     .formNote()
             }
+            GitGlowSettingsSection(model: model)
             Section {
                 Toggle("Auto-save code edits", isOn: $model.autosaveCodeEdits)
             } header: {

@@ -219,6 +219,8 @@ means no tool does it, on purpose — the reason is given.
 | The walk-through bar — ◀ · Play · ▶ (⌥⌘← / ⌥⌘→) | `code_flow_step` | view |
 | The walk-through bar — Save (into .verbinal-code/flows) | `save_code_flow` | change: New files (an existing flow named by `slug`: Overwrite) |
 | Flows tab — the saved walk-throughs, Play | `list_code_flows`, `play_code_flow` | read; view |
+| The git glow on changed files and functions, its legend pill, the file card's state line | `get_git_status` | read |
+| Settings ▸ General ▸ Git glow — on/off, colours, strength, breathing, Reset | `set_git_glow` | view |
 | The structure behind the board | `get_structure`, `find_nodes`, `get_repo_summary`, `get_current_view`, `list_files`, `list_functions` | read |
 
 ### Cards

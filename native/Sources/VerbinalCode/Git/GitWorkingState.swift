@@ -23,6 +23,9 @@ enum GitChange: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// A commit picked in History glows in the same language (GIT-04), in its own code.
+let historyGlowCode: Float = 5
+
 struct GitWorkingState: Equatable, Sendable {
     var files: [String: GitChange] = [:]
     var functions: [String: GitChange] = [:]   // function id → its change, from the hunks that touch its lines

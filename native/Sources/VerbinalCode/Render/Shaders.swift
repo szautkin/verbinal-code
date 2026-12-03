@@ -212,13 +212,16 @@ fragment float4 fmain(VOut in [[stage_in]],
     // faint wash, never a colour that replaces the glyph's own, so its shape and hue still read. Colour is never the
     // only cue: staged holds STEADY, unstaged and new BREATHE (still under Reduce Motion), and a partly staged glyph
     // wears both — staged on its top, unstaged around it.
-    if (in.git > 0.5 && u.gitParams.x > 0.0) {
-        int code = int(in.git + 0.5);
-        float4 st = code == 2 ? u.gitStaged : (code == 4 ? u.gitUntracked : u.gitUnstaged);
-        if (code == 3) st = N.y > 0.55 ? u.gitStaged : u.gitUnstaged;
-        float breathe = (code == 2 || u.gitParams.y < 0.5) ? 1.0 : 0.7 + 0.3 * sin(u.params0.x * 2.6);
+    // Code 5 is a commit picked in History (GIT-04): the same glow, in History's amber, steady — shown even when the
+    // working-tree glow is off, because the person asked for it.
+    int gitCode = int(in.git + 0.5);
+    if (gitCode > 0 && (u.gitParams.x > 0.0 || gitCode == 5)) {
+        float4 st = gitCode == 2 ? u.gitStaged : (gitCode == 4 ? u.gitUntracked : u.gitUnstaged);
+        if (gitCode == 3) st = N.y > 0.55 ? u.gitStaged : u.gitUnstaged;
+        if (gitCode == 5) st = float4(1.0, 0.36, 0.045, 1.0);   // History amber (#FFA229), linear
+        float breathe = (gitCode == 2 || gitCode == 5 || u.gitParams.y < 0.5) ? 1.0 : 0.7 + 0.3 * sin(u.params0.x * 2.6);
         float rimG = pow(1.0 - ndv, 2.2);
-        rgb += st.rgb * (0.16 + rimG * 0.9) * u.gitParams.x * breathe * st.w;
+        rgb += st.rgb * (0.16 + rimG * 0.9) * (gitCode == 5 ? 1.0 : u.gitParams.x) * breathe * st.w;
     }
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     // Interaction highlight — a VALUE, not a bitmask (states are mutually exclusive per instance):

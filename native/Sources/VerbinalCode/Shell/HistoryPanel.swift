@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The CodeWorld **History** tab: the repo's commit timeline. Selecting a commit shows its hash, message,
-/// and the files it touched — and outlines those files (amber) in the 3D scene. "View repo at this commit"
+/// and the files it touched — and makes those files glow amber in the 3D scene. "View repo at this commit"
 /// reconstructs the board as it was then (spinner); "Return to live" comes back to the working tree.
 struct HistoryPanel: View {
     @ObservedObject var model: AppModel

@@ -29,6 +29,9 @@ struct ScreenCard: View {
             if let file {
                 metadataRow(for: file)
             }
+            if let model, let change = model.gitWorking.files[path] {   // the git glow, in words
+                Label(change.title, systemImage: "circle.fill").font(.cadCaption).foregroundStyle(model.gitGlow.swatch(change))
+            }
             Divider().overlay(Color.cardHairline)
             commitSection
             if let model {

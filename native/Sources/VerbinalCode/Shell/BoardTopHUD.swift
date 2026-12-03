@@ -58,6 +58,7 @@ struct BoardStatusPills: View {
             if let mode = Self.activeMode(model) {
                 Self.pill(mode.text, icon: mode.icon, tint: Color(red: 1.0, green: 0.72, blue: 0.2))
             }
+            GitGlowLegendPill(model: model)   // what the git glow is showing, counted
         }
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.15), value: model.selection.count)
