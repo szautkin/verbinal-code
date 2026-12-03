@@ -28,7 +28,7 @@ final class PeopleSystem {
         var target: SIMD2<Float> = .zero      // ground spot it's walking to
         var lookAt: SIMD2<Float> = .zero       // box centre it faces while inspecting
         var targetY: Float = 0                 // plate surface of the destination box (eased onto while walking)
-        var module: String = ""                // the plate it roams — walkers stay WITHIN one plate, not the void
+        var module: String = ""                // the ISLAND it roams (its plate key) — walkers stay on land, never the water
         var state: WalkState = .inspecting
         var dwellUntil: CFTimeInterval = 0
         var walkPhase: Float = 0
@@ -57,7 +57,7 @@ final class PeopleSystem {
     private var boardTargets: [SIMD2<Float>] = []   // file/function box centres walkers roam between
     private var boardHalf: [Float] = []             // footprint half-extent per target (stand-off distance)
     private var boardY: [Float] = []                // plate-surface Y per target → devnions stand ON the plate
-    private var boardModule: [String] = []          // module per target → a walker roams WITHIN its plate
+    private var boardModule: [String] = []          // island (plate key) per target → a walker roams WITHIN its island
 
     private let exitFade: Float = 0.8
     /// World height of a rest-pose minifig. File boxes start at `Glossary.minFileHeight` (1.4); at 0.45 they
@@ -93,14 +93,21 @@ final class PeopleSystem {
     func setBoardTargets(_ board: BuiltBoard) {
         boardTargets.removeAll(keepingCapacity: true); boardHalf.removeAll(keepingCapacity: true)
         boardY.removeAll(keepingCapacity: true); boardModule.removeAll(keepingCapacity: true)
+        // A box's island is the plate it stands on — by FOOTPRINT, not by top-level folder: in the islands layout one
+        // folder spans many islands, and a walker sent to "its module" walked across the water to another (QA-12).
+        // No plates (one board) → one island.
+        let plates = board.plateBounds.sorted { $0.key < $1.key }.map { (key: $0.key, rect: $0.value) }
+        func island(_ c: SIMD2<Float>) -> String {
+            plates.first { c.x >= $0.rect.x && c.x <= $0.rect.x + $0.rect.w && c.y >= $0.rect.z && c.y <= $0.rect.z + $0.rect.d }?.key ?? ""
+        }
         for p in board.picks {
-            let mod: String
             switch p.target {
-            case .file(let path):   mod = ParadigmClassifier.module(of: path)
-            case .function(let fn): mod = ParadigmClassifier.module(of: fn.filePath)
+            case .file, .function: break
             default: continue
             }
-            boardTargets.append(SIMD2((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5))
+            let c = SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5)
+            let mod = island(c)
+            boardTargets.append(c)
             boardHalf.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
             boardY.append(p.mn.y)     // the box's base = the slab top it sits on → where a devnion's feet go
             boardModule.append(mod)
@@ -161,6 +168,8 @@ final class PeopleSystem {
     /// Send a walker to inspect the file/function box nearest `boxCenter` (the MCP "agent is reading X"
     /// pointer): reuse the closest walker (any state — a redirect is fine), or add one. It dwells longer there.
     func walkerVisit(boxCenter: SIMD2<Float>, half: Float, y: Float, module: String, now: CFTimeInterval) {
+        let module = boardTargets.indices.min { simd_distance(boardTargets[$0], boxCenter) < simd_distance(boardTargets[$1], boxCenter) }
+            .map { boardModule[$0] } ?? module   // the island the box stands on (same key as every other target)
         if let i = people.indices.filter({ people[$0].kind == .walker })
             .min(by: { simd_distance(people[$0].pos, boxCenter) < simd_distance(people[$1].pos, boxCenter) }) {
             retarget(&people[i], to: boxCenter, half: half, y: y, module: module, now: now, dwell: 6)
@@ -201,6 +210,11 @@ final class PeopleSystem {
                           now: CFTimeInterval, dwell: Double) {
         let seed = Float.random(in: 0..<1, using: &rng)
         let (stand, _) = standSpot(beside: boxCenter, half: half, seed: seed)
+        if module != w.module {
+            // Another island: HOP — fade out here, appear beside the box there (the birth fade replays). Walking
+            // would cross the water at plate height: the devnion floating in mid-air between islands (QA-12).
+            w.pos = stand; w.groundY = y; w.birth = now; w.gait = 0
+        }
         w.target = stand; w.lookAt = boxCenter; w.targetY = y; w.module = module
         w.state = .walking; w.dwellUntil = now + dwell
     }
