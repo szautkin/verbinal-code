@@ -233,11 +233,10 @@ Every item above is built, tested and committed on feat/scene-graph — **locall
 GitHub Actions minutes are exhausted. Final checks:
 - The pre-push gate run by hand: native tests, ParserKit tests, no tree-sitter in the binary, release perf
   budgets — all green.
-- Full suite: 1,114 tests, 0 failures. The 33 skips are the accessibility-tree tests, which skip while macOS's
-  accessibility service isn't answering (a locked screen); they passed earlier in the same session.
+- Full suite: 1,114 tests, 0 failures. The 19 skips are the opt-in benchmarks and large-repository tests; the
+  accessibility-tree tests all ran.
 - The Xcode app scheme builds with all of it.
-- The on-screen pointer harness skipped for the same reason. **Re-run it at the screen:**
-  `python3 qa_test/run_pointer_onscreen.py --bin native/.build/debug/VerbinalCode`.
+- The on-screen pointer harness (`qa_test/run_pointer_onscreen.py`): 26 pass, 0 fail.
 
 | Item | Commit | Evidence |
 | :-- | :-- | :-- |
@@ -274,7 +273,7 @@ GitHub Actions minutes are exhausted. Final checks:
      and follows the person's permissions.
    - Without a slug it never replaces an existing flow; naming the slug makes it an Overwrite.
    - The person saves with the walk-through bar's Save.
-4. **The QA captures** in `qa_reports/` are left untracked for you to decide.
+4. **The QA captures** in `qa_reports/` are committed (423b46c), so the plan's "before" can be checked.
 
 **Where the build differs from the plan, and why:**
 - **B2:** ego-only beams and per-island beam bundles were not built. The light budget alone took the fog from
