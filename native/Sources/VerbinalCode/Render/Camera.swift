@@ -412,6 +412,20 @@ final class Camera {
         return (target, d)
     }
 
+    /// How much of the view ONE element fills when it is framed (`reveal_node`, `camera_frame`): its projected box spans
+    /// at most this share of the view, centred — so a 3,000-line file is seen whole, with room around it and a clear
+    /// band at the top for the board's status column (QA-07: fitted to 90 %, as a whole island is, it filled the
+    /// window and ran under the top HUD).
+    static let elementFill: Float = 0.60
+
+    /// The pose that frames one element's box: `elementFill` of the view, a pad that grows with the element (a
+    /// fixed 0.6 vanished around a big file), flying in close for small ones (floor 6).
+    func elementFramePose(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, aspect: Float) -> (target: SIMD3<Float>, distance: Float) {
+        let pad = SIMD3<Float>(repeating: max(0.6, simd_length(boxMax - boxMin) * 0.04))
+        return fitPose(boxMin: boxMin - pad, boxMax: boxMax + pad, around: (boxMin + boxMax) * 0.5,
+                       aspect: aspect, margin: Self.elementFill, floor: 6)
+    }
+
     /// Orbit distance that FRAMES a selection whose bounding box has `halfExtent` (largest half-dimension) —
     /// the F-key fly-to fit. Same slope family as `frameDistance`, but floored LOW (6) so framing a single
     /// file actually flies in close instead of stopping at the whole-repo floor.

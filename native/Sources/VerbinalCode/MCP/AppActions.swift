@@ -296,17 +296,14 @@ struct AppActions {
         let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id   // strip file:/fn: to the legacy picker key, else raw
         guard let box = m.boardRenderProxy?.focusBox(forID: id) ?? m.boardRenderProxy?.focusBox(forID: raw)
         else { return fail("no board element with id \(id)") }
-        let center = (box.mn + box.mx) * 0.5
         let now = CACurrentMediaTime()
         // FIT the element, don't just center it: at the whole-repo load distance a "framed" file was a
-        // handful of pixels — the agent's next capture showed nothing usable. Distance is fitted at the
-        // current view angle (low floor: framing a single box flies IN); the frame stays an eased flight.
+        // handful of pixels — the agent's next capture showed nothing usable. Fitted at the current view angle
+        // to Camera.elementFill of the view (QA-07: not the whole window); the frame stays an eased flight.
         if let cam = m.boardCamera {
             let vs = m.boardView?.bounds.size
             let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
-            let pad = SIMD3<Float>(repeating: 0.6)   // breathing room around a tight single-glyph box
-            let pose = cam.fitPose(boxMin: box.mn - pad, boxMax: box.mx + pad, around: center,
-                                   aspect: aspect, floor: 6)
+            let pose = cam.elementFramePose(boxMin: box.mn, boxMax: box.mx, aspect: aspect)
             cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.5, now: now)
         }
         return "framed \(id) — flying to fit it in view"
