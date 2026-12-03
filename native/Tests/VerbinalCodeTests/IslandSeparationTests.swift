@@ -35,6 +35,7 @@ final class IslandSeparationTests: XCTestCase {
     /// The QA scene in miniature: seven rule slabs created one after another near the same spot (each placed at the
     /// empty-slab size, then grown by its files), around automatic islands. Every plate the build draws is clear of
     /// every other.
+    @MainActor
     func testSevenSlabsMadeInARowAndTheAutoIslandsNeverOverlap() throws {
         var files: [FileEntry] = []
         var baseOf: [String: String] = [:]

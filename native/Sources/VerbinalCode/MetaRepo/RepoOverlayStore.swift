@@ -153,8 +153,12 @@ final class RepoOverlayStore: @unchecked Sendable {
     /// `.verbinal-code/`; atomic write; skips the disk write when the bytes wouldn't change — AND refuses
     /// to overwrite a file written by a NEWER schema (this build would drop keys it can't decode, clobbering
     /// a teammate's committed fields; the private app-container copy still keeps the user's local edits).
+    /// Set by ProjectStore while a temporary view is up: the committable files are left as they are.
+    var holdingWrites = false
+
     @discardableResult
     func save(_ o: SceneOverlay, root: String) -> Bool {
+        if holdingWrites { return false }
         if onDiskOverlaySchemaIsNewer(root: root) { return false }
         return saveShard(o, root: root, file: Self.fileName)
     }
@@ -162,6 +166,7 @@ final class RepoOverlayStore: @unchecked Sendable {
     /// The debounced-editor-save path: encode + write off the main actor, serialised so writes never
     /// interleave (same pattern as `ProjectStore.saveOverlayAsync`).
     func saveAsync(_ o: SceneOverlay, root: String) {
+        if holdingWrites { return }
         q.async { [weak self] in
             guard let self, !self.onDiskOverlaySchemaIsNewer(root: root) else { return }
             _ = self.saveShardOnQueue(o, root: root, file: Self.fileName)
@@ -176,10 +181,12 @@ final class RepoOverlayStore: @unchecked Sendable {
     }
     @discardableResult
     func saveMarks(_ m: RepoMarks, root: String) -> Bool {
+        if holdingWrites { return false }
         if onDiskSchemaIsNewer(root: root, file: Self.marksFileName, current: RepoMarks.schemaVersion) { return false }
         return saveShard(m, root: root, file: Self.marksFileName)
     }
     func saveMarksAsync(_ m: RepoMarks, root: String) {
+        if holdingWrites { return }
         q.async { [weak self] in
             guard let self, !self.onDiskSchemaIsNewer(root: root, file: Self.marksFileName, current: RepoMarks.schemaVersion) else { return }
             _ = self.saveShardOnQueue(m, root: root, file: Self.marksFileName)

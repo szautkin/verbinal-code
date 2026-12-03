@@ -711,6 +711,10 @@ final class AppModel: ObservableObject {
     func setShowBoardNames(_ on: Bool) { showBoardNames = on }
     /// What the board can name, from the last applied board (BoardLabels.anchors).
     @Published var boardLabelAnchors: [BoardLabelAnchor] = []
+    /// A temporary view (CF-01): while set, nothing is saved, and ending it without Keep puts everything back.
+    @Published var lens: ViewLens?
+    /// The guided walk-through shown in the lens (CF-03/04), if any.
+    @Published var codeFlow: CodeFlowState?
     @Published var boardLabelPlates: [BoardLabels.Plate] = []   // the plates that can hide an underground name
     var lastChangedFiles: [String] = []
     func setShowPeople(_ on: Bool) { showPeople = on }

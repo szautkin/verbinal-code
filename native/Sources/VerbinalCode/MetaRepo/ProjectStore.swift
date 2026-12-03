@@ -79,7 +79,12 @@ final class ProjectStore: ObservableObject {
     /// Synchronous overlay save (quit-flush, resign-active). Routed through the SAME serial queue as
     /// saveOverlayAsync so an in-flight debounced write can never land AFTER this newer flush and lose
     /// the very edit the flush exists to protect (mirrors the RepoOverlayStore q.sync ordering fix).
+    /// While a temporary view is up (CF-01) nothing is written — the layout, legend, marks and notes on disk stay the
+    /// person's own until they Keep it. One switch at the storage boundary, so every save path honours it.
+    var holdingWrites = false { didSet { repoStore.holdingWrites = holdingWrites } }
+
     func saveOverlay(_ o: SceneOverlay) {
+        guard !holdingWrites else { return }
         if let id = current?.id {
             let store = fileStore
             Self.overlaySaveQueue.sync { store.save(o, .overlay, project: id) }
@@ -91,7 +96,7 @@ final class ProjectStore: ObservableObject {
     /// value type — the same off-main pattern the analysis snapshot uses; serial → no two writes interleave).
     /// Used for the debounced editor saves so dragging/typing on slabs never stalls on disk I/O.
     func saveOverlayAsync(_ o: SceneOverlay) {
-        guard let id = current?.id else { return }
+        guard !holdingWrites, let id = current?.id else { return }
         let store = fileStore
         Self.overlaySaveQueue.async { store.save(o, .overlay, project: id) }
         if let root = current?.repoRoot, repoStore.isEnabled(root: root) { repoStore.saveAsync(o, root: root) }
@@ -118,7 +123,7 @@ final class ProjectStore: ObservableObject {
         return fileStore.load(T.self, shard, project: id)
     }
     private func save<T: Encodable>(_ value: T, _ shard: Shard) {
-        guard let id = current?.id else { return }   // no current project → nothing to persist (tests)
+        guard !holdingWrites, let id = current?.id else { return }   // no current project → nothing to persist (tests)
         fileStore.save(value, shard, project: id)
     }
     /// One-time import of a pre-project per-repo `UserDefaults` value into the project's shard. The old
