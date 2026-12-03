@@ -156,10 +156,12 @@ private struct ProjectSwitcher: View {
     @ObservedObject var model: AppModel
     var body: some View {
         Menu {
-            ForEach(model.recentProjects, id: \.id) { p in
-                Button(p.name) { model.openRepoFromUI(root: p.repoRoot) }   // guarded: prompts on unsaved edits
+            let recents = model.recentProjects
+            let titles = RecentProjects.titles(recents)   // same-named folders say where they live
+            ForEach(recents, id: \.id) { p in
+                Button(titles[p.id] ?? p.name) { model.openRepoFromUI(root: p.repoRoot) }   // guarded: prompts on unsaved edits
             }
-            if !model.recentProjects.isEmpty { Divider() }
+            if !recents.isEmpty { Divider() }
             Button("Open Folder…") { model.promptAndLoad() }
         } label: {
             // A menu is read by its label's icon: the icon carries the name (else it read as "move").

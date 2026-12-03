@@ -1876,9 +1876,10 @@ final class AppModel: ObservableObject {
     @Persisted("VerbinalAutosave", onSet: { $0.document.autosaveEnabled = $0.autosaveCodeEdits })
     var autosaveCodeEdits: Bool = true
 
-    /// Recent projects for the toolbar switcher + File ▸ Open Recent, newest first.
+    /// Recent projects for the toolbar switcher + File ▸ Open Recent: newest first, only folders that still exist,
+    /// at most ten (`RecentProjects`). Name them with `RecentProjects.titles` so two of the same name read apart.
     var recentProjects: [ProjectMeta] {
-        projectStore.projects.sorted { $0.lastOpenedAt > $1.lastOpenedAt }
+        RecentProjects.visible(projectStore.projects)
     }
 
     // MARK: project-wide text search (the Search tab / ⇧⌘F / search_text)

@@ -355,8 +355,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let m = AppModel.shared
         if menu === recentMenu {
             menu.removeAllItems()
+            let titles = RecentProjects.titles(m.recentProjects)   // the toolbar switcher's names, so the two menus agree
             for p in m.recentProjects {
-                menu.addItem(ClosureMenuItem("\(p.name) — \(p.repoRoot)") { AppModel.shared.openRepoFromUI(root: p.repoRoot) })
+                let item = ClosureMenuItem(titles[p.id] ?? p.name) { AppModel.shared.openRepoFromUI(root: p.repoRoot) }
+                item.toolTip = (p.repoRoot as NSString).abbreviatingWithTildeInPath
+                menu.addItem(item)
             }
             if m.recentProjects.isEmpty {
                 let none = ClosureMenuItem("No Recent Projects") {}

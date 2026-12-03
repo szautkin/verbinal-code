@@ -7,8 +7,9 @@ seven custom slabs, five role colours. Every fix in the plan is judged against t
 captures the board and the window — before/after evidence for each change.
 
 It opens a throwaway CLONE of this repository (committed state), never your working copy, so the slabs and colours
-land in that clone's project, not yours. It launches its own app with the dev-only flags (VERBINAL_MCP=1,
-VERBINAL_MCP_AUTOAPPROVE=1, VERBINAL_TERMS_ACCEPTED=1), like run_pointer_onscreen.py, whose runner it reuses.
+land in that clone's project, not yours — and that project in the run's own list (VERBINAL_PROJECTS_DIR), not your
+recent projects. It launches its own app with the dev-only flags (VERBINAL_MCP=1, VERBINAL_MCP_AUTOAPPROVE=1,
+VERBINAL_TERMS_ACCEPTED=1), like run_pointer_onscreen.py, whose runner it reuses.
 
 Usage:
     python3 run_qa_scene.py --bin native/.build/debug/VerbinalCode [--out qa_test/out] [--label before]

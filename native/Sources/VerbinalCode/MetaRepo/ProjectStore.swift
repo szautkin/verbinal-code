@@ -31,8 +31,17 @@ final class ProjectStore: ObservableObject {
         let base: URL = isTest
             ? FileManager.default.temporaryDirectory
                 .appendingPathComponent("VerbinalTestProjects-\(getpid())", isDirectory: true)
-            : AppContainer.managedBase()
+            : developmentBase() ?? AppContainer.managedBase()
         return ProjectStore(store: FileMetaRepoStore(root: base.appendingPathComponent("Projects", isDirectory: true)))
+    }
+
+    /// A development harness (a `swift run` binary, never the packaged app) keeps its projects in a folder of its
+    /// own with `VERBINAL_PROJECTS_DIR` — so the throwaway copies a QA run opens never land in the person's recent
+    /// projects. (Every run of the harnesses opened a new temporary folder; 25 of them filled the switcher.)
+    nonisolated static func developmentBase(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                packaged: Bool = Bundle.main.bundleURL.pathExtension == "app") -> URL? {
+        guard !packaged, let dir = environment["VERBINAL_PROJECTS_DIR"], !dir.isEmpty else { return nil }
+        return URL(fileURLWithPath: dir, isDirectory: true)
     }
 
     /// Find-or-create the project for `repoRoot` and make it current. Cheap (small index JSON).

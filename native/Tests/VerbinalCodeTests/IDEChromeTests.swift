@@ -59,10 +59,12 @@ final class IDEChromeTests: XCTestCase {
         XCTAssertFalse(m.overlay.slabs.isEmpty, "authored state (the project) is NOT wiped by closing")
     }
 
-    func testRecentProjectsNewestFirst() {
+    func testRecentProjectsNewestFirst() throws {
         let m = makeModel()
-        m.projectStore.activate(repoRoot: "/repo/older", name: "older")
-        m.projectStore.activate(repoRoot: "/repo/newer", name: "newer")
+        let older = try TempDir.make("recent-older-"), newer = try TempDir.make("recent-newer-")   // real folders: the list offers only those that exist
+        defer { try? FileManager.default.removeItem(atPath: older); try? FileManager.default.removeItem(atPath: newer) }
+        m.projectStore.activate(repoRoot: older, name: "older")
+        m.projectStore.activate(repoRoot: newer, name: "newer")
         let names = m.recentProjects.map(\.name)
         XCTAssertEqual(names.first, "newer", "the switcher lists newest first")
         // projectStore is the shared per-pid disk store (other test classes may seed it), so filter to

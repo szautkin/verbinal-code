@@ -6,7 +6,9 @@ The unit tests read windows the test process makes; this drives the REAL app thr
 does: list_ui_targets, the toolbar's hand tags, point_at_ui (a tag, words, an area), show_ui_hints, open_ui/close_ui
 on popovers ("Lights", the robot's "AI Agent"), Settings, select_ui, the Inspector, clear_ui_hints, list_events.
 It launches its own app (VERBINAL_MCP=1, VERBINAL_MCP_AUTOAPPROVE=1, VERBINAL_TERMS_ACCEPTED=1 — the dev build only)
-on a throwaway repo unless --repo is given.
+on a throwaway repo unless --repo is given. Its projects stay in its own scratch folder (VERBINAL_PROJECTS_DIR), so the
+folders a run opens never join your recent projects; the scratch folder goes when the run ends, unless it holds a
+hang sample.
 
 Needs the person's screen: unlocked, with this app allowed to show windows. macOS's accessibility service does not
 answer while the screen is locked — the harness says so and exits 3.
@@ -18,7 +20,7 @@ A call that does not answer in time is a FAIL, never a pass: the harness samples
 `sample`) and names the file — the 2026-12-02 hang (select_ui inside a followed hint) was found that way.
 Exit code: 0 GREEN · 1 a FAIL · 2 could not connect · 3 the screen cannot be read (locked).
 """
-import argparse, json, os, signal, subprocess, sys, tempfile, threading, time
+import argparse, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
 
 TOOLBAR_TAGS = {"toolbar.agent", "toolbar.settings", "toolbar.about", "toolbar.project", "toolbar.back", "toolbar.frame",
                 "toolbar.arrange", "toolbar.snapshot", "toolbar.lights", "toolbar.edit", "toolbar.view",
@@ -30,7 +32,9 @@ ICON_WORDS = ("Light Bulb", "Question Mark", "Split View", "Cursor Arrow", "Grid
 class Run:
     def __init__(self, binary, repo, scratch):
         self.scratch, self.results, self.sampled, self.next_id = scratch, [], None, 100
-        env = {**os.environ, "VERBINAL_MCP": "1", "VERBINAL_MCP_AUTOAPPROVE": "1", "VERBINAL_TERMS_ACCEPTED": "1"}
+        env = {**os.environ, "VERBINAL_MCP": "1", "VERBINAL_MCP_AUTOAPPROVE": "1", "VERBINAL_TERMS_ACCEPTED": "1",
+               # the folders this run opens are the harness's, not the person's recent projects
+               "VERBINAL_PROJECTS_DIR": os.path.join(scratch, "projects")}
         self.app = subprocess.Popen([binary, "--repo", repo], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.inbox, self.lock = [], threading.Lock()
         self.bridge = None
@@ -211,25 +215,30 @@ def main():
     a = ap.parse_args()
     scratch = tempfile.mkdtemp(prefix="verbinal-pointer-")
     repo = a.repo or throwaway_repo(scratch)
-    failed = 0
-    for n in range(1, a.runs + 1):
-        print(f"— run {n} of {a.runs}")
-        r = Run(os.path.abspath(a.bin), repo, scratch)
-        try:
-            if not r.connect():
-                print("could not connect: is the binary current, and may it show windows here?")
-                return 2
-            code = exercise(r)
-            if code:
-                return code
-        finally:
-            r.close()
-        bad = len(r.results) - sum(r.results)
-        failed += bad
-        print(f"RESULT run {n}: {sum(r.results)} PASS · {bad} FAIL")
-        time.sleep(2)
-    print("GREEN" if failed == 0 else f"{failed} FAIL")
-    return 0 if failed == 0 else 1
+    failed, sampled = 0, False
+    try:
+        for n in range(1, a.runs + 1):
+            print(f"— run {n} of {a.runs}")
+            r = Run(os.path.abspath(a.bin), repo, scratch)
+            try:
+                if not r.connect():
+                    print("could not connect: is the binary current, and may it show windows here?")
+                    return 2
+                code = exercise(r)
+                if code:
+                    return code
+            finally:
+                r.close()
+                sampled = sampled or bool(r.sampled)
+            bad = len(r.results) - sum(r.results)
+            failed += bad
+            print(f"RESULT run {n}: {sum(r.results)} PASS · {bad} FAIL")
+            time.sleep(2)
+        print("GREEN" if failed == 0 else f"{failed} FAIL")
+        return 0 if failed == 0 else 1
+    finally:
+        if not sampled:   # a hang sample is evidence: keep the folder it is in
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 if __name__ == "__main__":
