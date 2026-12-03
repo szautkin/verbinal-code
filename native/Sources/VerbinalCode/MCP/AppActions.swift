@@ -882,9 +882,9 @@ struct AppActions {
             // overwrite image files — it can't clobber source or dotfiles with PNG bytes (defense in depth
             // over the repo-confinement, which alone still allowed overwriting any file INSIDE the repo).
             if let root = m.repo?.root, path.lowercased().hasSuffix(".png"),
-               let url = AppActions.confinedURL(root: root, path: path) {
-                do { try png.write(to: url, options: .atomic); note += " Saved to \(url.path)." }
-                catch { note += " Could not save to \(url.path): \(error.localizedDescription)." }
+               AppActions.confinedURL(root: root, path: path) != nil {
+                do { let url = try RepoPaths.write(png, to: path, root: root); note += " Saved to \(url.path)." }
+                catch { note += " Could not save to \(path): \(error.localizedDescription)." }
             } else {
                 note += " (Not saved: the path must be a .png file inside the open repository.)"
             }
@@ -1252,8 +1252,9 @@ struct AppActions {
     // MARK: code edit (always listed; a change of the kind “Edit code” — the person allows it or it waits in Pending)
     func applyEdit(_ path: String, _ content: String) -> String {
         guard let root = m.repo?.root else { return fail("no repo loaded") }
-        guard let url = AppActions.confinedURL(root: root, path: path) else { return fail("path escapes the repository: \(path)") }
-        do { try Data(content.utf8).write(to: url, options: .atomic) } catch { return fail("write failed: \(error.localizedDescription)") }
+        do { try RepoPaths.write(Data(content.utf8), to: path, root: root) }
+        catch let e as RepoPaths.WriteError { return fail(e.localizedDescription) }
+        catch { return fail("write failed: \(error.localizedDescription)") }
         if m.document.path == path {
             // Don't silently clobber the user's unsaved keystrokes with an agent's disk write.
             if m.document.isDirty {

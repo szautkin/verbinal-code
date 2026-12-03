@@ -1921,15 +1921,13 @@ final class AppModel: ObservableObject {
     /// to the repo (an MCP/prompt path can't escape it).
     @discardableResult
     func refactorWrite(_ path: String, _ newText: String) -> Bool {
-        guard let root = repo?.root, let url = RepoPaths.confined(root: root, path: path) else { return false }
+        guard let root = repo?.root, RepoPaths.confined(root: root, path: path) != nil else { return false }
         if path == document.path, !document.isPlaceholder {
             document.replaceEntireText(newText)
             scheduleReanalysis(path)
             return true
         }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-        let ok = (try? Data(newText.utf8).write(to: url, options: .atomic)) != nil
+        let ok = (try? RepoPaths.write(Data(newText.utf8), to: path, root: root)) != nil
         if ok { scheduleReanalysis(path) }
         return ok
     }

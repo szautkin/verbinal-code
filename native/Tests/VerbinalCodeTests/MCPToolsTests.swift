@@ -260,6 +260,28 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(actions.applyEdit("../escape.txt", "x").hasPrefix(ToolOutcome.fail("path escapes")))
     }
 
+    /// QA-13: an assistant writing a new file under a folder that doesn't exist yet gets the folder made — one
+    /// change, never "The folder … doesn't exist". Still confined: nothing is created outside the repository.
+    @MainActor
+    func testApplyEditCreatesMissingFoldersInsideTheRepoOnly() throws {
+        let m = AppModel.shared
+        let actions = AppActions(model: m)
+        let saved = m.repo; defer { m.repo = saved }
+        let dir = NSTemporaryDirectory() + "verbinal-newdir-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        m.repo = RepoModel(root: dir, files: [])
+
+        let r = actions.applyEdit("dev_info/qa_reports/report.md", "# QA")
+        XCTAssertFalse(r.hasPrefix(ToolOutcome.fail("")), r)
+        XCTAssertEqual(try String(contentsOfFile: dir + "/dev_info/qa_reports/report.md", encoding: .utf8), "# QA")
+        XCTAssertTrue(actions.applyEdit("../made-outside/x.md", "x").hasPrefix(ToolOutcome.fail("path escapes")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: (dir as NSString).deletingLastPathComponent + "/made-outside"))
+        XCTAssertEqual(ToolClass.resolve("apply_edit", ["path": "dev_info/new/x.md"],
+                                         fileExists: { _ in false }, madeByAssistant: { _ in false }), .change(.newFiles),
+                       "a new file under a new folder is still the one change of kind New files")
+    }
+
     /// The security boundary itself, tested directly: `confinedURL` is the single gate every file tool
     /// goes through, so each escape vector gets an explicit case. nil == rejected (escape); non-nil ==
     /// allowed and resolved inside the repo.
