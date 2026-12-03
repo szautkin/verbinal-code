@@ -850,9 +850,22 @@ final class AppModel: ObservableObject {
             let radius: Float
             if let live = liveSlabRadius, live.id == s.id { radius = live.radius }
             else { radius = s.radius ?? Self.autoFitRadius(forFileCount: counts[s.id] ?? 0) }
-            z[s.id] = SlabZone(center: center, radius: radius)
+            z[s.id] = SlabZone(center: center, radius: radius, square: plateShape(for: s.id) == .rect)
         }
-        return z
+        return settledSlabZones(z)
+    }
+
+    /// Slabs never overlap each other (QA-03): in CREATION order each keeps its centre unless it overlaps one before
+    /// it at its RENDERED size — a slab placed small and grown since by the files it claims — and then sits at the
+    /// nearest clear spot. Not persisted: the person's centre stays theirs, and moving the slab starts from where it
+    /// is drawn. (Auto islands make room for slabs in the layout itself — `BoardLayout.baseFileOffsets`.)
+    private func settledSlabZones(_ zones: [String: SlabZone]) -> [String: SlabZone] {
+        guard zones.count > 1, let repo = displayRepo else { return zones }
+        let unit = BoardScene.unitArea(totalLoc: repo.files.reduce(0) { $0 + $1.loc })
+        let keyByFile = effectivePartition.keyByFile
+        var filesOf: [String: [(path: String, loc: Int)]] = [:]
+        for f in repo.files { if let k = keyByFile[f.path], zones[k] != nil { filesOf[k, default: []].append((f.path, f.loc)) } }
+        return IslandSeparation.settleSlabs(zones, order: overlay.slabs.map(\.id), filesOf: filesOf, unitArea: unit)
     }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
@@ -2467,41 +2480,24 @@ final class AppModel: ObservableObject {
         let id = Slab.keyPrefix + UUID().uuidString
         let nextOrder = (overlay.slabs.map(\.order).max() ?? -1) + 1
         var slab = Slab(id: id, name: name, rule: rule, members: members, colorHex: colorHex, order: nextOrder)
-        // RTS placement: drop the zone at the viewport centre, nudged so it doesn't overlap an existing island.
+        // RTS placement: drop the zone at the viewport centre, nudged so it doesn't overlap an existing island — at
+        // the size it WILL have: the files its rule claims count too, not only hand-picked members (QA-03: rule slabs
+        // were placed at the empty-slab size, then grew into their neighbours).
         if let proxy = boardRenderProxy {
-            let r = Self.autoFitRadius(forFileCount: members.count)   // seeded slabs (Make slab) start bigger
-            var occupied = proxy.occupiedFootprints()
+            let claimed = max(members.count, rule.map { overlay.slabFiles(of: Slab(id: id, name: name, rule: $0), in: codeGraph).count } ?? 0)
+            let r = Self.autoFitRadius(forFileCount: claimed)
+            var occupied = proxy.occupiedFootprints().map { IslandSeparation.Disc(center: $0.center, radius: $0.radius) }
             // …plus slabs already placed this session the board may not have rebuilt with yet, so rapid Adds don't stack.
-            for s in overlay.slabs {
-                if let cx = s.centerX, let cz = s.centerZ {
-                    occupied.append((center: SIMD2<Float>(cx, cz), radius: s.radius ?? Self.defaultSlabRadius))
-                }
+            for zone in slabZonesForBuild.values where !occupied.contains(where: { $0.center == zone.center }) {
+                occupied.append(IslandSeparation.Disc(center: zone.center, radius: zone.radius))
             }
-            let c = Self.nonOverlappingCenter(start: proxy.viewportCenterOnBoard(), radius: r, occupied: occupied)
+            let c = IslandSeparation.clearCenter(start: proxy.viewportCenterOnBoard(), radius: r, occupied: occupied)
             slab.centerX = c.x; slab.centerZ = c.y
         }
         overlay.slabs.append(slab)
         if !basesMode { basesMode = true }   // slabs render in the archipelago layout — turn it on
         overlayChanged()
         return id
-    }
-    /// Find a zone centre near `start` that doesn't overlap any `occupied` footprint — `start` if it's already
-    /// clear, else step outward on a golden-angle spiral (RTS "can't place here" nudge).
-    static func nonOverlappingCenter(start: SIMD2<Float>, radius: Float,
-                                     occupied: [(center: SIMD2<Float>, radius: Float)]) -> SIMD2<Float> {
-        let gap: Float = 1.5
-        func clear(_ c: SIMD2<Float>) -> Bool {
-            !occupied.contains { simd_distance($0.center, c) < $0.radius + radius + gap }
-        }
-        if clear(start) { return start }
-        let step = radius + gap
-        for k in 1..<400 {
-            let ang = Float(k) * 2.399963267
-            let rad = step * sqrt(Float(k))
-            let c = start + SIMD2<Float>(cos(ang) * rad, sin(ang) * rad)
-            if clear(c) { return c }
-        }
-        return start
     }
     func deleteSlab(_ id: String) {
         overlay.slabs.removeAll { $0.id == id }

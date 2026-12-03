@@ -111,15 +111,30 @@ enum BoardLayout {
         }
         let (baseCells, _) = TreemapLayout.compute(files: basePseudo,
                                                    rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
-        for (pseudo, rect) in baseCells {
-            guard let files = byBase[pseudo.path] else { continue }
-            // 2) Pack the island's files as a CONTENT-SIZED disc at the cell centre, at the same repo-global
+        // 2) Make room for the slabs (QA-03): an island whose cell lands on a slab moves to the nearest clear spot;
+        //    the rest keep the treemap's arrangement. Slab discs are measured as rendered (IslandSeparation).
+        let cells = baseCells.sorted { $0.0.path < $1.0.path }
+        var cellCenter: [String: SIMD2<Float>] = [:]
+        if slabZones.isEmpty {
+            for (pseudo, rect) in cells { cellCenter[pseudo.path] = SIMD2<Float>(rect.centerX, rect.centerZ) }
+        } else {
+            let fixed = slabZones.keys.sorted().map { key in
+                IslandSeparation.slabDisc(slabZones[key]!, files: (byBase[key] ?? []).map { ($0.path, $0.loc) }, unitArea: unit)
+            }
+            let movable = cells.map { pseudo, rect in
+                IslandSeparation.Disc(center: SIMD2<Float>(rect.centerX, rect.centerZ),
+                                      radius: (plateR[pseudo.path] ?? 1) + BoardScene.platePad)
+            }
+            for ((pseudo, _), c) in zip(cells, IslandSeparation.avoid(movable, fixed: fixed)) { cellCenter[pseudo.path] = c }
+        }
+        for (pseudo, _) in cells {
+            guard let files = byBase[pseudo.path], let center = cellCenter[pseudo.path] else { continue }
+            // 3) Pack the island's files as a CONTENT-SIZED disc at the cell centre, at the same repo-global
             //    density every island uses (see BoardScene.unitArea) — so the plate hugs its city instead of
             //    circumscribing a sparse spread, and a file is the same size on every island. Cell area ∝ LOC
             //    and the content disc's area ∝ LOC too, so discs stay inside their cells (the slack between
             //    cell and disc IS the water gap between islands).
             let fl = files.map { ($0.path, $0.loc) }
-            let center = SIMD2<Float>(rect.centerX, rect.centerZ)
             for (path, r) in BoardScene.discPack(fl, center: center,
                                                  radius: BoardScene.discContentRadius(fl, unitArea: unit),
                                                  unitArea: unit) {

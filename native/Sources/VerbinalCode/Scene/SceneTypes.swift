@@ -95,6 +95,7 @@ struct PackageLabel {
 struct SlabZone: Equatable {
     var center: SIMD2<Float>
     var radius: Float
+    var square: Bool = false   // a rect plate: its corners reach √2 × radius (IslandSeparation measures by them)
 }
 
 // The full input to `BoardScene.build` — the 18 knobs that drive scene assembly, collapsed into one

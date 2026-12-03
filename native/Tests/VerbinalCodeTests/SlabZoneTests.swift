@@ -11,14 +11,15 @@ final class SlabZoneTests: XCTestCase {
     // MARK: placement (RTS "can't place here" nudge)
 
     func testPlacementKeepsClearStart() {
-        let c = AppModel.nonOverlappingCenter(start: SIMD2<Float>(0, 0), radius: 4,
-                                              occupied: [(center: SIMD2<Float>(40, 40), radius: 5)])
+        let c = IslandSeparation.clearCenter(start: SIMD2<Float>(0, 0), radius: 4,
+                                             occupied: [.init(center: SIMD2<Float>(40, 40), radius: 5)])
         XCTAssertEqual(c.x, 0, accuracy: 0.001); XCTAssertEqual(c.y, 0, accuracy: 0.001)
     }
 
     func testPlacementNudgesClearOfEveryFootprint() {
-        let occ: [(center: SIMD2<Float>, radius: Float)] = [(SIMD2(0, 0), 5), (SIMD2(9, 0), 5), (SIMD2(0, 9), 5)]
-        let c = AppModel.nonOverlappingCenter(start: SIMD2<Float>(0, 0), radius: 4, occupied: occ)
+        let occ: [IslandSeparation.Disc] = [.init(center: SIMD2(0, 0), radius: 5), .init(center: SIMD2(9, 0), radius: 5),
+                                            .init(center: SIMD2(0, 9), radius: 5)]
+        let c = IslandSeparation.clearCenter(start: SIMD2<Float>(0, 0), radius: 4, occupied: occ)
         for o in occ {
             XCTAssertGreaterThanOrEqual(simd_distance(c, o.center), o.radius + 4 + 1.5 - 0.001,
                                         "placed zone clears every island by the full radius + radius(4) + gap(1.5)")
