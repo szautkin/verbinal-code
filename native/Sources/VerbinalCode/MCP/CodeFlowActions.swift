@@ -141,10 +141,12 @@ extension AppActions {
         m.codeFlow = flow
         let step = flow.spec.steps[i]
         if let focus = step.focus { frameCodeFlowNode(focus) }
-        // Each step says what is lit: a step with no highlight clears the last one's, so its focus ribbons don't linger.
-        let lit = (step.highlight ?? []).compactMap { canonicalNode($0) }
-        if lit.isEmpty { m.clearSelection() } else { m.selection = Set(lit) }
+        // The code first: opening a file selects that one file (QA2-05a: done last, it replaced a two-node highlight)…
         if let code = step.openCode { _ = openFile(code.path, line: code.line) }
+        // …then the step says what is lit. A step with no highlight clears the last one's, so its ribbons don't linger
+        // (the opened file, if any, stays the subject).
+        let lit = (step.highlight ?? []).compactMap { canonicalNode($0) }
+        if !lit.isEmpty { m.selection = Set(lit) } else if step.openCode == nil { m.clearSelection() }
     }
 
     /// file:/fn: and bare paths → the board's canonical ids (what selection holds); islands and folders → nil.

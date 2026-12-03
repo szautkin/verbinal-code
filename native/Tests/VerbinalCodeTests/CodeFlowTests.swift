@@ -69,6 +69,18 @@ final class CodeFlowTests: XCTestCase {
         XCTAssertEqual(m.showLinks, linksBefore)
     }
 
+    /// QA2-05a: a step that highlights two files AND opens code keeps both highlighted; the code shows its file.
+    func testAStepKeepsEveryHighlightWhenItOpensCode() {
+        let m = model()
+        var f = flow
+        f["steps"] = [["title": "Parse", "highlight": ["file:parse/Parser.swift", "file:parse/Lexer.swift"],
+                       "openCode": ["path": "parse/Lexer.swift", "line": 3]]]
+        XCTAssertFalse(AppActions(model: m).presentCodeFlow(f).hasPrefix(ToolOutcome.fail("")))
+        XCTAssertEqual(m.selection, ["file:parse/Parser.swift", "file:parse/Lexer.swift"], "both stay selected")
+        XCTAssertEqual(m.selectedPath, "parse/Lexer.swift", "the opened file is the one in the code tab")
+        XCTAssertEqual(m.rightTab, .code)
+    }
+
     /// GIT-04: a flow can turn the git glow on ("what this branch touches"); Exit gives the person their setting back.
     func testAFlowCanShowTheGitGlowAndExitRestoresIt() {
         let m = model()
