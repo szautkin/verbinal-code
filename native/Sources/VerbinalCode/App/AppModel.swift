@@ -717,6 +717,8 @@ final class AppModel: ObservableObject {
     @Published var codeFlow: CodeFlowState?
     /// What is in flight in the working tree (GIT-01) — what the git glow shows. Refreshed off the main actor.
     @Published var gitWorking: GitWorkingState = .empty
+    /// The git glow's look (Settings ▸ Board ▸ Git glow) — saved in the app's settings as it changes.
+    @Published var gitGlow: GitGlowStyle = .default { didSet { if gitGlow != oldValue { gitGlow.save(defaults) } } }
     var gitRefreshWork: DispatchWorkItem?
     var gitRefreshGeneration = 0
     /// What travels along the shown step's hops, named at each arc's top (BoardLabelsOverlay).
@@ -1503,6 +1505,7 @@ final class AppModel: ObservableObject {
          autoLoadOnInit: Bool = !AppModel.isRunningTests,
          liveWatcher: Bool = !AppModel.isRunningTests) {
         self.defaults = defaults
+        self.gitGlow = GitGlowStyle.load(defaults)   // the person's glow settings (didSet doesn't run in init)
         self.projectStore = projectStore ?? .makeDefault()
         self.now = now
         self.makeMCPService = makeMCPService

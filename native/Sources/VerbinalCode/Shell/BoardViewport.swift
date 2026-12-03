@@ -374,6 +374,13 @@ struct BoardViewport: NSViewRepresentable {
         }
         applyScene(to: context.coordinator)
         let coord = context.coordinator
+        // Git glow (GIT-02): the look is a uniform push, which glyphs carry which change an in-place poke — no rebuild.
+        let m = AppModel.shared
+        if let r = coord.renderer {
+            if r.gitGlow != m.gitGlow { r.gitGlow = m.gitGlow }
+            r.gitBreathes = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            r.setGitCodes(m.gitGlow.enabled ? m.gitWorking.glowCodes : [:])
+        }
         // Focus: the selected file/function's links go bold+bright; everything else dims.
         if coord.appliedSelectionID != selectedID {
             coord.appliedSelectionID = selectedID

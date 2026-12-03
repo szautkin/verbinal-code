@@ -112,6 +112,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var keyIntensity: Float = 3.4      // key brightness
     var ambientLevel: Float = 1.0      // ambient/fill brightness (× the hemisphere)
     var glowLevel: Float = 0.5         // emissive glow (beacons + devnion screens) — 0 = no glow/bloom at all
+    /// Git glow (GIT-02): the look (colours, intensity, breathing) as uniforms, and which glyphs carry which change.
+    var gitGlow = GitGlowStyle.default
+    var gitBreathes = true                  // false under Reduce Motion
+    private var gitCodes: [String: Float] = [:]   // "file:<path>" / "fn:<id>" → GitChange.glowCode
     var keyAzimuthDeg: Float = 215     // STUDIO key position: compass azimuth (° around) ...
     var keyElevationDeg: Float = 42    // ... and elevation above the horizon
 
@@ -262,6 +266,34 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
             morphStart = CACurrentMediaTime()
             advanceMorph(now: morphStart)   // seat matched picks at their OLD spot before the first frame shows
+        }
+        applyGitCodes()   // a fresh board carries no git state of its own: put the glow back on it
+    }
+
+    /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
+    func setGitCodes(_ codes: [String: Float]) {
+        guard codes != gitCodes else { return }
+        gitCodes = codes
+        applyGitCodes()
+    }
+
+    private static let gitOffset = MemoryLayout<GPUInstance>.offset(of: \GPUInstance.git)!
+
+    private func applyGitCodes() {
+        for e in picks {
+            let key: String
+            switch e.target {
+            case .file(let p):     key = NodeID.file(p)
+            case .function(let f): key = NodeID.function(f.id)
+            default: continue
+            }
+            var value = gitCodes[key] ?? 0
+            guard let buf = groups[e.shape]?.buffer else { continue }
+            let bound = groups[e.shape]?.count ?? 0
+            for k in e.local..<(e.local + e.count) where k < bound {
+                buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * k + Self.gitOffset)
+                    .copyMemory(from: &value, byteCount: 4)
+            }
         }
     }
 
@@ -1240,6 +1272,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // w = command-flash start in SCENE time (params0.x's clock) — far negative when no flash is live.
         let flashAt: Float = flashEnd > 0 ? Float(flashStart - sceneSetTime) : -1e6
         u.appearance     = SIMD4<Float>(materialFinish.sheen, ambientLevel, glowLevel, flashAt)
+        let g = gitGlow
+        u.gitUnstaged  = SIMD4<Float>(lin(g.unstaged), g.showUnstaged ? 1 : 0)
+        u.gitStaged    = SIMD4<Float>(lin(g.staged), g.showStaged ? 1 : 0)
+        u.gitUntracked = SIMD4<Float>(lin(g.untracked), g.showUntracked ? 1 : 0)
+        u.gitParams    = SIMD4<Float>(g.enabled ? g.intensity : 0, g.breathe && gitBreathes ? 1 : 0, 0, 0)
         return u
     }
 }

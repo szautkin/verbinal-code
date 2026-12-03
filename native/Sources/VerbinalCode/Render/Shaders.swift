@@ -7,7 +7,7 @@ using namespace metal;
 
 struct VertexIn { float3 position; float3 normal; };
 static_assert(sizeof(VertexIn) == \(MemoryLayout<GPUVertex>.stride), "VertexIn vs GPUVertex layout drift");
-struct Instance { float4x4 model; float4 color; uint id; uint flags; float fade;
+struct Instance { float4x4 model; float4 color; uint id; uint flags; float git;
                   float roughness; float metalness; float appearDelay; float emissive; float chroma; };
 \(sharedUniformsMSL)
 \(sharedHelpersMSL)   // PI, POISSON12, pcfShadow, hash13/vnoise, applyFog, fillAndRim (shared SSOT)
@@ -38,6 +38,7 @@ struct VOut {
     float emissive [[flat]];
     float boxTint [[flat]];   // per-instance value variation (hash of the box centre) — breaks the flat-Lego look
     float chroma [[flat]];    // 1 = a colour the person chose: it keeps its saturation (QA-05)
+    float git [[flat]];       // the working-tree change it carries (GIT-02): 1 unstaged · 2 staged · 3 partly · 4 new
     uint flags [[flat]];
 };
 
@@ -75,6 +76,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
     o.emissive = inst.emissive;
     o.boxTint = hash13(inst.model.columns[3].xyz);   // stable per-instance value (box world centre)
     o.chroma = inst.chroma;
+    o.git = inst.git;
     o.flags = inst.flags;
     return o;
 }
@@ -205,6 +207,18 @@ fragment float4 fmain(VOut in [[stage_in]],
     if (in.chroma > 0.0) {
         float l = dot(rgb, float3(0.2126, 0.7152, 0.0722));
         rgb = max(mix(float3(l), rgb, 1.0 + 0.55 * in.chroma), 0.0) + albedo * (0.10 * in.chroma);
+    }
+    // GIT GLOW (GIT-02): what is in flight reads on the glyph itself — a rim of light in the state's colour over a
+    // faint wash, never a colour that replaces the glyph's own, so its shape and hue still read. Colour is never the
+    // only cue: staged holds STEADY, unstaged and new BREATHE (still under Reduce Motion), and a partly staged glyph
+    // wears both — staged on its top, unstaged around it.
+    if (in.git > 0.5 && u.gitParams.x > 0.0) {
+        int code = int(in.git + 0.5);
+        float4 st = code == 2 ? u.gitStaged : (code == 4 ? u.gitUntracked : u.gitUnstaged);
+        if (code == 3) st = N.y > 0.55 ? u.gitStaged : u.gitUnstaged;
+        float breathe = (code == 2 || u.gitParams.y < 0.5) ? 1.0 : 0.7 + 0.3 * sin(u.params0.x * 2.6);
+        float rimG = pow(1.0 - ndv, 2.2);
+        rgb += st.rgb * (0.16 + rimG * 0.9) * u.gitParams.x * breathe * st.w;
     }
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     // Interaction highlight — a VALUE, not a bitmask (states are mutually exclusive per instance):

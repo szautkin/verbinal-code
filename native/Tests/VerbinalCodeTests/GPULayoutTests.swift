@@ -12,7 +12,7 @@ final class GPULayoutTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.color) ?? -1, 64, "color must stay at 64 (writeColor patches there)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.id) ?? -1, 80)
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.flags) ?? -1, 84, "flags must stay at 84 (writeFlag pokes there)")
-        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.fade) ?? -1, 88)
+        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.git) ?? -1, 88, "git must stay at 88 (setGitCodes pokes there)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.roughness) ?? -1, 92)
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.metalness) ?? -1, 96)
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.appearDelay) ?? -1, 100)
@@ -20,7 +20,12 @@ final class GPULayoutTests: XCTestCase {
 
     func testGPUUniformsLayout() {
         // base 240 + atmosphere 5×float4(80) + 3-point lighting 3×float4(48) + focusRect 1×float4(16) + appearance 1×float4(16)
-        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 400)
+        // + git glow 4×float4(64)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 464)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitUnstaged) ?? -1, 400)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitStaged) ?? -1, 416)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitUntracked) ?? -1, 432)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitParams) ?? -1, 448)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.focusRect) ?? -1, 368)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.appearance) ?? -1, 384)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightDir) ?? -1, 64)

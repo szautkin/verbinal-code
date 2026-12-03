@@ -35,3 +35,40 @@ extension AppModel {
         if gitWorking != state { gitWorking = state }
     }
 }
+
+/// How the git glow looks (GIT-02/03) — the person's to tune in Settings ▸ Board, kept in the app's settings.
+/// Defaults: hot orange for unstaged, gold for staged, and new files in the unstaged orange (a new file is a working
+/// change too — the hover card and the legend say "new"). Colour is never the only cue (see the shader): staged
+/// holds steady, the rest breathe, partly staged wears both.
+struct GitGlowStyle: Codable, Equatable, Sendable {
+    var enabled = true
+    var unstagedHex = "#FF6B1A"
+    var stagedHex = "#FACC15"
+    var untrackedHex = "#FF6B1A"
+    var intensity: Float = 1.0
+    var breathe = true
+    var showUnstaged = true
+    var showStaged = true
+    var showUntracked = true
+
+    static let `default` = GitGlowStyle()
+    static let defaultsKey = "VerbinalGitGlow"
+
+    var unstaged: SIMD3<Float> { Self.rgb(unstagedHex) }
+    var staged: SIMD3<Float> { Self.rgb(stagedHex) }
+    var untracked: SIMD3<Float> { Self.rgb(untrackedHex) }
+
+    static func rgb(_ hex: String) -> SIMD3<Float> {
+        let h = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return SIMD3(1, 0.42, 0.1) }
+        return SIMD3(Float((v >> 16) & 0xFF), Float((v >> 8) & 0xFF), Float(v & 0xFF)) / 255
+    }
+
+    static func load(_ d: UserDefaults) -> GitGlowStyle {
+        d.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(GitGlowStyle.self, from: $0) } ?? .default
+    }
+    func save(_ d: UserDefaults) {
+        if self == .default { d.removeObject(forKey: Self.defaultsKey) }
+        else if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
+    }
+}

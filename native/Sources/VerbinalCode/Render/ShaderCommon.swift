@@ -28,6 +28,10 @@ struct Uniforms {
     float4 rimParams;      // rgb + w = rim (fresnel back-glow) intensity
     float4 focusRect;      // selected plate footprint (minX,minZ,maxX,maxZ)
     float4 appearance;     // x = clearcoat sheen, y = ambient scale, z = glow level, w = command-flash start (scene time)
+    float4 gitUnstaged;    // git glow (GIT-02): rgb + w = shown
+    float4 gitStaged;
+    float4 gitUntracked;
+    float4 gitParams;      // x = intensity (0 = off), y = breathe
 };
 static_assert(sizeof(Uniforms) == \(MemoryLayout<GPUUniforms>.stride), "Uniforms vs GPUUniforms layout drift");
 """

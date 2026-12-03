@@ -35,7 +35,7 @@ struct GPUInstance {
     var color: SIMD4<Float>
     var id: UInt32 = 0          // pick id — reserved for GPU-ID picking (M2)
     var flags: UInt32 = 0       // selected / draft bits — Renderer.writeFlag pokes byte offset 84
-    var fade: Float = 1         // reserved: ghost / fog opacity
+    var git: Float = 0          // the working-tree change the glyph carries (GitChange.glowCode; 0 = none) — was the unused `fade`
     // Material + reveal (appended; flags MUST stay at offset 84 so the in-place glow poke is unmoved).
     var roughness: Float = 0.6  // PBR roughness (matte-resin default); was the old alignment `pad`
     var metalness: Float = 0.0  // PBR metalness (0 = dielectric)
@@ -72,4 +72,10 @@ struct GPUUniforms {
     // User appearance (appended): material finish + ambient trim the scene shader reads. Background style is
     // baked into the sky/fog/light values above, so it needs no field here.
     var appearance: SIMD4<Float> = SIMD4<Float>(0.10, 1.0, 0, -1e6) // x = clearcoat sheen, y = ambient scale, z = glow level, w = command-flash start (scene time; far negative = none)
+    // Git glow (appended, GIT-02): per-state colour (linear rgb) + w = shown (0/1); params x = intensity (0 = off),
+    // y = breathe (0 under Reduce Motion or when the person turned it off).
+    var gitUnstaged: SIMD4<Float> = .zero
+    var gitStaged: SIMD4<Float> = .zero
+    var gitUntracked: SIMD4<Float> = .zero
+    var gitParams: SIMD4<Float> = .zero
 }
