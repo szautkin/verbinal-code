@@ -23,8 +23,7 @@ public extension XCTestCase {
     /// domain; the bundle-end sweeper below removes the plists (a per-test file delete loses a race with
     /// cfprefsd, which can flush the emptied domain BACK to disk after the delete).
     func ephemeralDefaultsSuite(_ label: String) -> String {
-        EphemeralDefaultsSweeper.registerOnce()
-        let name = "VerbinalTest.\(label).\(UUID().uuidString)"
+        let name = EphemeralDefaults.suiteName(label)
         addTeardownBlock {
             UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
         }
@@ -35,6 +34,16 @@ public extension XCTestCase {
     func ephemeralDefaults(_ label: String) -> UserDefaults {
         UserDefaults(suiteName: ephemeralDefaultsSuite(label))!
     }
+}
+
+/// Throwaway defaults for code that isn't an XCTestCase (a test rig's stored property): same `VerbinalTest.*` suite
+/// name, so the bundle-end sweep removes its plist like every other.
+public enum EphemeralDefaults {
+    public static func suiteName(_ label: String) -> String {
+        EphemeralDefaultsSweeper.registerOnce()
+        return "VerbinalTest.\(label).\(UUID().uuidString)"
+    }
+    public static func make(_ label: String) -> UserDefaults { UserDefaults(suiteName: suiteName(label))! }
 }
 
 /// Deletes every residual `VerbinalTest.*` plist when the test bundle finishes — including stragglers

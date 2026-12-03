@@ -32,3 +32,6 @@ __pycache__/
 
 # packaging output (make-app.sh)
 native/Packaging/build/
+
+# QA scene captures (qa_test/run_qa_scene.py)
+qa_test/out/

@@ -2,6 +2,7 @@ import XCTest
 import AppKit
 import SwiftUI
 @testable import VerbinalCode
+import TestSupport
 
 /// Settings is Verbinal's window: the same four tabs, names and icons, in order — and each tab draws.
 @MainActor
@@ -87,7 +88,7 @@ final class SessionLogsViewTests: XCTestCase {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-logview-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let store = SessionLogStore(directory: dir)
-        let approvals = SessionApprovals(file: nil, defaults: UserDefaults(suiteName: "logview-\(UUID().uuidString)")!)
+        let approvals = SessionApprovals(file: nil, defaults: ephemeralDefaults("logview"))
         let request = SessionApprovals.Request(id: UUID(), client: "claude-ai 0.1.0", mcpVersion: "2025-06-18", agent: "Claude",
                                                model: "opus", purpose: "Tidy the layout of the payments islands.", askedAt: Date())
         store.started(.init(request: request, instructions: "Only read; ask before any change.", allowedAt: Date()))
@@ -144,7 +145,7 @@ final class PendingChangesViewTests: XCTestCase {
         }
         while queue.pending.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
         try render(PendingChangesView(queue: queue), NSSize(width: 560, height: 420), "pending-changes.png")
-        let perms = ChangePermissions(defaults: UserDefaults(suiteName: "perm-render-\(UUID().uuidString)")!)
+        let perms = ChangePermissions(defaults: ephemeralDefaults("perm-render"))
         try render(Form { ChangePermissionsSection(permissions: perms) }.formStyle(.grouped), NSSize(width: 600, height: 900), "permissions.png")
         XCTAssertEqual(queue.pending.count, 2)
         for p in queue.pending { queue.reject(p.id) }

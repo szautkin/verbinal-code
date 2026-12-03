@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import VerbinalCode
+import TestSupport
 
 /// H: who made it, shown where it is (the robot badge), and the window following an assistant's change.
 @MainActor
@@ -19,7 +20,7 @@ final class AttributionTests: XCTestCase {
     }
 
     func testFollowGoesWhereTheChangeShowsOnlyWhenOn() throws {
-        let defaults = UserDefaults(suiteName: "verbinal-follow-\(UUID().uuidString)")!
+        let defaults = ephemeralDefaults("follow")
         let follow = AgentFollow(defaults: defaults)
         let m = AppModel.shared
         m.rightTab = .files

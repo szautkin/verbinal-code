@@ -154,7 +154,7 @@ private final class GateRig {
     let approvals: SessionApprovals
     let agents = AgentConnections()
     let log: SessionLogStore
-    let permissions = ChangePermissions(defaults: UserDefaults(suiteName: "verbinal-perms-test-\(UUID().uuidString)")!)
+    let permissions = ChangePermissions(defaults: EphemeralDefaults.make("perms"))
     let work = FakeWork()
     let proposals = ProposalQueue()
     let activity = AgentActivityHistory(file: nil)
@@ -169,7 +169,7 @@ private final class GateRig {
 
     init(file: URL? = nil, secret: String = AgentSession.newRelaySecret(), autoApprove: Bool = false) throws {
         let clock = self.clock
-        approvals = SessionApprovals(file: file, defaults: UserDefaults(suiteName: "verbinal-sessions-test-\(UUID().uuidString)")!,
+        approvals = SessionApprovals(file: file, defaults: EphemeralDefaults.make("sessions"),
                                      autoApprove: autoApprove, now: { clock.now })
         let work = self.work
         let guide = self.guide

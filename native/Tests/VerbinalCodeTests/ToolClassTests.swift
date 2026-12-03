@@ -1,5 +1,6 @@
 import XCTest
 @testable import VerbinalCode
+import TestSupport
 
 /// B: every tool says what it does — and the server lists each change with the `why` it needs.
 @MainActor
@@ -42,7 +43,7 @@ final class ToolClassTests: XCTestCase {
     }
 
     func testPermissionsDefaultAndRestore() {
-        let p = ChangePermissions(defaults: UserDefaults(suiteName: "perm-\(UUID().uuidString)")!)
+        let p = ChangePermissions(defaults: ephemeralDefaults("perm"))
         XCTAssertTrue(p.allows(.layout)); XCTAssertTrue(p.allows(.notesMarks))
         XCTAssertFalse(p.allows(.editCode)); XCTAssertFalse(p.allows(.projects))
         XCTAssertTrue(p.isDefault)

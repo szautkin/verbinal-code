@@ -2,14 +2,13 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import VerbinalCode
+import TestSupport
 
 /// The Terms of Use acceptance — Verbinal's LegalAgreementServiceTests (canfar-mac), for this app.
 @MainActor
 final class LegalAgreementServiceTests: XCTestCase {
     private func fresh() -> (LegalAgreementService, UserDefaults) {
-        let name = "legal-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = ephemeralDefaults("legal")
         return (LegalAgreementService(defaults: defaults, developmentAccepted: false), defaults)
     }
 
@@ -45,9 +44,7 @@ final class LegalAgreementServiceTests: XCTestCase {
     }
 
     func testOnlyADevelopmentBuildMaySkipItAndItWritesNothing() {
-        let name = "legal-dev-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = ephemeralDefaults("legal-dev")
         XCTAssertTrue(LegalAgreementService(defaults: defaults, developmentAccepted: true).hasAcceptedCurrent)
         XCTAssertNil(defaults.object(forKey: LegalAgreementService.acceptedVersionKey), "taken as accepted, never recorded")
         XCTAssertFalse(LegalAgreementService.developmentAccepted, "not without VERBINAL_TERMS_ACCEPTED=1 (and never in the .app)")
@@ -94,10 +91,7 @@ final class TermsGateTests: XCTestCase {
 
     func testOnlyTheGateCanBeReachedUntilThePersonAccepts() async throws {
         try await AXReadable.require()
-        let name = "legal-gate-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { UserDefaults().removePersistentDomain(forName: name) }
-        let legal = LegalAgreementService(defaults: defaults, developmentAccepted: false)
+        let legal = LegalAgreementService(defaults: ephemeralDefaults("legal-gate"), developmentAccepted: false)
 
         let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 1000, height: 760),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
