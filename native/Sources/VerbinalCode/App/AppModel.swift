@@ -68,7 +68,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var analysisVersion = 0 {
         didSet { if !enteredIslands.isEmpty { scheduleIslandRefresh() } }   // entered islands' graphs follow the analysis
     }
-    @Published var functionsByFile: [String: [FunctionSymbol]] = [:] { didSet { analysisVersion += 1 } }
+    @Published var functionsByFile: [String: [FunctionSymbol]] = [:] { didSet { analysisVersion += 1; scheduleGitRefresh() } }
     @Published var importsByFile: [String: [ImportSpec]] = [:] { didSet { analysisVersion += 1 } }
     @Published var callEdges: [CallEdge] = [] { didSet { analysisVersion += 1 } }
     @Published var externalRefs: [ExternalRef] = [] { didSet { analysisVersion += 1 } }
@@ -715,6 +715,10 @@ final class AppModel: ObservableObject {
     @Published var lens: ViewLens?
     /// The guided walk-through shown in the lens (CF-03/04), if any.
     @Published var codeFlow: CodeFlowState?
+    /// What is in flight in the working tree (GIT-01) — what the git glow shows. Refreshed off the main actor.
+    @Published var gitWorking: GitWorkingState = .empty
+    var gitRefreshWork: DispatchWorkItem?
+    var gitRefreshGeneration = 0
     /// What travels along the shown step's hops, named at each arc's top (BoardLabelsOverlay).
     @Published var flowLabelAnchors: [BoardLabelAnchor] = []
     @Published var boardLabelPlates: [BoardLabels.Plate] = []   // the plates that can hide an underground name
@@ -3251,6 +3255,7 @@ final class AppModel: ObservableObject {
         // (git ls-files + a gratuitous rebuild) for metadata that can never appear on the board.
         changed = changed.filter { $0 != RepoOverlayStore.dirName && !$0.hasPrefix(RepoOverlayStore.dirName + "/") }
         if structural { Task { await GitMeta.shared.invalidate(root: r.root) } }   // a commit/checkout can change last-commit info
+        scheduleGitRefresh()   // an edit, a stage or a commit changes what the git glow shows
         if changed.isEmpty && !structural { return }
         if !changed.isEmpty {
             let shown = changed.sorted()

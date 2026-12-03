@@ -1,0 +1,84 @@
+import XCTest
+@testable import VerbinalCode
+import TestSupport
+
+/// GIT-01: what is in flight in the working tree, file by file and function by function.
+final class GitWorkingStateTests: XCTestCase {
+    func testPorcelainV2Statuses() {
+        let raw = [
+            "1 .M N... 100644 100644 100644 aaa bbb src/Edited.swift",
+            "1 M. N... 100644 100644 100644 aaa bbb src/Staged.swift",
+            "1 MM N... 100644 100644 100644 aaa bbb src/Both Ways.swift",
+            "2 R. N... 100644 100644 100644 aaa bbb R100 src/New Name.swift", "src/Old.swift",
+            "u UU N... 100644 100644 100644 100644 aaa bbb ccc src/Conflict.swift",
+            "? notes/new.md",
+        ].joined(separator: "\0") + "\0"
+        let s = GitWorkingReader.parseStatus(raw)
+        XCTAssertEqual(s["src/Edited.swift"], .init(staged: false, unstaged: true))
+        XCTAssertEqual(s["src/Staged.swift"], .init(staged: true, unstaged: false))
+        XCTAssertEqual(s["src/Both Ways.swift"], .init(staged: true, unstaged: true), "paths keep their spaces")
+        XCTAssertEqual(s["src/New Name.swift"], .init(staged: true, unstaged: false))
+        XCTAssertNil(s["src/Old.swift"], "a rename's old path is not a file on the board")
+        XCTAssertEqual(s["src/Conflict.swift"]?.unstaged, true)
+        XCTAssertEqual(s["notes/new.md"], .init(untracked: true))
+    }
+
+    func testHunksGiveTheNewSidesLines() {
+        let raw = """
+        diff --git a/src/A.swift b/src/A.swift
+        --- a/src/A.swift
+        +++ b/src/A.swift
+        @@ -10,0 +11,3 @@ func a()
+        +x
+        @@ -40 +43 @@
+        -y
+        +z
+        @@ -50,2 +52,0 @@
+        diff --git a/gone.swift b/gone.swift
+        --- a/gone.swift
+        +++ /dev/null
+        @@ -1,4 +0,0 @@
+        """
+        let h = GitWorkingReader.parseHunks(raw)
+        XCTAssertEqual(h["src/A.swift"], [11...13, 43...43, 52...52], "added, changed, and a deletion's spot")
+        XCTAssertNil(h["gone.swift"], "a deleted file has no new side")
+    }
+
+    func testFunctionsChangeWhenAHunkTouchesThem() {
+        func fn(_ name: String, _ a: Int, _ b: Int) -> FunctionSymbol {
+            FunctionSymbol(name: name, filePath: "src/A.swift", startLine: a, endLine: b, kind: .impure, isAsync: false, isExported: true)
+        }
+        let fns = ["src/A.swift": [fn("parse", 1, 20), fn("emit", 21, 40), fn("quiet", 41, 60)],
+                   "src/New.swift": [FunctionSymbol(name: "x", filePath: "src/New.swift", startLine: 1, endLine: 3, kind: .pure, isAsync: false, isExported: true)]]
+        let state = GitWorkingReader.combine(
+            status: ["src/A.swift": .init(staged: true, unstaged: true), "src/New.swift": .init(untracked: true)],
+            unstagedHunks: ["src/A.swift": [5...6, 30...30]], stagedHunks: ["src/A.swift": [25...26]], functionsByFile: fns)
+        XCTAssertEqual(state.files["src/A.swift"], .partial)
+        XCTAssertEqual(state.functions[fns["src/A.swift"]![0].id], .unstaged)
+        XCTAssertEqual(state.functions[fns["src/A.swift"]![1].id], .partial, "a staged hunk and an edit after it")
+        XCTAssertNil(state.functions[fns["src/A.swift"]![2].id], "untouched lines don't glow")
+        XCTAssertEqual(state.functions[fns["src/New.swift"]![0].id], .untracked)
+        XCTAssertEqual(state.glowCodes["file:src/New.swift"], GitChange.untracked.glowCode)
+    }
+
+    /// Against a real repository: an edit, a staged file and a new one.
+    func testAgainstARealWorkingTree() throws {
+        guard SystemGitRunner.isAvailable else { throw XCTSkip("git is not installed") }
+        let dir = try TempDir.make("verbinal-gitwork")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let write = { (p: String, s: String) in try s.write(toFile: dir + "/" + p, atomically: true, encoding: .utf8) }
+        TestGit.git(["init", "-q"], in: dir)
+        TestGit.git(["config", "user.email", "qa@example.invalid"], in: dir); TestGit.git(["config", "user.name", "QA"], in: dir)
+        try write("a.swift", "func one() {\n  1\n}\nfunc two() {\n  2\n}\n")
+        try write("b.swift", "let b = 1\n")
+        TestGit.git(["add", "."], in: dir); TestGit.git(["commit", "-qm", "base"], in: dir)
+        try write("a.swift", "func one() {\n  1\n}\nfunc two() {\n  20\n}\n")   // edit two()
+        try write("b.swift", "let b = 2\n"); TestGit.git(["add", "b.swift"], in: dir)  // staged
+        try write("c.swift", "let c = 3\n")                                        // new
+        let fns = ["a.swift": [FunctionSymbol(name: "one", filePath: "a.swift", startLine: 1, endLine: 3, kind: .pure, isAsync: false, isExported: true),
+                               FunctionSymbol(name: "two", filePath: "a.swift", startLine: 4, endLine: 6, kind: .pure, isAsync: false, isExported: true)]]
+        let s = try XCTUnwrap(GitWorkingReader.read(root: dir, functionsByFile: fns))
+        XCTAssertEqual(s.files, ["a.swift": .unstaged, "b.swift": .staged, "c.swift": .untracked])
+        XCTAssertEqual(s.functions, [fns["a.swift"]![1].id: .unstaged], "only two() changed")
+    }
+}

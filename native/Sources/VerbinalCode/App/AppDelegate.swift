@@ -22,6 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppModel.shared.openDroppedFolder(url)
     }
 
+    /// Back from the terminal or another editor: a stage or a commit there changes what the git glow shows.
+    func applicationDidBecomeActive(_ notification: Notification) { AppModel.shared.scheduleGitRefresh() }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         ActivityFeeds.shared.start(model: AppModel.shared)   // first: the activity bar hears the launch load too
         buildMenu()
