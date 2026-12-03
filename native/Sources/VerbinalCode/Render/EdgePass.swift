@@ -31,14 +31,22 @@ final class EdgePass: ScenePass {
     private var indexBuf = GrowBuffer()
     private var indexCount: Int = 0
     var halfWidth: Float = 0.035   // ribbon width (bolder for the focused pass)
+    /// The ribbon's half-width ON SCREEN is held inside this range, in render-target pixels (QA-02). Inside it a link
+    /// keeps its perspective (nearer reads a touch bolder); outside it, close up a world-sized ribbon no longer grows
+    /// into a bar that hides the code, and far away it never thins to nothing. Soft-glow beams get a wider budget —
+    /// their falloff needs the room — but their hot core stays a fraction of it.
+    var pixelHalfWidth: SIMD2<Float>
     var brightness: Float = 1.0    // color multiplier (dim the non-focused links on selection)
     var glowScale: Float = 1.0     // user Glow slider — scales the blooming hot core of soft-glow beams
 
     let softGlow: Bool   // links read as volumetric energy (additive hot-core glow); cages stay crisp
+    static let crispPixelHalfWidth = SIMD2<Float>(0.75, 2.5)   // cages, focus ribbons: 1.5–5 px wide (≤ 2.5 pt on Retina)
+    static let glowPixelHalfWidth  = SIMD2<Float>(0.75, 3.0)   // ambient beams: the soft falloff lives inside this
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, softGlow: Bool = false) throws {
         self.device = device
         self.softGlow = softGlow
+        self.pixelHalfWidth = softGlow ? Self.glowPixelHalfWidth : Self.crispPixelHalfWidth
 
         // Inline MSL. Binds the shared Uniforms (sharedUniformsMSL); reads only viewProj and cameraPos and
         // read only `viewProj` and `cameraPos`. The ribbon is widened in the vertex stage.
@@ -55,7 +63,8 @@ final class EdgePass: ScenePass {
                                 device const VIn* v [[buffer(0)]],
                                 constant Uniforms& u [[buffer(1)]],
                                 constant float& halfWidth [[buffer(2)]],
-                                constant float& softGlow [[buffer(3)]]) {
+                                constant float& softGlow [[buffer(3)]],
+                                constant float2& pxClamp [[buffer(4)]]) {
             VIn in = v[vid];
             float3 P = in.position.xyz;
             float3 dir = normalize(in.dirSide.xyz);
@@ -75,7 +84,17 @@ final class EdgePass: ScenePass {
             }
             // Soft-glow beams widen so the radial falloff has room to read as a volumetric energy conduit.
             float w = halfWidth * (1.0 + softGlow * 3.0);
-            float3 world = P + side * (w * in.dirSide.w);
+            // Hold the ribbon's on-screen half-width inside pxClamp (target pixels): project the centre and the
+            // edge, measure the gap in pixels (params1.xy = target size), and scale the world offset to fit.
+            float3 offset = side * w;
+            float4 c0 = u.viewProj * float4(P, 1.0);
+            float4 c1 = u.viewProj * float4(P + offset, 1.0);
+            float k = 1.0;
+            if (c0.w > 1e-4 && c1.w > 1e-4) {
+                float px = length((c1.xy / c1.w - c0.xy / c0.w) * 0.5 * u.params1.xy);
+                if (px > 1e-6) k = clamp(px, pxClamp.x, pxClamp.y) / px;
+            }
+            float3 world = P + offset * (k * in.dirSide.w);
             VOut o;
             o.position = u.viewProj * float4(world, 1.0);
             o.color = in.color.xyz;
@@ -181,6 +200,8 @@ final class EdgePass: ScenePass {
         encoder.setVertexBytes(&hw, length: MemoryLayout<Float>.stride, index: 2)
         var sg: Float = softGlow ? 1 : 0
         encoder.setVertexBytes(&sg, length: MemoryLayout<Float>.stride, index: 3)
+        var px = pixelHalfWidth
+        encoder.setVertexBytes(&px, length: MemoryLayout<SIMD2<Float>>.stride, index: 4)
         var params = SIMD3<Float>(brightness, sg, glowScale)
         encoder.setFragmentBytes(&params, length: MemoryLayout<SIMD3<Float>>.stride, index: 0)
         encoder.drawIndexedPrimitives(type: .triangle,
