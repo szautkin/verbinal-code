@@ -50,4 +50,12 @@ final class RecentProjectsTests: XCTestCase {
         XCTAssertNil(ProjectStore.developmentBase(environment: [:], packaged: false), "unset: the app's own store")
         XCTAssertNil(ProjectStore.developmentBase(environment: ["VERBINAL_PROJECTS_DIR": ""], packaged: false))
     }
+
+    /// …and its settings: a QA run's view toggles never reach the person's app.
+    func testHarnessSettingsStayOutOfThePersonsApp() {
+        let env = ["VERBINAL_DEFAULTS_SUITE": "/tmp/harness-run/settings"]
+        XCTAssertEqual(AppDefaults.developmentSuite(environment: env, packaged: false), "/tmp/harness-run/settings")
+        XCTAssertNil(AppDefaults.developmentSuite(environment: env, packaged: true), "the packaged app ignores it")
+        XCTAssertNil(AppDefaults.developmentSuite(environment: [:], packaged: false), "unset: the standard store")
+    }
 }

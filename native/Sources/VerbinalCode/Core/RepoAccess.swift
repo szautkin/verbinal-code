@@ -15,10 +15,10 @@ enum RepoAccess {
     static func rememberBookmark(for url: URL, root: String) {
         let data = (try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil))
             ?? (try? url.bookmarkData(includingResourceValuesForKeys: nil, relativeTo: nil))
-        if let data { UserDefaults.standard.set(data, forKey: bookmarkKey(root)) }
+        if let data { AppDefaults.store.set(data, forKey: bookmarkKey(root)) }
     }
 
     static func bookmark(for root: String) -> Data? {
-        UserDefaults.standard.data(forKey: bookmarkKey(root))
+        AppDefaults.store.data(forKey: bookmarkKey(root))
     }
 }

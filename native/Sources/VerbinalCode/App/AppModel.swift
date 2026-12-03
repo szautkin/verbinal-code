@@ -1496,7 +1496,7 @@ final class AppModel: ObservableObject {
     /// Designated init. Every parameter has a production default, so `static let shared = AppModel()` is
     /// unchanged; the `isRunningTests`-equivalent defaults on `autoLoadOnInit` / `liveWatcher` keep the
     /// singleton's behaviour identical under tests (no launch auto-load, no live FSEvents).
-    init(defaults: UserDefaults = .standard,
+    init(defaults: UserDefaults = AppDefaults.store,
          projectStore: ProjectStore? = nil,   // nil → `.makeDefault()` (resolved in this @MainActor body,
                                               //        where the main-actor-isolated factory is callable)
          now: @escaping () -> CFTimeInterval = { CACurrentMediaTime() },
@@ -1722,12 +1722,12 @@ final class AppModel: ObservableObject {
             if let built { return built }
             let v = Set(files.map(\.path)); built = v; return v
         }
-        overlay = projectStore.loadOverlay(legacy: .standard) ?? .default
+        overlay = projectStore.loadOverlay(legacy: AppDefaults.store) ?? .default
         repoStorageEnabled = projectStore.repoStorageEnabled
-        legend = projectStore.loadLegend(legacy: .standard) ?? .default
+        legend = projectStore.loadLegend(legacy: AppDefaults.store) ?? .default
         notes = projectStore.loadNotes() ?? .default   // not pruned — a note survives its target's absence
         madeBy = projectStore.loadMadeBy() ?? [:]
-        let loaded = projectStore.loadSprays(legacy: .standard) ?? [:]
+        let loaded = projectStore.loadSprays(legacy: AppDefaults.store) ?? [:]
         let pruned = loaded.isEmpty ? loaded : loaded.filter { validPaths().contains($0.key) }
         sprays = pruned
         if pruned.count != loaded.count { projectStore.saveSprays(pruned) }

@@ -220,7 +220,7 @@ enum ToolClass: Equatable, Sendable {
 /// waits in Pending. Kept in the person's preferences; Restore Defaults clears them. Verbinal's ChangePermissions.
 @MainActor
 final class ChangePermissions: ObservableObject {
-    static let shared = ChangePermissions(defaults: .standard)
+    static let shared = ChangePermissions(defaults: AppDefaults.store)
 
     private let defaults: UserDefaults
     private static func key(_ kind: ChangeKind) -> String { "verbinal-code.agent.allow.\(kind.rawValue)" }

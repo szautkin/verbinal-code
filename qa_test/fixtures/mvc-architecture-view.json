@@ -1,0 +1,103 @@
+{
+  "lens" : {
+    "gitGlow" : false,
+    "links" : "flowOnly",
+    "slabs" : [
+      {
+        "color" : "#10B981",
+        "name" : "Model",
+        "shape" : "circle",
+        "under" : "native/Sources/VerbinalCode/Analysis"
+      },
+      {
+        "color" : "#F59E0B",
+        "name" : "Controller",
+        "shape" : "octagon",
+        "under" : "native/Sources/VerbinalCode/App"
+      },
+      {
+        "color" : "#8B5CF6",
+        "name" : "View",
+        "shape" : "rect",
+        "under" : "native/Sources/VerbinalCode/Shell"
+      },
+      {
+        "color" : "#EC4899",
+        "name" : "MCP Adapter",
+        "shape" : "circle",
+        "under" : "native/Sources/VerbinalCode/MCP"
+      }
+    ],
+    "viewMode" : "file"
+  },
+  "steps" : [
+    {
+      "caption" : "Model (Analysis): parses and maintains the canonical CodeGraph, functions, call edges, and base clusters.",
+      "flow" : [
+        {
+          "color" : "#10B981",
+          "from" : "file:native/Sources/VerbinalCode/Analysis/Analyzer.swift",
+          "label" : "CodeGraph Model",
+          "to" : "file:native/Sources/VerbinalCode/App/AppModel.swift"
+        }
+      ],
+      "focus" : "slab:Model",
+      "highlight" : [
+        "file:native/Sources/VerbinalCode/Analysis/Analyzer.swift",
+        "file:native/Sources/VerbinalCode/Analysis/CodeGraph.swift"
+      ],
+      "openCode" : {
+        "line" : 1,
+        "path" : "native/Sources/VerbinalCode/Analysis/CodeGraph.swift"
+      },
+      "title" : "1. Model — Canonical CodeGraph"
+    },
+    {
+      "caption" : "Controller (App): AppModel coordinates state between the Model, user actions from View, and live commands from MCP Adapter.",
+      "flow" : [
+        {
+          "color" : "#F59E0B",
+          "from" : "file:native/Sources/VerbinalCode/App/AppModel.swift",
+          "label" : "Published State",
+          "to" : "file:native/Sources/VerbinalCode/App/ContentView.swift"
+        },
+        {
+          "color" : "#EC4899",
+          "from" : "file:native/Sources/VerbinalCode/MCP/MCPServer.swift",
+          "label" : "Agent Commands",
+          "to" : "file:native/Sources/VerbinalCode/App/AppModel.swift"
+        }
+      ],
+      "focus" : "slab:Controller",
+      "highlight" : [
+        "file:native/Sources/VerbinalCode/App/AppModel.swift"
+      ],
+      "openCode" : {
+        "line" : 40,
+        "path" : "native/Sources/VerbinalCode/App/AppModel.swift"
+      },
+      "title" : "2. Controller — Central AppModel Hub"
+    },
+    {
+      "caption" : "View (Shell): SwiftUI & AppKit panels render the state and dispatch user interactions back to the Controller.",
+      "flow" : [
+        {
+          "color" : "#8B5CF6",
+          "from" : "file:native/Sources/VerbinalCode/App/ContentView.swift",
+          "label" : "User Actions",
+          "to" : "file:native/Sources/VerbinalCode/App/AppModel.swift"
+        }
+      ],
+      "focus" : "slab:View",
+      "highlight" : [
+        "file:native/Sources/VerbinalCode/App/ContentView.swift"
+      ],
+      "openCode" : {
+        "line" : 1,
+        "path" : "native/Sources/VerbinalCode/App/ContentView.swift"
+      },
+      "title" : "3. View — Panels & 3D Board UI"
+    }
+  ],
+  "title" : "Verbinal Code — MVC Architecture View"
+}

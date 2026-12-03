@@ -13,11 +13,15 @@ VERBINAL_TERMS_ACCEPTED=1), like run_pointer_onscreen.py, whose runner it reuses
 
 Usage:
     python3 run_qa_scene.py --bin native/.build/debug/VerbinalCode [--out qa_test/out] [--label before]
+    python3 run_qa_scene.py --bin … --flow qa_test/fixtures/mvc-architecture-view.json [--label after]
+
+With --flow (QA pass 2) it plays that saved walk-through over the same scene and captures every step
+(<label>-step<N>-window.png), then Exit, checking that the scene's 7 slabs come back exactly as they were.
 
 Writes <out>/<label>-scene.png (capture_scene) and <out>/<label>-window.png (capture_view). Exit 0 when the scene
 was built and both captures were saved.
 """
-import argparse, base64, os, shutil, subprocess, sys, tempfile, time
+import argparse, base64, json, os, shutil, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from run_pointer_onscreen import Run  # noqa: E402  (the same launch + call path as the pointer harness)
@@ -76,11 +80,54 @@ def build(r):
     time.sleep(1.5)
 
 
+def slab_rows(r):
+    """list_slabs, parsed: [{name, enabled, files…}] (empty on an error)."""
+    ok, text = r.call("list_slabs", {})
+    try:
+        data = json.loads(text) if ok else {}
+    except ValueError:
+        return []
+    return data.get("slabs", data) if isinstance(data, dict) else data
+
+
+def play_flow(r, path, out, label):
+    """Present a saved walk-through, capture each step, then Exit and compare the slabs with before."""
+    with open(path, encoding="utf-8") as f:
+        spec = json.load(f)
+    before = slab_rows(r)
+    ok, text = r.call("present_code_flow", spec, seconds=60)   # a temporary view changes nothing saved: no `why`
+    r.check(f"present_code_flow “{spec.get('title')}”", ok, text)
+    if not ok:
+        return
+    for n in range(1, len(spec["steps"]) + 1):
+        if n > 1:
+            ok, text = r.call("code_flow_step", {"step": "next"})
+            r.check(f"code_flow_step → {n}", ok, text)
+        time.sleep(2.5)   # the camera lands and the beads run
+        during = slab_rows(r)
+        shown = ", ".join(f"{s.get('name')}={s.get('claimedFiles', s.get('files', '?'))}{'' if s.get('enabled', True) else ' (set aside)'}"
+                          for s in during)
+        print(f"  step {n} slabs: {shown}")
+        png = image_of(r, "capture_view", {"maxWidth": 1600})
+        dest = os.path.join(out, f"{label}-step{n}-window.png")
+        if png:
+            with open(dest, "wb") as f:
+                f.write(png)
+        r.check(f"step {n} capture → {dest}", png is not None)
+    ok, text = r.call("end_code_flow", {"keep": False})
+    r.check("end_code_flow (Exit)", ok, text)
+    time.sleep(1.5)
+    after = slab_rows(r)
+    r.check("Exit puts the scene's slabs back exactly", after == before,
+            f"before {len(before)} slabs, after {len(after)}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bin", required=True, help="the VerbinalCode binary (app and bridge)")
     ap.add_argument("--out", default=os.path.join(HERE, "out"), help="where the captures go")
     ap.add_argument("--label", default=time.strftime("%Y%m%d-%H%M%S"), help="file name prefix, e.g. before/after")
+    ap.add_argument("--flow", help="a saved walk-through (JSON) to play over the scene, capturing every step")
     ap.add_argument("--frame", help="a node id to frame before capturing, e.g. file:native/Sources/VerbinalCode/MCP/MCPServer.swift")
     a = ap.parse_args()
     scratch = tempfile.mkdtemp(prefix="verbinal-qa-scene-")
@@ -91,12 +138,14 @@ def main():
             print("could not connect: is the binary current, and may it show windows here?")
             return 2
         build(r)
-        if a.frame:
+        if a.flow:
+            play_flow(r, a.flow, a.out, a.label)
+        elif a.frame:
             ok, text = r.call("camera_frame", {"id": a.frame})
             r.check(f"camera_frame {a.frame}", ok, text)
             time.sleep(1.5)   # the eased flight lands
-        for name, args, suffix in [("capture_scene", {"width": 1600}, "scene"),
-                                   ("capture_view", {"maxWidth": 1600}, "window")]:
+        for name, args, suffix in [] if a.flow else [("capture_scene", {"width": 1600}, "scene"),
+                                                     ("capture_view", {"maxWidth": 1600}, "window")]:
             png = image_of(r, name, args)
             path = os.path.join(a.out, f"{a.label}-{suffix}.png")
             if png:

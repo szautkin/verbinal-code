@@ -29,7 +29,7 @@ struct MadeByBadge: View {
 /// file. Off by default: the window stays where the person left it.
 @MainActor
 final class AgentFollow: ObservableObject {
-    static let shared = AgentFollow(defaults: .standard)
+    static let shared = AgentFollow(defaults: AppDefaults.store)
     private let defaults: UserDefaults
     private static let key = "verbinal-code.agent.follow"
 

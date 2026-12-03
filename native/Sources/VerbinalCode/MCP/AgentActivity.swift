@@ -21,7 +21,7 @@ final class AgentLiveActivity: ObservableObject {
     @Published private(set) var banner: Banner?
     /// Settings ▸ AI Agent ▸ Autonomy ▸ Show activity snackbar.
     @Published var isEnabled: Bool {
-        didSet { if persists { UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey) }; if !isEnabled { dismiss() } }
+        didSet { if persists { AppDefaults.store.set(isEnabled, forKey: Self.enabledKey) }; if !isEnabled { dismiss() } }
     }
 
     private let burstWindow: TimeInterval = 2.5
@@ -33,9 +33,9 @@ final class AgentLiveActivity: ObservableObject {
 
     /// `enabledOverride` keeps a test instance in memory, so a test never switches the person's banner off.
     init(enabledOverride: Bool? = nil) {
-        UserDefaults.standard.register(defaults: [Self.enabledKey: true])
+        AppDefaults.store.register(defaults: [Self.enabledKey: true])
         persists = enabledOverride == nil
-        isEnabled = enabledOverride ?? UserDefaults.standard.bool(forKey: Self.enabledKey)
+        isEnabled = enabledOverride ?? AppDefaults.store.bool(forKey: Self.enabledKey)
     }
 
     /// One call. `now` is injectable for tests.
@@ -96,7 +96,7 @@ final class AgentSounds: ObservableObject {
 
     /// Settings ▸ AI Agent ▸ Autonomy ▸ Play a sound when an agent starts and stops.
     @Published var isEnabled: Bool {
-        didSet { if persists { UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey) } }
+        didSet { if persists { AppDefaults.store.set(isEnabled, forKey: Self.enabledKey) } }
     }
 
     private var tracker = AgentCueTracker()
@@ -110,9 +110,9 @@ final class AgentSounds: ObservableObject {
 
     /// `enabledOverride`, `heard` and `quiet` are for tests: in memory, silent, quick.
     init(enabledOverride: Bool? = nil, quiet: Duration = AgentSounds.quietAfter, heard: (@MainActor (AgentCue) -> Void)? = nil) {
-        UserDefaults.standard.register(defaults: [Self.enabledKey: true])
+        AppDefaults.store.register(defaults: [Self.enabledKey: true])
         persists = enabledOverride == nil
-        isEnabled = enabledOverride ?? UserDefaults.standard.bool(forKey: Self.enabledKey)
+        isEnabled = enabledOverride ?? AppDefaults.store.bool(forKey: Self.enabledKey)
         self.heard = heard
         self.quiet = quiet
     }

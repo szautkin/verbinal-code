@@ -111,7 +111,7 @@ final class SessionApprovals: ObservableObject {
     }
 
     /// `file` nil keeps sessions in memory only, as tests do.
-    init(file: URL?, defaults: UserDefaults = .standard, autoApprove: Bool = false, now: @escaping () -> Date = Date.init) {
+    init(file: URL?, defaults: UserDefaults = AppDefaults.store, autoApprove: Bool = false, now: @escaping () -> Date = Date.init) {
         self.file = file; self.defaults = defaults; self.autoApprove = autoApprove; self.now = now
         let minutes = defaults.integer(forKey: Self.idleKey)
         idleMinutes = Self.idleChoices.contains(minutes) ? minutes : Self.defaultIdleMinutes

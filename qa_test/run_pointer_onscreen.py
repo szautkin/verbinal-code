@@ -7,8 +7,8 @@ does: list_ui_targets, the toolbar's hand tags, point_at_ui (a tag, words, an ar
 on popovers ("Lights", the robot's "AI Agent"), Settings, select_ui, the Inspector, clear_ui_hints, list_events.
 It launches its own app (VERBINAL_MCP=1, VERBINAL_MCP_AUTOAPPROVE=1, VERBINAL_TERMS_ACCEPTED=1 — the dev build only)
 on a throwaway repo unless --repo is given. Its projects stay in its own scratch folder (VERBINAL_PROJECTS_DIR), so the
-folders a run opens never join your recent projects; the scratch folder goes when the run ends, unless it holds a
-hang sample.
+folders a run opens never join your recent projects, and its settings in the same folder (VERBINAL_DEFAULTS_SUITE), so
+it never changes yours; the scratch folder goes when the run ends, unless it holds a hang sample.
 
 Needs the person's screen: unlocked, with this app allowed to show windows. macOS's accessibility service does not
 answer while the screen is locked — the harness says so and exits 3.
@@ -33,8 +33,10 @@ class Run:
     def __init__(self, binary, repo, scratch):
         self.scratch, self.results, self.sampled, self.next_id = scratch, [], None, 100
         env = {**os.environ, "VERBINAL_MCP": "1", "VERBINAL_MCP_AUTOAPPROVE": "1", "VERBINAL_TERMS_ACCEPTED": "1",
-               # the folders this run opens are the harness's, not the person's recent projects
-               "VERBINAL_PROJECTS_DIR": os.path.join(scratch, "projects")}
+               # the folders this run opens are the harness's, not the person's recent projects…
+               "VERBINAL_PROJECTS_DIR": os.path.join(scratch, "projects"),
+               # …and the settings it changes are its own (a path: the plist stays in the scratch folder)
+               "VERBINAL_DEFAULTS_SUITE": os.path.join(scratch, "settings")}
         self.app = subprocess.Popen([binary, "--repo", repo], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.inbox, self.lock = [], threading.Lock()
         self.bridge = None

@@ -42,7 +42,7 @@ final class MCPIntegrationService {
     private let defaults: UserDefaults
     private var claudeConfigBookmark: Data?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = AppDefaults.store) {
         self.defaults = defaults
         self.claudeConfigBookmark = defaults.data(forKey: Self.bookmarkKey)
     }

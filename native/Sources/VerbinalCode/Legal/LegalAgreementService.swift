@@ -22,7 +22,7 @@ final class LegalAgreementService: ObservableObject {
     private let developmentAccepted: Bool
     @Published private(set) var acceptedVersion: Int
 
-    init(defaults: UserDefaults = .standard, developmentAccepted: Bool = LegalAgreementService.developmentAccepted) {
+    init(defaults: UserDefaults = AppDefaults.store, developmentAccepted: Bool = LegalAgreementService.developmentAccepted) {
         self.defaults = defaults
         self.developmentAccepted = developmentAccepted
         acceptedVersion = defaults.integer(forKey: Self.acceptedVersionKey)
