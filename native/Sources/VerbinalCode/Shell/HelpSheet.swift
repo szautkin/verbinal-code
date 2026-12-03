@@ -5,7 +5,7 @@ struct HelpSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("CodeWorld — controls").font(.headline)
-            VStack(alignment: .leading, spacing: 6) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 7) {
                 row("Orbit the scene", "drag — 360°, around the spot you grab  (⌥/right-drag = pan)")
                 row("Inspect an island", "⌃-drag — orbit around ITS centre, see its files from all sides")
                 row("Zoom", "scroll — dives onto the point under the cursor")
@@ -29,11 +29,17 @@ struct HelpSheet: View {
                 .font(.caption2).foregroundStyle(.secondary)
                 .help(AppInfo.asIsNotice)
         }
-        .padding(16).frame(width: 360)
+        .padding(16).frame(width: 460)
     }
 
+    /// What to do, and how: the how wraps beneath itself, left-aligned, so nothing is cut off with "…" (it was a
+    /// right-aligned monospaced line truncated in every row but four).
     private func row(_ label: String, _ keys: String) -> some View {
-        HStack { Text(label).font(.system(size: 12)); Spacer()
-            Text(keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary) }
+        GridRow {
+            Text(label).font(.system(size: 12, weight: .medium)).fixedSize()
+            Text(keys).font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

@@ -102,7 +102,7 @@ struct OtherAssistantsSection: View {
             Text("Other Assistants")
         } footer: {
             Text("Add these lines to the client's settings file (merge with the servers already there), then restart or reload the client. Every assistant asks you for a session first.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }
@@ -135,7 +135,7 @@ final class MCPDiagnostics: ObservableObject {
                        fix: model.mcpEnabled ? nil : .turnOn))
         let running = model.mcpRunning
         c.append(Check(id: "server", title: "Server running", status: running ? .pass : (model.mcpEnabled ? .fail : .warn),
-                       detail: running ? "Listening at \((model.mcpSocketPath ?? "") as NSString).lastPathComponent." : (model.mcpError ?? "Not running."),
+                       detail: running ? "Listening at \(((model.mcpSocketPath ?? "") as NSString).lastPathComponent)." : (model.mcpError ?? "Not running."),
                        fix: model.mcpEnabled && !running ? .restart : nil))
         let advertised = MCPSidecar.read()
         let findable = running && advertised == model.mcpSocketPath
@@ -231,7 +231,7 @@ struct MCPDiagnosticsSection: View {
             Text("Diagnostics")
         } footer: {
             Text("Assistants reach Verbinal Code by launching its bridge (… mcp), which finds the running app's socket. These check each link in that chain.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
         .onAppear { diagnostics.run() }
     }

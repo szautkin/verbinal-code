@@ -157,19 +157,23 @@ final class ProposalQueue: ObservableObject {
 struct PendingChangesView: View {
     @ObservedObject var queue: ProposalQueue
     @State private var confirming: ProposalQueue.Proposal?
+    /// The changes' own height: the list shows whole up to 420 pt and scrolls past it. A scroll view has no height of
+    /// its own, and the window it sized came out 128 pt tall — every change cut off (seen 2026-12-02).
+    @State private var listHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("An assistant is asking to make changes", systemImage: "hand.raised")
                 .font(.title3.weight(.semibold))
             Text("Each waits because of your setting for its kind (Settings ▸ AI Agent ▸ What an assistant may do without asking).")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(queue.pending) { p in row(p) }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
-            .frame(maxHeight: 420)
+            .frame(height: min(max(listHeight, 1), 420))
         }
         .padding(20)
         .frame(width: 560)
@@ -226,7 +230,9 @@ final class PendingChangesWindow {
         let grew = pending.count > shownCount
         shownCount = pending.count
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: PendingChangesView(queue: queue)))
+            let host = NSHostingController(rootView: PendingChangesView(queue: queue))
+            host.sizingOptions = [.preferredContentSize]   // the window grows and shrinks with the changes waiting
+            let w = NSWindow(contentViewController: host)
             w.title = "Pending Changes"
             w.styleMask = [.titled, .closable]
             w.level = .floating

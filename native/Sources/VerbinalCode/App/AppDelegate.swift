@@ -440,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor @objc private func showControlsHelp() {
         if helpWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 520),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 520),   // the sheet's width; its height follows it
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Verbinal Code Controls"
             w.appearance = NSAppearance(named: .darkAqua)

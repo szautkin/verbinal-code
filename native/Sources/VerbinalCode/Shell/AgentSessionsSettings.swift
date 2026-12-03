@@ -35,7 +35,7 @@ struct SessionsSection: View {
             Text("Sessions")
         } footer: {
             Text("An assistant asks for a session before it can use any tool. An allowed session continues while its client keeps its connection, through Verbinal Code restarts; it ends after this long without calls.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }
@@ -66,7 +66,7 @@ struct SessionInstructionsSection: View {
             Text("Session Instructions")
         } footer: {
             Text("Every session's window starts from these; you can change them there for one session. The assistant is told to follow them for the whole session, and its log keeps them.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
         .onAppear { draft = approvals.defaultInstructions }
     }
@@ -92,7 +92,7 @@ struct AutonomySection: View {
             Text("Autonomy")
         } footer: {
             Text("Follow agent activity takes the window where an assistant's change shows — the note's code, the Slabs or Legend tab, the marked file (navigate_to ignores this). The activity snackbar flashes “AI agent is working…” at the top of the window on every call an assistant makes. The sounds mark an assistant starting to work and going quiet, so you notice it from another window.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }
@@ -110,7 +110,7 @@ struct ChangePermissionsSection: View {
             Text("What an assistant may do without asking")
         } footer: {
             Text("Allowed: an assistant's change of this kind applies at once, with its reason in the session log. Ask me: it waits in Pending until you apply it.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
         Section {
             ForEach(ChangeKind.allCases.filter(\.isDestructive), id: \.self, content: row)
@@ -119,7 +119,7 @@ struct ChangePermissionsSection: View {
         } footer: {
             HStack(alignment: .top) {
                 Text("What an assistant made is told apart by its record; what you made never is. You confirm what removes a second time when you apply it from Pending.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .formNote()
                 Spacer()
                 Button("Restore Defaults") { permissions.restoreDefaults() }
                     .controlSize(.small).disabled(permissions.isDefault)
@@ -180,7 +180,7 @@ struct ActivityHistorySection: View {
             Text("Activity History")
         } footer: {
             Text("What assistants changed — applied, rejected, withdrawn, failed or undone — kept across relaunches. Only the summary Pending Changes shows is stored, never a file's contents.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }
@@ -211,7 +211,7 @@ struct RecentActivitySection: View {
             Text("Recent Activity")
         } footer: {
             Text("Hashes and outcomes only — call arguments are never logged.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }

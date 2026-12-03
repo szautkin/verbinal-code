@@ -222,7 +222,7 @@ struct AIGuideSection: View {
             Text("AI Guide")
         } footer: {
             Text("What you tell every assistant: your guides — tools that answer with your instructions — and your descriptions of Verbinal Code's tools. An assistant may propose a change here; it always waits for you.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }

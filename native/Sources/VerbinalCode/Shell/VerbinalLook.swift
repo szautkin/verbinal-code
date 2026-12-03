@@ -45,4 +45,12 @@ extension View {
     func hitArea(_ side: CGFloat = 20) -> some View {
         frame(minWidth: side, minHeight: side).contentShape(Rectangle())
     }
+
+    /// A form section's explanatory note. Left-aligned like any paragraph — a grouped Form sets footers flush right,
+    /// and a ragged left edge is hard to read (NN/g) — and one size up from caption2, in secondary gray.
+    func formNote() -> some View {
+        font(.subheadline).foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }

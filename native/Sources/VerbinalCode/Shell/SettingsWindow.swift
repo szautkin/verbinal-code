@@ -33,7 +33,10 @@ enum SettingsSection: String, CaseIterable {
         case .mcpClients: AnyView(MCPClientsSettingsTab(model: model))
         case .about: AnyView(AboutSettingsTab())
         }
-        return AnyView(content.frame(width: 600, height: 580))
+        // 600 × 580 is the size the window opens at; the content follows the window's width, so a narrower window
+        // wraps the text instead of cutting it off at both edges.
+        return AnyView(content.frame(minWidth: 520, idealWidth: 600, maxWidth: .infinity,
+                                     minHeight: 480, idealHeight: 580, maxHeight: .infinity))
     }
 }
 
@@ -64,6 +67,10 @@ final class SettingsWindowController {
         tabs.tabStyle = .toolbar
         for section in SettingsSection.allCases {
             let host = NSHostingController(rootView: section.view)
+            // The tab controller sizes the window to the tab's preferred size. A hosting controller reports none
+            // unless asked, and the window kept a default 500 pt while every tab drew 600, cutting both edges
+            // (seen 2026-12-02).
+            host.sizingOptions = [.preferredContentSize]
             host.title = section.title
             let item = NSTabViewItem(viewController: host)
             item.label = section.title
@@ -97,7 +104,7 @@ struct GeneralSettingsTab: View {
                 Text("Repositories")
             } footer: {
                 Text("Watching redraws CodeWorld when files change on disk. A repository over 60,000 files opens with its folders as islands — open one to see the calls inside it; smaller ones get islands inferred from how the code depends on itself.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .formNote()
             }
             Section {
                 Toggle("Auto-save code edits", isOn: $model.autosaveCodeEdits)
@@ -110,7 +117,7 @@ struct GeneralSettingsTab: View {
             } header: {
                 Text("Help")
             } footer: {
-                Text("Help ▸ What Verbinal Code Can Do… lists every control.").font(.caption2).foregroundStyle(.secondary)
+                Text("Help ▸ What Verbinal Code Can Do… lists every control.").formNote()
             }
         }
         .formStyle(.grouped)
@@ -144,7 +151,7 @@ struct AgentSettingsTab: View {
                 Text("MCP Server")
             } footer: {
                 Text("When enabled, MCP-compatible AI clients (Claude Desktop, Claude Code, …) can call into Verbinal Code, which runs as a local MCP server on this Mac. Each assistant asks you for a session first; MCP Clients sets a client up.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .formNote()
             }
             if model.mcpEnabled {
                 Section("Connected Assistants") { ConnectedAssistantsList() }
@@ -168,7 +175,7 @@ struct AgentSettingsTab: View {
                     Text("Diagnostics")
                 } footer: {
                     Text("A bridge's frames are traced to its client's log with VERBINAL_MCP_TRACE=1 — method, id and size, never the content.")
-                        .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                        .formNote().textSelection(.enabled)
                 }
             }
         }

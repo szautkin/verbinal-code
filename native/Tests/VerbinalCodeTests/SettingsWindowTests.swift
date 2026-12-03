@@ -40,6 +40,46 @@ final class SettingsWindowTests: XCTestCase {
     }
 }
 
+/// The real windows are as large as what they hold. Drawing a view into a frame of a chosen size (as the tests above
+/// do) never shows it: live, 2026-12-02, Settings opened 500 pt wide around 600-pt tabs, cutting every tab's text at
+/// both edges, and Pending Changes opened 128 pt tall, hiding every change and its Apply and Reject.
+@MainActor
+final class DialogSizeTests: XCTestCase {
+    func testSettingsIsAsWideAsEachTab() throws {
+        let settings = SettingsWindowController.shared
+        defer { settings.close() }
+        for section in SettingsSection.allCases {
+            settings.show(section)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))   // the tab controller animates the window to the tab
+            let window = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == PointableID.Window.settings.identifier && $0.isVisible })
+            XCTAssertGreaterThanOrEqual(window.contentLayoutRect.width, 600, "\(section.title): the window cuts the tab's edges")
+            XCTAssertGreaterThanOrEqual(window.contentLayoutRect.height, 480, section.title)
+        }
+    }
+
+    func testPendingChangesOpensTallEnoughToShowItsChanges() async throws {
+        let queue = ProposalQueue()
+        let window = PendingChangesWindow(queue: queue)
+        for (tool, why) in [("apply_edit", "Fix the rounding bug the failing test points at, which drops a cent on every split payment."),
+                            ("delete_group", "The group is empty since the adapters moved to their own island.")] {
+            let p = ProposalQueue.Proposal(id: UUID(), session: UUID(), agent: "Claude", client: "claude-ai 0.1.0", tool: tool,
+                                           kind: tool == "apply_edit" ? .overwriteCode : .removeNotesMarks,
+                                           summary: ProposalQueue.summary(tool, ["path": "Sources/Payments/Ledger.swift"]), why: why, at: Date())
+            Task { _ = await queue.propose(p, wait: .seconds(30)) { nil } }
+        }
+        while queue.pending.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await Task.sleep(for: .milliseconds(400))
+        let shown = try XCTUnwrap(NSApp.windows.first { $0.title == "Pending Changes" && $0.isVisible })
+        let needs = try XCTUnwrap(shown.contentViewController?.view.fittingSize)
+        XCTAssertGreaterThan(shown.contentLayoutRect.height, 280, "two changes and their buttons fit, not just the heading")
+        XCTAssertGreaterThanOrEqual(shown.contentLayoutRect.height + 1, needs.height, "the window holds all it shows")
+        for p in queue.pending { queue.reject(p.id) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(shown.isVisible, "it goes when nothing waits")
+        _ = window
+    }
+}
+
 /// The Session Logs window draws a session's log (VERBINAL_SETTINGS_PNG=dir keeps the image).
 @MainActor
 final class SessionLogsViewTests: XCTestCase {

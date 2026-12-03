@@ -12,7 +12,7 @@ struct SessionLogsSection: View {
             Text("Session Logs")
         } footer: {
             Text("A log of each assistant's session: everything that happened while it was connected — each call and its outcome, each change and why, the app's decisions, and the connection coming and going. Kept 10 days, and 10 MB in all; the assistant reads its own with get_session_log. End Session ends an allowed session at once.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .formNote()
         }
     }
 }
