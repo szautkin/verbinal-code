@@ -23,10 +23,11 @@ struct RightPanel: View {
                 Label("Bases", systemImage: "hexagon").tag(AppModel.RightTab.bases)
                 Label("Slabs", systemImage: "square.stack.3d.up").tag(AppModel.RightTab.slabs)
                 Label("History", systemImage: "clock.arrow.circlepath").tag(AppModel.RightTab.history)
+                Label("Flows", systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(AppModel.RightTab.flows)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .labelStyle(.iconOnly)   // 8 tabs — icon-only so they all fit the panel (text labels overflowed/hid Slabs)
+            .labelStyle(.iconOnly)   // 9 tabs — icon-only so they all fit the panel (text labels overflowed/hid Slabs)
             .pointable("panel.tabs")   // the pointer's: select_ui "Legend" picks a segment, as a click would
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -43,6 +44,7 @@ struct RightPanel: View {
                 case .bases:     BasesPanel(model: model)
                 case .slabs:     SlabsPanel(model: model)
                 case .history:   HistoryPanel(model: model)
+                case .flows:     FlowsPanel(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

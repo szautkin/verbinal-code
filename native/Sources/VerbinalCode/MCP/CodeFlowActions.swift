@@ -58,6 +58,37 @@ extension AppActions {
         return keep ? "ended — the view is kept as the person's layout" : "ended — the board is back as it was"
     }
 
+    /// `save_code_flow`: the walk-through on screen, into `.verbinal-code/flows/` — a file in the repository.
+    func saveCodeFlow(slug: String?) -> String {
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        guard let spec = m.codeFlow?.spec else { return fail("no code flow is showing — present_code_flow first") }
+        // Without a slug this call is a NEW file, never over one: a flow saved under the same title is not replaced
+        // behind the person's back — naming it (`slug`) makes it the overwrite it is.
+        let target = CodeFlowStore.path(slug: CodeFlowStore.slug(slug ?? spec.title))
+        if slug == nil, FileManager.default.fileExists(atPath: (root as NSString).appendingPathComponent(target)) {
+            return fail("\(target) exists — pass slug: \"\(CodeFlowStore.slug(spec.title))\" to replace it, or another slug to keep both")
+        }
+        do {
+            let p = try CodeFlowStore.save(spec, slug: slug, root: root)
+            return "saved “\(spec.title)” to \(p) — commit it and anyone can replay it (Flows tab, or play_code_flow)"
+        } catch { return fail("could not save: \(error.localizedDescription)") }
+    }
+
+    /// `list_code_flows`: the walk-throughs saved in this repository.
+    func listCodeFlows() -> String {
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        return json(["flows": CodeFlowStore.list(root: root).map { ["slug": $0.slug, "title": $0.spec.title, "steps": $0.spec.steps.count] }])
+    }
+
+    /// `play_code_flow`: a saved walk-through, shown in a temporary view — the same as presenting it.
+    func playCodeFlow(_ slug: String) -> String {
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        guard let spec = CodeFlowStore.load(slug: slug, root: root) else { return fail("no saved flow “\(slug)” — list_code_flows") }
+        guard let data = try? JSONEncoder().encode(spec),
+              let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return fail("could not read “\(slug)”") }
+        return presentCodeFlow(args)
+    }
+
     // MARK: - the parts
 
     static func codeFlowSpec(from args: [String: Any]) throws -> CodeFlowSpec {

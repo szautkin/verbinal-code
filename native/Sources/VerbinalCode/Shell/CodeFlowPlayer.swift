@@ -43,6 +43,11 @@ struct CodeFlowPlayer: View {
             }
             Text(model.codeFlow?.spec.title ?? model.lens?.title ?? "").font(.callout.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 8)
+            if model.codeFlow != nil {
+                Button("Save") { save() }
+                    .help("Save this walk-through in the repository (.verbinal-code/flows) so your team can replay it")
+                    .pointable("codeflow.save")
+            }
             if model.lensActive {
                 Button("Keep") { _ = actions.endCodeFlow(keep: true) }
                     .help("Save this view as your layout")
@@ -78,6 +83,11 @@ struct CodeFlowPlayer: View {
                 Text(caption).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func save() {
+        let r = actions.saveCodeFlow(slug: model.codeFlow.map { CodeFlowStore.slug($0.spec.title) })   // the person's own save: replace by title
+        model.flashInfo(ToolOutcome.isFailure(r) ? String(r.dropFirst(ToolOutcome.failureMark.count)) : r.prefix(1).uppercased() + r.dropFirst())
     }
 
     private func go(_ i: Int) {

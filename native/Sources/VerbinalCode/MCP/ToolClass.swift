@@ -136,6 +136,9 @@ enum ToolClass: Equatable, Sendable {
         case "apply_edit", "capture_scene":   // capture_scene's `path` saves the picture into the repository
             guard let path = args["path"] as? String, !path.isEmpty else { return base }
             return fileExists(path) ? .change(.overwriteCode) : .change(.newFiles)
+        case "save_code_flow":      // a new flow file, or one that already exists (the same title saved again)
+            let slug = (args["slug"] as? String).map(CodeFlowStore.slug) ?? ""
+            return slug.isEmpty ? base : (fileExists(CodeFlowStore.path(slug: slug)) ? .change(.overwriteCode) : .change(.newFiles))
         case "present_code_flow":   // a temporary view is what the person sees; "persist" makes the lens real
             return (args["mode"] as? String) == "persist" ? .change(.layout) : .view
         case "end_code_flow":       // Exit puts the board back (a view); Keep saves the lens as the person's (a change)
@@ -201,7 +204,9 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.standingInstruction), ["add_guide_tool", "update_guide_tool", "delete_guide_tool", "set_tool_description",
                                             "clear_tool_description"])   // what every later assistant reads: always waits
         set(.view, ["pause_activity", "resume_activity", "retry_activity"])
-        set(.view, ["present_code_flow", "code_flow_step", "end_code_flow"])   // resolved per call: persist / keep are changes   // the bar's own buttons: live and reversible
+        set(.view, ["present_code_flow", "code_flow_step", "end_code_flow", "play_code_flow"])   // resolved per call: persist / keep are changes
+        set(.change(.newFiles), ["save_code_flow"])   // a file in the repository (resolved: an existing slug overwrites)
+        set(.read, ["list_code_flows"])   // the bar's own buttons: live and reversible
         set(.view, ["point_at_ui", "show_ui_hints", "clear_ui_hints", "select_ui", "open_ui", "close_ui", "open_settings",
                     "close_settings"])   // shows and navigates, as a click would — never presses what acts
         set(.view, ["export_session_log"])   // writes into the app's own container, never the person's work

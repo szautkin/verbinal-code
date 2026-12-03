@@ -372,7 +372,7 @@ final class AppModel: ObservableObject {
 
     // Cross-cutting hooks the MCP control surface drives (the board is free-running, so mutating the
     // camera is picked up next frame; no explicit redraw needed).
-    enum RightTab: String { case files, code, search, legend, selection, history, bases, slabs }
+    enum RightTab: String { case files, code, search, legend, selection, history, bases, slabs, flows }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera? {        // set by BoardViewport; MCP camera tools drive it
         didSet {   // on (re)attach, apply the persisted 3D/top-down mode so `is3D` survives relaunch

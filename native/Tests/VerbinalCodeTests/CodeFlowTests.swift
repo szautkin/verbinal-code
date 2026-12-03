@@ -79,4 +79,37 @@ final class CodeFlowTests: XCTestCase {
         XCTAssertEqual(cls("end_code_flow", ["keep": true]), .change(.layout))
         XCTAssertEqual(cls("code_flow_step", ["step": "next"]), .view)
     }
+
+    /// CF-05: a walk-through saved in the repository, byte-identical when saved again, replayed without an assistant.
+    func testASavedFlowRoundTripsAndReplays() throws {
+        let m = model()
+        let a = AppActions(model: m)
+        XCTAssertTrue(a.saveCodeFlow(slug: nil).hasPrefix(ToolOutcome.fail("")), "nothing showing → nothing to save")
+        _ = a.presentCodeFlow(flow)
+        let saved = a.saveCodeFlow(slug: nil)
+        XCTAssertTrue(saved.contains(".verbinal-code/flows/how-a-file-becomes-the-board.json"), saved)
+        let file = URL(fileURLWithPath: m.repo!.root).appendingPathComponent(".verbinal-code/flows/how-a-file-becomes-the-board.json")
+        let first = try Data(contentsOf: file)
+        XCTAssertTrue(a.saveCodeFlow(slug: nil).hasPrefix(ToolOutcome.fail("")), "a new-file save never replaces one")
+        XCTAssertFalse(a.saveCodeFlow(slug: "how-a-file-becomes-the-board").hasPrefix(ToolOutcome.fail("")), "naming it replaces it")
+        XCTAssertEqual(try Data(contentsOf: file), first, "the same flow saved again is byte-identical — no diff to commit")
+        _ = a.endCodeFlow(keep: false)
+
+        let listed = a.listCodeFlows()
+        XCTAssertTrue(listed.contains("\"slug\":\"how-a-file-becomes-the-board\"") || listed.contains("how-a-file-becomes-the-board"), listed)
+        XCTAssertFalse(a.playCodeFlow("how-a-file-becomes-the-board").hasPrefix(ToolOutcome.fail("")))
+        XCTAssertEqual(m.codeFlow?.spec.title, "How a file becomes the board")
+        XCTAssertNotNil(m.lens, "a saved flow plays in a temporary view")
+        _ = a.endCodeFlow(keep: false)
+    }
+
+    func testSavingAFlowIsANewFileUnlessItReplacesOne() {
+        func cls(_ args: [String: Any], exists: Bool) -> ToolClass? {
+            ToolClass.resolve("save_code_flow", args, fileExists: { _ in exists }, madeByAssistant: { _ in false })
+        }
+        XCTAssertEqual(cls([:], exists: false), .change(.newFiles))
+        XCTAssertEqual(cls(["slug": "tour"], exists: false), .change(.newFiles))
+        XCTAssertEqual(cls(["slug": "tour"], exists: true), .change(.overwriteCode))
+        XCTAssertEqual(CodeFlowStore.slug("How a Request Flows — v2!"), "how-a-request-flows-v2")
+    }
 }

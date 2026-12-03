@@ -384,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The right panel's areas, in the Go menu on ⌘1… — as Verbinal puts its areas on ⌘1….
     static let goAreas: [(title: String, tab: AppModel.RightTab)] = [
         ("Files", .files), ("Code", .code), ("Search", .search), ("Legend", .legend),
-        ("Selection", .selection), ("History", .history), ("Bases", .bases), ("Slabs", .slabs),
+        ("Selection", .selection), ("History", .history), ("Bases", .bases), ("Slabs", .slabs), ("Flows", .flows),
     ]
     @MainActor @objc private func goToArea(_ sender: NSMenuItem) {
         guard Self.goAreas.indices.contains(sender.tag) else { return }

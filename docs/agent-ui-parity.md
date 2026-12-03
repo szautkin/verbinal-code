@@ -42,7 +42,7 @@ does, what stays the person's alone, and how to connect a client. (Design notes:
 | Select a tab, a segment or a list's entry, as a click would — never a button that acts | `select_ui` | view |
 | Open / close a folded section, a menu, the Inspector, a popover by its control's `opens` (the robot's AI Agent, Lights, CodeWorld Controls, Connected Assistants), or a window by name (Main Window, Session Logs, Pending Changes, About) | `open_ui` · `close_ui` | view |
 | Settings at a tab, to show where something is set (never changes a setting) | `open_settings` · `close_settings` | view |
-| The Go menu's areas — Home, Files, Code, Search, Legend, Selection, History, Bases, Slabs | `navigate_to` | view |
+| The Go menu's areas — Home, Files, Code, Search, Legend, Selection, History, Bases, Slabs, Flows | `navigate_to` | view |
 | What you may be waiting on — your proposals arriving, applied (by the person or at once), rejected, withdrawn; your hints dismissed; a session ending; the repository opened, closed, changed on disk | `list_events` (`since_token`) | read |
 | Put a node id, a path or a snippet on the person's clipboard | `copy_to_clipboard` | view |
 
@@ -166,7 +166,7 @@ means no tool does it, on purpose — the reason is given.
 | View ▸ Show Inspector | `set_inspector_visible`, `open_ui` "Inspector" | view |
 | View ▸ Show Toolbar, Customize Toolbar…, Enter Full Screen | — the person's window chrome | — |
 | Go ▸ Home | `navigate_to` "home", `camera_reset` | view |
-| Go ▸ Files, Code, Search, Legend, Selection, Bases, Slabs, History | `navigate_to`, `set_panel_tab` | view |
+| Go ▸ Files, Code, Search, Legend, Selection, Bases, Slabs, History, Flows | `navigate_to`, `set_panel_tab` | view |
 | Go ▸ Back | `camera_back` | view |
 | Go ▸ Frame Selection | `frame_selection`, `camera_frame` | view |
 | Window ▸ Minimize, Zoom, Bring All to Front | — the person's window management; `open_ui` "Main Window" brings it back | — |
@@ -217,6 +217,8 @@ means no tool does it, on purpose — the reason is given.
 | Names on the board (View ▸ Overlays ▸ Names on the Board) — channels, packages, landmark files | `get_current_view`, `list_ui_targets` | read |
 | The walk-through bar — a temporary view: Keep · Exit | `present_code_flow`, `end_code_flow` | view (temporary); change: Layout & islands for `mode: persist` and `keep: true` |
 | The walk-through bar — ◀ · Play · ▶ (⌥⌘← / ⌥⌘→) | `code_flow_step` | view |
+| The walk-through bar — Save (into .verbinal-code/flows) | `save_code_flow` | change: New files (an existing flow named by `slug`: Overwrite) |
+| Flows tab — the saved walk-throughs, Play | `list_code_flows`, `play_code_flow` | read; view |
 | The structure behind the board | `get_structure`, `find_nodes`, `get_repo_summary`, `get_current_view`, `list_files`, `list_functions` | read |
 
 ### Cards
