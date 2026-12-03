@@ -214,6 +214,9 @@ means no tool does it, on purpose — the reason is given.
 | Cycles highlighted | `find_cycles`, `highlight_cycles` | read; view |
 | The info strip over the board | `show_info`, `hide_info` | view |
 | Minimap — click or drag to move | `camera_pan`, `camera_frame` | view |
+| Names on the board (View ▸ Overlays ▸ Names on the Board) — channels, packages, landmark files | `get_current_view`, `list_ui_targets` | read |
+| The walk-through bar — a temporary view: Keep · Exit | `present_code_flow`, `end_code_flow` | view (temporary); change: Layout & islands for `mode: persist` and `keep: true` |
+| The walk-through bar — ◀ · Play · ▶ (⌥⌘← / ⌥⌘→) | `code_flow_step` | view |
 | The structure behind the board | `get_structure`, `find_nodes`, `get_repo_summary`, `get_current_view`, `list_files`, `list_functions` | read |
 
 ### Cards

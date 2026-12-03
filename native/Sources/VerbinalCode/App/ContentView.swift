@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 // Repo-viewer shell: the 3D visualizer is the main area; the tree/code tabs are the right
 // panel. The board's smallest unit is the function; hovering shows a function (or file) card.
 struct ContentView: View {
+    /// The board's bottom chrome (minimap, walk-through bar) sits this far above the board's bottom edge — clear of
+    /// the activity bar, one line for both (Gestalt: aligned edges read as one region).
+    static let boardBottomInset: CGFloat = 24
     @ObservedObject private var model = AppModel.shared
     @State private var dropTargeted = false            // a Finder folder is hovering over the window
     @State private var hoveredTarget: HoverTarget?     // the SHOWN card (anchored to its shape)
@@ -125,8 +128,12 @@ struct ContentView: View {
                 BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(12)
-                if model.repo != nil, !model.controlHintsSeen {
+                    .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, Self.boardBottomInset)
+                CodeFlowPlayer(model: model)   // the walk-through bar (CF-03): bottom-centre, clear of the minimap
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.leading, 256).padding(.trailing, 16).padding(.bottom, Self.boardBottomInset)
+                    .animation(.easeOut(duration: 0.2), value: model.lensActive)
+                if model.repo != nil, !model.controlHintsSeen, !model.lensActive, model.codeFlow == nil {
                     ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, 16)

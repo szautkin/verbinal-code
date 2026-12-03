@@ -136,6 +136,10 @@ enum ToolClass: Equatable, Sendable {
         case "apply_edit", "capture_scene":   // capture_scene's `path` saves the picture into the repository
             guard let path = args["path"] as? String, !path.isEmpty else { return base }
             return fileExists(path) ? .change(.overwriteCode) : .change(.newFiles)
+        case "present_code_flow":   // a temporary view is what the person sees; "persist" makes the lens real
+            return (args["mode"] as? String) == "persist" ? .change(.layout) : .view
+        case "end_code_flow":       // Exit puts the board back (a view); Keep saves the lens as the person's (a change)
+            return (args["keep"] as? Bool) == true ? .change(.layout) : .view
         case "delete_note": return removing(args["id"] as? String)
         case "delete_group": return removing((args["id"] as? String).map { AuthoredState.key("group", $0) })
         case "delete_slab": return removing((args["id"] as? String).map { AuthoredState.key("slab", $0) })
@@ -196,7 +200,8 @@ enum ToolClass: Equatable, Sendable {
         set(.read, ["list_activity", "get_job_status", "list_guide_tools"])
         set(.change(.standingInstruction), ["add_guide_tool", "update_guide_tool", "delete_guide_tool", "set_tool_description",
                                             "clear_tool_description"])   // what every later assistant reads: always waits
-        set(.view, ["pause_activity", "resume_activity", "retry_activity"])   // the bar's own buttons: live and reversible
+        set(.view, ["pause_activity", "resume_activity", "retry_activity"])
+        set(.view, ["present_code_flow", "code_flow_step", "end_code_flow"])   // resolved per call: persist / keep are changes   // the bar's own buttons: live and reversible
         set(.view, ["point_at_ui", "show_ui_hints", "clear_ui_hints", "select_ui", "open_ui", "close_ui", "open_settings",
                     "close_settings"])   // shows and navigates, as a click would — never presses what acts
         set(.view, ["export_session_log"])   // writes into the app's own container, never the person's work

@@ -1,0 +1,81 @@
+import XCTest
+@testable import VerbinalCode
+import TestSupport
+
+/// CF-04: one call explains a feature — a temporary view plus steps — and either starts whole or not at all.
+@MainActor
+final class CodeFlowTests: XCTestCase {
+    private var root: URL!
+
+    override func setUp() async throws {
+        root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("verbinal-flow-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("repo"), withIntermediateDirectories: true)
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root!) }
+    }
+
+    private func model() -> AppModel {
+        let m = AppModel(defaults: ephemeralDefaults("flow"), projectStore: ProjectStore(store: FileMetaRepoStore(root: root.appendingPathComponent("store"))),
+                         autoLoadOnInit: false, liveWatcher: false)
+        let repo = root.appendingPathComponent("repo").path
+        m.projectStore.activate(repoRoot: repo, name: "flow")
+        m.repo = RepoModel(root: repo, files: ["parse/Parser.swift", "parse/Lexer.swift", "scene/Board.swift"]
+            .map { FileEntry(path: $0, loc: 80, bytes: 900) })
+        return m
+    }
+
+    private let flow: [String: Any] = [
+        "title": "How a file becomes the board",
+        "lens": ["viewMode": "file", "links": "flowOnly",
+                 "slabs": [["name": "Parsing", "under": "parse", "color": "#F59E0B"]]],
+        "steps": [
+            ["title": "Parse", "caption": "Lexer, then parser.", "focus": "slab:Parsing",
+             "highlight": ["file:parse/Parser.swift", "file:parse/Lexer.swift"]],
+            ["title": "Lay out", "focus": "file:scene/Board.swift",
+             "flow": [["from": "dir:parse", "to": "file:scene/Board.swift", "label": "SyntaxTree"]]],
+        ],
+    ]
+
+    func testUnknownIdsChangeNothingAndAreAllNamed() {
+        let m = model()
+        var bad = flow
+        bad["steps"] = [["title": "x", "focus": "file:nope.swift", "highlight": ["fn:ghost#f#0", "file:parse/Parser.swift"]]]
+        let r = AppActions(model: m).presentCodeFlow(bad)
+        XCTAssertTrue(r.hasPrefix(ToolOutcome.fail("")), r)
+        XCTAssertTrue(r.contains("file:nope.swift") && r.contains("fn:ghost#f#0"), "every unknown id in one answer: \(r)")
+        XCTAssertFalse(r.contains("file:parse/Parser.swift"))
+        XCTAssertNil(m.lens); XCTAssertNil(m.codeFlow); XCTAssertTrue(m.overlay.slabs.isEmpty, "nothing changed")
+    }
+
+    func testAFlowShowsInATemporaryViewAndExitPutsTheBoardBack() {
+        let m = model()
+        let a = AppActions(model: m)
+        let linksBefore = m.showLinks
+        let r = a.presentCodeFlow(flow)
+        XCTAssertFalse(r.hasPrefix(ToolOutcome.fail("")), r)
+        XCTAssertNotNil(m.lens, "ephemeral by default")
+        XCTAssertEqual(m.codeFlow?.index, 0)
+        XCTAssertEqual(m.overlay.slabs.map(\.name), ["Parsing"], "the lens's slab is on the board")
+        XCTAssertFalse(m.showLinks, "flowOnly hides the board's own links")
+        XCTAssertEqual(m.selection, ["file:parse/Parser.swift", "file:parse/Lexer.swift"], "step 1 highlights its nodes")
+
+        XCTAssertTrue(a.codeFlowStep("next").contains("step 2 of 2"))
+        XCTAssertTrue(a.codeFlowStep(3).hasPrefix(ToolOutcome.fail("")), "no step 3")
+        XCTAssertTrue(a.codeFlowStep("prev").contains("step 1 of 2"))
+
+        _ = a.endCodeFlow(keep: false)
+        XCTAssertNil(m.lens); XCTAssertNil(m.codeFlow)
+        XCTAssertTrue(m.overlay.slabs.isEmpty, "the explanation left no slab behind")
+        XCTAssertEqual(m.showLinks, linksBefore)
+    }
+
+    func testOnlyPersistAndKeepAreChanges() {
+        func cls(_ tool: String, _ args: [String: Any]) -> ToolClass? {
+            ToolClass.resolve(tool, args, fileExists: { _ in false }, madeByAssistant: { _ in false })
+        }
+        XCTAssertEqual(cls("present_code_flow", [:]), .view)
+        XCTAssertEqual(cls("present_code_flow", ["mode": "persist"]), .change(.layout))
+        XCTAssertEqual(cls("end_code_flow", [:]), .view)
+        XCTAssertEqual(cls("end_code_flow", ["keep": true]), .change(.layout))
+        XCTAssertEqual(cls("code_flow_step", ["step": "next"]), .view)
+    }
+}

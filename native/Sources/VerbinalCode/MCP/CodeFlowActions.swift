@@ -1,0 +1,145 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import Foundation
+import QuartzCore
+
+/// CodeFlow (CF-04): an assistant explains a feature in ONE call — a temporary view (slabs, colours, links) plus
+/// numbered steps the person walks through at their own pace — instead of ~30 calls that rebuilt their saved layout
+/// for good (QA, Part 3). Every id is checked BEFORE anything changes (all the unknown ones in one answer), so a
+/// flow either starts whole or not at all.
+extension AppActions {
+    /// `present_code_flow`. `mode`: "ephemeral" (default — a temporary view; Exit restores) or "persist" (the lens's
+    /// slabs and colours are real changes).
+    func presentCodeFlow(_ args: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        let spec: CodeFlowSpec
+        do { spec = try Self.codeFlowSpec(from: args) } catch { return fail("not a code flow: \(error.localizedDescription)") }
+        guard !spec.steps.isEmpty else { return fail("a code flow needs at least one step") }
+        let lensSlabNames = Set((spec.lens?.slabs ?? []).map(\.name))
+        let unknown = Self.unknownIDs(in: spec) { self.resolves($0, lensSlabs: lensSlabNames) }
+        guard unknown.isEmpty else {
+            return fail("nothing changed — these ids are not on the board: \(unknown.joined(separator: ", ")). Ids: file:<path>, fn:<id>, dir:<folder>, slab:<name>, base:<folder>")
+        }
+        let ephemeral = (args["mode"] as? String ?? "ephemeral") != "persist"
+        if m.lensActive { m.endLens(keep: false) }   // a new walk-through replaces the one on screen
+        if ephemeral { m.beginLens(title: spec.title) }
+        applyLens(spec.lens)
+        m.codeFlow = CodeFlowState(spec: spec)
+        showCodeFlowStep(0)
+        let where_ = ephemeral ? "in a temporary view (nothing saved; the person can Keep or Exit)" : "with the lens applied for real"
+        return "showing “\(spec.title)” — step 1 of \(spec.steps.count), \(where_). Steps: code_flow_step; finish: end_code_flow."
+    }
+
+    /// `code_flow_step`: "next", "prev", or a 1-based number.
+    func codeFlowStep(_ to: Any?) -> String {
+        guard let flow = m.codeFlow else { return fail("no code flow is showing") }
+        let target: Int
+        switch to {
+        case let s as String where s == "next": target = flow.index + 1
+        case let s as String where s == "prev": target = flow.index - 1
+        case let n as Int: target = n - 1
+        case let n as Double: target = Int(n) - 1
+        case let s as String: target = (Int(s) ?? 0) - 1
+        default: target = flow.index + 1
+        }
+        guard flow.spec.steps.indices.contains(target) else { return fail("step \(target + 1) is not in 1…\(flow.spec.steps.count)") }
+        showCodeFlowStep(target)
+        return "step \(target + 1) of \(flow.spec.steps.count): \(flow.spec.steps[target].title)"
+    }
+
+    /// `end_code_flow`: `keep` saves the temporary view as the person's; otherwise everything goes back.
+    func endCodeFlow(keep: Bool) -> String {
+        guard m.codeFlow != nil || m.lensActive else { return fail("no code flow is showing") }
+        if m.lensActive { m.endLens(keep: keep) } else { m.codeFlow = nil }
+        return keep ? "ended — the view is kept as the person's layout" : "ended — the board is back as it was"
+    }
+
+    // MARK: - the parts
+
+    static func codeFlowSpec(from args: [String: Any]) throws -> CodeFlowSpec {
+        var body = args
+        body.removeValue(forKey: "mode"); body.removeValue(forKey: "why")
+        let data = try JSONSerialization.data(withJSONObject: body)
+        return try JSONDecoder().decode(CodeFlowSpec.self, from: data)
+    }
+
+    /// Every id the flow names that `resolves` rejects, in order, once each.
+    static func unknownIDs(in spec: CodeFlowSpec, resolves: (String) -> Bool) -> [String] {
+        var ids: [String] = []
+        for s in spec.steps {
+            ids += [s.focus].compactMap { $0 } + (s.highlight ?? [])
+            ids += (s.flow ?? []).flatMap { [$0.from, $0.to] }
+            if let o = s.openCode { ids.append("file:" + o.path) }
+        }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted && !resolves($0) }
+    }
+
+    /// Whether `id` names something on this repository's board (or a slab the flow's own lens will make).
+    func resolves(_ id: String, lensSlabs: Set<String>) -> Bool {
+        let files = m.repo?.files.map(\.path) ?? []
+        if let p = NodeID.filePath(id) { return files.contains(p) }
+        if let f = NodeID.functionID(id) { return m.functionsByFile.values.contains { $0.contains { $0.id == f } } }
+        if let d = NodeID.dirPath(id) { return files.contains { $0.hasPrefix(d + "/") } }
+        if id.hasPrefix("slab:") {
+            let name = String(id.dropFirst(5))
+            return lensSlabs.contains(name) || m.overlay.slabs.contains { $0.name == name || $0.id == id }
+        }
+        if id.hasPrefix("base:") { return m.basePartition.bases.contains { $0.id == id } }
+        return files.contains(id)   // a bare path
+    }
+
+    private func applyLens(_ lens: CodeFlowSpec.Lens?) {
+        guard let lens else { return }
+        if let v = lens.viewMode { _ = setViewMode(v) }
+        if lens.links == "flowOnly" { m.showLinks = false }
+        for s in lens.slabs ?? [] {
+            _ = createSlab(s.name, nil, s.query, s.under, nil, s.color, s.shape)
+        }
+    }
+
+    /// Shows step `i`: frames its focus, highlights its nodes, opens its code. The flow's hops are drawn by the board.
+    func showCodeFlowStep(_ i: Int) {
+        guard var flow = m.codeFlow, flow.spec.steps.indices.contains(i) else { return }
+        flow.index = i
+        m.codeFlow = flow
+        let step = flow.spec.steps[i]
+        if let focus = step.focus { frameCodeFlowNode(focus) }
+        let lit = (step.highlight ?? []).compactMap { canonicalNode($0) }
+        if !lit.isEmpty { m.selection = Set(lit) }
+        if let code = step.openCode { _ = openFile(code.path, line: code.line) }
+    }
+
+    /// file:/fn: and bare paths → the board's canonical ids (what selection holds); islands and folders → nil.
+    private func canonicalNode(_ id: String) -> String? {
+        if id.hasPrefix("file:") || id.hasPrefix("fn:") { return id }
+        if id.hasPrefix("dir:") || id.hasPrefix("slab:") || id.hasPrefix("base:") { return nil }
+        return NodeID.file(id)
+    }
+
+    /// The board key of an island named in a flow: a slab by name (or id), a base by id.
+    func islandKey(_ id: String) -> String? {
+        if id.hasPrefix("slab:") {
+            let name = String(id.dropFirst(5))
+            return m.overlay.slabs.first { $0.name == name || $0.id == id }?.id
+        }
+        return id.hasPrefix("base:") ? id : nil
+    }
+
+    private func frameCodeFlowNode(_ id: String) {
+        if let key = islandKey(id) { m.focusPlate(key, fit: true); return }
+        if let dir = NodeID.dirPath(id) {
+            let ids = Set((m.repo?.files ?? []).map(\.path).filter { $0.hasPrefix(dir + "/") }.map(NodeID.file))
+            if let box = m.boardRenderProxy?.boundingBox(ofIDs: ids), let cam = m.boardCamera {
+                let pose = cam.fitPose(boxMin: box.min, boxMax: box.max, around: (box.min + box.max) * 0.5, aspect: 1.45, floor: 6)
+                cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.5, now: CACurrentMediaTime())
+            }
+            return
+        }
+        _ = cameraFrame(id)
+    }
+}
