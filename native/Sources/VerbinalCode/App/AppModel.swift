@@ -705,6 +705,13 @@ final class AppModel: ObservableObject {
     // No onSet: the wrapper's set already fires objectWillChange (exactly what setShowPeople did) and
     // persists — no sceneVersion bump (a watcher-rebuild detail, consumed on the next rebuild).
     @Persisted("VerbinalShowPeople") var showPeople = true
+    /// Names on the board — sky channels, packages and the most connected files, named without hovering once they
+    /// are big enough on screen (QA-06). On by default; View ▸ Overlays ▸ Names on the Board.
+    @Persisted("VerbinalBoardNames") var showBoardNames = true
+    func setShowBoardNames(_ on: Bool) { showBoardNames = on }
+    /// What the board can name, from the last applied board (BoardLabels.anchors).
+    @Published var boardLabelAnchors: [BoardLabelAnchor] = []
+    @Published var boardLabelPlates: [BoardLabels.Plate] = []   // the plates that can hide an underground name
     var lastChangedFiles: [String] = []
     func setShowPeople(_ on: Bool) { showPeople = on }
 

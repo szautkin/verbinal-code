@@ -35,6 +35,8 @@ struct BoardToggle: Identifiable {
                                          get: { $0.paradigmHue }, set: { $0.setParadigmHue($1) })
     static let people = BoardToggle(id: "people", label: "Little Developers ✨", short: "Developers",
                                     get: { $0.showPeople }, set: { $0.setShowPeople($1) })
+    static let names = BoardToggle(id: "names", label: "Names on the Board", short: "Names",
+                                   get: { $0.showBoardNames }, set: { $0.setShowBoardNames($1) })
     static let watch = BoardToggle(id: "watch", label: "Watch Repo for Changes", short: "Watch",
                                    get: { $0.watchEnabled }, set: { $0.setWatchEnabled($1) })
 }

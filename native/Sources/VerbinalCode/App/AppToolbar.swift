@@ -386,6 +386,7 @@ private struct ViewOptionsMenu: View {
                     Toggle("Islands: Bundles Only", isOn: Binding(get: { model.declutterBaseLinks }, set: { model.setDeclutterBaseLinks($0) }))
                 }
                 BoardToggle.paradigmHue.toggleRow(model)
+                BoardToggle.names.toggleRow(model)
                 BoardToggle.people.toggleRow(model)
                 BoardToggle.threeD.toggleRow(model)
             }

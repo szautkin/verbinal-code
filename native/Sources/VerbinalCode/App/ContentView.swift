@@ -121,6 +121,7 @@ struct ContentView: View {
                 }
                 if model.repo == nil { emptyState }
                 buildProgressBar
+                BoardLabelsOverlay(model: model)   // names on the board: channels, packages, landmark files (QA-06)
                 BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
