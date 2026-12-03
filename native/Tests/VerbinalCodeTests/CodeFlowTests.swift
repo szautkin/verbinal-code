@@ -69,6 +69,18 @@ final class CodeFlowTests: XCTestCase {
         XCTAssertEqual(m.showLinks, linksBefore)
     }
 
+    /// GIT-04: a flow can turn the git glow on ("what this branch touches"); Exit gives the person their setting back.
+    func testAFlowCanShowTheGitGlowAndExitRestoresIt() {
+        let m = model()
+        m.gitGlow.enabled = false
+        var f = flow
+        f["lens"] = ["gitGlow": true, "slabs": [["name": "Parsing", "under": "parse"]]]
+        _ = AppActions(model: m).presentCodeFlow(f)
+        XCTAssertTrue(m.gitGlow.enabled)
+        _ = AppActions(model: m).endCodeFlow(keep: false)
+        XCTAssertFalse(m.gitGlow.enabled, "the person's own setting is back")
+    }
+
     func testOnlyPersistAndKeepAreChanges() {
         func cls(_ tool: String, _ args: [String: Any]) -> ToolClass? {
             ToolClass.resolve(tool, args, fileExists: { _ in false }, madeByAssistant: { _ in false })

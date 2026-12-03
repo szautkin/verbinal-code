@@ -21,6 +21,7 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
         var viewMode: String?          // "file" | "function"
         var links: String?             // "flowOnly" hides the board's links so the flow's own read alone
         var slabs: [LensSlab]?
+        var gitGlow: Bool?             // show what is changing in git (e.g. "what my branch touches") — Exit restores the person's setting
     }
     struct Hop: Codable, Equatable, Sendable {
         var from: String

@@ -30,6 +30,7 @@ struct ViewLens: Equatable {
         let hiddenLinkKinds: Set<LinkKind>
         let viewMode: ViewMode
         let basesMode: Bool
+        let gitGlow: GitGlowStyle
     }
 }
 
@@ -43,7 +44,7 @@ extension AppModel {
         flushOverlaySave()   // what the person had before the lens is on disk first
         lens = ViewLens(title: title, startedAt: now, snapshot: .init(
             overlay: overlay, legend: legend, sprays: sprays, notes: notes, madeBy: madeBy, showLinks: showLinks,
-            hiddenLinkKinds: hiddenLinkKinds, viewMode: viewMode, basesMode: basesMode))
+            hiddenLinkKinds: hiddenLinkKinds, viewMode: viewMode, basesMode: basesMode, gitGlow: gitGlow))
         projectStore.holdingWrites = true
         return true
     }
@@ -60,6 +61,7 @@ extension AppModel {
             showLinks = s.showLinks; hiddenLinkKinds = s.hiddenLinkKinds
             if viewMode != s.viewMode { toggleViewMode() }
             if basesMode != s.basesMode { setBasesMode(s.basesMode) }
+            gitGlow = s.gitGlow
         }
         lens = nil
         projectStore.holdingWrites = false

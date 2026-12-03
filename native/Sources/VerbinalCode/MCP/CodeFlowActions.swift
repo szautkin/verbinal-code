@@ -128,6 +128,7 @@ extension AppActions {
         guard let lens else { return }
         if let v = lens.viewMode { _ = setViewMode(v) }
         if lens.links == "flowOnly" { m.showLinks = false }
+        if let glow = lens.gitGlow { m.gitGlow.enabled = glow }
         for s in lens.slabs ?? [] {
             _ = createSlab(s.name, nil, s.query, s.under, nil, s.color, s.shape)
         }
