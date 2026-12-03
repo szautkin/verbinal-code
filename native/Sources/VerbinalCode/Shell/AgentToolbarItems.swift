@@ -1,8 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// Verbinal's trailing toolbar cluster — robot · inspector · gear · About — so the family's toolbars read the same:
-/// plain icons (`.borderless`, at least 20 pt to hit), as in Verbinal's ContentViewToolbars.
+/// Verbinal's trailing toolbar cluster — robot · inspector · gear · About — in Verbinal's order and with its icons
+/// (ContentViewToolbars), so the family's toolbars read the same. Drawn in this toolbar's `ToolbarIconStyle`: Verbinal's
+/// secondary-gray icons looked exactly like the disabled tools beside them here.
 
 /// The robot: what assistants proposed that waits for the person, with Verbinal's red count badge and a one-shot
 /// bounce whenever the count changes; tinted while any assistant is connected. A click opens the AI Agent popover:
@@ -33,9 +34,8 @@ struct AgentToolbarButton: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: count)
-            .hitArea()
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(ToolbarIconStyle(on: show))
         .accessibilityLabel(count > 0 ? "AI Agent — \(count) pending changes" : "AI Agent")
         .help(count > 0 ? "Pending changes — what your assistant proposed that waits for your approval"
                         : "AI Agent — who is connected, what waits for you, the session logs")
@@ -120,9 +120,9 @@ struct AgentPopover: View {
 /// The gear: Settings (⌘,) — Verbinal's settings item, in every toolbar.
 struct SettingsToolbarButton: View {
     var body: some View {
-        Button { SettingsWindowController.shared.show() } label: { Image(systemName: "gearshape").hitArea() }
+        Button { SettingsWindowController.shared.show() } label: { Image(systemName: "gearshape") }
             .pointable("toolbar.settings")
-            .buttonStyle(.borderless)
+            .buttonStyle(ToolbarIconStyle())
             .help("Open Settings (⌘,)")
             .accessibilityLabel("Settings")
     }
@@ -131,9 +131,9 @@ struct SettingsToolbarButton: View {
 /// About — Verbinal's info.circle item.
 struct AboutToolbarButton: View {
     var body: some View {
-        Button { (NSApp.delegate as? AppDelegate)?.showAbout() } label: { Image(systemName: "info.circle").hitArea() }
+        Button { (NSApp.delegate as? AppDelegate)?.showAbout() } label: { Image(systemName: "info.circle") }
             .pointable("toolbar.about")
-            .buttonStyle(.borderless)
+            .buttonStyle(ToolbarIconStyle())
             .help("About Verbinal Code")
             .accessibilityLabel("About Verbinal Code")
     }

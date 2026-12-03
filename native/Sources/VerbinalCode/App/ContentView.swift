@@ -231,10 +231,11 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.15), value: model.selection.count)
         .animation(.easeInOut(duration: 0.15), value: model.fileDragActive)
     }
+    /// Each mode's pill wears its toolbar button's icon, so the board says which button is on (one icon per tool).
     private var activeModeLabel: (text: String, icon: String)? {
-        if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "doc.on.doc.fill") }
+        if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "rectangle.2.swap") }
         if model.moveMode   { return ("MOVE — drag the plate · ⌥ tumbles", "arrow.up.and.down.and.arrow.left.and.right") }
-        if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "arrow.clockwise") }
+        if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "rotate.right") }
         if model.resizeMode { return ("RESIZE — drag the slab edge", "arrow.up.left.and.arrow.down.right") }
         return nil
     }

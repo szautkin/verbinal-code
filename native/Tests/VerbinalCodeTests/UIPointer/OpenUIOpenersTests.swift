@@ -95,6 +95,19 @@ final class ToolbarTargetsTests: XCTestCase {
         XCTAssertEqual(controls.filter { !$0.stable }.map(\.name), ["Files", "Functions"])
         XCTAssertEqual(controls.first { $0.id == "toolbar.lights" }?.presents, "Lights")
         XCTAssertEqual(controls.first { $0.id == "toolbar.help" }?.presents, "CodeWorld Controls")
+
+        // Grouped by what the person is doing (2026-12-02, Norman's conceptual model): where · lens · arrange · scene ·
+        // app, left to right — Edit Shapes restyles, so it sits with the scene, and Help leads Verbinal's cluster.
+        let leftToRight = controls.filter(\.stable).sorted { $0.frame.minX < $1.frame.minX }.map(\.id)
+        XCTAssertEqual(leftToRight, ["toolbar.project", "toolbar.back", "toolbar.frame",
+                                     "toolbar.tool.select", "toolbar.tool.moveFiles", "toolbar.tool.move", "toolbar.tool.rotate",
+                                     "toolbar.tool.resize", "toolbar.arrange",
+                                     "toolbar.lights", "toolbar.edit", "toolbar.view", "toolbar.snapshot",
+                                     "toolbar.help", "toolbar.agent", "toolbar.inspector", "toolbar.settings", "toolbar.about"])
+        // A tool that cannot be used says what would let it (NN/g), where the person looks — its tip.
+        for tool in controls where tool.id.hasPrefix("toolbar.tool.") && !tool.enabled {
+            XCTAssertTrue(tool.help?.hasSuffix(" first") == true, "\(tool.id): \(tool.help ?? "no tip")")
+        }
     }
 }
 

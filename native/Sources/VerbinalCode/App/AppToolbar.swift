@@ -6,26 +6,24 @@ import SwiftUI
 // view observing AppModel, which gives live enablement without NSToolbarItem-validation plumbing.
 // (The old "toolbar" was a floating HStack painted over the 3-D scene; it collided with the anchored
 // cards and its contextual buttons jumped in and out.)
+//
+// Grouped by what the person is doing — each group one shared region (Gestalt common region + proximity), so the
+// toolbar reads as five things, not sixteen (Norman: a visible conceptual model):
+//   WHERE   project ▾ │ back · frame          which world, and where in it
+//   LENS    Files | Functions                  what the world shows
+//   ARRANGE select · move files · move · rotate · resize │ arrange ▾    what a drag does, and the layout verbs
+//   SCENE   lights · edit shapes · view ▾ │ export image                  how it looks, and a picture of it
+//   APP     help · robot · inspector · gear · About                       Verbinal's trailing cluster, help first
 @MainActor
 final class AppToolbarController: NSObject, NSToolbarDelegate {
     static let shared = AppToolbarController()
 
     private enum ID {
-        static let project   = NSToolbarItem.Identifier("vc.project")
-        static let nav       = NSToolbarItem.Identifier("vc.nav")
-        static let viewMode  = NSToolbarItem.Identifier("vc.viewMode")
-        static let tools     = NSToolbarItem.Identifier("vc.tools")
-        static let arrange   = NSToolbarItem.Identifier("vc.arrange")
-        static let snapshot  = NSToolbarItem.Identifier("vc.snapshot")
-        static let lights    = NSToolbarItem.Identifier("vc.lights")
-        static let edit      = NSToolbarItem.Identifier("vc.edit")
-        static let viewMenu  = NSToolbarItem.Identifier("vc.viewMenu")
-        static let inspector = NSToolbarItem.Identifier("vc.inspector")
-        static let help      = NSToolbarItem.Identifier("vc.help")
-        // Verbinal's trailing cluster: robot (AI agent · pending) · inspector · gear (Settings) · About.
-        static let agent     = NSToolbarItem.Identifier("vc.agent")
-        static let settings  = NSToolbarItem.Identifier("vc.settings")
-        static let about     = NSToolbarItem.Identifier("vc.about")
+        static let place   = NSToolbarItem.Identifier("vc.where")
+        static let lens    = NSToolbarItem.Identifier("vc.lens")
+        static let arrange = NSToolbarItem.Identifier("vc.arrange")
+        static let scene   = NSToolbarItem.Identifier("vc.scene")
+        static let app     = NSToolbarItem.Identifier("vc.app")
     }
 
     func makeToolbar() -> NSToolbar {
@@ -37,38 +35,115 @@ final class AppToolbarController: NSObject, NSToolbarDelegate {
     }
 
     private var order: [NSToolbarItem.Identifier] {
-        [ID.project, ID.nav, .flexibleSpace,
-         ID.viewMode, ID.tools, ID.arrange, .flexibleSpace,
-         ID.snapshot, ID.lights, ID.edit, ID.viewMenu, ID.help,
-         ID.agent, ID.inspector, ID.settings, ID.about]
+        [ID.place, .flexibleSpace, ID.lens, ID.arrange, .flexibleSpace, ID.scene, .space, ID.app]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { order }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { order }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        func hosted<V: View>(_ v: V, label: String) -> NSToolbarItem {
+        func hosted<V: View>(_ v: V, label: String, priority: NSToolbarItem.VisibilityPriority = .standard) -> NSToolbarItem {
             let item = NSToolbarItem(itemIdentifier: id)
             item.view = NSHostingView(rootView: v)
             item.label = label
+            item.visibilityPriority = priority
             return item
         }
+        let model = AppModel.shared
         switch id {
-        case ID.project:   return hosted(ProjectSwitcher(model: .shared), label: "Project")
-        case ID.nav:       return hosted(NavCluster(model: .shared), label: "Navigate")
-        case ID.viewMode:  return hosted(ViewModeControl(model: .shared), label: "Granularity")
-        case ID.tools:     return hosted(ToolPalette(model: .shared), label: "Tool")
-        case ID.arrange:   return hosted(ArrangeMenu(model: .shared), label: "Arrange")
-        case ID.snapshot:  return hosted(SnapshotButton(model: .shared), label: "Snapshot")
-        case ID.lights:    return hosted(LightsButton(model: .shared), label: "Lights")
-        case ID.edit:      return hosted(EditToggle(model: .shared), label: "Edit")
-        case ID.viewMenu:  return hosted(ViewOptionsMenu(model: .shared), label: "View")
-        case ID.inspector: return hosted(InspectorToggle(model: .shared), label: "Inspector")
-        case ID.help:      return hosted(HelpButton(), label: "Help")
-        case ID.agent:     return hosted(AgentToolbarButton(), label: "AI Agent")
-        case ID.settings:  return hosted(SettingsToolbarButton(), label: "Settings")
-        case ID.about:     return hosted(AboutToolbarButton(), label: "About")
-        default:           return nil
+        case ID.place:
+            return hosted(ToolbarGroup {
+                ProjectSwitcher(model: model)
+                ToolbarDivider()
+                NavCluster(model: model)
+            }, label: "Navigate", priority: .high)
+        case ID.lens:
+            return hosted(ViewModeControl(model: model), label: "Granularity")
+        case ID.arrange:
+            return hosted(ToolbarGroup {
+                ToolPalette(model: model)
+                ToolbarDivider()
+                ArrangeMenu(model: model)
+            }, label: "Arrange")
+        case ID.scene:
+            return hosted(ToolbarGroup {
+                LightsButton(model: model)
+                EditToggle(model: model)
+                ViewOptionsMenu(model: model)
+                ToolbarDivider()
+                SnapshotButton(model: model)
+            }, label: "Scene", priority: .low)
+        case ID.app:   // never overflows: the assistant's robot and Settings stay in reach
+            return hosted(ToolbarGroup {
+                HelpButton()
+                AgentToolbarButton()
+                InspectorToggle(model: model)
+                SettingsToolbarButton()
+                AboutToolbarButton()
+            }, label: "App", priority: .user)
+        default:
+            return nil
+        }
+    }
+}
+
+// MARK: - the toolbar's look
+
+/// Related controls as one shared rounded region — the same quiet track the Files | Functions control draws, so the
+/// groups read alike — with `ToolbarDivider` between the parts of a group.
+struct ToolbarGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(spacing: 1) { content }
+            .padding(.horizontal, 3)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+            .fixedSize()
+            .padding(.horizontal, ToolbarGap.half)   // groups never touch, even when the window is narrow
+    }
+}
+
+/// Half the space between two toolbar groups: more than the space inside one, so proximity alone tells them apart.
+enum ToolbarGap { static let half: CGFloat = 5 }
+
+/// A thin rule between the parts of one group.
+struct ToolbarDivider: View {
+    var body: some View {
+        Rectangle().fill(Color.primary.opacity(0.16)).frame(width: 1, height: 16).padding(.horizontal, 4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// One toolbar icon (Norman's signifiers and feedback): full contrast when it can be used and dimmed when it cannot, so
+/// an enabled control never looks disabled; a highlight under the pointer says it can be pressed; a filled pill —
+/// the selected segment's look — says its mode is on.
+struct ToolbarIconStyle: ButtonStyle {
+    var on = false
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let on: Bool
+        @SwiftUI.Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 15))
+                .foregroundStyle(enabled ? Color.primary : Color.primary.opacity(0.28))
+                .frame(minWidth: 28, minHeight: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill))
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+
+        private var fill: Color {
+            if on { return Color.primary.opacity(configuration.isPressed ? 0.26 : 0.18) }
+            guard enabled else { return .clear }
+            if configuration.isPressed { return Color.primary.opacity(0.14) }
+            return hovering ? Color.primary.opacity(0.08) : .clear
         }
     }
 }
@@ -105,17 +180,17 @@ private struct ProjectSwitcher: View {
 private struct NavCluster: View {
     @ObservedObject var model: AppModel
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             Button { model.navigateBack() } label: { Image(systemName: "chevron.backward") }
-                .help("Back — the camera spot before the last jump (B)")
+                .help(model.repo == nil ? "Back — open a repository first" : "Back — the camera spot before the last jump (B)")
                 .accessibilityLabel("Back")
                 .pointable("toolbar.back")
             Button { model.frameSelectionOrHome() } label: { Image(systemName: "scope") }
-                .help("Frame the selection — or fly home when nothing is selected (F)")
+                .help(model.repo == nil ? "Frame — open a repository first" : "Frame the selection — or fly home when nothing is selected (F)")
                 .accessibilityLabel("Frame Selection")
                 .pointable("toolbar.frame")
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(ToolbarIconStyle())
         .disabled(model.repo == nil)
     }
 }
@@ -130,6 +205,7 @@ private struct ViewModeControl: View {
             Text("Functions").tag(ViewMode.function)
         }
         .pickerStyle(.segmented).fixedSize().labelsHidden()
+        .padding(.horizontal, ToolbarGap.half)
         .disabled(model.repo == nil)
         .help("Board granularity: one box per file, or a glyph per function")
     }
@@ -139,27 +215,43 @@ private struct ViewModeControl: View {
 /// inapplicable instead of the old buttons popping in and out. Clicking the active tool re-selects.
 private struct ToolPalette: View {
     @ObservedObject var model: AppModel
-    /// Each tool: its icon, its name (what VoiceOver and the pointing tools read — not the icon's), its tip.
+    /// Each tool: its icon, its name (what VoiceOver and the pointing tools read — not the icon's), its tip. The icons
+    /// show the act (Norman's mapping): two boxes trading places for files going to another island — not the Copy
+    /// icon it used to borrow — and a turning square for Rotate, not the globe `rotate.3d` reads as.
     private static let items: [(AppModel.BoardTool, String, String, String)] = [
         (.select,    "cursorarrow",   "Select",     "Select — click · ⇧-drag box-select"),
-        (.moveFiles, "doc.on.doc",    "Move Files", "Move files — drag the SELECTED files onto another island"),
+        (.moveFiles, "rectangle.2.swap", "Move Files", "Move files — drag the SELECTED files onto another island"),
         (.move,      "arrow.up.and.down.and.arrow.left.and.right", "Move", "Move — drag the active group/plate to relocate it"),
-        (.rotate,    "rotate.3d",     "Rotate",     "Rotate — drag to tumble the active plate on all 3 axes"),
+        (.rotate,    "rotate.right",  "Rotate",     "Rotate — drag to tumble the active plate on all 3 axes"),
         (.resize,    "arrow.up.left.and.arrow.down.right", "Resize", "Resize — drag the active slab's edge to size its zone"),
     ]
+
+    /// Why a tool cannot be used now, said where the person looks for it (NN/g: a disabled control says what enables it).
+    private func unavailable(_ tool: AppModel.BoardTool) -> String? {
+        if model.repo == nil { return "open a repository first" }
+        guard !model.canUse(tool) else { return nil }
+        switch tool {
+        case .select: return nil
+        case .moveFiles: return "select files on the board first"
+        case .move, .rotate: return "click an island or a group first"
+        case .resize: return "click a slab first"
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             ForEach(Self.items, id: \.0) { tool, icon, name, hint in
+                let why = unavailable(tool)
                 Button {
                     model.boardTool = (model.boardTool == tool && tool != .select) ? .select : tool
                 } label: {
-                    Image(systemName: icon).frame(width: 20)
+                    Image(systemName: icon)
                 }
-                .buttonStyle(.bordered)
-                .tint(model.boardTool == tool ? Color.accentColor : nil)
-                .disabled(!model.canUse(tool) || model.repo == nil)
-                .help(hint)
+                .buttonStyle(ToolbarIconStyle(on: model.boardTool == tool && model.repo != nil))
+                .disabled(why != nil)
+                .help(why.map { "\(name) — \($0)" } ?? hint)
                 .accessibilityLabel(name)
+                .accessibilityHint(why ?? "")
                 .accessibilityAddTraits(model.boardTool == tool ? .isSelected : [])
                 .pointable("toolbar.tool.\(tool.rawValue)")
             }
@@ -203,7 +295,7 @@ private struct SnapshotButton: View {
     @ObservedObject var model: AppModel
     var body: some View {
         Button { model.exportBoardImage() } label: { Image(systemName: "camera") }
-            .buttonStyle(.bordered)
+            .buttonStyle(ToolbarIconStyle())
             .disabled(model.repo == nil)
             .help("Export the board as a PNG image (⇧⌘E)")
             .accessibilityLabel("Export Image")
@@ -216,7 +308,7 @@ private struct LightsButton: View {
     @State private var show = false
     var body: some View {
         Button { show.toggle() } label: { Image(systemName: "lightbulb") }
-            .buttonStyle(.bordered)
+            .buttonStyle(ToolbarIconStyle(on: show))
             .disabled(model.repo == nil)
             .help("Scene lights: mode, key position + brightness, ambient, glow")
             .popover(isPresented: $show, arrowEdge: .bottom) { LightingPanel(model: model) }
@@ -226,16 +318,18 @@ private struct LightsButton: View {
     }
 }
 
+/// Restyle mode — a click on a shape opens its style editor. It changes how things LOOK, so it sits with the scene's
+/// controls, and its brush says "restyle" (it was a cube, which said nothing about what a click would do).
 private struct EditToggle: View {
     @ObservedObject var model: AppModel
     var body: some View {
         Button {
             model.shapeEditMode.toggle()
-        } label: { Image(systemName: model.shapeEditMode ? "cube.fill" : "cube") }
-            .buttonStyle(.bordered)
-            .tint(model.shapeEditMode ? Color.accentColor : nil)
+        } label: { Image(systemName: model.shapeEditMode ? "paintbrush.pointed.fill" : "paintbrush.pointed") }
+            .buttonStyle(ToolbarIconStyle(on: model.shapeEditMode))
             .disabled(model.repo == nil)
-            .help("Edit shapes: click any shape on the board to restyle it")
+            .help(model.shapeEditMode ? "Edit shapes is on: click any shape on the board to restyle it — click here to stop"
+                                      : "Edit shapes: click any shape on the board to restyle it")
             .accessibilityLabel("Edit Shapes")
             .accessibilityAddTraits(model.shapeEditMode ? .isSelected : [])
             .pointable("toolbar.edit")
@@ -331,8 +425,7 @@ private struct InspectorToggle: View {
         Button { model.inspectorVisible.toggle() } label: {
             Image(systemName: "sidebar.right")
         }
-        .buttonStyle(.bordered)
-        .tint(model.inspectorVisible ? Color.accentColor : nil)
+        .buttonStyle(ToolbarIconStyle(on: model.inspectorVisible))
         .help("Show or hide the inspector panel (⌥⌘0)")
         .accessibilityLabel("Inspector")
         .accessibilityAddTraits(model.inspectorVisible ? .isSelected : [])
@@ -344,7 +437,7 @@ private struct HelpButton: View {
     @State private var show = false
     var body: some View {
         Button { show.toggle() } label: { Image(systemName: "questionmark.circle") }
-            .buttonStyle(.bordered)
+            .buttonStyle(ToolbarIconStyle(on: show))
             .help("CodeWorld controls")
             .popover(isPresented: $show, arrowEdge: .bottom) { HelpSheet() }
             .accessibilityLabel("CodeWorld Controls")
