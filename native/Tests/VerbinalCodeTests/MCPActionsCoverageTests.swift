@@ -114,7 +114,7 @@ final class MCPActionsCoverageTests: XCTestCase {
     /// rounded echo) is untested.
     func testSetSlabGeometryUnknownThenValid() {
         let m = freshModel(); let a = AppActions(model: m)
-        XCTAssertEqual(a.setSlabGeometry("slab:nope", 1, 2, 3), "no slab slab:nope")
+        XCTAssertTrue(a.setSlabGeometry("slab:nope", 1, 2, 3).hasPrefix(ToolOutcome.fail("nothing changed")), "an unknown slab is a failure, not an answer")
 
         let id = a.createSlab("Zone", nil, nil, nil, nil, nil, nil)
             .replacingOccurrences(of: "created slab ", with: "").components(separatedBy: " ").first ?? ""

@@ -1,0 +1,115 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import Foundation
+import simd
+
+/// Where an island is on the board: its plate's centre (x, z on the ground; y its lift) and its footprint.
+struct IslandGeometry: Equatable {
+    var center: SIMD3<Float>
+    var minX, maxX, minZ, maxZ: Float
+    var radius: Float { max(maxX - minX, maxZ - minZ) / 2 }
+}
+
+/// The board as a 3-D space of islands (C3): a base and a slab are the same kind of thing — each has a position, a
+/// turn, a size, a look and tags — and every property has ONE model function, the same one a drag, a panel field
+/// and a tool call reach (Norman: one conceptual model for the person and the assistant; DRY).
+extension AppModel {
+    /// The islands on the board now, in a stable order: slabs (by priority), then bases. Outside island mode, the
+    /// plates of the plates / galaxy layouts (top-level folders). Empty when the board has no islands.
+    var islandKeys: [String] {
+        if basesMode {
+            let slabs = slabsOrdered.filter(\.enabled).map(\.id)
+            let bases = Set(effectivePartition.keyByFile.values).filter { !$0.isSlabKey }.sorted()
+            return slabs + bases
+        }
+        guard platesEnabled || galaxyMode, let files = (displayRepo ?? repo)?.files else { return [] }
+        return Set(files.map { ParadigmClassifier.module(of: $0.path) }).sorted()
+    }
+
+    /// The request the board would be built from, for geometry only (positions and footprints don't depend on the
+    /// view mode or the look). The viewport builds the real one; this one answers `list_islands` without a window.
+    func geometryBuildRequest() -> BoardBuildRequest? {
+        guard let repo = displayRepo else { return nil }
+        var r = BoardBuildRequest(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [], mode: .file)
+        r.offsets = memberFileOffsets(); r.elevations = memberFileElevations()
+        r.platesActive = platesEnabled || galaxyMode || basesMode
+        r.baseOf = baseKeyByFile; r.slabZones = slabZonesForBuild
+        r.plateShape = plateShape; r.plateShapes = plateShapes; r.rotations = plateRotations
+        return r
+    }
+
+    /// Every island's geometry now — memoized per board version.
+    func islandGeometry() -> [String: IslandGeometry] {
+        islandGeometryMemo.value(at: sceneVersion) {
+            guard let r = geometryBuildRequest() else { return [:] }
+            let board = BoardScene.build(r)
+            var out: [String: IslandGeometry] = [:]
+            for (key, b) in board.plateBounds {
+                let c = board.plateCenters[key] ?? SIMD3(b.centerX, 0, b.centerZ)
+                out[key] = IslandGeometry(center: SIMD3(c.x, islandLift(key), c.z), minX: b.x, maxX: b.x + b.w, minZ: b.z, maxZ: b.z + b.d)
+            }
+            // A slab sits at its zone's centre exactly (its plate's bounds are its files').
+            for (key, zone) in slabZonesForBuild {
+                var g = out[key] ?? IslandGeometry(center: .zero, minX: zone.center.x - zone.radius, maxX: zone.center.x + zone.radius,
+                                                    minZ: zone.center.y - zone.radius, maxZ: zone.center.y + zone.radius)
+                g.center = SIMD3(zone.center.x, islandLift(key), zone.center.y)
+                out[key] = g
+            }
+            return out
+        }
+    }
+
+    /// An island's own lift above the water (its height).
+    func islandLift(_ key: String) -> Float { overlay.plateOffsets[key]?.y ?? 0 }
+
+    /// Places an island: absolute ground position and/or height. A slab's ground position is its centre (it becomes
+    /// placed); a base is nudged from where it is now to the spot asked for. Returns false for an unknown island.
+    @discardableResult
+    func setIslandPosition(_ key: String, x: Float? = nil, y: Float? = nil, z: Float? = nil) -> Bool {
+        guard isIslandKey(key) else { return false }
+        let now = islandGeometry()[key]?.center ?? SIMD3<Float>(0, islandLift(key), 0)
+        let dy = y.map { $0 - islandLift(key) } ?? 0
+        return movePlate(key, dx: x.map { $0 - now.x } ?? 0, dy: dy, dz: z.map { $0 - now.z } ?? 0) != nil
+    }
+
+    /// An island's turn as yaw / pitch / roll, in degrees (the order `rotate_plate` composes: roll · pitch · yaw).
+    func islandTurn(_ key: String) -> SIMD3<Float> {
+        guard let stored = overlay.plateRotations[key] else { return .zero }
+        return Self.eulerDegrees(simd_quatf(stored: stored))
+    }
+
+    /// Sets an island's turn outright (absolute degrees; nil keeps that angle).
+    func setIslandTurn(_ key: String, yaw: Float? = nil, pitch: Float? = nil, roll: Float? = nil) {
+        let cur = islandTurn(key)
+        let q = Self.quaternion(yaw: yaw ?? cur.x, pitch: pitch ?? cur.y, roll: roll ?? cur.z)
+        if q.isMeaningfulRotation { overlay.plateRotations[key] = q.stored } else { overlay.plateRotations[key] = nil }
+        overlayChanged()
+    }
+
+    nonisolated static func quaternion(yaw: Float, pitch: Float, roll: Float) -> simd_quatf {
+        let d = Float.pi / 180
+        return simd_normalize(simd_quatf(angle: roll * d, axis: SIMD3(0, 0, 1)) * simd_quatf(angle: pitch * d, axis: SIMD3(1, 0, 0))
+                              * simd_quatf(angle: yaw * d, axis: SIMD3(0, 1, 0)))
+    }
+
+    /// Yaw / pitch / roll (degrees) of R = Rz(roll)·Rx(pitch)·Ry(yaw).
+    nonisolated static func eulerDegrees(_ q: simd_quatf) -> SIMD3<Float> {
+        let m = simd_matrix3x3(q)
+        let pitch = asin(max(-1, min(1, m.columns.1.z)))
+        let yaw = atan2(-m.columns.0.z, m.columns.2.z)
+        let roll = atan2(-m.columns.1.x, m.columns.1.y)
+        return SIMD3(yaw, pitch, roll) * (180 / .pi)
+    }
+
+    /// An island's tags — trimmed, lowercased words, each once.
+    func setIslandTags(_ key: String, _ tags: [String]) {
+        let clean = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })).sorted()
+        overlay.islandTags[key] = clean.isEmpty ? nil : clean
+        overlayChanged()
+    }
+    func islandTags(_ key: String) -> [String] { overlay.islandTags[key] ?? [] }
+}

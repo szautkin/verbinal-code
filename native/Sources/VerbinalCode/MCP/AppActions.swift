@@ -496,7 +496,7 @@ struct AppActions {
         return "focused plate '\(module)' — others dimmed, camera centred on it"
     }
     /// "An agent is reading X" → send a devnion to walk over and inspect that box (canonical NodeID).
-    private func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
+    func noteReading(_ id: String) { m.boardRenderProxy?.walkerVisit(forID: id) }
 
     // MARK: notes — note-comments on code nodes (persisted in the project's MetaRepo, never touching source)
 
@@ -1003,6 +1003,11 @@ struct AppActions {
     /// Create a slab: matching files (by rule and/or hand-assigned) move onto its own octagon island,
     /// overriding the auto-base clustering for those files. Auto-enables the archipelago layout.
     func createSlab(_ name: String, _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?, _ shape: String?) -> String {
+        // Checked first (crash early): a bad shape or colour used to be dropped and the slab made anyway.
+        if let shape, PlateShape(rawValue: shape) == nil {
+            return fail("nothing made — shape is “\(shape)”: use \(PlateShape.allCases.map(\.rawValue).joined(separator: ", "))")
+        }
+        if let color, !color.isEmpty, !CodeFlowSpec.isHex(color) { return fail("nothing made — color is “\(color)”: use #RRGGBB") }
         let id = m.createSlab(name: name.isEmpty ? "Slab" : name, rule: ruleFrom(kind, query, under, imports), colorHex: color)
         if let shape, let ps = PlateShape(rawValue: shape) { m.setPlateShape(ps, for: id) }
         let n = m.effectivePartition.slabFileCount[id] ?? 0
@@ -1028,7 +1033,7 @@ struct AppActions {
     func setSlabColor(_ id: String, _ hex: String) -> String { m.setSlabColor(id, hex.isEmpty ? nil : hex); return "slab \(id) color = \(hex.isEmpty ? "default" : hex)" }
     func setSlabOrder(_ id: String, _ order: Int) -> String { m.setSlabOrder(id, order); return "slab \(id) priority = \(order)" }
     func setSlabGeometry(_ id: String, _ x: Double?, _ z: Double?, _ radius: Double?) -> String {
-        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return "no slab \(id)" }
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return fail("nothing changed — no slab \(id) (list_slabs)") }
         let cur = m.slabZonesForBuild[id]?.center ?? .zero
         // Sanitize agent numbers: drop NaN/inf and clamp to sane board bounds — otherwise Float(inf)
         // NaNs the layout and Int(hugeDouble.rounded()) traps building the confirmation string.
@@ -1045,7 +1050,10 @@ struct AppActions {
         }
         return "slab \(id): centre=(\(Int(nx.rounded())),\(Int(nz.rounded()))) radius=\(rMsg)"
     }
-    func deleteSlab(_ id: String) -> String { m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases" }
+    func deleteSlab(_ id: String) -> String {
+        guard m.overlay.slabs.contains(where: { $0.id == id }) else { return fail("nothing deleted — no slab \(id) (list_slabs)") }
+        m.deleteSlab(id); return "deleted \(id) — its files return to their auto-bases"
+    }
     func assignToSlab(_ id: String, _ files: [String]) -> String {
         guard m.overlay.slabs.contains(where: { $0.id == id }) else { return fail("unknown slab \(id) — see list_slabs") }
         m.assignToSlab(id, Set(files.map { NodeID.ensureFile($0) }))

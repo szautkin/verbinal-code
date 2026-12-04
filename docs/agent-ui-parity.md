@@ -210,6 +210,8 @@ means no tool does it, on purpose — the reason is given.
 | Hover — the info card | `get_node`, `classify_node`, `get_dependencies` | read |
 | Fly to a node | `reveal_node` | view |
 | Drag a plate · rotate it | `move_plate`, `rotate_plate`, `focus_plate` | change: Layout & islands; view |
+| Read where every island is (position, height, turn, size, look, tags, bounds) | `list_islands` | read |
+| Place / raise / turn / resize / restyle / tag any island — one or several, as one change | `set_island` (the drag, ⇧-drag, ⌥-drag, arrow keys and the island card's fields reach the same model functions) | change: Layout & islands |
 | Drag selected files onto an island · right-click an island ▸ Move here | `move_to_island`, `send_to_auto_base` | change: Layout & islands |
 | Double-click a folder island — open it | `enter_island`, `close_folder` | view |
 | Edit popover on a shape | `set_instance_override`, `clear_override`, `set_plate_shape` | change: Notes, marks & legend |
