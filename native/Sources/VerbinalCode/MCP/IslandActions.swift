@@ -12,10 +12,22 @@ import simd
 /// The same model functions a drag and the panel use (IslandModel.swift).
 extension AppActions {
     /// Every island with where it is, how it is turned, how it looks and what it is tagged; and the world's extents.
-    func listIslands() -> String {
+    /// `list_islands`. `ids`: only these islands (ids or names); `detail`: each with its summary (D1) — the island card's facts.
+    func listIslands(ids: [String]? = nil, detail: Bool = false) -> String {
         guard m.repo != nil else { return fail("no repo loaded") }
-        let keys = m.islandKeys
+        var keys = m.islandKeys
         guard !keys.isEmpty else { return fail("no islands on this board — set_bases(on: true) shows the repository as islands") }
+        if let ids {
+            var picked: [String] = [], bad: [String] = []
+            for id in ids {
+                switch resolveIslandKey(id) {
+                case .key(let k): if !picked.contains(k) { picked.append(k) }
+                case .error: bad.append(id)
+                }
+            }
+            guard bad.isEmpty else { return fail("no island \(bad.map { "“\($0)”" }.joined(separator: ", ")) on this board — list_islands names them") }
+            keys = picked
+        }
         let geo = m.islandGeometry()
         let hidden = m.hiddenIslandsForBuild
         let counts = m.basesMode ? Dictionary(m.effectivePartition.keyByFile.map { ($0.value, 1) }, uniquingKeysWith: +) : [:]
@@ -45,6 +57,7 @@ extension AppActions {
             }
             let mine = collisions.filter { $0.a == key || $0.b == key }
             if !mine.isEmpty { d["collisions"] = mine.map(m.collisionText) }
+            if detail, let sum = m.islandSummary(key) { d["detail"] = Self.summaryJSON(sum) }
             if let c = slab?.colorHex ?? m.overlay.baseColors[key] { d["color"] = c }
             if let cap = m.overlay.baseCaptions[key], !cap.isEmpty { d["caption"] = cap }
             if let g {
@@ -158,5 +171,26 @@ extension AppActions {
         let n = m.hiddenIslandsForBuild.count
         return on ? "slabs only — \(n) island\(n == 1 ? "" : "s") off the board (\(m.hiddenFileCount) files); set_slabs_only(false) brings them back"
                   : "every island is on the board again" + (n > 0 ? " except \(n) hidden one by one (set_island hidden: false)" : "")
+    }
+}
+
+extension AppActions {
+    /// An island's summary as `list_islands(detail: true)` gives it — the card's facts, the same function's.
+    static func summaryJSON(_ s: IslandSummary) -> [String: Any] {
+        func link(_ l: IslandSummary.Link) -> [String: Any] {
+            var d: [String: Any] = ["id": l.island, "name": l.name, "weight": l.weight]
+            if let v = l.verdict { d["rule"] = v == .breaks ? "breaks" : v == .allowed ? "allowed" : "no rule" }
+            return d
+        }
+        var d: [String: Any] = [
+            "why": s.why, "functions": s.functions, "loc": s.loc, "cycles": s.cycles,
+            "ruleBreaks": ["out": s.breaksOut, "in": s.breaksIn],
+            "landmarks": s.landmarks.map { ["path": $0.path, "links": $0.links, "loc": $0.loc] },
+            "dependsOn": s.outbound.map(link), "dependedOnBy": s.inbound.map(link),
+        ]
+        if let p = s.purpose { d["purpose"] = p }
+        if s.hub { d["hub"] = true }
+        if !s.git.isEmpty { d["git"] = Dictionary(uniqueKeysWithValues: s.git.map { ($0.key.rawValue, $0.value) }) }
+        return d
     }
 }
