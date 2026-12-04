@@ -117,4 +117,27 @@ final class GitGlowControlTests: XCTestCase {
         _ = a.setGitGlow(["reset": true])
         XCTAssertEqual(m.gitGlow, .default)
     }
+
+    /// QA2-06a: an assistant sets each state's colour, as the person can in Settings — and a bad one changes nothing.
+    @MainActor
+    func testSetGitGlowSetsColoursAndABadOneChangesNothing() throws {
+        let m = AppModel(defaults: ephemeralDefaults("gitglow-colors"), autoLoadOnInit: false, liveWatcher: false)
+        let a = AppActions(model: m)
+        XCTAssertFalse(a.setGitGlow(["colors": ["staged": "#22c55e", "new": "#38BDF8"]]).hasPrefix(ToolOutcome.fail("")))
+        XCTAssertEqual(m.gitGlow.stagedHex, "#22C55E")
+        XCTAssertEqual(m.gitGlow.untrackedHex, "#38BDF8")
+        XCTAssertEqual(m.gitGlow.unstagedHex, GitGlowStyle.default.unstagedHex, "a colour not named is left alone")
+        let before = m.gitGlow
+        for bad: [String: Any] in [["colors": ["staged": "green"]], ["colors": ["staged": "#22C55E", "skipped": "#000000"]],
+                                   ["colors": ["staged": 3]], ["colors": "#22C55E"], ["colors": ["unstaged": "#22C55E80"]]] {
+            let r = a.setGitGlow(bad.merging(["on": false]) { x, _ in x })
+            XCTAssertTrue(r.hasPrefix(ToolOutcome.fail("")), "\(bad) → \(r)")
+            XCTAssertEqual(m.gitGlow, before, "nothing changed for \(bad), not even `on`")
+        }
+        // Through the server's own argument check, a colour where a switch is expected is refused too.
+        let schema = try XCTUnwrap(VerbinalTools.all(model: m).first { $0.name == "set_git_glow" }?.inputSchema)
+        XCTAssertNotNil(MCPServer.invalidArgument(["staged": "#22C55E"], schema: schema))
+        XCTAssertNil(MCPServer.invalidArgument(["colors": ["staged": "#22C55E"]], schema: schema))
+    }
 }
+

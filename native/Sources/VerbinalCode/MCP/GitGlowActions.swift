@@ -23,18 +23,32 @@ extension AppActions {
                      "glow": m.gitGlow.enabled ? "on" : "off"])
     }
 
-    /// `set_git_glow`: on/off, strength, breathing, and which states show.
+    /// `set_git_glow`: on/off, strength, breathing, which states show, and each state's colour — everything Settings ▸
+    /// General ▸ Git glow offers (QA2-06: the colours were the person's only). Checked first, then applied whole: a bad
+    /// colour changes nothing.
     func setGitGlow(_ a: [String: Any]) -> String {
         var g = m.gitGlow
+        if a["reset"] as? Bool == true { g = .default }
+        if let colors = a["colors"] {
+            guard let c = colors as? [String: Any] else { return fail("colors is an object: {unstaged?, staged?, new?}, each \"#RRGGBB\"") }
+            let known: [String: WritableKeyPath<GitGlowStyle, String>] = ["unstaged": \.unstagedHex, "staged": \.stagedHex, "new": \.untrackedHex]
+            for (state, value) in c.sorted(by: { $0.key < $1.key }) {
+                guard let path = known[state] else {
+                    return fail("nothing changed — no state “\(state)” (colors: \(known.keys.sorted().joined(separator: ", ")))")
+                }
+                guard let hex = value as? String, BoardLayout.parseHexColor(hex) != nil, hex.count == 7, hex.hasPrefix("#") else {
+                    return fail("nothing changed — colors.\(state) must be \"#RRGGBB\", not \(value)")
+                }
+                g[keyPath: path] = hex.uppercased()
+            }
+        }
         if let on = a["on"] as? Bool { g.enabled = on }
         if let v = a["intensity"] as? Double { g.intensity = Float(max(0.3, min(2.0, v))) }
         if let b = a["breathe"] as? Bool { g.breathe = b }
         if let s = a["unstaged"] as? Bool { g.showUnstaged = s }
         if let s = a["staged"] as? Bool { g.showStaged = s }
         if let s = a["new"] as? Bool { g.showUntracked = s }
-        if a["reset"] as? Bool == true { g = .default }
         m.gitGlow = g
-        return "git glow \(g.enabled ? "on" : "off") — strength \(String(format: "%.1f", g.intensity)), \(g.breathe ? "breathing" : "steady")"
+        return "git glow \(g.enabled ? "on" : "off") — strength \(String(format: "%.1f", g.intensity)), \(g.breathe ? "breathing" : "steady"); colours unstaged \(g.unstagedHex), staged \(g.stagedHex), new \(g.untrackedHex)"
     }
 }
-
