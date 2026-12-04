@@ -37,6 +37,8 @@ struct BoardToggle: Identifiable {
                                     get: { $0.showPeople }, set: { $0.setShowPeople($1) })
     static let names = BoardToggle(id: "names", label: "Names on the Board", short: "Names",
                                    get: { $0.showBoardNames }, set: { $0.setShowBoardNames($1) })
+    static let waterNames = BoardToggle(id: "waterNames", label: "Island Names Lettered on the Water", short: "Water lettering",
+                                        get: { $0.waterNames }, set: { $0.setWaterNames($1) })
     static let watch = BoardToggle(id: "watch", label: "Watch Repo for Changes", short: "Watch",
                                    get: { $0.watchEnabled }, set: { $0.setWatchEnabled($1) })
 }

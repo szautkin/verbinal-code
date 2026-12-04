@@ -389,6 +389,7 @@ private struct ViewOptionsMenu: View {
                 }
                 BoardToggle.paradigmHue.toggleRow(model)
                 BoardToggle.names.toggleRow(model)
+                BoardToggle.waterNames.toggleRow(model)
                 BoardToggle.people.toggleRow(model)
                 BoardToggle.threeD.toggleRow(model)
             }

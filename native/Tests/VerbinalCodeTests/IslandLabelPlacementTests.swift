@@ -5,7 +5,7 @@ import simd
 /// QA-04: an island's name is never under its own buildings — it is printed on the water in front of the island,
 /// like the automatic islands' names, and it belongs to its island (it rides it when the island moves).
 final class IslandLabelPlacementTests: XCTestCase {
-    private func board(rotations: [String: simd_quatf] = [:]) -> BuiltBoard {
+    private func board(rotations: [String: simd_quatf] = [:], lift: Float = 0, water: Bool = true) -> BuiltBoard {
         var files: [FileEntry] = []
         for i in 0..<24 { files.append(FileEntry(path: "mcp/f\(i).swift", loc: 40 + i * 25, bytes: 1000)) }
         for i in 0..<10 { files.append(FileEntry(path: "core/c\(i).swift", loc: 60, bytes: 1000)) }
@@ -18,6 +18,8 @@ final class IslandLabelPlacementTests: XCTestCase {
         r.offsets = offsets; r.platesActive = true; r.baseOf = baseOf; r.slabZones = zones
         r.plateCaptions = ["slab:mcp": "MCP & Agent"]; r.plateAutoCaptions = ["base:core": "core"]
         r.plateSubcaptions = ["slab:mcp": "agents"]; r.rotations = rotations
+        if lift != 0 { r.elevations = Dictionary(uniqueKeysWithValues: files.filter { $0.path.hasPrefix("mcp/") }.map { ($0.path, lift) }) }
+        r.waterNames = water
         return BoardScene.build(r)
     }
 
@@ -40,12 +42,31 @@ final class IslandLabelPlacementTests: XCTestCase {
         XCTAssertEqual(b.packageLabels.first { $0.text == "core" }?.muted, true, "an automatic name stays muted")
     }
 
-    func testANameFollowsItsOwnIslandsTumbleNotANeighbours() throws {
+    func testANameFollowsItsOwnIslandsTurnNotANeighbours() throws {
         let tilt = simd_quatf(angle: 0.4, axis: SIMD3<Float>(1, 0, 0))
+        let spin = simd_quatf(angle: 0.6, axis: SIMD3<Float>(0, 1, 0))
         let still = try XCTUnwrap(board().packageLabels.first { $0.text == "MCP & Agent" })
-        let tumbled = try XCTUnwrap(board(rotations: ["slab:mcp": tilt]).packageLabels.first { $0.text == "MCP & Agent" })
-        XCTAssertNotEqual(still.center, tumbled.center, "it rides its island's tumble")
+        let turned = try XCTUnwrap(board(rotations: ["slab:mcp": spin]).packageLabels.first { $0.text == "MCP & Agent" })
+        XCTAssertNotEqual(still.center, turned.center, "it rides its island's turn")
+        XCTAssertEqual(turned.center.y, still.center.y, accuracy: 1e-4, "a turn keeps it on the water")
         let core = try XCTUnwrap(board(rotations: ["base:core": tilt]).packageLabels.first { $0.text == "MCP & Agent" })
         XCTAssertEqual(still.center, core.center, "another island's tumble leaves it alone")
+    }
+
+    // B2, QA3-02: a name is lettered on the water only where there IS water under it. A raised island's name hung in
+    // the air in front of it, and from above lay over whatever island was lower ("HUMAN UI SHELL" on App Orchestrator).
+    func testARaisedIslandsNameIsNeverPrintedInTheAir() {
+        let raised = board(lift: 16)
+        XCTAssertNil(raised.packageLabels.first { $0.text == "MCP & Agent" }, "no name in the air: the island's pill names it")
+        XCTAssertNil(raised.packageLabels.first { $0.text == "agents" }, "nor its caption")
+        XCTAssertNotNil(raised.packageLabels.first { $0.text == "core" }, "an island on the water keeps its lettering")
+        let tipped = board(rotations: ["slab:mcp": simd_quatf(angle: 0.4, axis: SIMD3<Float>(1, 0, 0))])
+        XCTAssertNil(tipped.packageLabels.first { $0.text == "MCP & Agent" }, "a tipped island's name would lean into the air too")
+        XCTAssertTrue(raised.packageLabels.filter(\.atlas).allSatisfy { abs($0.center.y - 0.04) < 1e-3 },
+                      "every name left is on the water")
+    }
+
+    func testWaterLetteringIsTheSettingsToGive() {
+        XCTAssertTrue(board(water: false).packageLabels.filter(\.atlas).isEmpty, "off: the pills alone name the islands")
     }
 }

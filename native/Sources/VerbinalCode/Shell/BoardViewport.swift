@@ -893,7 +893,7 @@ struct BoardViewport: NSViewRepresentable {
         // never FREEZES the UI. The result is stored + applied next runloop via boardReadyTick. (Colour/resize
         // already update in-buffer with no build; this covers the rebuilds.) NOTE: capture_scene now reflects an
         // edit only after the board settles (~the build time) rather than synchronously.
-        let request = BoardBuildRequest(
+        var request = BoardBuildRequest(
             repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile, callEdges: callEdges,
             externalRefs: externalRefs, legend: legend, offsets: offsets, visibleTiers: visibleTiers,
             paradigmHue: paradigmHue, platesActive: platesOn,
@@ -910,6 +910,7 @@ struct BoardViewport: NSViewRepresentable {
             focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
             rotations: AppModel.shared.plateRotations, mode: viewMode,
             globalTreemap: AppModel.shared.globalTreemap)   // the same once-per-file-list treemap the offsets used
+        request.waterNames = AppModel.shared.waterNames   // names pills by default; lettering on the water when asked (B2)
         coord.buildingVersion = v
         Self.buildQueue.async {
             let board = BoardScene.build(request)

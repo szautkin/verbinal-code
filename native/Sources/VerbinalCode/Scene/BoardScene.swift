@@ -391,6 +391,8 @@ enum BoardScene {
                            plateAutoCaptions: r.plateAutoCaptions,
                            plateSubcaptions: r.plateSubcaptions,
                            hubBases: r.hubBases, dimmedBases: r.dimmedBases,
+                           waterNames: r.waterNames,
+                           tilted: Set(r.rotations.filter { $0.value.act(SIMD3<Float>(0, 1, 0)).y < 0.999 }.keys),
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
@@ -927,6 +929,7 @@ enum BoardScene {
                                        plateAutoCaptions: [String: String],
                                        plateSubcaptions: [String: String],
                                        hubBases: Set<String> = [], dimmedBases: Set<String> = [],
+                                       waterNames: Bool = true, tilted: Set<String> = [],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow], packageLabels: inout [PackageLabel]) {
@@ -990,10 +993,14 @@ enum BoardScene {
             // where its own buildings covered it (QA-04: "MCP & AGENT" ran through the glyph carpet). A name the
             // person gave (a slab, a renamed island) prints in bright ink, an automatic one muted, so "named by me"
             // still reads at a glance. Both belong to their island (`owner`): they ride it when it moves.
+            // Only where there IS water under it (B2, QA3-02): an island raised above the water, or tipped so its
+            // column leans, would have its name hang in the air — seen from above, over whatever island is lower.
+            // Such an island is named by its pill alone (BoardLabels.islandAnchors).
+            let onWater = waterNames && abs(elev) < 0.01 && !tilted.contains(mod)
             let side = min(scale.x, scale.z) * 0.62
             let front = rect.z + rect.d                       // the plate's front edge (the default read direction)
             var nameBottom = front
-            if let name = plateCaptions[mod] ?? plateAutoCaptions[mod] {
+            if onWater, let name = plateCaptions[mod] ?? plateAutoCaptions[mod] {
                 let mine = plateCaptions[mod] != nil
                 let half = side * (mine ? 0.62 : isHub ? 0.58 : 0.5)   // a name the person gave prints largest; the hub's a touch larger
                 let z = front + half * 0.55
@@ -1001,7 +1008,7 @@ enum BoardScene {
                                                   faceUp: true, muted: !mine, owner: mod, atlas: true))
                 nameBottom = z + half * 0.5
             }
-            if let sub = plateSubcaptions[mod] {
+            if onWater, let sub = plateSubcaptions[mod] {
                 // The CAPTION — a smaller second line under the name, on the water too (a signature under the title).
                 let half = side * 0.3
                 packageLabels.append(PackageLabel(center: SIMD3<Float>(rect.centerX, elev + 0.04, nameBottom + half * 0.45),

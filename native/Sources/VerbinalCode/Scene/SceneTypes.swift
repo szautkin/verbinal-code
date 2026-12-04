@@ -134,6 +134,7 @@ struct BoardBuildRequest {
     var dimmedBases: Set<String> = []                    // non-code islands (docs/static) → desaturated supporting terrain
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
+    var waterNames: Bool = true                          // letter island names on the water — only where there IS water under them (B2)
     var mode: ViewMode
     var globalTreemap: GlobalTreemap? = nil               // the repo-wide treemap, precomputed once per file list;
                                                          // used only if it `matches` `repo`, else computed here

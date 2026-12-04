@@ -711,6 +711,10 @@ final class AppModel: ObservableObject {
     /// are big enough on screen (QA-06). On by default; View ▸ Overlays ▸ Names on the Board.
     @Persisted("VerbinalBoardNames") var showBoardNames = true
     func setShowBoardNames(_ on: Bool) { showBoardNames = on }
+    /// Island names also lettered on the water in front of each island (the map look). Off by default since the name
+    /// pills (B1) name every island crisply at any angle and height; never printed in the air (B2, QA3-02).
+    @Persisted("VerbinalWaterNames", onSet: { m in m.sceneVersion += 1 }) var waterNames = false
+    func setWaterNames(_ on: Bool) { waterNames = on }
     /// What the board can name, from the last applied board (BoardLabels.anchors).
     @Published var boardLabelAnchors: [BoardLabelAnchor] = []
     /// A temporary view (CF-01): while set, nothing is saved, and ending it without Keep puts everything back.
