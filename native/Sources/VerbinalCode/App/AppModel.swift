@@ -893,7 +893,24 @@ final class AppModel: ObservableObject {
         let keyByFile = effectivePartition.keyByFile
         var filesOf: [String: [(path: String, loc: Int)]] = [:]
         for f in repo.files { if let k = keyByFile[f.path], zones[k] != nil { filesOf[k, default: []].append((f.path, f.loc)) } }
-        return IslandSeparation.settleSlabs(zones, order: overlay.slabs.map(\.id), filesOf: filesOf, unitArea: unit)
+        return IslandSeparation.settleSlabs(zones, order: overlay.slabs.map(\.id), filesOf: filesOf, unitArea: unit,
+                                            placed: Set(overlay.slabs.filter(\.placed).map(\.id)),
+                                            heights: overlay.plateOffsets.mapValues(\.y))
+    }
+
+    /// Placed slabs that collide at their drawn size and height (C2) — allowed, but never silent: tool answers name
+    /// them and the board rings them.
+    func placedCollisions() -> [(a: String, b: String, depth: Float)] {
+        let zones = slabZonesForBuild
+        let placed = overlay.slabs.filter { $0.placed && zones[$0.id] != nil }
+        guard placed.count > 1, let repo = displayRepo else { return [] }
+        let unit = BoardScene.unitArea(totalLoc: repo.files.reduce(0) { $0 + $1.loc })
+        let keyByFile = effectivePartition.keyByFile
+        var filesOf: [String: [(path: String, loc: Int)]] = [:]
+        for f in repo.files { if let k = keyByFile[f.path] { filesOf[k, default: []].append((f.path, f.loc)) } }
+        return IslandSeparation.collisions(placed.map { s in
+            (s.id, IslandSeparation.slabDisc(zones[s.id]!, files: filesOf[s.id] ?? [], unitArea: unit), overlay.plateOffsets[s.id]?.y ?? 0)
+        })
     }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
@@ -1067,18 +1084,34 @@ final class AppModel: ObservableObject {
 
     // Manual plate moves (module → world nudge: x/z on the ground + y elevation), layered on the auto
     // plate/galaxy layout. Persisted in the overlay (authored). Reset clears them.
-    func movePlate(_ module: String, dx: Float, dy: Float, dz: Float) {
-        // A slab's position IS its free-zone centre (authored metadata), not an offset on a content-derived
-        // spot. First move captures the current effective centre (fallback ring / placed) then shifts it.
-        if module.isSlabKey, let i = overlay.slabs.firstIndex(where: { $0.id == module }) {
+    /// Moves an island — by a drag, `move_plate`, an arrow key. A slab's ground position IS its centre (authored), so
+    /// it shifts that and becomes placed: the layout never moves it again (C2). A base is nudged from its own spot.
+    /// Height is the island's own lift for both (`plateOffsets[key].y`): in island mode the plate and its files rise
+    /// together (QA2-07: `dy` was dropped for slabs, and no island rose in island mode). Returns where the island
+    /// is now — its centre for a slab, its nudge for anything else — or nil when `module` names no island here.
+    @discardableResult
+    func movePlate(_ module: String, dx: Float, dy: Float, dz: Float) -> SIMD3<Float>? {
+        if module.isSlabKey {
+            guard let i = overlay.slabs.firstIndex(where: { $0.id == module }) else { return nil }
             let cur = slabZonesForBuild[module]?.center ?? SIMD2<Float>(overlay.slabs[i].centerX ?? 0, overlay.slabs[i].centerZ ?? 0)
             overlay.slabs[i].centerX = cur.x + dx
             overlay.slabs[i].centerZ = cur.y + dz
+            overlay.slabs[i].placed = true
+            if dy != 0 { overlay.plateOffsets[module, default: .zero].y += dy }
             overlayChanged()
-            return
+            return SIMD3<Float>(cur.x + dx, overlay.plateOffsets[module]?.y ?? 0, cur.y + dz)
         }
+        guard isIslandKey(module) else { return nil }
         overlay.plateOffsets[module, default: .zero] += SIMD3<Float>(dx, dy, dz)
         overlayChanged()
+        return overlay.plateOffsets[module]
+    }
+
+    /// Whether `key` names an island on this board: a slab, a base in island mode, a top-level folder otherwise.
+    func isIslandKey(_ key: String) -> Bool {
+        if key.isSlabKey { return overlay.slabs.contains { $0.id == key } }
+        if basesMode, key.hasPrefix("base:") { return effectivePartition.keyByFile.values.contains(key) || basePartition.bases.contains { $0.id == key } }
+        return (displayRepo ?? repo)?.files.contains { ParadigmClassifier.module(of: $0.path) == key } ?? false
     }
     /// Whether any island was moved or turned — a base nudged, a slab placed, a plate tumbled. What Reset Plates undoes,
     /// so also what enables it (A6: the menu read only the base nudges and stayed grey after a slab move).
@@ -1091,7 +1124,7 @@ final class AppModel: ObservableObject {
         // every island (auto-base AND user slab) to its computed home, not just the bases.
         guard hasPlateMoves else { return }
         overlay.plateOffsets = [:]; overlay.plateRotations = [:]
-        for i in overlay.slabs.indices { overlay.slabs[i].centerX = nil; overlay.slabs[i].centerZ = nil }
+        for i in overlay.slabs.indices { overlay.slabs[i].centerX = nil; overlay.slabs[i].centerZ = nil; overlay.slabs[i].placed = false }
         overlayChanged()
     }
     /// Tumble a plate by a world-space quaternion `delta`, composed onto its existing rotation (`delta·old`)
@@ -2556,7 +2589,7 @@ final class AppModel: ObservableObject {
     func setSlabOrder(_ id: String, _ order: Int) { mutateSlab(id) { $0.order = order } }
     /// Free-zone geometry (RTS): the slab's own footprint, independent of its content.
     func setSlabRadius(_ id: String, _ radius: Float) { mutateSlab(id) { $0.radius = max(1.0, radius) } }
-    func setSlabCenter(_ id: String, x: Float, z: Float) { mutateSlab(id) { $0.centerX = x; $0.centerZ = z } }
+    func setSlabCenter(_ id: String, x: Float, z: Float) { mutateSlab(id) { $0.centerX = x; $0.centerZ = z; $0.placed = true } }
     /// Place files onto a slab by hand — also drops them from every OTHER slab's manual members so a file is
     /// on exactly one slab. Manual placement wins over rules (see `effectivePartition` pass 1).
     func assignToSlab(_ id: String, _ fileIDs: Set<String>) {
@@ -2840,6 +2873,16 @@ final class AppModel: ObservableObject {
     func memberFileElevations() -> [String: Float] {
         elevationMemo.value(at: sceneVersion) {
             var elev: [String: Float] = [:]
+            // Island mode (C2, QA2-07): each island — base or slab — at its own height; its plate rises with its files
+            // (BoardScene takes a plate's height from its files). No island rose here before.
+            if basesMode {
+                guard let dr = displayRepo, !overlay.plateOffsets.isEmpty else { return elev }
+                let keyByFile = effectivePartition.keyByFile
+                for f in dr.files {
+                    if let y = overlay.plateOffsets[keyByFile[f.path] ?? ParadigmClassifier.module(of: f.path)]?.y, y != 0 { elev[f.path] = y }
+                }
+                return elev
+            }
             if let dr = displayRepo, dr.files.count > 1, galaxyMode || platesEnabled {
                 var byModule: [String: [FileEntry]] = [:]
                 for f in dr.files {

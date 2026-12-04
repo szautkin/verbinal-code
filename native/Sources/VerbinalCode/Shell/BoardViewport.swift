@@ -97,6 +97,7 @@ struct BoardViewport: NSViewRepresentable {
             let selectionOutline = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             selectionOutline.halfWidth = 0.07; selectionOutline.brightness = 2.6   // RTS-style selection marker
             let cycleHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            let collisionRings = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)   // placed islands that collide (C2)
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
             let flowTrack = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             flowTrack.halfWidth = 0.05; flowTrack.brightness = 1.6                 // a code flow's hop arcs (CF-02)
@@ -114,7 +115,7 @@ struct BoardViewport: NSViewRepresentable {
             // shadow is the deliberate INVERSE: a subtractive dark disc that grounds each plate. (plateGlow is
             // still built/wired so the drag rubber-band keeps compiling; just not rendered.)
             _ = plateGlow
-            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, cycleHighlight, flowTrack, flowBeads, selectionOutline])
+            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, cycleHighlight, collisionRings, flowTrack, flowBeads, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -297,6 +298,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.baseplate = baseplate
             context.coordinator.regionPass = regions
             context.coordinator.edgePass = edges
+            context.coordinator.collisionRings = collisionRings
             context.coordinator.selectionEdges = selectionEdges
             context.coordinator.groupEdges = groupEdges
             context.coordinator.selectionOutline = selectionOutline
@@ -467,6 +469,15 @@ struct BoardViewport: NSViewRepresentable {
         }
         let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id
         return (r.focusBox(forID: id) ?? r.focusBox(forID: raw)).map(top)
+    }
+
+    /// A flat ring of line pieces round `center` (a collision mark round a plate).
+    nonisolated static func ring(center: SIMD3<Float>, radius: Float, color: SIMD3<Float>, segments: Int = 48) -> [LineSeg] {
+        (0..<segments).map { i in
+            let a0 = Float(i) / Float(segments) * 2 * .pi, a1 = Float(i + 1) / Float(segments) * 2 * .pi
+            return LineSeg(a: center + SIMD3(cos(a0) * radius, 0, sin(a0) * radius),
+                           b: center + SIMD3(cos(a1) * radius, 0, sin(a1) * radius), color: color)
+        }
     }
 
     /// The arcs a selection lights: its own links — none while a walk-through says `flowOnly` (QA2-03: dozens of pale
@@ -942,6 +953,15 @@ struct BoardViewport: NSViewRepresentable {
         // they are laid again against the new picks, now (pass-2 capture: arcs drawn to the old spots, feet in the water).
         coord.appliedFlowSig = ""
         rebuildFlow(coord)
+        // Placed islands that collide are allowed, but never silent (C2): an amber ring round each, on its plate.
+        if let dev = coord.device {
+            let hit = Set(AppModel.shared.placedCollisions().flatMap { [$0.a, $0.b] })
+            coord.collisionRings?.setSegments(hit.sorted().flatMap { key -> [LineSeg] in
+                guard let c = board.plateCenters[key] else { return [] }
+                let r = board.plateBounds[key].map { max($0.w, $0.d) / 2 } ?? 4
+                return Self.ring(center: SIMD3(c.x, c.y - 1.2, c.z), radius: r + BoardScene.platePad + 0.4, color: SIMD3<Float>(1.0, 0.62, 0.12))
+            }, device: dev)
+        }
         AppModel.shared.livePlateDragCenter = nil   // rebuild landed → focusPoint(id) is now the moved position; the card hands off from the held drag-centre to it with no jump
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection. A Tier 0
@@ -1004,6 +1024,7 @@ struct BoardViewport: NSViewRepresentable {
         var groupEdges: EdgePass?
         var selectionOutline: EdgePass?
         var cycleHighlight: EdgePass?
+        var collisionRings: EdgePass?
         var appliedCycles: Set<String> = []
         var flowTrack: EdgePass?               // the shown code-flow step's hop arcs (CF-02)
         var flowBeads: EdgePass?               // …and the beads travelling them, re-set every frame

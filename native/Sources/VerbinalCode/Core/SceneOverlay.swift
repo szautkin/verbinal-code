@@ -215,6 +215,10 @@ struct Slab: Codable, Equatable, Identifiable {
     var centerX: Float? = nil       // world-X of the zone centre
     var centerZ: Float? = nil       // world-Z of the zone centre
     var radius: Float? = nil        // zone radius (octagon/disc); files pack within it
+    /// Positioned on purpose — by a drag, `move_plate` or `set_island` (C2). A placed slab is never moved by the layout:
+    /// islands placed later or automatically keep clear of it, not it of them. Written only when true, so a layout
+    /// file from before stays byte-identical.
+    var placed = false
 
     init(id: String, name: String, rule: GroupRule? = nil, members: Set<String> = [],
          excluded: Set<String> = [], colorHex: String? = nil, order: Int = 0, enabled: Bool = true,
@@ -224,7 +228,7 @@ struct Slab: Codable, Equatable, Identifiable {
         self.centerX = centerX; self.centerZ = centerZ; self.radius = radius
     }
     // Tolerant decode (only id/name required) so future fields never invalidate a persisted slab.
-    enum CodingKeys: String, CodingKey { case id, name, rule, members, excluded, colorHex, order, enabled, centerX, centerZ, radius }
+    enum CodingKeys: String, CodingKey { case id, name, rule, members, excluded, colorHex, order, enabled, centerX, centerZ, radius, placed }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -238,6 +242,7 @@ struct Slab: Codable, Equatable, Identifiable {
         centerX = try c.decodeIfPresent(Float.self, forKey: .centerX)
         centerZ = try c.decodeIfPresent(Float.self, forKey: .centerZ)
         radius = try c.decodeIfPresent(Float.self, forKey: .radius)
+        placed = try c.decodeIfPresent(Bool.self, forKey: .placed) ?? false
     }
     // Sorted member/excluded ids → byte-deterministic encoding (see SceneOverlay.encode).
     func encode(to encoder: Encoder) throws {
@@ -253,6 +258,7 @@ struct Slab: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(centerX, forKey: .centerX)
         try c.encodeIfPresent(centerZ, forKey: .centerZ)
         try c.encodeIfPresent(radius, forKey: .radius)
+        if placed { try c.encode(true, forKey: .placed) }
     }
     static let keyPrefix = "slab:"
 }

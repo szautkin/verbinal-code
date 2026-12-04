@@ -455,10 +455,20 @@ struct AppActions {
     }
     /// Nudge a plate (top-level module) in 3D, layered on the auto plate/galaxy layout. dy lifts it.
     func movePlate(_ module: String, _ dx: Double, _ dz: Double, _ dy: Double) -> String {
-        guard !module.isEmpty else { return fail("module is required (a top-level directory — see list_files)") }
-        m.movePlate(module, dx: Float(dx), dy: Float(dy), dz: Float(dz))
+        guard !module.isEmpty else { return fail("module is required: an island id (slab:…, base:…) or, outside island mode, a top-level directory") }
+        // Says where the island is now — or that nothing moved and why — never a move it didn't make (QA2-07).
+        guard let at = m.movePlate(module, dx: Float(dx), dy: Float(dy), dz: Float(dz)) else {
+            return fail("nothing moved — “\(module)” is no island on this board (\(m.basesMode ? "list_slabs / list_bases" : "list_files: a top-level directory"))")
+        }
         noteReading("dir:" + module)
-        return "moved plate '\(module)' by (dx \(dx), dz \(dz), dy \(dy))"
+        let place = module.isSlabKey
+            ? String(format: "now at x %.1f, y %.1f, z %.1f", at.x, at.y, at.z)
+            : String(format: "now nudged x %.1f, y %.1f, z %.1f from its place", at.x, at.y, at.z)
+        let hits = m.placedCollisions().filter { $0.a == module || $0.b == module }
+        let warn = hits.isEmpty ? "" : " — overlaps " + hits.map { h in
+            String(format: "“%@” by %.1f", m.islandDisplayName(h.a == module ? h.b : h.a), h.depth)
+        }.joined(separator: ", ") + " (allowed: placed islands stay where they are put)"
+        return "moved \(m.islandDisplayName(module)) — \(place)\(warn)"
     }
     func resetPlates() -> String { m.resetPlateOffsets(); return "plate moves + spins cleared — back to the auto layout" }
     /// Tumble a plate by yaw / pitch / roll degrees (world axes: yaw about vertical, pitch about X, roll

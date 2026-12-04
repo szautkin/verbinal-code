@@ -52,11 +52,13 @@ final class PlateControlTests: XCTestCase {
     func testMCPMovePlateAndShape() {
         let m = AppModel.shared
         let actions = AppActions(model: m)
-        let saved = (m.overlay, m.plateShape)
-        defer { m.overlay = saved.0; m.setPlateShape(saved.1) }
-        m.overlay = SceneOverlay()
-        XCTAssertTrue(actions.movePlate("alpha", 5, 0, 0).contains("moved plate"))
+        let saved = (m.overlay, m.plateShape, m.repo, m.platesEnabled, m.basesMode)
+        defer { m.overlay = saved.0; m.setPlateShape(saved.1); m.repo = saved.2; m.setPlatesEnabled(saved.3); m.setBasesMode(saved.4) }
+        m.overlay = SceneOverlay(); m.repo = repo(); m.setBasesMode(false); m.setPlatesEnabled(true)
+        XCTAssertTrue(actions.movePlate("alpha", 5, 0, 0).contains("moved"))
         XCTAssertEqual(m.overlay.plateOffsets["alpha"]?.x, 5)
+        XCTAssertTrue(actions.movePlate("gamma", 5, 0, 0).hasPrefix(ToolOutcome.fail("nothing moved")), "no such plate: said, not stored")
+        XCTAssertNil(m.overlay.plateOffsets["gamma"])
         XCTAssertTrue(actions.setPlateShape("octagon").contains("octagon"))
         XCTAssertEqual(m.plateShape, .octagon)
         XCTAssertTrue(actions.setPlateShape("bogus").contains("unknown"))

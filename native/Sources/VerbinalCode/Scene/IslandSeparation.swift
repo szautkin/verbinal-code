@@ -76,11 +76,41 @@ enum IslandSeparation {
     /// size). The person's centres are inputs, never rewritten here — only the drawn centre of a slab that overlaps
     /// an earlier one moves.
     static func settleSlabs(_ zones: [String: SlabZone], order: [String], filesOf: [String: [(path: String, loc: Int)]],
-                            unitArea: Float) -> [String: SlabZone] {
+                            unitArea: Float, placed: Set<String> = [], heights: [String: Float] = [:]) -> [String: SlabZone] {
         let ids = order.filter { zones[$0] != nil } + zones.keys.filter { !order.contains($0) }.sorted()
         let discs = ids.map { slabDisc(zones[$0]!, files: filesOf[$0] ?? [], unitArea: unitArea) }
         var out = zones
-        for (id, c) in zip(ids, settle(discs)) { out[id]?.center = c }
+        let centers = settle3D(discs, heights: ids.map { heights[$0] ?? 0 }, fixed: ids.map { placed.contains($0) })
+        for (id, c) in zip(ids, centers) { out[id]?.center = c }
+        return out
+    }
+
+    /// Two islands this far apart in height don't collide: one floor above another is allowed (C2).
+    static let stackGap: Float = 4
+
+    /// Rule 1 in 3-D, with PLACED islands (C2): a placed island never moves — it is where the person or an assistant
+    /// put it. The others, in order, move only off what they share a height with: the placed ones, and those before
+    /// them. Two placed islands may collide; that is shown, never silently fixed (`collisions`).
+    static func settle3D(_ discs: [Disc], heights: [Float], fixed: [Bool]) -> [SIMD2<Float>] {
+        var occupied: [(Disc, Float)] = discs.indices.filter { fixed[$0] }.map { (discs[$0], heights[$0]) }
+        return discs.indices.map { i in
+            if fixed[i] { return discs[i].center }
+            let near = occupied.filter { abs($0.1 - heights[i]) < stackGap }.map(\.0)
+            let c = clearCenter(start: discs[i].center, radius: discs[i].radius, occupied: near)
+            occupied.append((Disc(center: c, radius: discs[i].radius), heights[i]))
+            return c
+        }
+    }
+
+    /// Placed islands that collide — discs overlapping at a similar height — with how deep (C2: allowed, but said).
+    static func collisions(_ islands: [(id: String, disc: Disc, y: Float)]) -> [(a: String, b: String, depth: Float)] {
+        var out: [(String, String, Float)] = []
+        for i in islands.indices { for j in islands.indices where j > i {
+            let a = islands[i], b = islands[j]
+            guard abs(a.y - b.y) < stackGap else { continue }
+            let depth = a.disc.radius + b.disc.radius - simd_distance(a.disc.center, b.disc.center)
+            if depth > 0.05 { out.append((a.id, b.id, depth)) }
+        } }
         return out
     }
 }
