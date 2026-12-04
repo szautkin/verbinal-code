@@ -69,7 +69,12 @@ struct BoardStatusPills: View {
     /// Each mode's pill wears its toolbar button's icon, so the board says which button is on (one icon per tool).
     static func activeMode(_ model: AppModel) -> (text: String, icon: String)? {
         if model.moveFilesMode { return ("MOVE FILES — drag the selected files onto a slab", "rectangle.2.swap") }
-        if model.moveMode   { return ("MOVE — drag the plate · ⌥ tumbles", "arrow.up.and.down.and.arrow.left.and.right") }
+        if model.moveMode {   // C6: the keys say themselves; while a hand moves islands, where they are
+            if let live = model.liveDragReadout { return ("MOVE — \(live)", "arrow.up.and.down.and.arrow.left.and.right") }
+            let n = model.islandsInHand.count
+            return ("MOVE — drag · ⇧ raises · ⌥ tumbles · ⌘ no snap · arrows nudge" + (n > 1 ? " · \(n) islands" : ""),
+                    "arrow.up.and.down.and.arrow.left.and.right")
+        }
         if model.rotateMode { return ("ROTATE — drag to spin · ⇧ rolls", "rotate.right") }
         if model.resizeMode { return ("RESIZE — drag the slab edge", "arrow.up.left.and.arrow.down.right") }
         return nil

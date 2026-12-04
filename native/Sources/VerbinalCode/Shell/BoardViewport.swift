@@ -254,9 +254,10 @@ struct BoardViewport: NSViewRepresentable {
 
             // Move-drag. A PLATE glides live under the cursor (instances + links transform in-buffer, no
             // rebuild); an authored GROUP previews with member cages. Commit relocates.
-            view.onMoveDrag = { [weak renderer, weak coord = context.coordinator] dx, dz, committed in
+            view.onMoveDrag = { [weak renderer, weak coord = context.coordinator, weak view] dx, dz, committed in
                 guard let renderer, let coord else { return }
-                if Self.livePlateDrag(coord, renderer, dx: dx, dz: dz, rotation: .identityRotation, committed: committed) { return }
+                if Self.livePlateDrag(coord, renderer, dx: dx, dz: dz, rotation: .identityRotation, committed: committed,
+                                      snap: view?.snapOn ?? true) { return }
                 let m = AppModel.shared
                 if committed { if m.activeGroupID != nil { m.nudgeActiveGroup(dx: dx, dz: dz) }; return }
                 let memberIDs: [String] = m.activeGroupID.map { Array(m.groupMembers($0)) } ?? []
@@ -270,6 +271,23 @@ struct BoardViewport: NSViewRepresentable {
                 if let dev = coord.device { coord.selectionOutline?.setSegments(segs, device: dev) }
             }
             // Rotate-drag (⌥ in move mode): the plate spins LIVE under the cursor (same in-buffer path).
+            // C6 — ⇧-drag raises the island(s) in hand; ⇧-click adds an island to the hand; arrows nudge.
+            view.onRaiseDrag = { [weak renderer, weak coord = context.coordinator, weak view] dy, committed in
+                guard let renderer, let coord else { return }
+                _ = Self.liveIslandDrag(coord, renderer, delta: SIMD3<Float>(0, dy, 0), rotation: .identityRotation,
+                                        committed: committed, snap: view?.snapOn ?? true)
+            }
+            view.onToggleIsland = { id in AppModel.shared.toggleIslandInHand(id) }
+            view.onNudge = { [weak coord = context.coordinator] arrow, shift, option in
+                AppModel.shared.nudgeIslandsInHand(IslandHands.nudge(arrow, shift: shift, option: option, cameraAzimuth: coord?.camera?.azimuth ?? 0))
+            }
+            view.pointsPerUnitUp = { [weak renderer, weak view, weak coord = context.coordinator] in
+                guard let renderer, let view, let camera = coord?.camera, let key = AppModel.shared.activePlateModule,
+                      let c = renderer.plateCenter(of: key), view.bounds.height > 1 else { return nil }
+                let vp = camera.viewProjection(aspect: Float(view.bounds.width / view.bounds.height))
+                func y(_ p: SIMD3<Float>) -> Float { let q = vp * SIMD4<Float>(p, 1); return q.y / q.w * 0.5 * Float(view.bounds.height) }
+                return abs(y(c + SIMD3(0, 1, 0)) - y(c))
+            }
             view.onRotateDrag = { [weak renderer, weak coord = context.coordinator] q, committed in
                 guard let renderer, let coord else { return }
                 _ = Self.livePlateDrag(coord, renderer, dx: 0, dz: 0, rotation: q, committed: committed)
@@ -551,29 +569,67 @@ struct BoardViewport: NSViewRepresentable {
     /// commit it ends the preview and applies the delta to the overlay (the now-instant rebuild lands at the
     /// same spot). Returns true if a plate handled the drag (so the caller skips the group-cage path).
     @MainActor static func livePlateDrag(_ coord: Coordinator, _ renderer: Renderer,
-                                         dx: Float, dz: Float, rotation: simd_quatf, committed: Bool) -> Bool {
+                                         dx: Float, dz: Float, rotation: simd_quatf, committed: Bool, snap: Bool = false) -> Bool {
+        liveIslandDrag(coord, renderer, delta: SIMD3<Float>(dx, 0, dz), rotation: rotation, committed: committed, snap: snap)
+    }
+
+    /// A hand moving islands live (C6): the active island — and any others in hand (⇧-click), as ONE structure — slide,
+    /// rise (⇧-drag: `delta.y`) or tumble, in the buffer, with no rebuild until release. Unless ⌘ is held the move
+    /// snaps to whole units and to other islands' lines, and the board draws the guide and says where it is (Norman:
+    /// constraints with feedback). On release each island stores its own move and turn — one undo step.
+    @MainActor static func liveIslandDrag(_ coord: Coordinator, _ renderer: Renderer, delta rawDelta: SIMD3<Float>,
+                                          rotation: simd_quatf, committed: Bool, snap: Bool) -> Bool {
         let m = AppModel.shared
-        guard m.activeGroupID == nil, let mod = m.activePlateModule else { return false }   // plate, not a group
+        let mods = m.islandsInHand
+        guard m.activeGroupID == nil, !mods.isEmpty else { return false }   // plates, not a group
+        var delta = rawDelta
+        var guides: [LineSeg] = []
+        var alignedNames: [String] = []
+        if snap, !rotation.isMeaningfulRotation, coord.platePreviewActive || committed {
+            let geo = m.islandGeometry()
+            let others = geo.filter { !mods.contains($0.key) }.map { (name: m.islandDisplayName($0.key), center: $0.value.center) }
+            let raise = rawDelta.y != 0
+            let s = IslandHands.snap(delta: rawDelta, from: renderer.previewCenter, others: others,
+                                     axes: raise ? SIMD3(0, 1, 0) : SIMD3(1, 0, 1))
+            delta = s.delta
+            let at = renderer.previewCenter + delta
+            for a in s.aligned {
+                alignedNames.append(a.name)
+                if let o = others.first(where: { $0.name == a.name })?.center {
+                    guides.append(LineSeg(a: at, b: a.axis == 1 ? SIMD3(o.x, at.y, o.z) : o, color: SIMD3<Float>(1.0, 0.85, 0.2)))
+                }
+            }
+        }
+        let at = renderer.previewCenter + delta
+        if delta.y != 0 || at.y > 0.01 {   // a riser from the water: how high, at a glance
+            guides.append(LineSeg(a: SIMD3(at.x, 0, at.z), b: at, color: SIMD3<Float>(0.6, 0.85, 1.0)))
+        }
         if committed {
             // Keep the card/tether pinned to the FINAL dragged centre through the rebuild window. focusPoint(id)
             // stays at the OLD build position until the off-main rebuild lands (~1-2s), so clearing the live
             // centre HERE is what made the popover "stay behind then jump after a second or two". applyBuiltBoard
             // clears it once the rebuild's focusPoint is fresh, so the hand-off is seamless. (previewCenter is the
             // drag-start centre; + the delta = where the island now sits. Captured before endPlatePreview.)
-            let finalCenter = renderer.previewCenter + SIMD3<Float>(dx, 0, dz)
+            let pivot = renderer.previewCenter
+            let centers = mods.map { renderer.plateCenter(of: $0) ?? pivot }
             renderer.endPlatePreview(); coord.platePreviewActive = false
             coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil; coord.previewBaseSelLinks = nil
             // Discard any board built DURING the drag: it was held back by `!platePreviewActive`, carries the
             // OLD position, and would be applied on the next updateNSView (before the move's own debounced
             // renderTick supersedes it) — THE 1-2s "snap back". The commit's rebuild below is the only one wanted.
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1
-            m.livePlateDragCenter = finalCenter   // card stays ON the island; cleared by applyBuiltBoard when focusPoint catches up
-            if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
-            if dx != 0 || dz != 0 { m.nudgeActivePlate(dx: dx, dz: dz) }
+            m.livePlateDragCenter = at   // card stays ON the island; cleared by applyBuiltBoard when focusPoint catches up
+            m.liveDragReadout = nil
+            // Turning them together about the structure's centre = each moves round it and turns the same (IslandHands).
+            let moves = IslandHands.structureMoves(centers: centers, pivot: pivot, rotation: rotation, translation: delta)
+            for (mod, mv) in zip(mods, moves) {
+                if rotation.isMeaningfulRotation { m.rotatePlate(mod, byQuat: rotation) }
+                if simd_length(mv) > 1e-4 { m.movePlate(mod, dx: mv.x, dy: mv.y, dz: mv.z) }
+            }
             return true
         }
         if !coord.platePreviewActive {
-            renderer.beginPlatePreview(module: mod); coord.platePreviewActive = true
+            renderer.beginPlatePreview(modules: mods); coord.platePreviewActive = true
             // Capture EXACTLY the links the board is currently rendering — the same source as rebuildVisibleLinks
             // (per-kind toggles + the bases-mode declutter + density). A different set here re-showed decluttered
             // call-arcs mid-drag (a bright burst) that then "disappeared" on rebuild.
@@ -586,10 +642,14 @@ struct BoardViewport: NSViewRepresentable {
                 coord.cycleHighlight?.setSegments([], device: dev)     // magenta (diagnostics) cages likewise
             }
         }
-        renderer.updatePlatePreview(dx: dx, dz: dz, rotation: rotation)
-        m.livePlateDragCenter = renderer.previewCenter + SIMD3<Float>(dx, 0, dz)   // card + tether track the island LIVE
+        renderer.updatePlatePreview(delta: delta, rotation: rotation)
+        m.livePlateDragCenter = at   // card + tether track the island LIVE
+        m.liveDragReadout = String(format: "x %.1f · y %.1f · z %.1f", at.x, at.y, at.z)
+            + (alignedNames.isEmpty ? "" : " · lined up with " + alignedNames.map { "“\($0)”" }.joined(separator: ", "))
+            + (mods.count > 1 ? " · \(mods.count) islands" : "")
+        if let dev = coord.device { coord.selectionOutline?.setSegments(guides, device: dev) }
         guard let b = renderer.previewBounds else { return true }
-        let xf = plateTransform(dx: dx, dz: dz, rotation: rotation, center: renderer.previewCenter)
+        let xf = plateTransform(delta: delta, rotation: rotation, center: renderer.previewCenter)
         // The SAME padded footprint the renderer gathered the plate's instances by (and the build rotates by)
         // — so every overlay rides the plate by the SSOT membership test, not a fourth hand-copied one.
         let foot = PlateFootprint(minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ)
@@ -610,7 +670,7 @@ struct BoardViewport: NSViewRepresentable {
                 // rather than a PlateRide overload, but it's the SAME footprint as the links/glows.)
                 // billboard: PROPAGATED — the rubber-band used to reset it, which would flatten a billboard decal mid-drag.
                 // An island's name lies on the water beside it, outside the footprint: it rides by OWNER.
-                return foot.contains(c.x, c.z) || d.owner == mod
+                return foot.contains(c.x, c.z) || d.owner.map(mods.contains) == true
                     ? DecalPass.Decal(model: xf * d.model, texture: d.texture, billboard: d.billboard, owner: d.owner) : d
             })
         }

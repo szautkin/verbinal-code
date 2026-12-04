@@ -268,7 +268,10 @@ struct SlabRow: View {
                 Text("0 files — set a filter above (↵) or right-click files on the board → Move to slab.")
                     .font(.cadCaption).foregroundStyle(.orange.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
             }
-            if active { IslandFiles(model: model, key: slab.id) }
+            if active {
+                IslandTransformFields(model: model, key: slab.id)   // C6: its place as numbers you can type
+                IslandFiles(model: model, key: slab.id)
+            }
         }
         .padding(.vertical, 3).padding(.horizontal, 4)
         .background(SlabsPanel.rowHighlight(active))   // selected on the board → its row lights up here

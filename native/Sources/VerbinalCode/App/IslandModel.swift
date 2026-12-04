@@ -149,3 +149,25 @@ extension AppModel {
         overlayChanged()
     }
 }
+
+// MARK: - in hand (C6)
+
+extension AppModel {
+    /// The islands a hand-move carries: the one in focus and those ⇧-clicked onto it.
+    var islandsInHand: [String] {
+        var s = selectedIslands
+        if let a = activePlateModule { s.insert(a) }
+        return s.sorted()
+    }
+    /// ⇧-click on a plate while one is in focus: add it to the hand, or take it out.
+    func toggleIslandInHand(_ id: String) {
+        guard isIslandKey(id) else { return }
+        if activePlateModule == nil { activePlateModule = id; return }
+        if id == activePlateModule { return }
+        if selectedIslands.contains(id) { selectedIslands.remove(id) } else { selectedIslands.insert(id) }
+    }
+    /// Arrow keys with the Move tool: every island in hand, by `delta` — one step of history.
+    func nudgeIslandsInHand(_ delta: SIMD3<Float>) {
+        for key in islandsInHand { movePlate(key, dx: delta.x, dy: delta.y, dz: delta.z) }
+    }
+}

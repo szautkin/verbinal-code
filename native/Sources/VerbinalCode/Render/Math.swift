@@ -52,7 +52,11 @@ func rotationMatrix(_ q: simd_quatf) -> simd_float4x4 {
 /// tilt tips it in place rather than swinging it), then translate by (dx,0,dz). Shared by the live-drag
 /// instance/link preview so a move + a 3-axis tumble compose into one matrix.
 func plateTransform(dx: Float, dz: Float, rotation q: simd_quatf, center: SIMD3<Float>) -> simd_float4x4 {
-    translationMatrix(SIMD3<Float>(dx, 0, dz)) * translationMatrix(center) * rotationMatrix(q) * translationMatrix(-center)
+    plateTransform(delta: SIMD3<Float>(dx, 0, dz), rotation: q, center: center)
+}
+/// A plate's (or a structure's) live transform: a turn about `center`, then a move in 3-D (C6: height too).
+func plateTransform(delta: SIMD3<Float>, rotation q: simd_quatf, center: SIMD3<Float>) -> simd_float4x4 {
+    translationMatrix(delta) * translationMatrix(center) * rotationMatrix(q) * translationMatrix(-center)
 }
 
 func lookAtRH(eye: SIMD3<Float>, center: SIMD3<Float>, up: SIMD3<Float>) -> simd_float4x4 {

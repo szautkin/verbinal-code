@@ -614,39 +614,54 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// The build's 3-D centre of an island plate (base / slab / module key) — the ⌃-drag inspect-orbit pivot.
     func plateCenter(of key: String) -> SIMD3<Float>? { plateCenters[key] }
 
-    func beginPlatePreview(module: String) {
+    func beginPlatePreview(module: String) { beginPlatePreview(modules: [module]) }
+
+    /// Starts a live move of one island — or several, as one structure (C6): their instances ride the drag in the buffer,
+    /// turning about the structure's centre. `previewCenter` is that centre (one island: its own 3-D plate centre).
+    func beginPlatePreview(modules: [String]) {
         finishMorph()   // the capture below reads live buffer models — never bake a mid-morph pose in
         platePreview = []; previewFoot = nil
-        let foot: PlateFootprint
-        if let b = plateBoundsByModule[module] {
-            // The plate's FULL territory — the same footprint the build rotates/moves (PlateFootprint is the
-            // SSOT for the pad), so underground packages + sky beacons (which sit in the disc's outer region,
-            // beyond the packed file boxes) ride the drag live instead of freezing and snapping on release.
-            foot = PlateFootprint(rect: b)
-        } else {   // fallback: bound the module's file picks (only if the build supplied no plate bounds)
-            var aX = Float.greatestFiniteMagnitude, bX = -Float.greatestFiniteMagnitude
-            var aZ = Float.greatestFiniteMagnitude, bZ = -Float.greatestFiniteMagnitude
-            var any = false
-            for p in picks {
-                if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
-                    aX = min(aX, p.mn.x); bX = max(bX, p.mx.x); aZ = min(aZ, p.mn.z); bZ = max(bZ, p.mx.z); any = true
+        var feet: [PlateFootprint] = []
+        var centers: [SIMD3<Float>] = []
+        for module in modules {
+            let foot: PlateFootprint
+            if let b = plateBoundsByModule[module] {
+                // The plate's FULL territory — the same footprint the build rotates/moves (PlateFootprint is the
+                // SSOT for the pad), so underground packages + sky beacons (which sit in the disc's outer region,
+                // beyond the packed file boxes) ride the drag live instead of freezing and snapping on release.
+                foot = PlateFootprint(rect: b)
+            } else {   // fallback: bound the module's file picks (only if the build supplied no plate bounds)
+                var aX = Float.greatestFiniteMagnitude, bX = -Float.greatestFiniteMagnitude
+                var aZ = Float.greatestFiniteMagnitude, bZ = -Float.greatestFiniteMagnitude
+                var any = false
+                for p in picks {
+                    if case .file(let path) = p.target, ParadigmClassifier.module(of: path) == module {
+                        aX = min(aX, p.mn.x); bX = max(bX, p.mx.x); aZ = min(aZ, p.mn.z); bZ = max(bZ, p.mx.z); any = true
+                    }
                 }
+                guard any else { continue }
+                let m = PlateFootprint.margin
+                foot = PlateFootprint(minX: aX - m, maxX: bX + m, minZ: aZ - m, maxZ: bZ + m)
             }
-            guard any else { return }
-            let m = PlateFootprint.margin
-            foot = PlateFootprint(minX: aX - m, maxX: bX + m, minZ: aZ - m, maxZ: bZ + m)
+            feet.append(foot)
+            // Tumble about the build's true 3-D plate centre (incl. elevation), NOT y=0 — for a pitch/roll a
+            // y=0 pivot would swing the plate through an arc and pop on commit; the build uses plateCenters too.
+            centers.append(plateCenters[module] ?? SIMD3<Float>((foot.minX + foot.maxX) * 0.5, 0, (foot.minZ + foot.maxZ) * 0.5))
         }
+        guard !feet.isEmpty else { return }
         focusRectBase = focusRect   // the lit (un-dimmed) zone follows the drag, so the plate keeps its light
-        // Tumble about the build's true 3-D plate centre (incl. elevation), NOT y=0 — for a pitch/roll a
-        // y=0 pivot would swing the plate through an arc and pop on commit; the build uses plateCenters too.
-        previewCenter = plateCenters[module] ?? SIMD3<Float>((foot.minX + foot.maxX) * 0.5, 0, (foot.minZ + foot.maxZ) * 0.5)
-        previewFoot = foot   // still the SSOT for the overlay rubber-band (links/decals/glows ride by it)
-        // Gather the slab's CHILDREN by the explicit membership index — every pick whose island is this module
-        // contributes its instance range (surface boxes, the plate, underground libraries, sky beams). This is
-        // the slab→children hierarchy: a move carries exactly its own column, never a neighbour caught in a
-        // bounding box. Falls back to the footprint disc only when the build supplied no index.
-        if pickIsland.count == picks.count, pickIsland.contains(module) {
-            for (i, p) in picks.enumerated() where pickIsland[i] == module {
+        previewCenter = centers.reduce(.zero, +) / Float(centers.count)
+        // The overlay rubber-band (links/decals/glows) rides the union of their footprints.
+        previewFoot = feet.dropFirst().reduce(feet[0]) {
+            PlateFootprint(minX: min($0.minX, $1.minX), maxX: max($0.maxX, $1.maxX), minZ: min($0.minZ, $1.minZ), maxZ: max($0.maxZ, $1.maxZ))
+        }
+        // Gather each island's CHILDREN by the explicit membership index — every pick whose island is one of these
+        // contributes its instance range (surface boxes, the plate, underground libraries, sky beams): a move carries
+        // exactly its own columns, never a neighbour caught in a bounding box. Falls back to the footprints only when
+        // the build supplied no index.
+        let set = Set(modules)
+        if pickIsland.count == picks.count, pickIsland.contains(where: { $0.map(set.contains) ?? false }) {
+            for (i, p) in picks.enumerated() where pickIsland[i].map(set.contains) ?? false {
                 guard let buf = groups[p.shape]?.buffer, let bound = groups[p.shape]?.count else { continue }
                 let base = buf.contents()
                 for k in p.local..<(p.local + p.count) where k < bound {
@@ -661,7 +676,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 for i in 0..<g.count {
                     let model = base.advanced(by: MemoryLayout<GPUInstance>.stride * i).load(as: simd_float4x4.self)
                     let t = model.columns.3
-                    if foot.contains(t.x, t.z) { platePreview.append((shape, i, model)) }
+                    if feet.contains(where: { $0.contains(t.x, t.z) }) { platePreview.append((shape, i, model)) }
                 }
             }
         }
@@ -669,7 +684,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// Transform the previewed plate's instances by a total move (dx,dz) + tumble quaternion from drag-start.
     func updatePlatePreview(dx: Float, dz: Float, rotation q: simd_quatf) {
-        let xform = plateTransform(dx: dx, dz: dz, rotation: q, center: previewCenter)
+        updatePlatePreview(delta: SIMD3<Float>(dx, 0, dz), rotation: q)
+    }
+    /// …and in 3-D: `delta.y` raises or lowers (C6).
+    func updatePlatePreview(delta: SIMD3<Float>, rotation q: simd_quatf) {
+        let dx = delta.x, dz = delta.z
+        let xform = plateTransform(delta: delta, rotation: q, center: previewCenter)
         for e in platePreview {
             guard let buf = groups[e.shape]?.buffer else { continue }
             var model = xform * e.base

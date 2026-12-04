@@ -315,6 +315,7 @@ final class AppModel: ObservableObject {
     /// board rebuilds (selected plate pops, others mute) and the camera re-centres its orbit on it (once).
     @Published var activePlateModule: String? {
         didSet {
+            if activePlateModule == nil, !selectedIslands.isEmpty { selectedIslands = [] }   // nothing in focus: nothing in hand
             guard oldValue != activePlateModule, platesEnabled || galaxyMode || basesMode,
                   !suppressActivePlateRebuild else { return }
             // Rebuild for the focus VISUAL only (selected plate pops, the others mute). Do NOT move the
@@ -723,6 +724,10 @@ final class AppModel: ObservableObject {
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?
+    /// Islands added to the one in focus by ⇧-click (C6): a hand-move carries them together, as one structure.
+    @Published var selectedIslands: Set<String> = []
+    /// What a live island drag says while it moves — "x 12.0 · y 4.0 · z -3.0 · lined up with “Core”" (C6).
+    @Published var liveDragReadout: String?
     /// The guided walk-through shown in the lens (CF-03/04), if any.
     @Published var codeFlow: CodeFlowState?
     /// What is in flight in the working tree (GIT-01) — what the git glow shows. Refreshed off the main actor.

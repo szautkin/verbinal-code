@@ -17,6 +17,7 @@ struct PlateCard: View {
     var onSetColor: ((String) -> Void)? = nil   // "#RRGGBB"
     var onSetName: ((String) -> Void)? = nil    // "" restores the directory name
     var onSetCaption: ((String) -> Void)? = nil // "" clears
+    var footer: AnyView? = nil                  // the island's place as numbers (C6), when the card is pinned
 
     @State private var nameDraft = ""
     @State private var captionDraft = ""
@@ -39,6 +40,7 @@ struct PlateCard: View {
                 divider
                 linksSection
             }
+            if let footer { divider; footer }
         }
         .holoPanel(width: 256, tint: tint, yawDegrees: yawDegrees)
         .onAppear { nameDraft = displayName ?? ""; captionDraft = caption ?? "" }
@@ -177,6 +179,7 @@ struct SlabCard: View {
     var onRename: ((String) -> Void)? = nil
     var caption: String? = nil                  // current floor caption (the line UNDER the name)
     var onSetCaption: ((String) -> Void)? = nil
+    var footer: AnyView? = nil                  // the island's place as numbers (C6), when the card is pinned
 
     @State private var nameDraft = ""
     @State private var captionDraft = ""
@@ -227,9 +230,10 @@ struct SlabCard: View {
                 }
             }
             divider
-            Text("Drag to move · “Resize” then drag the edge · filter in the Slabs tab")
+            Text("Drag to move · ⇧-drag raises · ⇧-click adds an island · “Resize” then drag the edge · filter in the Slabs tab")
                 .font(.cadCaption).foregroundStyle(.secondary.opacity(0.85))
                 .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            if let footer { divider; footer }
         }
         .holoPanel(width: 248, tint: tint, yawDegrees: yawDegrees)
     }

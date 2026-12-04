@@ -12,6 +12,16 @@ final class BoardMTKView: MTKView {
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
     var moveMode = false              // drag relocates the active group instead of orbiting the camera
     weak var editing: BoardEditing?   // the Edit menu's undo / redo / select all / copy / delete (C1)
+    // C6 — building in 3-D by hand.
+    var onRaiseDrag: ((Float, Bool) -> Void)?                       // ⇧-drag with the Move tool: height change, committed on release
+    var onToggleIsland: ((String) -> Void)?                         // ⇧-click a plate with the Move tool: into / out of the hand
+    var onNudge: ((IslandHands.Arrow, Bool, Bool) -> Void)?         // arrow keys with the Move tool (⇧ ten, ⌥↑↓ height)
+    var pointsPerUnitUp: (() -> Float?)?                            // screen points per world unit of height at the island
+    private(set) var dragModifiers: NSEvent.ModifierFlags = []      // held during the drag: ⌘ turns snapping off
+    var snapOn: Bool { !dragModifiers.contains(.command) }
+    private var raiseStart: NSPoint?
+    private var raiseScale: Float = 10
+    private var raiseIsland: String?
     var rotateMode = false            // drag SPINS the active plate instead of orbiting (the Rotate button)
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
@@ -128,14 +138,15 @@ final class BoardMTKView: MTKView {
     ///   ▸ drag an island PLATE → MOVE-SLAB (relocate it) ▸ PLAIN drag = ORBIT (3-D 360° scene rotation).
     /// Plain left-drag rotates the scene (the natural 3-D nav); box-select is ⇧/⌘-drag; pan is ⌥-/right-/middle-drag.
     /// Drag a slab's plate to move the island; flip MOVE-FILES on to drag selected FILES between islands. No function drag.
-    enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, moveSlab, marquee, fileDrag, orbit }
+    enum PressIntent: Equatable { case resizeSlab, tumblePlate, movePlate, raisePlate, moveSlab, marquee, fileDrag, orbit }
     nonisolated static func pressIntent(resizeMode: Bool, moveMode: Bool, rotateMode: Bool, moveFilesMode: Bool,
                                         hasActiveGroup: Bool, hasSlabCenter: Bool, shift: Bool, option: Bool,
-                                        control: Bool = false,
+                                        control: Bool = false, raise: Bool = false,
                                         onSlabPlate: Bool, hitSelectedFile: Bool) -> PressIntent {
         if resizeMode && hasActiveGroup && hasSlabCenter { return .resizeSlab }   // drag the active slab's edge → resize
         if (moveMode || rotateMode) && hasActiveGroup {                           // a plate is armed for transform…
-            return (rotateMode || option) ? .tumblePlate : .movePlate            // …rotate mode / ⌥ tumbles it; else moves
+            if rotateMode || option { return .tumblePlate }                       // …rotate mode / ⌥ tumbles it
+            return raise ? .raisePlate : .movePlate                              // …⇧ raises it (C6: up the screen = up); else moves
         }
         if control { return .orbit }                                             // ⌃-drag = INSPECT: orbit around the island under the cursor (wins over move-slab/file-drag — a plate press must not relocate it)
         if option { return .orbit }                                              // ⌥-drag = camera PAN (resolved in the mouseDragged fallback)
@@ -183,15 +194,18 @@ final class BoardMTKView: MTKView {
         var hitSelFile = false; var slabID: String?
         if let (o, d) = worldRay(at: p) { slabID = islandPlateUnder?(o, d) ?? nil; hitSelFile = armsFileDrag?(o, d) == true }
         let control = event.modifierFlags.contains(.control)
+        dragModifiers = event.modifierFlags
+        let raise = event.modifierFlags.contains(.shift) && !event.modifierFlags.contains(.command)
         switch Self.pressIntent(resizeMode: resizeMode, moveMode: moveMode, rotateMode: rotateMode, moveFilesMode: moveFilesMode,
                                 hasActiveGroup: hasActiveGroup, hasSlabCenter: slabCenter != nil,
                                 shift: event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command),
                                 option: event.modifierFlags.contains(.option),
-                                control: control,
+                                control: control, raise: raise,
                                 onSlabPlate: slabID != nil, hitSelectedFile: hitSelFile) {
         case .resizeSlab:  resizing = true                                   // a drag grows/shrinks the active slab's zone
         case .tumblePlate: rotateStart = p                                   // whole start point — vertical drag drives pitch
         case .movePlate:   moveStartGround = groundPoint(at: p)              // relocate the active plate live
+        case .raisePlate:  raiseStart = p; raiseScale = pointsPerUnitUp?() ?? 10; raiseIsland = slabID   // a click instead adds it to the hand
         case .moveSlab:    if let id = slabID { onGrabSlab?(id); slabMoving = true; moveStartGround = groundPoint(at: p) }
         case .marquee:     marqueeStart = p                                  // box-select; ⇧/⌘ adds, plain replaces
                            marqueeAdditive = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
@@ -216,6 +230,12 @@ final class BoardMTKView: MTKView {
         }
         onCameraMove?()   // ANY drag (orbit/pan/plate-move/spin/marquee) hides hover popovers — the early
                           // returns below otherwise leave a card pinned to a now-moving box.
+        dragModifiers = event.modifierFlags
+        // ⇧-drag with the Move tool: the island rises as the hand goes up the screen — at its own depth, one point of
+        // drag is the screen size of a unit of height there, so the plate stays under the cursor (Norman: mapping).
+        if let start = raiseStart {
+            onRaiseDrag?(Float(p.y - start.y) / max(raiseScale, 0.01), false); return
+        }
         // Resize mode: a slab's zone radius follows the cursor's distance from the zone centre (drag the edge).
         if resizing, let c = slabCenter, let now = groundPoint(at: p) {
             let r = simd_distance(SIMD2<Float>(now.x, now.z), c)
@@ -260,6 +280,12 @@ final class BoardMTKView: MTKView {
 
     override func mouseUp(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        if let start = raiseStart {
+            raiseStart = nil
+            if didDrag { onRaiseDrag?(Float(p.y - start.y) / max(raiseScale, 0.01), true) }   // commit the height
+            else if let id = raiseIsland { onToggleIsland?(id) }                                // ⇧-click: in or out of the hand
+            raiseIsland = nil; return
+        }
         if resizing {
             resizing = false
             if didDrag, let c = slabCenter, let now = groundPoint(at: p) {
@@ -394,13 +420,17 @@ final class BoardMTKView: MTKView {
             delete(nil); return
         }
         if event.keyCode == 53 {   // Escape → cancel any in-progress gesture + clear all selection/mode state
-            resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
+            resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil; raiseStart = nil; raiseIsland = nil
             fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
             onMarquee?(.zero, true, false)   // clear a half-drawn marquee rect (rect == .zero → no selection change)
             onMoveCancel?()                  // a live plate/slab preview must be torn down, not left stuck
             onEscape?(); return
         }
         let panStep: Float = 20, turnStep: Float = 40
+        // With the Move tool and an island in hand, arrows NUDGE it (as in Keynote and Freeform); otherwise they pan.
+        if moveMode, hasActiveGroup, let arrow: IslandHands.Arrow = [123: .left, 124: .right, 125: .down, 126: .up][event.keyCode] {
+            onNudge?(arrow, event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option)); return
+        }
         switch event.keyCode {   // arrow keys pan the map (RTS edge/keyboard nav)
         case 123: camera.pan(dx: +panStep, dy: 0); onCameraMove?(); return   // ←
         case 124: camera.pan(dx: -panStep, dy: 0); onCameraMove?(); return   // →
