@@ -62,7 +62,13 @@ extension AppActions {
         guard let flow = m.codeFlow, let step = flow.step else { return nil }
         var d: [String: Any] = ["step": flow.index + 1, "of": flow.spec.steps.count, "title": step.title]
         if let r = stepViewNow() {
-            d["view"] = ["visible": (Double(r.visible) * 100).rounded() / 100, "blockedBy": r.blockedBy]
+            var v: [String: Any] = ["visible": (Double(r.visible) * 100).rounded() / 100, "blockedBy": r.blockedBy]
+            if let chosen = flow.view {   // where the step was framed from, and why (C2)
+                v["azimuthDeg"] = Int((chosen.direction.azimuth * 180 / .pi).rounded())
+                v["elevationDeg"] = Int((chosen.direction.elevation * 180 / .pi).rounded())
+                v["from"] = chosen.own ? "the step's own camera" : "the walk-through's view, turned as little as it takes to see the step"
+            }
+            d["view"] = v
         }
         return d
     }

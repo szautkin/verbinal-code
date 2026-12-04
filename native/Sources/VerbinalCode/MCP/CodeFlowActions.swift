@@ -224,6 +224,7 @@ extension AppActions {
         }
         // The camera waits for the board this step shows (X-4): its changes, its focus, a view's slabs may all be
         // rebuilding it right now.
+        m.codeFlow?.view = nil
         if m.boardIsCurrent { frameCodeFlowStep(step) } else { m.codeFlow?.frameWhenBuilt = true }
         // The code first: opening a file selects that one file (QA2-05a: done last, it replaced a two-node highlight)…
         if let code = step.openCode { _ = openFile(code.path, line: code.line) }
@@ -305,9 +306,30 @@ extension AppActions {
         }
         let vs = m.boardView?.bounds.size
         let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
-        // The fit from the step's direction (a camera like this one, turned there) — keeps the top HUD and the bar clear.
-        let pose = cam.looking(azimuth: dir.azimuth, elevation: dir.elevation).elementFramePose(boxMin: b.min, boxMax: b.max, aspect: aspect)
-        cam.flyTo(target: pose.target, distance: pose.distance, azimuth: dir.azimuth, elevation: dir.elevation,
+        // The fit from a direction (a camera like this one, turned there) — keeps the top HUD and the bar clear.
+        func pose(_ d: StepView.Direction) -> (target: SIMD3<Float>, distance: Float) {
+            cam.looking(azimuth: d.azimuth, elevation: d.elevation).elementFramePose(boxMin: b.min, boxMax: b.max, aspect: aspect)
+        }
+        // C2: nothing may stand between the camera and the step. From the step's direction, is its subject in sight?
+        // If not, the nearest turn that sees it all (or most). A step's OWN camera is the author's to keep: it is
+        // never turned, only reported on.
+        var chosen = dir
+        var report: StepView.Report?
+        if let input = stepViewInputs(step) {
+            let occ = StepView.relevant(input.occluders, above: input.samples)
+            func see(_ d: StepView.Direction) -> StepView.Report {
+                let p = pose(d), back = StepView.back(d)
+                return StepView.visibility(input.samples, back: back, eye: cam.isOrthographic ? nil : p.target + back * p.distance, occluders: occ)
+            }
+            if step.camera != nil {
+                report = see(dir)
+            } else if let best = StepView.choose(StepView.candidates(around: dir), see: see) {
+                chosen = best.direction; report = best.report
+            }
+        }
+        m.codeFlow?.view = report.map { CodeFlowState.View(direction: chosen, report: $0, own: step.camera != nil) }
+        let p = pose(chosen)
+        cam.flyTo(target: p.target, distance: p.distance, azimuth: chosen.azimuth, elevation: chosen.elevation,
                   duration: 0.5, now: CACurrentMediaTime())
     }
 

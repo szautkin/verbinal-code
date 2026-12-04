@@ -25,6 +25,11 @@ final class CodeFlowCameraTests: XCTestCase {
         func setPlateRadius(_ module: String, _ radius: Float) -> Bool { false }
         func flashIsland(_ key: String) {}
         func flashNode(_ id: String) {}
+        /// File a's glyph, and whatever else the test stands on the board.
+        var others: [BoardPickBox] = []
+        func pickBoxes() -> [BoardPickBox] {
+            [BoardPickBox(mn: SIMD3(0, 0, 0), mx: SIMD3(2, 3, 2), target: .file("a/A.swift"), island: "base:a")] + others
+        }
         func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
             var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo, any = false
             for id in ids {
@@ -123,5 +128,52 @@ final class CodeFlowCameraTests: XCTestCase {
         let problems = CodeFlowSpec.problems(in: bad)
         XCTAssertTrue(problems.contains { $0.hasPrefix("steps[0].camera.elevation is 120.0") }, "\(problems)")
         XCTAssertTrue(problems.contains { $0.contains("unknown key `steps[1].camera.zoom`") }, "\(problems)")
+    }
+
+    // C2: something stands between the step and the camera — the walk-through's view turns as little as it takes.
+    private func blockOverhead() {
+        // A raised plate right on the line from A's top toward the camera's opening direction (azimuth 0.7, elevation
+        // 0.5), between it and the eye (the fit puts the eye at least 6 away).
+        let back = StepView.back(.init(azimuth: 0.7, elevation: 0.5)), on = SIMD3<Float>(1, 3, 1) + back * 3
+        proxy.others = [BoardPickBox(mn: on - SIMD3(1.2, 0.2, 1.2), mx: on + SIMD3(1.2, 0.2, 1.2), target: .base("base:b"), island: "base:b")]
+    }
+
+    func testABlockedStepTurnsAsLittleAsItTakesToSeeItAll() throws {
+        blockOverhead(); defer { proxy.others = [] }
+        let m = model()
+        let a = AppActions(model: m)
+        _ = a.presentCodeFlow(["title": "t", "steps": [["title": "1", "focus": "file:a/A.swift"]]])
+        let v = try XCTUnwrap(m.codeFlow?.view)
+        XCTAssertEqual(v.report.visible, 1, "seen whole from the direction chosen")
+        XCTAssertFalse(v.own)
+        XCTAssertNotEqual(v.direction, StepView.Direction(azimuth: 0.7, elevation: 0.5), "turned off the blocked line")
+        XCTAssertEqual(StepView.candidates(around: .init(azimuth: 0.7, elevation: 0.5)).first, .init(azimuth: 0.7, elevation: 0.5))
+        let landedPose = landed()
+        XCTAssertEqual(landedPose.azimuth, v.direction.azimuth, accuracy: 1e-4, "the camera goes where the search said")
+    }
+
+    func testAStepsOwnCameraIsKeptAndTheBlockReported() throws {
+        blockOverhead(); defer { proxy.others = [] }
+        let m = model()
+        _ = AppActions(model: m).presentCodeFlow(["title": "t", "steps": [["title": "1", "focus": "file:a/A.swift",
+                                                                           "camera": ["azimuth": 0.7 * 180 / Double.pi, "elevation": 0.5 * 180 / Double.pi]]]])
+        let v = try XCTUnwrap(m.codeFlow?.view)
+        XCTAssertTrue(v.own)
+        XCTAssertLessThan(v.report.visible, 1)
+        XCTAssertEqual(v.report.blockedBy, ["b"], "the author is told what is in the way")
+    }
+
+    func testTheSearchTriesTheNearestTurnsFirst() {
+        let d = StepView.Direction(azimuth: 0, elevation: 0.5)
+        let c = StepView.candidates(around: d)
+        XCTAssertEqual(c.count, 21)
+        XCTAssertEqual(c[1].azimuth * 180 / .pi, 20, accuracy: 1e-3)
+        XCTAssertEqual(c[2].azimuth * 180 / .pi, -20, accuracy: 1e-3)
+        XCTAssertEqual(c[7].elevation - d.elevation, 10 * .pi / 180, accuracy: 1e-5, "then a little higher")
+        XCTAssertTrue(c.allSatisfy { $0.elevation <= 85 * .pi / 180 + 1e-5 })
+        // The first that sees it all wins; otherwise the one that sees the most.
+        let seen: [Float] = [0.2, 0.7, 1.0, 1.0]
+        XCTAssertEqual(StepView.choose(Array(c.prefix(4)), see: { d in .init(visible: seen[c.firstIndex(of: d)!], blockedBy: []) })?.direction, c[2])
+        XCTAssertEqual(StepView.choose(Array(c.prefix(2)), see: { d in .init(visible: seen[c.firstIndex(of: d)!], blockedBy: []) })?.direction, c[1])
     }
 }

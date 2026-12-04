@@ -114,6 +114,14 @@ struct CodeFlowState: Equatable {
     /// The step's camera waits for the board it shows (X-4: framed at once, step 1 aimed at the board as it was
     /// before the view's changes were built — 30 units from its subject).
     var frameWhenBuilt = false
+    /// What the step on screen is seen from, and how much of it the camera sees from there (C2).
+    var view: View?
+
+    struct View: Equatable {
+        var direction: StepView.Direction
+        var report: StepView.Report
+        var own: Bool   // the step's own camera: kept as the author set it, only reported on
+    }
 
     var step: CodeFlowSpec.Step? { spec.steps.indices.contains(index) ? spec.steps[index] : nil }
     var canGoBack: Bool { index > 0 }

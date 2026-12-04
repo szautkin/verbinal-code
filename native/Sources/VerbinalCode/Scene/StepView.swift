@@ -76,6 +76,41 @@ enum StepView {
         return Report(visible: Float(samples.count - blocked) / Float(samples.count), blockedBy: Array(names.prefix(3)))
     }
 
+    // MARK: choosing a direction (C2)
+
+    /// The directions tried, in order, when the first one is blocked: turned 20°, 40°, 60° either way, then the same
+    /// 10° and 20° higher — the nearest turn first, so the walk-through's view changes as little as it can.
+    static func candidates(around d: Direction) -> [Direction] {
+        let deg = Float.pi / 180
+        var out: [Direction] = []
+        for lift: Float in [0, 10, 20] {
+            let el = min(d.elevation + lift * deg, 85 * deg)
+            for turn: Float in [0, 20, -20, 40, -40, 60, -60] {
+                let c = Direction(azimuth: d.azimuth + turn * deg, elevation: el)
+                if !out.contains(c) { out.append(c) }
+            }
+        }
+        return out
+    }
+
+    /// The first direction that sees everything; failing that, the one that sees the most (the earlier on a tie).
+    static func choose(_ candidates: [Direction], see: (Direction) -> Report) -> (direction: Direction, report: Report)? {
+        var best: (Direction, Report)?
+        for c in candidates {
+            let r = see(c)
+            if r.visible >= 0.999 { return (c, r) }
+            if r.visible > (best?.1.visible ?? -1) { best = (c, r) }
+        }
+        return best.map { (direction: $0.0, report: $0.1) }
+    }
+
+    /// Only what can stand in a line that RISES from the subject: a box wholly below the lowest point can't (every
+    /// view looks down, 5° at least) — the cheap cut that keeps the search to a few milliseconds on a big board.
+    static func relevant(_ occluders: [Box], above samples: [SIMD3<Float>]) -> [Box] {
+        guard let low = samples.map(\.y).min() else { return [] }
+        return occluders.filter { $0.max.y > low }
+    }
+
     /// The entry distance of the ray `origin + t·dir` into box `b` within [from, to] (the slab test), or nil.
     static func hit(origin o: SIMD3<Float>, dir d: SIMD3<Float>, from: Float, to: Float, _ b: Box) -> Float? {
         var lo = from, hi = to
