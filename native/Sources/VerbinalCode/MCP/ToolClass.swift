@@ -184,6 +184,7 @@ enum ToolClass: Equatable, Sendable {
             "move_group", "apply_onion_layout", "scatter_group", "add_to_group", "remove_from_group", "rename_group",
             "create_slab", "update_slab", "set_slab_color", "set_slab_order", "set_slab_geometry", "assign_to_slab",
             "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island",
+            "apply_changes",   // resolved per call: the batch waits unless the person allows EVERY kind in it
         ])
         set(.change(.notesMarks), [
             "add_note", "update_note", "set_spray", "mark_files", "set_category_style", "set_category_color",

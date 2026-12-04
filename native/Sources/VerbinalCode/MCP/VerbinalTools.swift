@@ -30,6 +30,12 @@ enum VerbinalTools {
         t += grammar(actions).in("grammar")
         t += projects(actions).in("projects")
         t += edit(actions).in("edit")   // always listed: the person decides per kind (Settings ▸ AI Agent; Edit code asks by default)
+        // The batch (C4) calls the tools above by their own handlers; it is never one of its own steps.
+        let registry = Dictionary(t.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        t += [tool("apply_changes", "Run several layout tools IN ORDER AS ONE CHANGE — one approval, one undo step: create slabs, place them (set_island), tag them, declare dependency rules… — any architecture in one call. All or nothing: every step's arguments are checked first, and if a step fails the work goes back exactly as it was before step 1 and the answer names the step. Steps may be layout, notes & marks, and view tools; code edits, files, projects and settings are refused (they keep their own permissions). Give `why` once, for the whole batch; a step needs none.", obj([
+            "steps": ["type": "array", "maxItems": 300, "description": "the calls, in order: [{tool, args}]",
+                      "items": ["type": "object", "properties": ["tool": ["type": "string"], "args": ["type": "object"]], "required": ["tool"]]],
+        ], required: ["steps"])) { a in actions.applyChanges(a, registry: registry) }].in("board")
         return t
     }
 

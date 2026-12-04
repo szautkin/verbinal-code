@@ -212,6 +212,7 @@ means no tool does it, on purpose — the reason is given.
 | Drag a plate · rotate it | `move_plate`, `rotate_plate`, `focus_plate` | change: Layout & islands; view |
 | Read where every island is (position, height, turn, size, look, tags, bounds) | `list_islands` | read |
 | Place / raise / turn / resize / restyle / tag any island — one or several, as one change | `set_island` (the drag, ⇧-drag, ⌥-drag, arrow keys and the island card's fields reach the same model functions) | change: Layout & islands |
+| Build a whole arrangement in one go — slabs, places, tags, rules — as ONE change with one undo (the person: drags and panel edits, each its own step; ⌘Z walks them) | `apply_changes` | change: by its steps — it waits unless the person allows every kind in it |
 | Drag selected files onto an island · right-click an island ▸ Move here | `move_to_island`, `send_to_auto_base` | change: Layout & islands |
 | Double-click a folder island — open it | `enter_island`, `close_folder` | view |
 | Edit popover on a shape | `set_instance_override`, `clear_override`, `set_plate_shape` | change: Notes, marks & legend |

@@ -223,7 +223,15 @@ final class MCPServer {
 
     /// The class of this call — the static table, refined by what the call touches.
     func resolvedClass(_ name: String, _ args: [String: Any]) -> ToolClass? {
-        ToolClass.resolve(name, args, fileExists: fileExists, madeByAssistant: madeByAssistant)
+        if name == "apply_changes" {   // C4: one change made of several — it applies at once only if EVERY kind in it would
+            let kinds = ((args["steps"] as? [[String: Any]]) ?? []).compactMap { s -> ChangeKind? in
+                guard let t = s["tool"] as? String, t != "apply_changes",
+                      case .change(let k)? = resolvedClass(t, s["args"] as? [String: Any] ?? [:]) else { return nil }
+                return k
+            }
+            return .change(kinds.first { !permissions.allows($0) } ?? kinds.first ?? .layout)
+        }
+        return ToolClass.resolve(name, args, fileExists: fileExists, madeByAssistant: madeByAssistant)
             ?? (guide.guide(named: name) != nil ? .read : nil)   // the person's guides answer, and change nothing
     }
     init(tools: [VerbinalTool], agents: AgentConnections? = nil, approvals: SessionApprovals? = nil, log: SessionLogStore? = nil,

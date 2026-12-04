@@ -188,7 +188,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         XCTAssertEqual(m.overlay.slabs.first?.members, ["file:" + files[0]])
 
         let reply = a.moveToIsland("slab:phantom", ["file:" + files[1]])
-        XCTAssertTrue(reply.hasPrefix("unknown island"), "a phantom id fails loudly: \(reply)")
+        XCTAssertTrue(reply.hasPrefix(ToolOutcome.fail("unknown island")), "a phantom id fails loudly — marked as a failure: \(reply)")
         XCTAssertEqual(m.overlay.slabs.first(where: { $0.id == id })?.members, ["file:" + files[0]],
                        "the real slab's authored membership is untouched")
         XCTAssertNil(m.overlay.basePins[files[1]], "no pin was written for the failed move")
@@ -217,7 +217,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         let files = seedRepo(m)
         _ = m.createSlab(name: "engine", members: ["file:" + files[0]])
         XCTAssertTrue(a.focusBase("engine").hasPrefix("focused engine"), "slab by bare name")
-        XCTAssertTrue(a.focusBase("base:nowhere").hasPrefix("unknown island"), "unknown still fails loudly")
+        XCTAssertTrue(a.focusBase("base:nowhere").hasPrefix(ToolOutcome.fail("unknown island")), "unknown still fails loudly — marked as a failure")
     }
 
     /// moveToIsland onto a SLAB target makes the moved file a manual member of that slab (not a base pin).
@@ -267,7 +267,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         XCTAssertTrue(reply.contains("file(s) selected"), "focus_base accepts a slab id: \(reply)")
         XCTAssertEqual(m.selection, ["file:src/alpha/a.ts", "file:src/alpha/b.ts"],
                        "the slab's files are selected as canonical file: ids (so move_to_island can re-home them)")
-        XCTAssertEqual(a.focusBase("slab:nope"), "unknown island slab:nope — see list_bases / list_slabs",
+        XCTAssertEqual(a.focusBase("slab:nope"), ToolOutcome.fail("unknown island slab:nope — see list_islands"),
                        "an unknown island id degrades gracefully")
     }
 

@@ -1088,12 +1088,20 @@ struct AppActions {
         if m.basePartition.bases.contains(where: { $0.id == q }) { return .key(q) }
         let name = q.hasPrefix("slab:") ? String(q.dropFirst(5))
                  : q.hasPrefix("base:") ? String(q.dropFirst(5)) : q
-        let hits = m.overlay.slabs.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map(\.id)
-                 + m.basePartition.bases.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map(\.id)
+        // By name, among the islands ON THE BOARD: a base whose files a slab took is no island any more (C4 — a batch
+        // makes slab “Domain” and names it next; the emptied base “domain” made the name ambiguous). A renamed base
+        // answers to its new name; an exact match wins over one that differs only in case.
+        let onBoard = m.basesMode ? Set(m.islandKeys) : nil
+        let bases = m.basePartition.bases.filter { onBoard?.contains($0.id) ?? true }
+        let candidates: [(id: String, names: [String])] = m.overlay.slabs.map { ($0.id, [$0.name]) }
+            + bases.map { ($0.id, [$0.name, m.islandDisplayName($0.id)]) }
+        let exact = candidates.filter { $0.names.contains(name) }.map(\.id)
+        let loose = candidates.filter { c in c.names.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }.map(\.id)
+        let hits = exact.count == 1 ? exact : Array(Set(loose)).sorted()
         switch hits.count {
         case 1:  return .key(hits[0])
-        case 0:  return .error("unknown island \(q) — see list_bases / list_slabs")
-        default: return .error("island name “\(name)” is ambiguous (\(hits.joined(separator: ", "))) — pass the id")
+        case 0:  return .error(fail("unknown island \(q) — see list_islands"))
+        default: return .error(fail("island name “\(name)” is ambiguous (\(hits.joined(separator: ", "))) — pass the id"))
         }
     }
 
