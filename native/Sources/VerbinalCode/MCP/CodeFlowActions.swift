@@ -237,13 +237,12 @@ extension AppActions {
         return NodeID.file(id)
     }
 
-    /// The board key of an island named in a flow: a slab by name (or id), a base by id.
+    /// The board key of an island named in a flow (`slab:<name or id>`, `base:<id or name>`) — through the same lookup
+    /// every tool uses, so a step aims at the island on the board, never at a slab the view set aside (QA3-01).
     func islandKey(_ id: String) -> String? {
-        if id.hasPrefix("slab:") {
-            let name = String(id.dropFirst(5))
-            return m.overlay.slabs.first { $0.name == name || $0.id == id }?.id
-        }
-        return id.hasPrefix("base:") ? id : nil
+        guard id.hasPrefix("slab:") || id.hasPrefix("base:") else { return nil }
+        if case .key(let k) = m.resolveIsland(id) { return k }
+        return nil
     }
 
     /// Frames what the step is about — its focus, highlights and hops with their arcs and names — not its focus alone

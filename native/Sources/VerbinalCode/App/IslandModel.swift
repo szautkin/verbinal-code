@@ -171,3 +171,36 @@ extension AppModel {
         for key in islandsInHand { movePlate(key, dx: delta.x, dy: delta.y, dz: delta.z) }
     }
 }
+
+// MARK: - naming an island (QA3-01)
+
+extension AppModel {
+    enum IslandLookup: Equatable { case key(String), ambiguous([String]), unknown }
+
+    /// The island `q` names: its id, or its name — a slab's, a base's folder name, or the name the person gave it.
+    /// ONE way to name an island for every tool, every walk-through id and every hop end (QA3-01: flow ids had a second
+    /// lookup that took the FIRST slab of a name — the one a walk-through had set aside — and aimed the step at an
+    /// island not on the board). `slab:<name>` names a slab, `base:<name>` a base, a bare name either.
+    /// The islands on the board answer first; a slab that is off (set aside by a walk-through, or turned off) answers
+    /// only when nothing on the board has that name. An exact name beats one that differs only in case.
+    func resolveIsland(_ q: String) -> IslandLookup {
+        if overlay.slabs.contains(where: { $0.id == q }) || basePartition.bases.contains(where: { $0.id == q }) { return .key(q) }
+        let onlySlabs = q.hasPrefix("slab:"), onlyBases = q.hasPrefix("base:")
+        let name = onlySlabs || onlyBases ? String(q.dropFirst(5)) : q
+        // A base whose files a slab took is no island any more (pass 2: an emptied base "domain" beside slab "Domain").
+        let onBoard = basesMode ? Set(islandKeys) : nil
+        let bases = onlySlabs ? [] : basePartition.bases.filter { onBoard?.contains($0.id) ?? true }
+        let slabs = onlyBases ? [] : overlay.slabs
+        let on = slabs.filter(\.enabled).map { (id: $0.id, names: [$0.name]) }
+            + bases.map { (id: $0.id, names: [$0.name, islandDisplayName($0.id)]) }
+        let off = slabs.filter { !$0.enabled }.map { (id: $0.id, names: [$0.name]) }
+        for tier in [on, off] {
+            let exact = tier.filter { $0.names.contains(name) }.map(\.id)
+            if exact.count == 1 { return .key(exact[0]) }
+            let loose = Array(Set(tier.filter { c in c.names.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }.map(\.id))).sorted()
+            if loose.count == 1 { return .key(loose[0]) }
+            if loose.count > 1 { return .ambiguous(loose) }
+        }
+        return .unknown
+    }
+}

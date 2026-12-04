@@ -1086,24 +1086,12 @@ struct AppActions {
     /// STRIPPED those files from every real slab. A typo silently destroyed authored membership.)
     enum IslandResolution { case key(String), error(String) }
     func resolveIslandKey(_ q: String) -> IslandResolution {
-        if m.overlay.slabs.contains(where: { $0.id == q }) { return .key(q) }
-        if m.basePartition.bases.contains(where: { $0.id == q }) { return .key(q) }
-        let name = q.hasPrefix("slab:") ? String(q.dropFirst(5))
-                 : q.hasPrefix("base:") ? String(q.dropFirst(5)) : q
-        // By name, among the islands ON THE BOARD: a base whose files a slab took is no island any more (C4 — a batch
-        // makes slab “Domain” and names it next; the emptied base “domain” made the name ambiguous). A renamed base
-        // answers to its new name; an exact match wins over one that differs only in case.
-        let onBoard = m.basesMode ? Set(m.islandKeys) : nil
-        let bases = m.basePartition.bases.filter { onBoard?.contains($0.id) ?? true }
-        let candidates: [(id: String, names: [String])] = m.overlay.slabs.map { ($0.id, [$0.name]) }
-            + bases.map { ($0.id, [$0.name, m.islandDisplayName($0.id)]) }
-        let exact = candidates.filter { $0.names.contains(name) }.map(\.id)
-        let loose = candidates.filter { c in c.names.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }.map(\.id)
-        let hits = exact.count == 1 ? exact : Array(Set(loose)).sorted()
-        switch hits.count {
-        case 1:  return .key(hits[0])
-        case 0:  return .error(fail("unknown island \(q) — see list_islands"))
-        default: return .error(fail("island name “\(name)” is ambiguous (\(hits.joined(separator: ", "))) — pass the id"))
+        switch m.resolveIsland(q) {   // the one lookup (QA3-01): islands on the board first, then slabs set aside
+        case .key(let k): return .key(k)
+        case .unknown: return .error(fail("unknown island \(q) — see list_islands"))
+        case .ambiguous(let ids):
+            let name = q.hasPrefix("slab:") || q.hasPrefix("base:") ? String(q.dropFirst(5)) : q
+            return .error(fail("island name “\(name)” is ambiguous (\(ids.joined(separator: ", "))) — pass the id"))
         }
     }
 
