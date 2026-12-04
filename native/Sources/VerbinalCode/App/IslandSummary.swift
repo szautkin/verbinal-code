@@ -43,7 +43,22 @@ struct IslandSummary: Equatable {
     var outbound: [Link]
 }
 
+/// What a summary depends on: the island, the board, the analysis and the working tree.
+struct IslandSummaryKey: Equatable {
+    var key: String
+    var scene: Int
+    var analysis: Int
+    var git: GitWorkingState
+}
+
 extension AppModel {
+    /// `islandSummary`, kept while nothing it reads has changed — the card asks every frame it follows the camera.
+    func cachedIslandSummary(_ key: String) -> IslandSummary? {
+        islandSummaryMemo.value(for: IslandSummaryKey(key: key, scene: sceneVersion, analysis: analysisVersion, git: gitWorking)) {
+            islandSummary(key)
+        }
+    }
+
     /// The summary of island `key`, or nil when it isn't on the board.
     func islandSummary(_ key: String) -> IslandSummary? {
         guard islandKeys.contains(key), let repo = displayRepo ?? self.repo else { return nil }

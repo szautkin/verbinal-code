@@ -211,6 +211,7 @@ means no tool does it, on purpose — the reason is given.
 | Fly to a node | `reveal_node` | view |
 | Drag a plate · rotate it | `move_plate`, `rotate_plate`, `focus_plate` | change: Layout & islands; view |
 | Read where every island is (position, height, turn, size, look, tags, bounds, its reach below and above, the collisions it is in — the amber rings) | `list_islands` | read |
+| The island card (hover an island or its name pill; click to pin): why it is an island, files · functions · lines, its files by git state, rule breaks, cycles inside, its landmark files, what it depends on and is depended on by; Explain ▸ “Copy for an assistant” | `list_islands(ids:, detail: true)` — the same summary | read |
 | Place / raise / turn / resize / restyle / tag any island — one or several, as one change | `set_island` (the drag, ⇧-drag, ⌥-drag, arrow keys and the island card's fields reach the same model functions) | change: Layout & islands |
 | Slabs ▸ Show slabs only · the board's “N islands hidden — Show all” pill | `set_slabs_only`, `set_island` (hidden) | change: Layout & islands |
 | Slabs ▸ Dependency rules (add / remove a rule, the default, “N rule breaks” selects their files) · the island card's breaks | `set_dependency_rules`, `list_dependency_rules`, `check_dependencies` | change: Layout & islands; read |

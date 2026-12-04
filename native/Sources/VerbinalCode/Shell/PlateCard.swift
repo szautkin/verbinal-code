@@ -1,248 +1,265 @@
 import SwiftUI
+import AppKit
 
-/// The plate info card: what a base ISLAND is, WHY it became its own island (the clustering criteria, made
-/// legible per-island), and its dependency links to the other islands. Pure presentation — all data comes
-/// from the in-memory `BasePartition` — wrapped in the spacecraft-glass `HoloPanel`. Shown on hover and
-/// pinned on click (see `ContentView`). Dependency rows call `onJump` to focus that island.
-struct PlateCard: View {
-    let base: Base
-    let partition: BasePartition
+/// The island card (D2, spec B) — ONE card for every island, a base or a slab alike (they are the same kind of thing,
+/// pass-2 C3), explaining it at a glance from its summary (`islandSummary`, D1): what it is and why, how big, what is
+/// changing in it, what it breaks, its landmark files and who it talks to.
+///
+/// Progressive disclosure (Norman, NN/g #8): hovering shows the header, the purpose and the numbers; the pinned card
+/// shows everything, and is where the island is renamed, recoloured and captioned. Wrapped in the spacecraft-glass
+/// `HoloPanel`; `onJump` focuses another island (a connection row).
+struct IslandCard: View {
+    @ObservedObject var model: AppModel
+    let key: String
+    var pinned = false
+    var yawDegrees: Double = 0                  // camera-driven turn, so the card lives in 3-D space
     var onJump: (String) -> Void = { _ in }
-    var yawDegrees: Double = 0   // camera-driven turn, so the card lives in 3-D space
-    // Style editing (a DEFAULT island can be renamed, tinted + floor-captioned like a slab). nil handlers →
-    // the read-only card (hover); the PINNED card wires them so the popover is where you restyle the island.
-    var colorHex: String? = nil                 // current tint override (nil → the hashed district colour)
-    var displayName: String? = nil              // current rename override (nil → the directory name)
-    var caption: String? = nil                  // current floor caption (the line UNDER the name)
-    var onSetColor: ((String) -> Void)? = nil   // "#RRGGBB"
-    var onSetName: ((String) -> Void)? = nil    // "" restores the directory name
-    var onSetCaption: ((String) -> Void)? = nil // "" clears
-    var footer: AnyView? = nil                  // the island's place as numbers (C6), when the card is pinned
+    var footer: AnyView? = nil                  // the island's place as numbers and its rule breaks (pinned)
 
     @State private var nameDraft = ""
     @State private var captionDraft = ""
-
-    private var tint: Color { base.isHub ? .holoAmber : .holoCyan }
-    private var links: (inbound: [BaseLink], outbound: [BaseLink]) { partition.links(forBase: base.id) }
+    @State private var explaining = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            header
-            divider
-            stats
-            if onSetColor != nil || onSetCaption != nil {
-                divider
-                styleRow
-            }
-            divider
-            whySection
-            if !links.inbound.isEmpty || !links.outbound.isEmpty {
-                divider
-                linksSection
-            }
-            if let footer { divider; footer }
-        }
-        .holoPanel(width: 256, tint: tint, yawDegrees: yawDegrees)
-        .onAppear { nameDraft = displayName ?? ""; captionDraft = caption ?? "" }
-    }
-
-    /// Restyle the island from its card: tint, RENAME (the big floor spray + panel/card title), and a
-    /// caption sprayed UNDER the name — available for repo-default islands, not just user slabs.
-    private var styleRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if let onSetColor {
-                    CompactColorWell(color: BoardLayout.groupColor(colorHex, base.id).swiftColor,
-                                     onPick: { onSetColor(SlabsPanel.hexString($0)) },
-                                     help: "Island colour")
-                }
-                if let onSetName {
-                    TextField(base.name, text: $nameDraft)
-                        .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
-                        .onSubmit { onSetName(nameDraft) }
-                        .help("Rename this island — empty restores “\(base.name)”")
-                }
-            }
-            if let onSetCaption {
-                TextField("caption under the name…", text: $captionDraft)
-                    .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
-                    .onSubmit { onSetCaption(captionDraft) }
-            }
+        if let s = model.cachedIslandSummary(key) {
+            card(s)
+                .onAppear { nameDraft = s.name; captionDraft = s.purpose ?? "" }
+                .onChange(of: s.name) { _, n in nameDraft = n }
+                .onChange(of: s.purpose) { _, p in captionDraft = p ?? "" }
         }
     }
 
+    private func tint(_ s: IslandSummary) -> Color {
+        s.kind == "slab" ? s.color.swiftColor : (s.hub ? .holoAmber : .holoCyan)
+    }
     private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: base.isHub ? "sun.max.fill" : "hexagon.fill")
-                .font(.system(size: 12)).foregroundStyle(tint)
-            Text(displayName?.isEmpty == false ? displayName! : base.name)
-                .font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
-            if base.isHub {
-                Text("HUB").font(.cadLabel).foregroundStyle(tint)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(tint.opacity(0.20), in: Capsule())
-                    .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+    private func card(_ s: IslandSummary) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            header(s)
+            purpose(s)
+            numbers(s)
+            if pinned {
+                if !s.landmarks.isEmpty { divider; landmarks(s) }
+                if !s.inbound.isEmpty || !s.outbound.isEmpty { divider; connections(s) }
+                divider
+                actions(s)
+                if explaining { explanation(s) }
+                if let footer { divider; footer }
             }
-            Spacer(minLength: 0)
+        }
+        .holoPanel(width: 272, tint: tint(s), yawDegrees: yawDegrees)
+    }
+
+    // MARK: what it is
+
+    private func header(_ s: IslandSummary) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                if pinned {
+                    CompactColorWell(color: s.color.swiftColor, onPick: { model.setIslandColor(key, SlabsPanel.hexString($0)) },
+                                     help: "Island colour")
+                    TextField(s.name, text: $nameDraft)
+                        .textFieldStyle(.plain).font(.cadTitle)
+                        .onSubmit { model.setIslandName(key, nameDraft) }
+                        .help(s.kind == "slab" ? "Rename this slab" : "Rename this island — empty restores its folder's name")
+                } else {
+                    Circle().fill(s.color.swiftColor).frame(width: 9, height: 9).accessibilityHidden(true)
+                    Text(s.name).font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                badge(s.hub ? "HUB" : s.kind == "slab" ? "SLAB" : "ISLAND", tint(s))
+            }
+            if !s.tags.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(s.tags, id: \.self) { t in
+                        Text(t).font(.cadCaption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.16), in: Capsule())
+                    }
+                }
+                .accessibilityElement(children: .combine).accessibilityLabel("Tagged " + s.tags.joined(separator: ", "))
+            }
         }
     }
 
-    private var stats: some View {
+    private func badge(_ text: String, _ tint: Color) -> some View {
+        Text(text).font(.cadLabel).foregroundStyle(tint)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(tint.opacity(0.20), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+    }
+
+    /// Its purpose: its caption — the line the person or an assistant wrote about it (decision 5).
+    @ViewBuilder private func purpose(_ s: IslandSummary) -> some View {
+        if pinned {
+            TextField("what this island is for…", text: $captionDraft)
+                .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
+                .onSubmit { model.setIslandCaption(key, captionDraft) }
+                .help("Its purpose, in a line — on its card, and lettered under its name on the water when that is on")
+        } else if let p = s.purpose {
+            Text(p).font(.cadCaption).foregroundStyle(.primary.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: how big, what is changing, what it breaks
+
+    private func numbers(_ s: IslandSummary) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let r = base.rootPath {
-                Text(r).font(.cadCaption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-            }
-            Text("\(base.files.count) files · \(base.loc.formatted()) LOC\(sharePct)")
+            Text("\(s.files) file\(s.files == 1 ? "" : "s") · \(s.functions) function\(s.functions == 1 ? "" : "s") · \(s.loc.formatted()) LOC")
                 .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
+            let git = GitChange.allCases.compactMap { c in s.git[c].map { (c, $0) } }
+            if !git.isEmpty || s.breaksOut + s.breaksIn > 0 || s.cycles > 0 {
+                HStack(spacing: 8) {
+                    ForEach(git, id: \.0) { c, n in
+                        HStack(spacing: 3) {
+                            Circle().fill(model.gitGlow.swatch(c)).frame(width: 6, height: 6)
+                            Text("\(n) \(Self.word(c))")
+                        }
+                    }
+                    if s.breaksOut + s.breaksIn > 0 {
+                        let n = s.breaksOut + s.breaksIn
+                        Text("\(n) rule break\(n == 1 ? "" : "s")").foregroundStyle(.red)
+                            .help("\(s.breaksOut) from it, \(s.breaksIn) into it")
+                    }
+                    if s.cycles > 0 { Text("\(s.cycles) cycle\(s.cycles == 1 ? "" : "s")").foregroundStyle(.orange)
+                        .help("Dependency cycles among its own files") }
+                }
+                .font(.cadCaption).foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 
-    private var sharePct: String {
-        let total = partition.totalLOC
-        guard total > 0 else { return "" }
-        let p = Double(base.loc) / Double(total) * 100
-        return p >= 0.5 ? "  ·  \(Int(p.rounded()))% of repo" : ""
+    static func word(_ c: GitChange) -> String {
+        switch c { case .unstaged: "changed"; case .staged: "staged"; case .partial: "partly staged"; case .untracked: "new"; case .skipped: "skipped" }
     }
 
-    private var whySection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("WHY THIS IS AN ISLAND").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
-            Text(whyText).font(.cadCaption).foregroundStyle(.primary.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
+    // MARK: its landmark files and who it talks to (pinned)
+
+    private func landmarks(_ s: IslandSummary) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("LANDMARKS").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
+            ForEach(s.landmarks, id: \.path) { l in
+                Button { open(l.path) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.text").font(.system(size: 9)).foregroundStyle(.secondary)
+                        Text((l.path as NSString).lastPathComponent).font(.cadCaption).lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(l.links > 0 ? "\(l.links) link\(l.links == 1 ? "" : "s")" : "\(l.loc) LOC").font(.cadCaption).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open \(l.path) in the Code tab")
+                .accessibilityLabel("Open \((l.path as NSString).lastPathComponent)")
+            }
         }
     }
 
-    /// The clustering rationale, from `BaseClustering` (`base.origin`) + the live inbound count.
-    private var whyText: String {
-        let inN = links.inbound.count
-        switch base.origin {
-        case .hub:                    return "HUB — a God-module \(inN) island\(inN == 1 ? "" : "s") import. Kept whole and placed central."
-        case .topLevel:               return "A top-level folder — its own island by default."
-        case .splitFromParent(let p): return "A big, cohesive subtree split out of \(p)."
-        case .rootCatchAll:           return "Loose files at the repo root (manifests, config)."
-        }
+    /// A landmark opens in the Code tab and the camera frames it.
+    private func open(_ path: String) {
+        let a = AppActions(model: model)
+        _ = a.openFile(path)
+        _ = a.cameraFrame(NodeID.file(path))
     }
 
-    @ViewBuilder private var linksSection: some View {
+    @ViewBuilder private func connections(_ s: IslandSummary) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !links.inbound.isEmpty {
-                linkGroup("DEPENDED ON BY", links.inbound, incoming: true)
-            }
-            if !links.outbound.isEmpty {
-                linkGroup("DEPENDS ON", links.outbound, incoming: false)
-            }
+            if !s.outbound.isEmpty { linkGroup("DEPENDS ON", s.outbound, incoming: false) }
+            if !s.inbound.isEmpty { linkGroup("DEPENDED ON BY", s.inbound, incoming: true) }
         }
     }
 
-    @ViewBuilder private func linkGroup(_ title: String, _ all: [BaseLink], incoming: Bool) -> some View {
-        let shown = Array(all.sorted { $0.weight > $1.weight }.prefix(5))
+    @ViewBuilder private func linkGroup(_ title: String, _ all: [IslandSummary.Link], incoming: Bool) -> some View {
+        let shown = Array(all.prefix(5))
         Text(title).font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
-        ForEach(shown) { link in   // BaseLink is Identifiable (one link per ordered pair)
-            linkRow(id: incoming ? link.from : link.to, weight: link.weight, incoming: incoming)
+        ForEach(shown, id: \.island) { l in
+            let breaks = l.verdict == .breaks
+            Button { onJump(l.island) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: incoming ? "arrow.down.right" : "arrow.up.right")
+                        .font(.system(size: 8)).foregroundStyle(breaks ? .red : .secondary)
+                    Text(l.name).font(.cadCaption).foregroundStyle(breaks ? Color.red : Color.primary.opacity(0.9)).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("\(l.weight)").font(.cadCaption).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(breaks ? "Breaks a dependency rule — Explain says which" : "Focus \(l.name)")
+            .accessibilityLabel("\(l.name), \(l.weight) links\(breaks ? ", breaks a rule" : "")")
         }
         if all.count > shown.count {
             Text("+\(all.count - shown.count) more").font(.cadCaption).foregroundStyle(.secondary)
         }
     }
 
-    private func linkRow(id: String, weight: Int, incoming: Bool) -> some View {
-        Button { onJump(id) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: incoming ? "arrow.down.right" : "arrow.up.right")
-                    .font(.system(size: 8)).foregroundStyle(tint.opacity(0.8))
-                Text(name(for: id)).font(.cadCaption).foregroundStyle(.primary.opacity(0.9)).lineLimit(1)
-                Spacer(minLength: 6)
-                Text("\(weight)").font(.cadCaption).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
+    // MARK: actions
+
+    private func actions(_ s: IslandSummary) -> some View {
+        HStack(spacing: 10) {
+            Button("Focus") { model.focusPlate(key, fit: true) }
+                .help("Frame this island")
+            Button("Show files") { model.selection = Set(model.filesOnIsland(key).map(NodeID.file)) }
+                .help("Select its \(s.files) files — the selection pill lists them")
+            Button(explaining ? "Less" : "Explain") { withAnimation(.easeOut(duration: 0.15)) { explaining.toggle() } }
+                .help("Why it is an island, the rules it falls under, and a summary to hand to an assistant")
         }
-        .buttonStyle(.plain)
-        .help("Focus \(name(for: id))")
+        .buttonStyle(.borderless).controlSize(.small).font(.cadCaption)
     }
 
-    private func name(for baseID: String) -> String {
-        partition.bases.first { $0.id == baseID }?.name ?? baseID.replacingOccurrences(of: "base:", with: "")
+    /// "Explain this island" (decision 4): the facts, in words — and the same words, ready to hand to an assistant (the
+    /// app can't start an assistant's turn; MCP is called by the assistant).
+    private func explanation(_ s: IslandSummary) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("WHY THIS IS AN ISLAND").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
+            Text(s.why).font(.cadCaption).fixedSize(horizontal: false, vertical: true)
+            let rules = model.rulesNaming(key)
+            if !rules.isEmpty {
+                Text("ITS RULES").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
+                ForEach(Array(rules.enumerated()), id: \.offset) { _, r in
+                    Text("\(r.from) → \(r.to): \(r.allow ? "allowed" : "not allowed")\(r.why.map { " — \($0)" } ?? "")")
+                        .font(.cadCaption).foregroundStyle(r.allow ? Color.primary.opacity(0.85) : Color.red.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(model.islandBrief(s), forType: .string)
+                model.flashInfo("Copied — paste it to an assistant to have this island explained")
+            } label: { Label("Copy for an assistant", systemImage: "doc.on.doc") }
+                .buttonStyle(.borderless).controlSize(.small).font(.cadCaption)
+                .help("Copies this island's facts as a question for an assistant")
+        }
     }
 }
 
-/// The info card for a user SLAB (a free zone) — shown on hover/click like the base card, but for slabs:
-/// its name (tinted with the slab's colour), how many files it claims, its filter rule, and how to place/size
-/// it. Wrapped in the same spacecraft-glass `HoloPanel`.
-struct SlabCard: View {
-    let slab: Slab
-    let fileCount: Int
-    var yawDegrees: Double = 0
-    // Pinned-card editing: recolour + rename the slab + caption its floor, right from its popover
-    // (all nil on the hover card).
-    var onSetColor: ((String) -> Void)? = nil   // "#RRGGBB"
-    var onRename: ((String) -> Void)? = nil
-    var caption: String? = nil                  // current floor caption (the line UNDER the name)
-    var onSetCaption: ((String) -> Void)? = nil
-    var footer: AnyView? = nil                  // the island's place as numbers (C6), when the card is pinned
-
-    @State private var nameDraft = ""
-    @State private var captionDraft = ""
-
-    private var tint: Color { BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor }
-    private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 9) {
-                if let onSetColor {
-                    CompactColorWell(color: tint,
-                                     onPick: { onSetColor(SlabsPanel.hexString($0)) },
-                                     help: "Slab colour")
-                } else {
-                    Image(systemName: "square.stack.3d.up.fill").font(.system(size: 12)).foregroundStyle(tint)
-                }
-                if let onRename {
-                    TextField("name", text: $nameDraft)
-                        .textFieldStyle(.plain).font(.cadTitle)
-                        .onSubmit { onRename(nameDraft) }
-                        .onAppear { nameDraft = slab.name }
-                } else {
-                    Text(slab.name.isEmpty ? "Slab" : slab.name).font(.cadTitle).foregroundStyle(.primary).lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Text("SLAB").font(.cadLabel).foregroundStyle(tint)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(tint.opacity(0.20), in: Capsule())
-                    .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
-            }
-            divider
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(fileCount) file\(fileCount == 1 ? "" : "s") on this slab")
-                    .font(.cadBody).foregroundStyle(.primary.opacity(0.92))
-                if let onSetCaption {
-                    TextField("caption under the name…", text: $captionDraft)
-                        .textFieldStyle(.roundedBorder).controlSize(.small).font(.cadCaption)
-                        .onSubmit { onSetCaption(captionDraft) }
-                        .onAppear { captionDraft = caption ?? "" }
-                }
-            }
-            if let rule = ruleText {
-                divider
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("CLAIMS").font(.cadLabel).foregroundStyle(.secondary.opacity(0.8))
-                    Text(rule).font(.cadCaption).foregroundStyle(.primary.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            divider
-            Text("Drag to move · ⇧-drag raises · ⇧-click adds an island · “Resize” then drag the edge · filter in the Slabs tab")
-                .font(.cadCaption).foregroundStyle(.secondary.opacity(0.85))
-                .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-            if let footer { divider; footer }
-        }
-        .holoPanel(width: 248, tint: tint, yawDegrees: yawDegrees)
+extension AppModel {
+    /// The files on island `key` now.
+    func filesOnIsland(_ key: String) -> [String] {
+        let byFile = basesMode ? effectivePartition.keyByFile : [:]
+        return ((displayRepo ?? repo)?.files ?? []).map(\.path).filter { (basesMode ? byFile[$0] : ParadigmClassifier.module(of: $0)) == key }
     }
 
-    private var ruleText: String? {
-        var parts: [String] = []
-        if let q = slab.rule?.query, !q.isEmpty { parts.append("contains “\(q)”") }
-        if let fs = slab.rule?.folders, !fs.isEmpty { parts.append("under " + fs.map { "“\($0)”" }.joined(separator: " or ")) }
-        if !slab.members.isEmpty { parts.append("\(slab.members.count) hand-placed") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// The dependency rules that name this island — by its id or name, one of its tags, or its kind.
+    func rulesNaming(_ key: String) -> [DependencyRule] {
+        let name = islandDisplayName(key), tags = islandTags(key)
+        func names(_ sel: String) -> Bool { sel != "*" && DependencyRuleSet.matches(sel, key: key, name: name, tags: tags) }
+        return overlay.dependencyRules.rules.filter { names($0.from) || names($0.to) }
+    }
+
+    /// An island's facts as a question for an assistant (the card's "Copy for an assistant").
+    func islandBrief(_ s: IslandSummary) -> String {
+        var lines = ["Explain the island “\(s.name)” (\(s.key)) on the Verbinal Code board of this repository.",
+                     s.why,
+                     "\(s.files) files, \(s.functions) functions, \(s.loc) lines."]
+        if let p = s.purpose { lines.append("Its purpose, as written: \(p)") }
+        if !s.tags.isEmpty { lines.append("Tags: " + s.tags.joined(separator: ", ") + ".") }
+        if !s.landmarks.isEmpty { lines.append("Landmark files: " + s.landmarks.map(\.path).joined(separator: ", ") + ".") }
+        if !s.outbound.isEmpty { lines.append("Depends on: " + s.outbound.map { $0.name + ($0.verdict == .breaks ? " (breaks a rule)" : "") }.joined(separator: ", ") + ".") }
+        if !s.inbound.isEmpty { lines.append("Depended on by: " + s.inbound.map(\.name).joined(separator: ", ") + ".") }
+        lines.append("list_islands(ids: [\"\(s.key)\"], detail: true) gives these facts; read_file the landmarks to say what it does.")
+        return lines.joined(separator: "\n")
     }
 }

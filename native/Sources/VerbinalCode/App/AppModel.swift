@@ -729,6 +729,7 @@ final class AppModel: ObservableObject {
     var historyFlushPending = false
     var historyWatch: AnyCancellable?
     var islandGeometryMemo = Memoized<[String: IslandGeometry]>()   // list_islands: positions per board version (C3)
+    var islandSummaryMemo = KeyedMemo<IslandSummaryKey, IslandSummary?>()   // the island card, re-drawn every frame it follows the camera (D2)
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?

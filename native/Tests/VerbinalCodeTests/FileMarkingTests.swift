@@ -143,14 +143,16 @@ final class FileMarkingTests: XCTestCase {
         }
     }
 
-    /// Offscreen render of the pinned SLAB card in its editable form (colour well + rename + caption) —
+    /// Offscreen render of the pinned island card in its editable form (colour well + rename + purpose) for a slab —
     /// written to /tmp/verbinal-slab-card.png for eyeballing the spacing.
     func testSlabCardRendersEditableChrome() throws {
-        let slab = Slab(id: "slab:test", name: "Slab 3", members: ["file:a", "file:b", "file:c", "file:d"])
-        let size = NSSize(width: 320, height: 420)
+        let m = makeModel()
+        m.repo = RepoModel(root: repoRoot.path, files: ["a", "b", "c", "d"].map { FileEntry(path: "s/\($0).swift", loc: 40, bytes: 400) })
+        m.setBasesMode(true)
+        let id = m.createSlab(name: "Slab 3", rule: GroupRule(under: "s"))
+        let size = NSSize(width: 320, height: 520)
         let host = NSHostingView(rootView:
-            SlabCard(slab: slab, fileCount: 4, onSetColor: { _ in }, onRename: { _ in },
-                     caption: nil, onSetCaption: { _ in })
+            IslandCard(model: m, key: id, pinned: true)
                 .frame(width: size.width, height: size.height)
                 .background(Color(red: 0.11, green: 0.12, blue: 0.14))
                 .preferredColorScheme(.dark))
