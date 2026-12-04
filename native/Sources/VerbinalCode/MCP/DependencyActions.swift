@@ -59,9 +59,12 @@ extension AppActions {
         guard m.basesMode else { return fail("dependency rules judge the island links — set_bases(on: true) first") }
         guard !m.overlay.dependencyRules.isEmpty else { return fail("no dependency rules yet — set_dependency_rules first") }
         let breaks = m.ruleBreaks()
+        let word = m.fileLinkWord + "s"
         return json(["breaks": breaks.map { b -> [String: Any] in
+            // Each file pair once, with how many calls or imports it carries — heaviest first, at most 50 (QA3-03).
             var d: [String: Any] = ["from": b.from, "fromName": m.islandDisplayName(b.from), "to": b.to, "toName": m.islandDisplayName(b.to),
-                                    "weight": b.weight, "files": b.files.prefix(50).map { "\($0.from) → \($0.to)" }]
+                                    "weight": b.weight, "pairs": b.files.count, word: b.edgeCount,
+                                    "files": b.files.prefix(50).map { ["from": $0.from, "to": $0.to, word: $0.edges] }]
             if let r = b.rule { d["rule"] = "\(r.from) → \(r.to): \(r.allow ? "allow" : "deny")"; if let w = r.why { d["why"] = w } }
             else { d["rule"] = "default: deny" }
             return d

@@ -95,11 +95,18 @@ struct IslandRuleBreaks: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(mine.count) RULE BREAK\(mine.count == 1 ? "" : "S")").font(.cadLabel).foregroundStyle(.red)
                 ForEach(Array(mine.prefix(4).enumerated()), id: \.offset) { _, b in
-                    Text("\(model.islandDisplayName(b.from)) → \(model.islandDisplayName(b.to)) · \(b.files.count) file\(b.files.count == 1 ? "" : "s")")
+                    Text("\(model.islandDisplayName(b.from)) → \(model.islandDisplayName(b.to)) · \(Self.pairs(b, word: model.fileLinkWord))")
                         .font(.cadCaption).lineLimit(1)
                         .help(b.rule?.why ?? (b.rule == nil ? "No rule allows it (the default is deny)" : "Not allowed"))
                 }
             }
         }
+    }
+
+    /// "3 file pairs · 12 calls" — what is behind a break, counted the way it is: pairs of files, and the calls or
+    /// imports between them (QA3-03: an edge count read as "36 files" for three pairs).
+    static func pairs(_ b: AppModel.RuleBreak, word: String) -> String {
+        let p = b.files.count, e = b.edgeCount
+        return "\(p) file pair\(p == 1 ? "" : "s") · \(e) \(word)\(e == 1 ? "" : "s")"
     }
 }

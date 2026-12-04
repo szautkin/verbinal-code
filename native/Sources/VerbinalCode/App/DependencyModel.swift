@@ -9,13 +9,24 @@ import Foundation
 /// The model's side of dependency rules (C7): judging the island links, and saying which break a rule and why.
 extension AppModel {
     /// One island link that breaks a rule, with the file-level dependencies behind it.
+    /// Two files, and how many calls or imports run from one to the other.
+    struct FilePair: Equatable {
+        let from: String, to: String
+        let edges: Int
+    }
+
     struct RuleBreak: Equatable {
         let from: String, to: String
         let weight: Int
         let rule: DependencyRule?   // nil: the default (deny) — no rule names it
-        let files: [(from: String, to: String)]
-        static func == (a: RuleBreak, b: RuleBreak) -> Bool { a.from == b.from && a.to == b.to && a.weight == b.weight && a.rule == b.rule }
+        /// Each file pair once, heaviest first (QA3-03: one row per call repeated a pair a dozen times, and the first
+        /// 50 rows then left real pairs out).
+        let files: [FilePair]
+        var edgeCount: Int { files.reduce(0) { $0 + $1.edges } }
     }
+
+    /// What a file link is on this board: calls (the call graph), or imports (a repository too big for one).
+    var fileLinkWord: String { usesStructuralPartition ? "import" : "call" }
 
     private func ruleSubject(_ key: String) -> (key: String, name: String, tags: [String]) {
         (key, islandDisplayName(key), islandTags(key))
@@ -37,17 +48,21 @@ extension AppModel {
         let set = overlay.dependencyRules
         guard basesMode, !set.isEmpty else { return [] }
         let keyByFile = effectivePartition.keyByFile
-        var filesByPair: [String: [(String, String)]] = [:]
+        // island pair → file pair → how many calls or imports
+        var filesByPair: [String: [String: (from: String, to: String, edges: Int)]] = [:]
         for e in directedFileEdges {
             guard let a = keyByFile[e.from], let b = keyByFile[e.to], a != b else { continue }
-            filesByPair[a + "\t" + b, default: []].append((e.from, e.to))
+            let fileKey = e.from + "\t" + e.to
+            filesByPair[a + "\t" + b, default: [:]][fileKey, default: (e.from, e.to, 0)].edges += max(1, e.w)
         }
         return effectivePartition.links.compactMap { l -> RuleBreak? in
             guard l.from != l.to else { return nil }
             let v = set.verdict(from: ruleSubject(l.from), to: ruleSubject(l.to))
             guard v.verdict == .breaks else { return nil }
-            let files = (filesByPair[l.from + "\t" + l.to] ?? []).sorted { ($0.0, $0.1) < ($1.0, $1.1) }
-            return RuleBreak(from: l.from, to: l.to, weight: l.weight, rule: v.rule, files: files.map { (from: $0.0, to: $0.1) })
+            let files = (filesByPair[l.from + "\t" + l.to] ?? [:]).values
+                .sorted { ($1.edges, $0.from, $0.to) < ($0.edges, $1.from, $1.to) }
+                .map { FilePair(from: $0.from, to: $0.to, edges: $0.edges) }
+            return RuleBreak(from: l.from, to: l.to, weight: l.weight, rule: v.rule, files: files)
         }.sorted { $0.weight > $1.weight }
     }
 

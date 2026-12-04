@@ -28,6 +28,31 @@ final class DependencyRulesTests: XCTestCase {
     }
     private func slab(_ m: AppModel, _ name: String) -> String { m.overlay.slabs.first { $0.name == name }!.id }
 
+    // QA3-03: one row per call repeated a file pair a dozen times, and the 50-row cap then left real pairs out.
+    func testEachFilePairIsListedOnceWithItsCount() throws {
+        let m = model()
+        func fn(_ p: String, _ n: String) -> FunctionSymbol {
+            FunctionSymbol(name: n, filePath: p, startLine: 1, endLine: 20, kind: .impure, isAsync: false, isExported: true)
+        }
+        // Three more domain functions calling into the UI: two from Model.swift → View.swift, one Rules.swift → Panel.swift.
+        let extra = [fn("domain/Model.swift", "save"), fn("domain/Model.swift", "sync"), fn("domain/Rules.swift", "warn")]
+        for f in extra { m.functionsByFile[f.filePath, default: []].append(f) }
+        let view = m.functionsByFile["ui/View.swift"]![0], panel = m.functionsByFile["ui/Panel.swift"]![0]
+        m.callEdges += [CallEdge(fromID: extra[0].id, toID: view.id), CallEdge(fromID: extra[1].id, toID: view.id),
+                        CallEdge(fromID: extra[2].id, toID: panel.id)]
+        _ = AppActions(model: m).setDependencyRules(["rules": [["from": "tag:domain", "to": "tag:ui", "allow": false]]])
+        let b = try XCTUnwrap(m.ruleBreaks().first)
+        XCTAssertEqual(b.files.map { "\($0.from)→\($0.to)" }, ["domain/Model.swift→ui/View.swift", "domain/Rules.swift→ui/Panel.swift"],
+                       "each pair once, heaviest first")
+        XCTAssertEqual(b.files.map(\.edges), [3, 1])
+        XCTAssertEqual(b.edgeCount, 4)
+        XCTAssertEqual(IslandRuleBreaks.pairs(b, word: m.fileLinkWord), "2 file pairs · 4 calls")
+        let check = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(AppActions(model: m).checkDependencies().utf8)) as? [String: Any])
+        let first = try XCTUnwrap((check["breaks"] as? [[String: Any]])?.first)
+        XCTAssertEqual((first["files"] as? [[String: Any]])?.count, 2)
+        XCTAssertEqual(first["calls"] as? Int, 4)
+    }
+
     func testALayeringBreakIsRedAndNamedWithItsFiles() throws {
         let m = model()
         XCTAssertTrue(m.effectivePartition.links.contains { $0.from == slab(m, "Domain") && $0.to == slab(m, "UI") }, "the fixture has the link")
@@ -38,7 +63,12 @@ final class DependencyRulesTests: XCTestCase {
         XCTAssertEqual(v[slab(m, "UI") + "\t" + slab(m, "Domain")], 0, "the reverse is no rule's concern")
         let check = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(AppActions(model: m).checkDependencies().utf8)) as? [String: Any])
         let first = try XCTUnwrap((check["breaks"] as? [[String: Any]])?.first)
-        XCTAssertEqual(first["files"] as? [String], ["domain/Model.swift → ui/View.swift"])
+        let files = try XCTUnwrap(first["files"] as? [[String: Any]])
+        XCTAssertEqual(files.count, 1)
+        XCTAssertEqual(files[0]["from"] as? String, "domain/Model.swift")
+        XCTAssertEqual(files[0]["to"] as? String, "ui/View.swift")
+        XCTAssertEqual(files[0]["calls"] as? Int, 1)
+        XCTAssertEqual(first["pairs"] as? Int, 1)
         XCTAssertEqual(first["why"] as? String, "the core never knows the UI")
         m.selectRuleBreakFiles()
         XCTAssertEqual(m.selection, [NodeID.file("domain/Model.swift")])
