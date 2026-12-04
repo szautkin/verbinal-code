@@ -9,7 +9,49 @@ import Foundation
 /// A guided walk through how the code works (CF-03/04): numbered steps, each naming what to look at, what moves
 /// between whom, and where to read the code. Shown inside a temporary view (`ViewLens`), so following it never
 /// changes the person's saved layout. Codable as the shape `present_code_flow` takes and a saved flow is stored in.
+/// A JSON value, as a tool's arguments arrive (C8: a flow carries tool calls). `any` gives it back as Foundation
+/// values, the way JSONSerialization would — numbers as NSNumber, so a tool reading Int or Double reads it alike.
+enum JSONValue: Codable, Equatable, Sendable {
+    case string(String), number(Double), bool(Bool), array([JSONValue]), object([String: JSONValue]), null
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSONValue].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try c.encode(s)
+        case .number(let n): try c.encode(n)
+        case .bool(let b): try c.encode(b)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        case .null: try c.encodeNil()
+        }
+    }
+    var any: Any {
+        switch self {
+        case .string(let s): return s
+        case .number(let n): return NSNumber(value: n)
+        case .bool(let b): return b
+        case .array(let a): return a.map(\.any)
+        case .object(let o): return o.mapValues(\.any)
+        case .null: return NSNull()
+        }
+    }
+}
+
 struct CodeFlowSpec: Codable, Equatable, Sendable {
+    /// One tool call a flow makes — the same {tool, args} as a step of `apply_changes` (C8).
+    struct Change: Codable, Equatable, Sendable {
+        var tool: String
+        var args: [String: JSONValue]?
+    }
     struct LensSlab: Codable, Equatable, Sendable {
         var name: String
         var under: String?
@@ -24,6 +66,7 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
         var gitGlow: Bool?             // show what is changing in git (e.g. "what my branch touches") — Exit restores the person's setting
         var spotlight: Bool?           // false: don't fade what a step is not about (on by default)
         var slabsOnly: Bool?           // true: only the slabs on the board while the view is up (Exit restores)
+        var changes: [Change]?         // C8: any layout tool calls, applied in the view (place, tag, rules…)
     }
     struct Hop: Codable, Equatable, Sendable {
         var from: String
@@ -42,6 +85,7 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
         var highlight: [String]?
         var openCode: OpenCode?
         var flow: [Hop]?
+        var changes: [Change]?         // C8: this step's own changes — on top of every step before it, so ◀ goes back exactly
     }
     var title: String
     var lens: Lens?
@@ -55,6 +99,8 @@ struct CodeFlowState: Equatable {
     var playing = false
     /// The files the step on screen is about — what the board keeps lit while the rest fades (B3); nil = no spotlight.
     var spotlight: Set<String>?
+    /// The work as the flow's view began, before any step's changes (C8): each step is shown from here.
+    var base: AuthoredState?
 
     var step: CodeFlowSpec.Step? { spec.steps.indices.contains(index) ? spec.steps[index] : nil }
     var canGoBack: Bool { index > 0 }
@@ -73,9 +119,9 @@ extension CodeFlowSpec {
     static let fullSample = CodeFlowSpec(
         title: "t",
         lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: "u", query: "q", color: "#000000", shape: "rect")], gitGlow: true,
-                   spotlight: true, slabsOnly: true),
+                   spotlight: true, slabsOnly: true, changes: [Change(tool: "t", args: ["k": .null])]),
         steps: [Step(title: "s", caption: "c", focus: "f", highlight: ["h"], openCode: OpenCode(path: "p", line: 1),
-                     flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")])])
+                     flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")], changes: [Change(tool: "t", args: ["k": .null])])])
 
     /// Names a person or an assistant might reach for, and the key that does it.
     static let didYouMean = ["hideUnmatched": "slabsOnly", "highlights": "highlight", "hops": "flow", "code": "openCode",
@@ -122,6 +168,7 @@ extension CodeFlowSpec {
     private static func unknownKeys(_ value: Any, known: Any, at path: String, into out: inout [String]) {
         if let obj = value as? [String: Any], let k = known as? [String: Any] {
             for key in obj.keys.sorted() {
+                if key == "args", path.hasSuffix("]") { continue }   // a change's arguments are its tool's to check (C8)
                 let here = path.isEmpty ? key : "\(path).\(key)"
                 guard let sub = k[key] else {
                     if obj[key] is NSNull { continue }   // an explicit null is "not given"

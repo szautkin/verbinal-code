@@ -34,7 +34,27 @@ extension AppActions {
         if m.lensActive { m.endLens(keep: false) }   // a new walk-through replaces the one on screen
         if ephemeral { m.beginLens(title: spec.title) }
         applyLens(spec.lens, ephemeral: ephemeral)
-        m.codeFlow = CodeFlowState(spec: spec)
+        // C8: the view's own changes, then every step's in turn once — a flow starts whole or not at all.
+        func abandon(_ why: String) -> String {
+            if ephemeral { m.endLens(keep: false) }
+            return fail("nothing shown — " + why)
+        }
+        if let changes = spec.lens?.changes, !changes.isEmpty {
+            let r = applyFlowChanges(changes)
+            if ToolOutcome.isFailure(r) { return abandon("lens.changes: " + String(r.dropFirst(ToolOutcome.failureMark.count))) }
+        }
+        let base = m.authoredState
+        if spec.steps.contains(where: { !($0.changes ?? []).isEmpty }) {
+            for (i, step) in spec.steps.enumerated() where !(step.changes ?? []).isEmpty {
+                let r = applyFlowChanges(step.changes!)
+                if ToolOutcome.isFailure(r) {
+                    m.restoreAuthored(base)
+                    return abandon("step \(i + 1)'s changes: " + String(r.dropFirst(ToolOutcome.failureMark.count)))
+                }
+            }
+            m.restoreAuthored(base)
+        }
+        m.codeFlow = CodeFlowState(spec: spec, base: base)
         showCodeFlowStep(0)
         let where_ = ephemeral ? "in a temporary view (nothing saved; the person can Keep or Exit)" : "with the lens applied for real"
         return "showing “\(spec.title)” — step 1 of \(spec.steps.count), \(where_). Steps: code_flow_step; finish: end_code_flow."
@@ -167,6 +187,15 @@ extension AppActions {
         flow.index = i
         m.codeFlow = flow
         let step = flow.spec.steps[i]
+        // C8: a step's board is the view's start plus every step's changes up to it — so ◀ goes back exactly and a
+        // saved flow replays the same.
+        if let base = flow.base, flow.spec.steps.contains(where: { !($0.changes ?? []).isEmpty }) {
+            m.restoreAuthored(base)
+            for s in flow.spec.steps[...i] where !(s.changes ?? []).isEmpty {
+                let r = applyFlowChanges(s.changes!)
+                if ToolOutcome.isFailure(r) { m.flashInfo("This step's changes no longer apply: " + String(r.dropFirst(ToolOutcome.failureMark.count))); break }
+            }
+        }
         if flow.spec.lens?.spotlight != false {
             let files = spotlightFiles(step)
             m.codeFlow?.spotlight = files.isEmpty ? nil : files   // a step about nothing in particular fades nothing
@@ -252,5 +281,12 @@ extension AppActions {
             return
         }
         _ = cameraFrame(id)
+    }
+
+    /// A flow's changes, applied as one batch — the same path as `apply_changes`, with the same checks.
+    func applyFlowChanges(_ changes: [CodeFlowSpec.Change]) -> String {
+        let registry = Dictionary(VerbinalTools.all(model: m).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        let steps: [[String: Any]] = changes.map { ["tool": $0.tool, "args": ($0.args ?? [:]).mapValues(\.any)] }
+        return applyChanges(["steps": steps], registry: registry)
     }
 }
