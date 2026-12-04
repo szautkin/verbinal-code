@@ -36,14 +36,28 @@ enum CodeFlowStore {
         return p
     }
 
-    /// Every saved flow, by slug (sorted). Unreadable files are skipped, not fatal.
-    static func list(root: String) -> [(slug: String, spec: CodeFlowSpec)] {
+    /// One saved file: its flow when it is a good one, else what is wrong with it. `json` is the file as written.
+    struct Entry {
+        let slug: String
+        let spec: CodeFlowSpec?
+        let json: [String: Any]?
+        let problem: String?
+    }
+
+    /// Every saved flow, by slug (sorted) — the broken ones too, each with its problem, so a file never just vanishes
+    /// from the list (Norman: an error you can see is one you can fix).
+    static func list(root: String) -> [Entry] {
         let dir = URL(fileURLWithPath: root).appendingPathComponent(folder)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        return names.filter { $0.hasSuffix(".json") }.sorted().compactMap { name in
+        return names.filter { $0.hasSuffix(".json") }.sorted().map { name in
+            let slug = String(name.dropLast(5))
             guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
-                  let spec = try? JSONDecoder().decode(CodeFlowSpec.self, from: data) else { return nil }
-            return (String(name.dropLast(5)), spec)
+                  let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                return Entry(slug: slug, spec: nil, json: nil, problem: "not a JSON object")
+            }
+            let problems = CodeFlowSpec.problems(in: raw)
+            let spec = problems.isEmpty ? try? JSONDecoder().decode(CodeFlowSpec.self, from: data) : nil
+            return Entry(slug: slug, spec: spec, json: raw, problem: problems.isEmpty ? nil : problems.joined(separator: "; "))
         }
     }
 

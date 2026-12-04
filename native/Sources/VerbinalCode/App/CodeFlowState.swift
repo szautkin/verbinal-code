@@ -56,3 +56,82 @@ struct CodeFlowState: Equatable {
     var canGoBack: Bool { index > 0 }
     var canGoOn: Bool { index + 1 < spec.steps.count }
 }
+
+// MARK: - checking a flow before it shows (A5)
+
+/// A flow says what it means or is refused whole (Pragmatic: crash early; NN/g #9: say what is wrong and how to fix it).
+/// Plain `Codable` DROPS keys it doesn't know, so `links: "flowonly"` or a field from a newer build did nothing and the
+/// tool still said "showing". The valid keys come from the model itself (`fullSample`, every field filled): one list.
+extension CodeFlowSpec {
+    static let links = ["flowOnly", "all"], viewModes = ["file", "function"]
+
+    /// Every field set — the source of the keys a flow may use, level by level. (`CodeFlowSpecCheckTests` keeps it full.)
+    static let fullSample = CodeFlowSpec(
+        title: "t",
+        lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: "u", query: "q", color: "#000000", shape: "rect")], gitGlow: true),
+        steps: [Step(title: "s", caption: "c", focus: "f", highlight: ["h"], openCode: OpenCode(path: "p", line: 1),
+                     flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")])])
+
+    /// Names a person or an assistant might reach for, and the key that does it.
+    static let didYouMean = ["hideUnmatched": "slabsOnly", "highlights": "highlight", "hops": "flow", "code": "openCode",
+                             "focusOn": "focus", "linkMode": "links", "mode": "viewMode"]
+
+    /// What is wrong with `json` as a flow, every problem at once; empty when it is fine.
+    static func problems(in json: [String: Any]) -> [String] {
+        let spec: CodeFlowSpec
+        do {
+            spec = try JSONDecoder().decode(CodeFlowSpec.self, from: JSONSerialization.data(withJSONObject: json))
+        } catch let DecodingError.keyNotFound(key, ctx) {
+            return ["missing `\(Self.path(ctx.codingPath + [key]))`"]
+        } catch let DecodingError.typeMismatch(type, ctx) {
+            return ["`\(Self.path(ctx.codingPath))` should be \(type)"]
+        } catch {
+            return ["not a code flow: \(error.localizedDescription)"]
+        }
+        var out: [String] = []
+        // Unknown keys: what the input has that the model, encoded back, does not.
+        let known = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.fullSample))) as? [String: Any] ?? [:]
+        Self.unknownKeys(json, known: known, at: "", into: &out)
+        // Values the type can't check.
+        if let l = spec.lens {
+            if let v = l.links, !links.contains(v) { out.append("lens.links is “\(v)” — use \(links.joined(separator: " or "))") }
+            if let v = l.viewMode, !viewModes.contains(v) { out.append("lens.viewMode is “\(v)” — use \(viewModes.joined(separator: " or "))") }
+            for (i, s) in (l.slabs ?? []).enumerated() {
+                if let v = s.shape, PlateShape(rawValue: v) == nil {
+                    out.append("lens.slabs[\(i)].shape is “\(v)” — use \(PlateShape.allCases.map(\.rawValue).joined(separator: ", "))")
+                }
+                if let c = s.color, !Self.isHex(c) { out.append("lens.slabs[\(i)].color is “\(c)” — use #RRGGBB") }
+            }
+        }
+        for (i, s) in spec.steps.enumerated() {
+            if let line = s.openCode?.line, line < 1 { out.append("steps[\(i)].openCode.line is \(line) — lines start at 1") }
+            for (j, h) in (s.flow ?? []).enumerated() where h.color.map(Self.isHex) == false {
+                out.append("steps[\(i)].flow[\(j)].color is “\(h.color ?? "")” — use #RRGGBB")
+            }
+        }
+        return out
+    }
+
+    static func isHex(_ s: String) -> Bool { s.count == 7 && s.hasPrefix("#") && BoardLayout.parseHexColor(s) != nil }
+
+    private static func unknownKeys(_ value: Any, known: Any, at path: String, into out: inout [String]) {
+        if let obj = value as? [String: Any], let k = known as? [String: Any] {
+            for key in obj.keys.sorted() {
+                let here = path.isEmpty ? key : "\(path).\(key)"
+                guard let sub = k[key] else {
+                    if obj[key] is NSNull { continue }   // an explicit null is "not given"
+                    var msg = "unknown key `\(here)` — valid \(path.isEmpty ? "at the top" : "in \(path)"): \(k.keys.sorted().joined(separator: ", "))"
+                    if let hint = didYouMean[key], k[hint] != nil { msg += " (did you mean `\(hint)`?)" }
+                    out.append(msg); continue
+                }
+                unknownKeys(obj[key]!, known: sub, at: here, into: &out)
+            }
+        } else if let arr = value as? [Any], let k = (known as? [Any])?.first {
+            for (i, v) in arr.enumerated() { unknownKeys(v, known: k, at: "\(path)[\(i)]", into: &out) }
+        }
+    }
+
+    private static func path(_ keys: [CodingKey]) -> String {
+        keys.reduce("") { s, k in k.intValue.map { "\(s)[\($0)]" } ?? (s.isEmpty ? k.stringValue : "\(s).\(k.stringValue)") }
+    }
+}

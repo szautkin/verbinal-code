@@ -10,7 +10,7 @@ import SwiftUI
 /// shows in a temporary view, so playing one never changes the layout (Norman: a safe action, freely tried).
 struct FlowsPanel: View {
     @ObservedObject var model: AppModel
-    @State private var flows: [(slug: String, spec: CodeFlowSpec)] = []
+    @State private var flows: [CodeFlowStore.Entry] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -28,7 +28,7 @@ struct FlowsPanel: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(flows, id: \.slug) { f in row(f.slug, f.spec) }
+                        ForEach(flows, id: \.slug) { f in row(f) }
                     }
                 }
             }
@@ -39,18 +39,33 @@ struct FlowsPanel: View {
         .onChange(of: model.repo?.root) { _, _ in reload() }
     }
 
-    private func row(_ slug: String, _ spec: CodeFlowSpec) -> some View {
-        HStack(spacing: 8) {
+    private func row(_ e: CodeFlowStore.Entry) -> some View {
+        let title = e.spec?.title ?? (e.json?["title"] as? String) ?? e.slug
+        return HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(spec.title).font(.callout.weight(.medium)).lineLimit(2)
-                Text("\(spec.steps.count) step\(spec.steps.count == 1 ? "" : "s") · \(slug).json").font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.callout.weight(.medium)).lineLimit(2)
+                if let spec = e.spec {
+                    Text("\(spec.steps.count) step\(spec.steps.count == 1 ? "" : "s") · \(e.slug).json").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    // A broken file stays in the list and says why (A5), instead of vanishing.
+                    Label(e.problem ?? "can't be read", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange).lineLimit(4)
+                        .help("\(e.slug).json: \(e.problem ?? "")")
+                }
             }
             Spacer(minLength: 6)
-            Button("Play") { _ = AppActions(model: model).playCodeFlow(slug) }
-                .controlSize(.small).help("Walk through “\(spec.title)” in a temporary view")
+            Button("Play") { play(e.slug) }
+                .controlSize(.small).disabled(e.spec == nil)
+                .help(e.spec == nil ? "Fix \(e.slug).json first" : "Walk through “\(title)” in a temporary view")
         }
         .padding(.vertical, 4)
-        .pointableItem(spec.title)
+        .pointableItem(title)
+    }
+
+    /// Play, and say so when it can't (the result used to be thrown away).
+    private func play(_ slug: String) {
+        let r = AppActions(model: model).playCodeFlow(slug)
+        if ToolOutcome.isFailure(r) { model.flashInfo(String(r.dropFirst(ToolOutcome.failureMark.count))) }
     }
 
     private func reload() { flows = model.repo.map { CodeFlowStore.list(root: $0.root) } ?? [] }

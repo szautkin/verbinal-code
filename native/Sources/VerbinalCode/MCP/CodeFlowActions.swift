@@ -16,6 +16,12 @@ extension AppActions {
     /// slabs and colours are real changes).
     func presentCodeFlow(_ args: [String: Any]) -> String {
         guard m.repo != nil else { return fail("no repo loaded") }
+        let modeName = args["mode"] as? String ?? "ephemeral"
+        guard ["ephemeral", "persist"].contains(modeName) else { return fail("nothing changed — mode is “\(modeName)”: use ephemeral or persist") }
+        // Every problem at once, before anything changes (A5): unknown keys, values no type can check.
+        let body = Self.flowBody(args)
+        let problems = CodeFlowSpec.problems(in: body)
+        guard problems.isEmpty else { return fail("nothing changed — this flow has \(problems.count) problem\(problems.count == 1 ? "" : "s"): " + problems.joined(separator: "; ")) }
         let spec: CodeFlowSpec
         do { spec = try Self.codeFlowSpec(from: args) } catch { return fail("not a code flow: \(error.localizedDescription)") }
         guard !spec.steps.isEmpty else { return fail("a code flow needs at least one step") }
@@ -24,7 +30,7 @@ extension AppActions {
         guard unknown.isEmpty else {
             return fail("nothing changed — these ids are not on the board: \(unknown.joined(separator: ", ")). Ids: file:<path>, fn:<id>, dir:<folder>, slab:<name>, base:<folder>")
         }
-        let ephemeral = (args["mode"] as? String ?? "ephemeral") != "persist"
+        let ephemeral = modeName != "persist"
         if m.lensActive { m.endLens(keep: false) }   // a new walk-through replaces the one on screen
         if ephemeral { m.beginLens(title: spec.title) }
         applyLens(spec.lens)
@@ -77,25 +83,32 @@ extension AppActions {
     /// `list_code_flows`: the walk-throughs saved in this repository.
     func listCodeFlows() -> String {
         guard let root = m.repo?.root else { return fail("no repo loaded") }
-        return json(["flows": CodeFlowStore.list(root: root).map { ["slug": $0.slug, "title": $0.spec.title, "steps": $0.spec.steps.count] }])
+        return json(["flows": CodeFlowStore.list(root: root).map { e -> [String: Any] in
+            var d: [String: Any] = ["slug": e.slug, "title": e.spec?.title ?? e.slug, "steps": e.spec?.steps.count ?? 0]
+            if let p = e.problem { d["problem"] = p }   // listed, not hidden: a broken file says what is wrong with it
+            return d
+        }])
     }
 
     /// `play_code_flow`: a saved walk-through, shown in a temporary view — the same as presenting it.
     func playCodeFlow(_ slug: String) -> String {
         guard let root = m.repo?.root else { return fail("no repo loaded") }
-        guard let spec = CodeFlowStore.load(slug: slug, root: root) else { return fail("no saved flow “\(slug)” — list_code_flows") }
-        guard let data = try? JSONEncoder().encode(spec),
-              let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return fail("could not read “\(slug)”") }
-        return presentCodeFlow(args)
+        guard let entry = CodeFlowStore.list(root: root).first(where: { $0.slug == slug }) else { return fail("no saved flow “\(slug)” — list_code_flows") }
+        guard let raw = entry.json else { return fail("“\(slug)” can't be played — \(entry.problem ?? "unreadable")") }
+        return presentCodeFlow(raw)   // the file as written, so its own problems are named, not dropped by a re-encode
     }
 
     // MARK: - the parts
 
     static func codeFlowSpec(from args: [String: Any]) throws -> CodeFlowSpec {
+        try JSONDecoder().decode(CodeFlowSpec.self, from: JSONSerialization.data(withJSONObject: flowBody(args)))
+    }
+
+    /// The flow itself: the call's arguments without the tool's own (`mode`, `why`).
+    static func flowBody(_ args: [String: Any]) -> [String: Any] {
         var body = args
         body.removeValue(forKey: "mode"); body.removeValue(forKey: "why")
-        let data = try JSONSerialization.data(withJSONObject: body)
-        return try JSONDecoder().decode(CodeFlowSpec.self, from: data)
+        return body
     }
 
     /// Every id the flow names that `resolves` rejects, in order, once each.
