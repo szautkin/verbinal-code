@@ -118,6 +118,20 @@ final class CodeFlowTests: XCTestCase {
         XCTAssertTrue(m.overlay.slabs.first { $0.id == mine }!.enabled)
     }
 
+    /// QA2-03: while a walk-through says flowOnly, a selection lights no arcs — only the flow's hops move.
+    func testFlowOnlyDrawsTheSelectionWithoutItsArcs() {
+        let seg = LineSeg(a: .zero, b: SIMD3<Float>(1, 0, 0), color: SIMD3<Float>(1, 1, 1))
+        let links = ["file:parse/Parser.swift": [seg, seg]]
+        XCTAssertEqual(BoardViewport.selectionLinks("file:parse/Parser.swift", flowOnly: false, links: links).count, 2)
+        XCTAssertTrue(BoardViewport.selectionLinks("file:parse/Parser.swift", flowOnly: true, links: links).isEmpty)
+        let m = model()
+        XCTAssertFalse(m.flowOnlyLinks)
+        _ = AppActions(model: m).presentCodeFlow(flow)   // its lens says flowOnly
+        XCTAssertTrue(m.flowOnlyLinks)
+        _ = AppActions(model: m).endCodeFlow(keep: false)
+        XCTAssertFalse(m.flowOnlyLinks, "the selection's arcs come back with Exit")
+    }
+
     /// GIT-04: a flow can turn the git glow on ("what this branch touches"); Exit gives the person their setting back.
     func testAFlowCanShowTheGitGlowAndExitRestoresIt() {
         let m = model()

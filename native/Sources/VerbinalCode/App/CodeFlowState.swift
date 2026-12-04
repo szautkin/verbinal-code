@@ -135,3 +135,8 @@ extension CodeFlowSpec {
         keys.reduce("") { s, k in k.intValue.map { "\(s)[\($0)]" } ?? (s.isEmpty ? k.stringValue : "\(s).\(k.stringValue)") }
     }
 }
+
+extension AppModel {
+    /// A walk-through on screen asked that only its own hops be drawn (`lens.links: flowOnly`).
+    var flowOnlyLinks: Bool { codeFlow?.spec.lens?.links == "flowOnly" }
+}

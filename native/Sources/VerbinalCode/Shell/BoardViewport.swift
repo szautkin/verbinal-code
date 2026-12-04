@@ -381,9 +381,11 @@ struct BoardViewport: NSViewRepresentable {
             r.setGitCodes(GitGlowStyle.boardCodes(history: highlightedFiles, working: m.gitWorking, style: m.gitGlow))
         }
         // Focus: the selected file/function's links go bold+bright; everything else dims.
-        if coord.appliedSelectionID != selectedID {
+        let flowOnly = m.flowOnlyLinks
+        if coord.appliedSelectionID != selectedID || coord.appliedFlowOnly != flowOnly {
             coord.appliedSelectionID = selectedID
-            let segs = selectedID.flatMap { coord.linksBySelectable[$0] } ?? []
+            coord.appliedFlowOnly = flowOnly
+            let segs = Self.selectionLinks(coord, selectedID, flowOnly: flowOnly)
             if let dev = coord.device { coord.selectionEdges?.setSegments(segs, device: dev) }
             // Ambient wiring stays subtle by default; on selection the rest fades further so the
             // focused links stand out. (Hundreds of import/beam links at full strength were a mess.)
@@ -461,6 +463,15 @@ struct BoardViewport: NSViewRepresentable {
         }
         let raw = NodeID.filePath(id) ?? NodeID.functionID(id) ?? id
         return (r.focusBox(forID: id) ?? r.focusBox(forID: raw)).map(top)
+    }
+
+    /// The arcs a selection lights: its own links — none while a walk-through says `flowOnly` (QA2-03: dozens of pale
+    /// selection arcs competed with the flow's own hops). The rim still marks what is selected.
+    static func selectionLinks(_ coord: Coordinator, _ id: String?, flowOnly: Bool) -> [LineSeg] {
+        selectionLinks(id, flowOnly: flowOnly, links: coord.linksBySelectable)
+    }
+    nonisolated static func selectionLinks(_ id: String?, flowOnly: Bool, links: [String: [LineSeg]]) -> [LineSeg] {
+        flowOnly ? [] : id.flatMap { links[$0] } ?? []
     }
 
     /// Feed the ambient EdgePass only the links whose kind is visible (per-kind declutter), or none when
@@ -554,7 +565,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.previewBaseLinks = Self.ambientLinks(coord, show: m.showLinks, hidden: Self.hiddenAmbientKinds(m.hiddenLinkKinds))
             coord.previewBaseDecals = coord.currentDecals
             coord.previewBaseGlows = coord.plateGlow?.glows
-            coord.previewBaseSelLinks = coord.appliedSelectionID.flatMap { coord.linksBySelectable[$0] } ?? []
+            coord.previewBaseSelLinks = Self.selectionLinks(coord, coord.appliedSelectionID, flowOnly: coord.appliedFlowOnly)
             if let dev = coord.device {
                 coord.selectionOutline?.setSegments([], device: dev)   // drop the cages — the rebuild re-applies
                 coord.cycleHighlight?.setSegments([], device: dev)     // magenta (diagnostics) cages likewise
@@ -1011,6 +1022,7 @@ struct BoardViewport: NSViewRepresentable {
         var appliedRepoRoot: String?   // frame the camera once per repo, not per version bump
         var linksBySelectable: [String: [LineSeg]] = [:]
         var appliedSelectionID: String?
+        var appliedFlowOnly = false            // a walk-through's `flowOnly` drew the selection without its arcs
         var appliedSelection: Set<String> = []
         var appliedGroupsSig: String?
         var segmentsByKind: [LinkKind: [LineSeg]] = [:]
