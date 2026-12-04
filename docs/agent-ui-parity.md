@@ -227,7 +227,8 @@ means no tool does it, on purpose — the reason is given.
 | Minimap — click or drag to move | `camera_pan`, `camera_frame` | view |
 | Names on the board (View ▸ Overlays ▸ Names on the Board) — channels, packages, landmark files | `get_current_view`, `list_ui_targets` | read |
 | The walk-through bar — a temporary view: Keep · Exit | `present_code_flow`, `end_code_flow` | view (temporary); change: Layout & islands for `mode: persist` and `keep: true` |
-| The walk-through bar — ◀ · Play · ▶ (⌥⌘← / ⌥⌘→) | `code_flow_step` | view |
+| The walk-through bar — ◀ · Play · ▶ (⌥⌘← / ⌥⌘→); each step seen from its own direction, turned clear of what would block it | `code_flow_step` (its answer says where the step is seen from; `get_current_view.codeFlow.view` how much it sees) | view |
+| The walk-through bar — the camera button, “Use this view for this step” | `code_flow_step(use_current_view: true)`; a flow's `steps[].camera {azimuth, elevation}` | view |
 | The walk-through bar — Save (into .verbinal-code/flows) | `save_code_flow` | change: New files (an existing flow named by `slug`: Overwrite) |
 | Flows tab — the saved walk-throughs, Play | `list_code_flows`, `play_code_flow` | read; view |
 | The git glow on changed files and functions, its legend pill, the file card's state line | `get_git_status` | read |

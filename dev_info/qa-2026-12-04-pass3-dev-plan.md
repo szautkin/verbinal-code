@@ -347,7 +347,105 @@ About 18 days in all. The P1s (QA3-01, -02, -05, -06) are done by the end of C.
 
 ---
 
-## 11. Status
+## 11. Status — complete (2026-12-04)
+
+Every item above is built, tested and committed on feat/scene-graph — **locally only**: nothing pushed (the GitHub
+Actions minutes are out). 19 commits for this plan, 310a8cc … d6bd1e1, and this status (see `git log c77b9cb..`).
+
+**Final checks:**
+- Full suite: 1,272 tests, 0 failures (19 skips: the opt-in benchmarks and large-repository tests).
+- The pre-push gate, run by hand: native tests, ParserKit tests, no tree-sitter in the binary, release perf budgets —
+  all green.
+- The Xcode app scheme builds with all of it.
+- The on-screen pointer harness: **54 pass, 0 fail**, with 10 new checks for this plan's controls, found by their
+  hand tags and pointed at as the person sees them: an island's name pill (`island.<key>`, spoken "Pointer slab,
+  1 file · 1 LOC"), the selection pill that opens its list (`board.selection`), the git pill that opens its files
+  (`board.git`), the board's key (`board.key`), the walk-through bar's whole title and its "Use this view for this
+  step" button (`codeflow.useView`), and `code_flow_step(use_current_view:)`.
+- `run_qa_scene.py --flow` on all four fixtures — **every step of every one sees all of its subject**, and after Exit
+  the scene's slabs and the whole layout are back exactly:
+  - `clean-arch-3-tiers` (pass 3): 24 / 0 — presents (it was refused), check_dependencies 174 rows, 174 distinct;
+  - `story-5w1h` (pass 3): 45 / 0 — steps 1–8 at 100 %, step 1 the same pose after step 6;
+  - `mvc-architecture-view` (pass 2's, the tester's): 26 / 0;
+  - `layered-recipe-this-repo` (pass 2's): 27 / 0 — 113 break rows, 113 distinct.
+  Captures: `qa_test/out/pass3-final-*`; before any fix: `qa_test/out/pass3-before-*`.
+
+### Before and after
+
+| What | Before (Phase 0) | After |
+| :-- | :-- | :-- |
+| QA3-01 | clean-arch refused: "Analysis" ambiguous | presents; `lens.changes` places the view's own "Analysis"; the step's focus, spotlight and hop ends aim at it (A1) |
+| QA3-05, in order | step 3 19 %, step 4 0 %, step 8 90 %; one fixed angle | every step of both fixtures 100 % (C2, C3) |
+| QA3-05, 1 → 6 → 1 | step 1 framed elsewhere the second time (and the first time 30 units off) | the same pose both times, on its file (C1) |
+| QA3-06 | 7 of 16 names clipped (up to 44 px a side) | none: no ink within 8 px of a caption's edge, for any name (A2) |
+| QA3-02 | 8 of the story's raised names printed in the air | none in the air; every island named by its pill at its own height (B1, B2) |
+| QA3-03 | (not reachable) | 174 rows, 174 distinct; "N file pairs · M calls" (A3) |
+| X-1 stacked | not said | stacked islands whose packages reach into the buildings below are rung amber and named in words ("…'s packages reach into …'s buildings by …"), and the key says what the ring means (C4, E4) |
+
+**Compared with the report's three captures** (same scenes, rebuilt as fixtures — `qa_test/out/pass3-final-*`):
+
+| The report's capture showed | Now |
+| :-- | :-- |
+| Clean Architecture step 1 (`qa_pass3_clean_arch.png`): the bar's title cut at "(3 Tie…" over an empty board | The whole title on one line; the bar as wide as it needs, up to the board |
+| …no island named anywhere on the board | Every island in sight named by a pill with its numbers ("MCP Adapter · 32 files · 8.0k LOC"), the ones outside the step faded, a red mark on those that break a rule |
+| …"2 selected", "1 new", "Slabs only · 12 islands hidden" — read-only | "2 selected ⌄" and the git pill open their lists; "Slabs only · 5 slabs (143 files) · 14 hidden (515 files)"; a key top right: the three heights and what stands at each, the beaded hop, the fade, the collision ring |
+| The 5W+1H story, step 6 (`qa_pass3_story_step6.png`): the upper tier's black package discs standing in the lower tier's buildings | Other islands' packages folded away under the spotlight; the step's own island keeps its packages; the stacked pairs rung and named |
+| (The report) stepping 1 → 6 → 1 swung the camera behind an underground disc | Step 1 looks the same however it is reached, and sees all of its files |
+| The name bleeding onto the slab below (`qa_pass3_decal_clip_bleed.jpg`): "IUMAN UI SHELI" across App Orchestrator | No name in the air; with water lettering turned on, names are whole, mipmapped, on the water only |
+
+| Item | Commit | Evidence |
+| :-- | :-- | :-- |
+| 0 · scenes + StepView | 310a8cc | Both fixtures rebuilt; `get_current_view.codeFlow.view` measured every number in the table above before any fix. |
+| A1 · QA3-01, X-3 | 074cd0f | A view slab named like a saved one: `lens.changes`, focus, hop ends and spotlight all reach the view's; two on the board still fail, naming both. |
+| A2 · QA3-06 | 2f731cd | Four long names, no ink within 8 px of the edge (27 and 44 px were cut); caption textures carry mipmaps. |
+| A3 · QA3-03 | 8210bef | Three calls over one pair → one row ×3; the panel says "2 file pairs · 4 calls". |
+| A4 · QA3-04 | 81d09ee | `code` → a code run without its backticks; a caption's link is text; the 70-character title fits a 748-pt bar. |
+| A5 · X-2 | 24a11bd | A view hides the underground; Exit gives it back (and a person's own hidden tier stays hidden). |
+| A6 · QA3-07 | 4a7cf5c | `under: [a, b]` claims both; one folder re-encodes byte for byte; `under: 5` / `["a", 5]` named; "src/rendr" → "did you mean src/render". |
+| B1 · spec A | 2494883, e99e917 | One pill per island, at its own height, on the rim nearest the viewer; a 30-character name fits; hidden islands have none; a covered rim tries the others; the step's islands first. |
+| B2 · QA3-02 | 4220f6e | A slab raised to 16, or tipped, prints no name; one on the water keeps it; off by default. |
+| C1 · QA3-05, X-4 | 76334fd | 1 → 2 → 1 lands on the same pose after the person orbits away; a step waits for its board. |
+| C2 · QA3-05 | 936a93f | A plate across the line of sight: the view turns until it sees everything; a step's own camera is kept and the block reported. |
+| X-5 | 6b418c0 | Two islands stacked over each other: each owns the packages hanging under it. |
+| C3 · QA3-05 | bdcd01f | GPU: under the spotlight another island's package leaves its spot to what is behind it; the step's island keeps its own; folded ones can't be picked. |
+| C4 · X-1 | 822f9ff | Packages 6 deep over 2-tall buildings, 7 apart → "reach into … by 1.0"; 20 apart, or no packages, or the underground off → clear; ⇧-drag snaps just clear; the five recipes stand clear. |
+| D1 · spec B | a488515 | Files, functions, lines, git, breaks, cycles inside, landmarks and connections on a fixture; `list_islands(ids:, detail:)` gives the same. |
+| D2 · spec B | bbc6165 | Base and slab, one card; pinned taller than hovered and under 600 pt; Explain's rules and "Copy for an assistant". |
+| E1–E4 · spec C, D | d6bd1e1 | The selection's rows (a function at its line), git groups by state, the slabs-only counts, the key's lines for rules on/off, heights, a walk-through; get_current_view's `key`. |
+
+**Decisions, as taken:** §10's eight defaults, all as written.
+
+**Where the build differs from the plan, and why — every one:**
+- **A2:** the canvas is 1024 × 512 (2:1), not a narrower strip: one-to-two-letter names keep the size they had.
+- **A3:** `check_dependencies`'s `files` changed shape — `{from, to, calls}` objects instead of "a → b" strings. The
+  tool's description says so; nothing in the app read the strings.
+- **A6:** the folder check covers create_group, update_slab and a walk-through's slabs too, and the Slabs panel
+  refuses a folder with no files the same way (with the suggestion). `find_nodes` keeps its single `under`.
+- **A1:** `slab:<name>` now names only a slab and `base:<name>` only a base (before, either prefix searched both).
+- **B1:** the pill's numbers come from one pass over every island (`islandPillInfo`), not from D1's summary per
+  island — a summary per island per build would walk the repository once per island. Same partition, same rule
+  breaks, so the numbers agree. An island whose whole rim is covered by an island above it (clean-arch step 1:
+  App Controller under MCP Adapter) has no pill: a name over a covered island misled (pass-3 capture).
+- **B2:** the setting lives in the toolbar's Overlays menu beside "Names on the Board" (there is no Settings ▸ Board),
+  not in Settings. The Tier-0 preview (a very large repository while it loads) still letters names on the water: it
+  has no model to make pills from yet. The planned GPU snapshot ("the slab below is unchanged") was not written — the
+  model test proves no name is emitted above the water, which is the cause.
+- **C1:** X-4 (found in Phase 0) is fixed here: a step frames once the board it shows is current.
+- **C3:** the package NAMES on the water go with the packages under any spotlight (the existing rule already took
+  package names off the board's labels under a spotlight).
+- **C4:** reach uses file-view building heights and ignores sky channels (slender, and folded under the spotlight).
+  Only placed slabs collide, as in pass 2; automatic islands are moved clear instead.
+- **D1:** a landmark is measured by the calls or imports touching the file (from the analysis) — the board labels'
+  count of drawn links needs a built board, which tools don't have; the same idea. "Cycles inside" are the cycles
+  among the island's own files (the call graph cut to its inside), not components that run through neighbours.
+- **D2:** `PlateCard.swift` now holds `IslandCard` (the file name kept for history).
+- **E4:** the key sits top right, not bottom right: the bottom has the minimap and the walk-through bar, now as wide as
+  its title. Names on the board keep clear of it.
+- **F:** the pointer harness checks the pills and the key by their hand tags and pointing, not by opening their
+  popovers (that needs a click the harness doesn't synthesize); the lists' rows are checked in-process.
+
+**Found and fixed along the way:** X-4 and X-5 (above); an island's pill sat on the island over it, and took that
+island's own spot (e99e917); the server's argument check skipped any schema whose `type` was a list (fixed in A6).
 
 ### Phase 0 — today's numbers, before any fix (2026-12-04)
 
@@ -372,5 +470,5 @@ island's plates, buildings, packages and channels).
   the board it shows is in.
 - **X-5 · A package or channel belongs to the first island whose footprint holds it, at any height**
   (`BoardScene.swift:245-253`). With islands stacked, an upper island's packages can count as the lower one's: a drag
-  of the upper island leaves them behind, and the spotlight (C3) would fold the wrong ones. In C4: the nearest plate
-  above a package (below a channel) owns it.
+  of the upper island leaves them behind, and the spotlight (C3) would fold the wrong ones. Fixed with C3 (6b418c0):
+  the nearest plate above a package (below a channel) owns it.

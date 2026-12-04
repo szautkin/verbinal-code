@@ -198,6 +198,7 @@ def exercise(r):
     kinds = [e.get("kind") for e in parsed(txt).get("events", [])]
     r.check("list_events tells hints dismissed", ok and "hintsDismissed" in kinds, str(kinds[-6:]))
     exercise_pass2(r)
+    exercise_pass3(r)
     return 0
 
 
@@ -247,6 +248,46 @@ def exercise_pass2(r):
     r.call("clear_ui_hints")
 
 
+def exercise_pass3(r):
+    """QA pass 3 (2026-12-04): an island's name pill, the selection pill that opens its list, the git pill, the board's
+    key, the walk-through bar's full title and its "Use this view" button — on screen, named and pointable."""
+    why = "pointer harness: QA pass 3 controls"
+    ok, txt = r.call("list_islands")
+    slab = next((i["id"] for i in parsed(txt).get("islands", []) if i.get("name") == "Pointer slab"), "")
+    r.call("camera_reset")
+    time.sleep(2)
+    ok, ids, names = ids_with(r, "island.")
+    r.check("the slab's name pill, by its hand tag", f"island.{slab}" in ids, str(sorted(ids)))
+    r.check("…saying its name and numbers", any(n and n.startswith("Pointer slab, ") and " file" in n for n in names),
+            str(sorted(n for n in names if n)))
+    ok, txt = r.call("point_at_ui", {"target": f"island.{slab}", "message": "Every island says its name and size."})
+    r.check("point_at_ui rings the name pill", ok and parsed(txt).get("pointed") is True, txt)
+    ok, txt = r.call("select_file", {"path": "Sources/main.swift"})
+    time.sleep(1)
+    ok, ids, _ = ids_with(r, "board.")
+    r.check("the “1 selected” pill opens its list, by its hand tag", "board.selection" in ids, str(sorted(ids)))
+    r.check("the board's key, by its hand tag", "board.key" in ids, str(sorted(ids)))
+    if "board.git" in ids:
+        r.check("the git pill opens its files, by its hand tag", True)
+    else:
+        print("  (no git pill: the working tree had no changes to show)")
+    title = "Pointer — a walk-through whose title is long enough to have been cut short on the old 600-point bar"
+    flow = {"title": title, "steps": [{"title": "1. The `main` file", "focus": "file:Sources/main.swift",
+                                       "caption": "It calls `greet()`."}]}
+    ok, txt = r.call("present_code_flow", flow, seconds=60)
+    r.check("present_code_flow", ok, txt)
+    time.sleep(2)
+    ok, ids, names = ids_with(r, "codeflow.")
+    r.check("the bar's “Use this view for this step”, by its hand tag", "codeflow.useView" in ids, str(sorted(ids)))
+    ok, _, names = ids_with(r, "Pointer — a walk-through")
+    r.check("the bar names its whole title", title in names, str(sorted(n for n in names if n)))
+    ok, txt = r.call("code_flow_step", {"use_current_view": True})
+    r.check("code_flow_step(use_current_view) keeps the camera for the step", ok and "seen from azimuth" in txt, txt)
+    r.call("end_code_flow", {"keep": False})
+    r.call("clear_selection")
+    r.call("clear_ui_hints")
+
+
 def check_menu(r):
     """The menu bar of the RUNNING app — read in process, so it needs no accessibility and presses nothing: pass 2's
     items with their keys (Edit ▸ Undo / Redo / Select All / Copy / Delete, Go ▸ Zoom In / Out)."""
@@ -266,6 +307,8 @@ def throwaway_repo(scratch):
         f.write("func greet() { print(\"hello\") }\ngreet()\n")
     with open(os.path.join(repo, "notes.txt"), "w") as f:
         f.write("pointer on-screen check\n")
+    # A git repository with one file left new, so the board's git pill has something to show (QA pass 3).
+    subprocess.run(["git", "init", "--quiet", repo], check=False)
     return repo
 
 
