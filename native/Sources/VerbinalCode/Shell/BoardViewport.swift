@@ -379,6 +379,9 @@ struct BoardViewport: NSViewRepresentable {
             // A commit picked in History is shown in the same glow (steady amber) — it replaces the working tree's
             // while it is up, as a deliberate look back; the working glow returns when History lets go.
             r.setGitCodes(GitGlowStyle.boardCodes(history: highlightedFiles, working: m.gitWorking, style: m.gitGlow))
+            // A walk-through step keeps its own files lit; the rest fades (B3) — a cut under Reduce Motion.
+            r.spotlightCuts = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            r.setSpotlight(m.codeFlow?.spotlight)
         }
         // Focus: the selected file/function's links go bold+bright; everything else dims.
         let flowOnly = m.flowOnlyLinks

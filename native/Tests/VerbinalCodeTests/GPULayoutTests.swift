@@ -21,11 +21,12 @@ final class GPULayoutTests: XCTestCase {
     func testGPUUniformsLayout() {
         // base 240 + atmosphere 5×float4(80) + 3-point lighting 3×float4(48) + focusRect 1×float4(16) + appearance 1×float4(16)
         // + git glow 4×float4(64)
-        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 464)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.stride, 480)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitUnstaged) ?? -1, 400)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitStaged) ?? -1, 416)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitUntracked) ?? -1, 432)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.gitParams) ?? -1, 448)
+        XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.spotlight) ?? -1, 464)   // B3, appended
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.focusRect) ?? -1, 368)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.appearance) ?? -1, 384)
         XCTAssertEqual(MemoryLayout<GPUUniforms>.offset(of: \.lightDir) ?? -1, 64)

@@ -223,36 +223,43 @@ fragment float4 fmain(VOut in [[stage_in]],
         float rimG = pow(1.0 - ndv, 2.2);
         rgb += st.rgb * (0.16 + rimG * 0.9) * (gitCode == 5 ? 1.0 : u.gitParams.x) * breathe * st.w;
     }
+    // SPOTLIGHT (B3): while a walk-through step is up, what it isn't about fades toward a dim grey — the eye follows
+    // the contrast to the step's own files. Bit 8 marks those glyphs; the amount eases in and out.
+    if ((in.flags & 0x100u) != 0u && u.spotlight.x > 0.0) {
+        float l = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        rgb = mix(rgb, float3(l) * u.spotlight.y, u.spotlight.x);
+    }
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
-    // Interaction highlight — a VALUE, not a bitmask (states are mutually exclusive per instance):
+    // Interaction highlight — a VALUE in the low byte, not a bitmask (states are mutually exclusive per instance):
     //   1 = selected · 2 = drop-target island · 3 = dragged glyph, valid drop · 4 = dragged glyph, will snap back
     //   · 5 = hovered (cursor is on it).
-    if (in.flags == 1u) {
+    uint state = in.flags & 0xFFu;
+    if (state == 1u) {
         // SELECTION: a cyan Fresnel RIM (edge-light) so it reads on a bright/emissive box as well as a dark one —
         // a plain albedo brighten washed out on hot glyphs (you couldn't tell what was selected).
         float rim = pow(1.0 - ndv, 2.5);
         float3 c = float3(0.25, 1.0, 0.85);
         rgb = mix(rgb, c, rim * 0.6); rgb += c * 0.18;
-    } else if (in.flags == 2u) {
+    } else if (state == 2u) {
         // DROP-TARGET island (right-click / drag destination): green so it never reads like the cyan selection.
         float3 c = float3(0.2, 1.0, 0.45);
         rgb = mix(rgb, c, 0.32); rgb += c * 0.22;
-    } else if (in.flags == 3u) {
+    } else if (state == 3u) {
         // dragged glyph, VALID drop (over a capturable island): green — "this will land here".
         float rim = pow(1.0 - ndv, 2.0);
         float3 c = float3(0.2, 1.0, 0.45);
         rgb = mix(rgb, c, 0.3 + rim * 0.4); rgb += c * 0.25;
-    } else if (in.flags == 4u) {
+    } else if (state == 4u) {
         // dragged glyph, INVALID drop (no capturable island under it → would snap back): red.
         float rim = pow(1.0 - ndv, 2.0);
         float3 c = float3(1.0, 0.3, 0.3);
         rgb = mix(rgb, c, 0.3 + rim * 0.4); rgb += c * 0.25;
-    } else if (in.flags == 5u) {
+    } else if (state == 5u) {
         // HOVER: a faint white edge-light — instant "the cursor is on THIS". Deliberately quieter than the
         // cyan selection (additive rim only, no fill tint) so sweeping the board reads as a whisper, not a glow.
         float rim = pow(1.0 - ndv, 3.0);
         rgb += float3(0.9, 0.98, 1.0) * rim * 0.5;
-    } else if (in.flags == 6u) {
+    } else if (state == 6u) {
         // COMMAND-FLASH ("order landed"): a real PULSE — a bright pop decaying over ~0.6s with two quick
         // throbs riding the ease-out — not the drop-target's steady green. Phase = scene time − flash start.
         float t = saturate((u.params0.x - u.appearance.w) / 0.6);

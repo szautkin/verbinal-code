@@ -22,6 +22,7 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
         var links: String?             // "flowOnly" hides the board's links so the flow's own read alone
         var slabs: [LensSlab]?
         var gitGlow: Bool?             // show what is changing in git (e.g. "what my branch touches") — Exit restores the person's setting
+        var spotlight: Bool?           // false: don't fade what a step is not about (on by default)
     }
     struct Hop: Codable, Equatable, Sendable {
         var from: String
@@ -51,6 +52,8 @@ struct CodeFlowState: Equatable {
     var spec: CodeFlowSpec
     var index: Int = 0
     var playing = false
+    /// The files the step on screen is about — what the board keeps lit while the rest fades (B3); nil = no spotlight.
+    var spotlight: Set<String>?
 
     var step: CodeFlowSpec.Step? { spec.steps.indices.contains(index) ? spec.steps[index] : nil }
     var canGoBack: Bool { index > 0 }
@@ -68,7 +71,8 @@ extension CodeFlowSpec {
     /// Every field set — the source of the keys a flow may use, level by level. (`CodeFlowSpecCheckTests` keeps it full.)
     static let fullSample = CodeFlowSpec(
         title: "t",
-        lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: "u", query: "q", color: "#000000", shape: "rect")], gitGlow: true),
+        lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: "u", query: "q", color: "#000000", shape: "rect")], gitGlow: true,
+                   spotlight: true),
         steps: [Step(title: "s", caption: "c", focus: "f", highlight: ["h"], openCode: OpenCode(path: "p", line: 1),
                      flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")])])
 

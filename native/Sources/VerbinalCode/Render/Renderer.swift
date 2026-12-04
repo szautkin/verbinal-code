@@ -268,6 +268,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             advanceMorph(now: morphStart)   // seat matched picks at their OLD spot before the first frame shows
         }
         applyGitCodes()   // a fresh board carries no git state of its own: put the glow back on it
+        spotOut = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about
     }
 
     /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
@@ -278,6 +279,53 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     private static let gitOffset = MemoryLayout<GPUInstance>.offset(of: \GPUInstance.git)!
+
+    // MARK: spotlight (B3) — what a walk-through step is not about fades out
+
+    /// The files a walk-through step is about (nil: no spotlight). Their glyphs — files, or the functions in them — keep
+    /// their look; every other glyph, package and channel fades toward a dim grey (bit 8 of its flags, eased by
+    /// `spotAmount`). Island plates stay: they are where things are.
+    private(set) var spotlight: Set<String>?
+    private var spotOut: Set<Int> = []        // pick indices marked outside
+    private var spotTarget: Float = 0, spotAmount: Float = 0
+    /// Under Reduce Motion the spotlight cuts instead of easing.
+    var spotlightCuts = false
+    static let spotOutBit: UInt32 = 0x100
+    static let spotFloor: Float = 0.22        // the brightness what is outside fades to
+
+    func setSpotlight(_ files: Set<String>?) {
+        guard files != spotlight else { return }
+        spotlight = files
+        spotTarget = files == nil ? 0 : 1
+        if spotlightCuts { spotAmount = spotTarget }
+        applySpotlight()
+    }
+
+    /// Whether pick `e` is outside the spotlight `files`.
+    nonisolated static func isOutside(_ target: HoverTarget, of files: Set<String>) -> Bool {
+        switch target {
+        case .file(let p): return !files.contains(p)
+        case .function(let f): return !files.contains(f.filePath)
+        case .package, .channel: return true
+        case .base: return false
+        }
+    }
+
+    private func applySpotlight() {
+        // While fading out, keep the marks so the fade is visible; they clear when the amount reaches 0 (advance).
+        var next = Set<Int>()
+        if let files = spotlight {
+            for (i, e) in picks.enumerated() where Self.isOutside(e.target, of: files) { next.insert(i) }
+        } else if spotAmount > 0.001 {
+            next = spotOut
+        }
+        let changed = next.symmetricDifference(spotOut)
+        spotOut = next
+        for i in changed where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
+    }
+
+    /// The interaction state an instance shows now (hover over the base state).
+    private func currentFlag(at i: Int) -> UInt32 { hoverGlobals.contains(i) ? 5 : baseFlag(at: i) }
 
     private func applyGitCodes() {
         for e in picks {
@@ -463,7 +511,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // Silicon — so the GPU reads either the old or new flag, never a torn value. Worst case is one
     // frame of stale glow on a click, which is imperceptible; no other instance field is touched.
     private static let flagsOffset = MemoryLayout<GPUInstance>.offset(of: \.flags)!   // SSOT, not a magic 84
-    private func writeFlag(_ value: UInt32, at gi: Int) {
+    private func writeFlag(_ state: UInt32, at gi: Int) {
+        let value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
         let bound = groups[e.shape]?.count ?? 0
@@ -815,6 +864,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         lastDrawTime = now
         if flashEnd > 0, now >= flashEnd { clearIslandFlash() }   // the command-flash self-clears after its pulse
         focusDim += (focusTarget - focusDim) * (1 - exp(-12 * dt))   // ease the dim of the unselected plates (~0.3s at any fps)
+        if spotAmount != spotTarget {   // the spotlight eases the same way; once fully off, its marks come off too
+            spotAmount = spotlightCuts ? spotTarget : spotAmount + (spotTarget - spotAmount) * Float(1 - exp(-8 * dt))
+            if abs(spotAmount - spotTarget) < 0.002 { spotAmount = spotTarget }
+            if spotAmount == 0, spotlight == nil, !spotOut.isEmpty { applySpotlight() }
+        }
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
@@ -1038,6 +1092,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
         targets.ensure(size: size)
         focusDim = focusTarget   // settle the focus dim instantly for snapshots (no live easing here)
+        spotAmount = spotTarget
         updateLighting()         // resolve the key dir (headlight follows the camera) + shadow frustum
         let ubuf = uniformBuffers[0]
         writeUniforms(into: ubuf)
@@ -1277,6 +1332,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.gitStaged    = SIMD4<Float>(lin(g.staged), g.showStaged ? 1 : 0)
         u.gitUntracked = SIMD4<Float>(lin(g.untracked), g.showUntracked ? 1 : 0)
         u.gitParams    = SIMD4<Float>(g.enabled ? g.intensity : 0, g.breathe && gitBreathes ? 1 : 0, 0, 0)
+        u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, 0, 0)
         return u
     }
 }

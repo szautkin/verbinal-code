@@ -34,7 +34,7 @@ struct GPUInstance {
     var model: simd_float4x4
     var color: SIMD4<Float>
     var id: UInt32 = 0          // pick id — reserved for GPU-ID picking (M2)
-    var flags: UInt32 = 0       // selected / draft bits — Renderer.writeFlag pokes byte offset 84
+    var flags: UInt32 = 0       // low byte = interaction state (1 selected … 6 flash); bit 8 = outside the spotlight — Renderer.writeFlag pokes byte offset 84
     var git: Float = 0          // the working-tree change the glyph carries (GitChange.glowCode; 0 = none) — was the unused `fade`
     // Material + reveal (appended; flags MUST stay at offset 84 so the in-place glow poke is unmoved).
     var roughness: Float = 0.6  // PBR roughness (matte-resin default); was the old alignment `pad`
@@ -78,4 +78,7 @@ struct GPUUniforms {
     var gitStaged: SIMD4<Float> = .zero
     var gitUntracked: SIMD4<Float> = .zero
     var gitParams: SIMD4<Float> = .zero
+    // Spotlight (appended, B3): x = how far the glyphs outside a walk-through step have faded (0…1, eased), y = the
+    // brightness they fade to. Which glyphs are outside is a per-instance bit: flags & 0x100.
+    var spotlight: SIMD4<Float> = .zero
 }

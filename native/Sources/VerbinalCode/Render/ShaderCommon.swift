@@ -32,6 +32,7 @@ struct Uniforms {
     float4 gitStaged;
     float4 gitUntracked;
     float4 gitParams;      // x = intensity (0 = off), y = breathe
+    float4 spotlight;      // x = fade of the glyphs outside a walk-through step (0…1), y = the brightness they fade to
 };
 static_assert(sizeof(Uniforms) == \(MemoryLayout<GPUUniforms>.stride), "Uniforms vs GPUUniforms layout drift");
 """

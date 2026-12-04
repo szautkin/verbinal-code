@@ -166,6 +166,10 @@ extension AppActions {
         flow.index = i
         m.codeFlow = flow
         let step = flow.spec.steps[i]
+        if flow.spec.lens?.spotlight != false {
+            let files = spotlightFiles(step)
+            m.codeFlow?.spotlight = files.isEmpty ? nil : files   // a step about nothing in particular fades nothing
+        }
         if let focus = step.focus { frameCodeFlowNode(focus) }
         // The code first: opening a file selects that one file (QA2-05a: done last, it replaced a two-node highlight)…
         if let code = step.openCode { _ = openFile(code.path, line: code.line) }
@@ -173,6 +177,27 @@ extension AppActions {
         // (the opened file, if any, stays the subject).
         let lit = (step.highlight ?? []).compactMap { canonicalNode($0) }
         if !lit.isEmpty { m.selection = Set(lit) } else if step.openCode == nil { m.clearSelection() }
+    }
+
+    /// What a step is about, as files: its focus, highlights and hop ends — an island or a folder as all its files, a
+    /// function as its file.
+    func spotlightFiles(_ step: CodeFlowSpec.Step) -> Set<String> {
+        let ids = [step.focus].compactMap { $0 } + (step.highlight ?? []) + (step.flow ?? []).flatMap { [$0.from, $0.to] }
+        return Set(ids.flatMap { files(of: $0) })
+    }
+
+    /// The files an id names on this board.
+    func files(of id: String) -> [String] {
+        let all = m.repo?.files.map(\.path) ?? []
+        if let p = NodeID.filePath(id) { return [p] }
+        if let f = NodeID.functionID(id) {
+            return m.functionsByFile.first { $0.value.contains { $0.id == f } }.map { [$0.key] } ?? []
+        }
+        if let d = NodeID.dirPath(id) { return all.filter { $0.hasPrefix(d + "/") } }
+        if let key = islandKey(id) {
+            return m.effectivePartition.keyByFile.compactMap { $0.value == key ? $0.key : nil }
+        }
+        return all.contains(id) ? [id] : []
     }
 
     /// file:/fn: and bare paths → the board's canonical ids (what selection holds); islands and folders → nil.
