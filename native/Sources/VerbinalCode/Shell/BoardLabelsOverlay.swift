@@ -14,10 +14,15 @@ import simd
 /// a click meant for the board.
 struct BoardLabelsOverlay: View {
     @ObservedObject var model: AppModel
+    /// An island's pill was clicked: pin its card, as a click on its plate does.
+    var onPinIsland: (String) -> Void = { _ in }
+    /// The pointer is over an island's pill (nil: it left): show its card, as hovering its plate does.
+    var onHoverIsland: (String?) -> Void = { _ in }
 
     var body: some View {
         let names = model.showBoardNames ? BoardLabels.spotlit(model.boardLabelAnchors, files: model.codeFlow?.spotlight) : []
         let anchors = model.flowLabelAnchors + names   // a flow's hops first
+        let lit = Self.stepIslands(model)
         if !anchors.isEmpty, let camera = model.boardCamera {
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
@@ -26,14 +31,38 @@ struct BoardLabelsOverlay: View {
                     let placed = Self.placed(anchors, plates: model.boardLabelPlates, camera: camera, viewport: geo.size, avoid: bar)
                     ZStack(alignment: .topLeading) {
                         ForEach(placed, id: \.anchor.id) { p in
-                            Self.pill(p.anchor).position(x: p.rect.midX, y: p.rect.midY)
+                            label(p.anchor, faded: lit.map { !$0.contains(Self.islandKey(p.anchor)) } ?? false)
+                                .position(x: p.rect.midX, y: p.rect.midY)
                         }
                     }
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 }
             }
-            .allowsHitTesting(false)
         }
+    }
+
+    /// A name: read-only, never taking a click meant for the board — except an island's pill, which opens its card.
+    @ViewBuilder private func label(_ a: BoardLabelAnchor, faded: Bool) -> some View {
+        if a.kind == .island {
+            let key = Self.islandKey(a)
+            Button { onPinIsland(key) } label: { Self.pill(a) }
+                .buttonStyle(.plain)
+                .opacity(faded ? 0.45 : 1)   // under a walk-through's spotlight, the islands it isn't about recede
+                .onHover { inside in onHoverIsland(inside ? key : nil) }
+                .help("\(a.text) — click for its card")
+                .pointable("island.\(key)")
+        } else {
+            Self.pill(a).allowsHitTesting(false)
+        }
+    }
+
+    static func islandKey(_ a: BoardLabelAnchor) -> String { a.id.hasPrefix("island:") ? String(a.id.dropFirst(7)) : a.id }
+
+    /// The islands a walk-through step is about (nil: no spotlight) — their pills stay at full strength.
+    static func stepIslands(_ model: AppModel) -> Set<String>? {
+        guard let files = model.codeFlow?.spotlight else { return nil }
+        let byFile = model.basesMode ? model.effectivePartition.keyByFile : [:]
+        return Set(files.compactMap { model.basesMode ? byFile[$0] : ParadigmClassifier.module(of: $0) })
     }
 
     /// The board's chrome a name must not cover: the status column at the top and the minimap at the bottom left.
@@ -65,11 +94,21 @@ struct BoardLabelsOverlay: View {
         HStack(spacing: 4) {
             switch a.kind {
             case .flow: Image(systemName: "arrow.right.circle.fill").accessibilityHidden(true)
+            case .island:   // the island's own colour, and a red mark when it reaches where a rule forbids
+                Circle().fill(a.tint.map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? .gray)
+                    .frame(width: 8, height: 8)
+                    .overlay(alignment: .topTrailing) {
+                        if a.alert { Circle().fill(Color.red).frame(width: 5, height: 5).offset(x: 2, y: -2) }
+                    }
+                    .accessibilityHidden(true)
             case .channel: Image(systemName: "antenna.radiowaves.left.and.right").accessibilityHidden(true)
             case .package: Image(systemName: "shippingbox").accessibilityHidden(true)
             case .file: EmptyView()
             }
             Text(a.kind == .flow ? FlowText.styled(a.text) : AttributedString(a.text)).lineLimit(1)   // a hop's `name` as code
+            if let d = a.detail {
+                Text("· " + d).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
+            }
         }
         .font(.system(size: 11, weight: .semibold, design: .rounded))
         .foregroundStyle(a.kind == .file ? Color.white : Color.white.opacity(0.9))
@@ -78,7 +117,21 @@ struct BoardLabelsOverlay: View {
                     in: Capsule())
         .fixedSize()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(a.kind == .channel ? "\(a.text) channel" : a.kind == .package ? "\(a.text) package"
-                            : a.kind == .flow ? "\(a.text) travels here" : a.text)
+        .accessibilityLabel(spoken(a))
+    }
+
+    /// What a pill says aloud — an island's numbers and its rule break too (its dots are colour alone).
+    static func spoken(_ a: BoardLabelAnchor) -> String {
+        switch a.kind {
+        case .channel: return "\(a.text) channel"
+        case .package: return "\(a.text) package"
+        case .flow: return "\(FlowText.plain(a.text)) travels here"
+        case .file: return a.text
+        case .island:
+            var t = a.text
+            if let d = a.detail { t += ", " + d }
+            if a.alert { t += ", breaks a dependency rule" }
+            return t
+        }
     }
 }

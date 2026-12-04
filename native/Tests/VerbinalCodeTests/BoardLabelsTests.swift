@@ -91,5 +91,75 @@ final class BoardLabelsTests: XCTestCase {
         let bar = CGRect(x: 300, y: 250, width: 400, height: 200)   // over the board's centre, where the name hangs
         XCTAssertEqual(BoardLabelsOverlay.placed(a, plates: [], camera: cam, viewport: viewport, avoid: [bar]).count, 0)
     }
-}
 
+    // MARK: island pills (B1, QA3-02 / spec A)
+
+    private func islandBoard() -> BuiltBoard {
+        var b = BuiltBoard.empty
+        b.plateBounds = ["slab:a": Rect(x: 0, z: 0, w: 10, d: 8), "base:b": Rect(x: 20, z: 0, w: 6, d: 6)]
+        b.plateCenters = ["slab:a": SIMD3(5, 17.5, 4), "base:b": SIMD3(23, 1.5, 3)]   // a raised to 16, b on the water
+        return b
+    }
+    private let info: [String: BoardLabels.IslandInfo] = [
+        "slab:a": .init(name: "Human UI Shell", files: 59, loc: 5383, color: SIMD3(0.5, 0.3, 0.9), breaks: true),
+        "base:b": .init(name: "core", files: 1, loc: 412, color: SIMD3(0.4, 0.4, 0.4)),
+    ]
+
+    func testEveryIslandOnTheBoardHasAPillAtItsOwnHeight() throws {
+        let pills = BoardLabels.islandAnchors(from: islandBoard(), info: info)
+        XCTAssertEqual(pills.map(\.id), ["island:slab:a", "island:base:b"], "one each, the bigger first")
+        let a = try XCTUnwrap(pills.first)
+        XCTAssertEqual(a.kind, .island)
+        XCTAssertEqual(a.point.y, 16.3, accuracy: 1e-4, "at the raised island's own top, not on the water below it")
+        XCTAssertEqual(a.rim, 5, "half the plate's span")
+        // It hangs on the rim nearest the viewer, whichever side that is.
+        XCTAssertEqual(BoardLabels.rimPoint(a, eye: SIMD3(5, 40, 100)), SIMD3(5, 16.3, 9))
+        XCTAssertEqual(BoardLabels.rimPoint(a, eye: SIMD3(-100, 40, 4)), SIMD3(0, 16.3, 4))
+        XCTAssertEqual(BoardLabels.rimPoint(a, eye: nil), a.point)
+        XCTAssertEqual(a.detail, "59 files · 5.4k LOC")
+        XCTAssertTrue(a.alert)
+        XCTAssertEqual(pills[1].detail, "1 file · 412 LOC")
+        XCTAssertEqual(pills[1].point.y, 0.3, accuracy: 1e-4)
+    }
+
+    func testAHiddenIslandHasNoPill() {
+        var b = islandBoard(); b.plateBounds["base:b"] = nil; b.plateCenters["base:b"] = nil   // BoardScene.hiding drops its plate
+        XCTAssertEqual(BoardLabels.islandAnchors(from: b, info: info).map(\.id), ["island:slab:a"])
+    }
+
+    func testPillsStayUnderASpotlightAndAreNamedFirst() {
+        let pills = BoardLabels.islandAnchors(from: islandBoard(), info: info)
+        let file = BoardLabelAnchor(id: "file:x.swift", text: "x.swift", kind: .file, point: .zero, size: 9, weight: 1)
+        XCTAssertEqual(BoardLabels.spotlit(pills + [file], files: ["y.swift"]).map(\.kind), [.island, .island],
+                       "islands orient the person; the file the step isn't about goes")
+        XCTAssertLessThan(BoardLabelAnchor.Kind.island, .channel)
+        XCTAssertLessThan(BoardLabelAnchor.Kind.flow, .island)
+    }
+
+    func testALongNameAndItsNumbersFitThePillAndPillsNeverOverlap() {
+        let long = BoardLabelAnchor(id: "island:x", text: String(repeating: "N", count: 30), kind: .island, point: .zero,
+                                    size: 40, weight: 1, detail: "123 files · 12.3k LOC")
+        let w = BoardLabels.labelSize(long.text, kind: .island, detail: long.detail).width
+        XCTAssertGreaterThan(w, CGFloat(30 + 21) * 6.0, "room for the name and its numbers")
+        // Two islands whose pills would land on the same spot: the first (bigger) one wins it, the other waits.
+        let a = BoardLabelAnchor(id: "island:a", text: "Alpha", kind: .island, point: .zero, size: 40, weight: 2, detail: "2 files · 10 LOC")
+        let b = BoardLabelAnchor(id: "island:b", text: "Beta", kind: .island, point: SIMD3(0.1, 0, 0), size: 40, weight: 1, detail: "1 file · 5 LOC")
+        let placed = BoardLabels.place([a, b], viewport: CGSize(width: 800, height: 600),
+                                       project: { CGPoint(x: 400 + CGFloat($0.x) * 10, y: 300) }, pointsPerUnit: { _ in 10 })
+        XCTAssertEqual(placed.map(\.anchor.id), ["island:a"])
+    }
+
+    func testAnIslandOnScreenKeepsItsNameOnScreen() throws {
+        // Its point is just inside the left edge; the pill would hang half off it — it slides in instead of vanishing.
+        let a = BoardLabelAnchor(id: "island:a", text: "Human UI Shell", kind: .island, point: .zero, size: 40, weight: 1,
+                                 detail: "59 files · 5.4k LOC")
+        let placed = BoardLabels.place([a], viewport: CGSize(width: 800, height: 600),
+                                       project: { _ in CGPoint(x: 20, y: 300) }, pointsPerUnit: { _ in 10 })
+        let rect = try XCTUnwrap(placed.first?.rect)
+        XCTAssertEqual(rect.minX, 4, "against the edge, whole")
+        let file = BoardLabelAnchor(id: "file:a", text: "AVeryLongFileName.swift", kind: .file, point: .zero, size: 40, weight: 1)
+        XCTAssertTrue(BoardLabels.place([file], viewport: CGSize(width: 800, height: 600),
+                                        project: { _ in CGPoint(x: 20, y: 300) }, pointsPerUnit: { _ in 10 }).isEmpty,
+                      "other names keep the old rule: on screen whole, or not at all")
+    }
+}

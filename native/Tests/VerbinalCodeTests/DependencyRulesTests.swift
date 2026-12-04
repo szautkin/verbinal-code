@@ -28,6 +28,18 @@ final class DependencyRulesTests: XCTestCase {
     }
     private func slab(_ m: AppModel, _ name: String) -> String { m.overlay.slabs.first { $0.name == name }!.id }
 
+    // B1: an island's name pill says its name, files, lines and whether it reaches where a rule forbids.
+    func testThePillSaysWhatTheIslandIsAndWhetherItBreaksARule() throws {
+        let m = model()
+        _ = AppActions(model: m).setDependencyRules(["rules": [["from": "tag:domain", "to": "tag:ui", "allow": false]]])
+        let info = m.islandPillInfo()
+        let domain = try XCTUnwrap(info[slab(m, "Domain")]), ui = try XCTUnwrap(info[slab(m, "UI")])
+        XCTAssertEqual(domain.name, "Domain"); XCTAssertEqual(domain.files, 2); XCTAssertEqual(domain.loc, 160)
+        XCTAssertTrue(domain.breaks, "domain → ui breaks the rule: the domain's pill gets the red mark")
+        XCTAssertFalse(ui.breaks, "the island depended on hasn't broken anything")
+        XCTAssertEqual(Set(info.keys), Set(m.islandKeys), "a pill's words for every island on the board")
+    }
+
     // QA3-03: one row per call repeated a file pair a dozen times, and the 50-row cap then left real pairs out.
     func testEachFilePairIsListedOnceWithItsCount() throws {
         let m = model()

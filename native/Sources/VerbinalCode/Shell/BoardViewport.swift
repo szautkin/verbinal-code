@@ -977,7 +977,8 @@ struct BoardViewport: NSViewRepresentable {
         // Feed the minimap the rebuilt geography (guarded — most rebuilds don't move islands).
         let isles = board.plateBounds.map { MinimapIsland(key: $0.key, rect: $0.value) }.sorted { $0.key < $1.key }
         if AppModel.shared.minimapIslands != isles { AppModel.shared.minimapIslands = isles }
-        let names = BoardLabels.anchors(from: board)   // what the board names without hovering (QA-06)
+        // What the board names without hovering (QA-06), each island first, by a pill at its own height (B1).
+        let names = BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo()) + BoardLabels.anchors(from: board)
         if AppModel.shared.boardLabelAnchors != names { AppModel.shared.boardLabelAnchors = names }
         let plates = BoardLabels.plates(from: board)
         if AppModel.shared.boardLabelPlates != plates { AppModel.shared.boardLabelPlates = plates }

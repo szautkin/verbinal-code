@@ -12,7 +12,8 @@ import simd
 /// built board, placement from a projection the caller supplies, so both are tested without a window.
 struct BoardLabelAnchor: Equatable {
     enum Kind: Int, Comparable {
-        case flow = -1                    // what travels along a code-flow hop: always named first
+        case flow = -2                    // what travels along a code-flow hop: always named first
+        case island = -1                  // an island's name pill (B1, QA3-02): what the board is made of, named next
         case channel = 0, package, file   // also the order of precedence when two labels would overlap
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
@@ -22,20 +23,56 @@ struct BoardLabelAnchor: Equatable {
     let point: SIMD3<Float>   // where the label hangs: just above the object
     let size: Float           // the object's world size — a label shows once the object is big enough on screen
     let weight: Float         // importance within its kind (importers, links): the bigger names win a tight spot
+    var tint: SIMD3<Float>? = nil   // an island's colour: the pill's dot
+    var detail: String? = nil       // an island's numbers, after its name ("15 files · 5.4k LOC")
+    var alert = false               // the island breaks a dependency rule: a red dot
+    var rim: Float? = nil           // an island: `point` is its plate's top centre, and the pill hangs this far out from it,
+                                    // on the side nearest the viewer — under the island as the person sees it, at any angle
 }
 
 enum BoardLabels {
     /// While a walk-through step has the spotlight, only the names of what it is about stay — a name over a faded
     /// glyph would pull the eye back to what the step dims (pass-2 capture: Timer, Storage, Console / Log at full
     /// strength over a dimmed board). Packages and channels are never part of a step's files, so they go too.
+    /// Island pills stay: they orient the person (the overlay draws those outside the step fainter).
     static func spotlit(_ anchors: [BoardLabelAnchor], files: Set<String>?) -> [BoardLabelAnchor] {
         guard let files else { return anchors }
-        return anchors.filter { $0.kind == .flow || ($0.kind == .file && files.contains(String($0.id.dropFirst(5)))) }
+        return anchors.filter { $0.kind == .flow || $0.kind == .island || ($0.kind == .file && files.contains(String($0.id.dropFirst(5)))) }
     }
 
     /// How big an object must look (points) before its name is worth the room.
     static func minScreenSize(_ kind: BoardLabelAnchor.Kind) -> CGFloat {
-        switch kind { case .flow: 0; case .channel: 14; case .package: 22; case .file: 46 }
+        switch kind { case .flow: 0; case .island: 30; case .channel: 14; case .package: 22; case .file: 46 }
+    }
+
+    /// What an island's pill says, from the model (its name as the person sees it, its numbers, its colour, whether
+    /// it breaks a rule) — the board only says where it is.
+    struct IslandInfo: Equatable {
+        var name: String
+        var files: Int
+        var loc: Int
+        var color: SIMD3<Float>
+        var breaks = false
+    }
+
+    /// One pill per island on the board, at its plate's front rim at the island's OWN height (B1, QA3-02: a name printed
+    /// on the water in front of a raised island hung in the air over the island below). Hidden islands have no plate,
+    /// so no pill.
+    static func islandAnchors(from board: BuiltBoard, info: [String: IslandInfo]) -> [BoardLabelAnchor] {
+        board.plateBounds.keys.sorted { (-(info[$0]?.files ?? 0), $0) < (-(info[$1]?.files ?? 0), $1) }.compactMap { key in   // bigger first
+            guard let r = board.plateBounds[key], let c = board.plateCenters[key], let i = info[key] else { return nil }
+            let top = c.y - 1.5   // plateCenters sit 1.5 above the plate's top
+            return BoardLabelAnchor(id: "island:" + key, text: i.name, kind: .island,
+                                    point: SIMD3(c.x, top + 0.3, c.z), size: max(r.w, r.d), weight: Float(i.files),
+                                    tint: i.color, detail: numbers(files: i.files, loc: i.loc), alert: i.breaks,
+                                    rim: max(r.w, r.d) / 2)
+        }
+    }
+
+    /// "15 files · 5.4k LOC".
+    static func numbers(files: Int, loc: Int) -> String {
+        let l = loc >= 1000 ? String(format: "%.1fk", Double(loc) / 1000) : "\(loc)"
+        return "\(files) file\(files == 1 ? "" : "s") · \(l) LOC"
     }
     static let maxLabels = 40
     static let maxFileCandidates = 300
@@ -112,12 +149,19 @@ enum BoardLabels {
         var taken = avoid
         var out: [Placed] = []
         for a in anchors {
-            guard out.count < maxLabels, let p = project(a.point) else { continue }
-            guard CGFloat(a.size) * pointsPerUnit(a.point) >= minScreenSize(a.kind) else { continue }
+            let at = rimPoint(a, eye: eye)
+            guard out.count < maxLabels, let p = project(at) else { continue }
+            guard CGFloat(a.size) * pointsPerUnit(at) >= minScreenSize(a.kind) else { continue }
             // Never name what the person can't see: a package hanging under an island, seen from above it.
             if a.kind == .package, let eye, hidden(a.point, from: eye, by: plates) { continue }
-            let size = labelSize(a.text, kind: a.kind)
-            let rect = CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height)
+            let size = labelSize(a.text, kind: a.kind, detail: a.detail)
+            var rect = CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height)
+            // An island on screen keeps its name on screen: its pill slides in from the edge instead of being dropped
+            // (the capture: a raised island half off the left edge had no name at all).
+            if a.kind == .island, bounds.contains(p), !bounds.contains(rect) {
+                rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
+                rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
+            }
             guard bounds.contains(rect), !taken.contains(where: { $0.intersects(rect.insetBy(dx: -3, dy: -2)) }) else { continue }
             taken.append(rect)
             out.append(Placed(anchor: a, rect: rect))
@@ -125,9 +169,21 @@ enum BoardLabels {
         return out
     }
 
-    /// The pill's size for `text` (11 pt rounded semibold; an icon for channels and packages).
-    static func labelSize(_ text: String, kind: BoardLabelAnchor.Kind) -> CGSize {
-        let icon: CGFloat = kind == .file ? 0 : 14   // flow, channel and package pills carry an icon
-        return CGSize(width: CGFloat(text.count) * 6.6 + 16 + icon, height: 19)
+    /// Where a label hangs as seen from `eye`: an island's pill on its rim nearest the viewer; any other at its point.
+    static func rimPoint(_ a: BoardLabelAnchor, eye: SIMD3<Float>?) -> SIMD3<Float> {
+        guard let rim = a.rim, let eye else { return a.point }
+        var toward = SIMD3<Float>(eye.x - a.point.x, 0, eye.z - a.point.z)
+        let len = simd_length(toward)
+        guard len > 0.001 else { return a.point }   // looking straight down on it: its centre
+        toward /= len
+        return a.point + toward * rim
+    }
+
+    /// The pill's size for `text` (11 pt rounded semibold; an icon for channels and packages, a dot and the numbers
+    /// for an island).
+    static func labelSize(_ text: String, kind: BoardLabelAnchor.Kind, detail: String? = nil) -> CGSize {
+        let icon: CGFloat = kind == .file ? 0 : 14   // flow, channel and package pills carry an icon; an island its dot
+        let more = detail.map { CGFloat($0.count + 3) * 6.2 } ?? 0
+        return CGSize(width: CGFloat(text.count) * 6.6 + 16 + icon + more, height: 19)
     }
 }

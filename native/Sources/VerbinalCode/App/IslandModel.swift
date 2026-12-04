@@ -224,3 +224,28 @@ extension AppModel {
         return msg
     }
 }
+
+// MARK: - the name pill's words (B1)
+
+extension AppModel {
+    /// What each island on the board says on its name pill: its name as the person sees it, its files and lines, its
+    /// plate's colour, and whether it depends on something a rule forbids.
+    func islandPillInfo() -> [String: BoardLabels.IslandInfo] {
+        let keys = islandKeys
+        guard !keys.isEmpty, let files = (displayRepo ?? repo)?.files else { return [:] }
+        let byFile = basesMode ? effectivePartition.keyByFile : [:]
+        var count: [String: Int] = [:], loc: [String: Int] = [:]
+        for f in files {
+            guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
+            count[k, default: 0] += 1; loc[k, default: 0] += f.loc
+        }
+        let colors = slabColorsForBuild
+        let breaking = Set(ruleBreaks().map(\.from))   // the island that reaches where it shouldn't
+        var out: [String: BoardLabels.IslandInfo] = [:]
+        for key in keys {
+            out[key] = .init(name: islandDisplayName(key), files: count[key] ?? 0, loc: loc[key] ?? 0,
+                             color: colors[key] ?? Glossary.districtColor(key), breaks: breaking.contains(key))
+        }
+        return out
+    }
+}
