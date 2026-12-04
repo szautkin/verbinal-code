@@ -713,6 +713,7 @@ final class AppModel: ObservableObject {
     @Persisted("VerbinalShowPeople") var showPeople = true
     /// Names on the board — sky channels, packages and the most connected files, named without hovering once they
     /// are big enough on screen (QA-06). On by default; View ▸ Overlays ▸ Names on the Board.
+    @Persisted("VerbinalBoardKeyOpen") var boardKeyOpen = true   // the board's key, open or folded to its chip (E4)
     @Persisted("VerbinalBoardNames") var showBoardNames = true
     func setShowBoardNames(_ on: Bool) { showBoardNames = on }
     /// Island names also lettered on the water in front of each island (the map look). Off by default since the name
@@ -733,6 +734,7 @@ final class AppModel: ObservableObject {
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?
+    @Published var boardKeyFrame: CGRect?   // the key's real frame, so names on the board keep clear of it (E4)
     /// Islands added to the one in focus by ⇧-click (C6): a hand-move carries them together, as one structure.
     @Published var selectedIslands: Set<String> = []
     /// What a live island drag says while it moves — "x 12.0 · y 4.0 · z -3.0 · lined up with “Core”" (C6).

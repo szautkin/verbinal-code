@@ -27,7 +27,8 @@ struct BoardLabelsOverlay: View {
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
                     let origin = geo.frame(in: .global).origin
-                    let bar = model.walkThroughBarFrame.map { [$0.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -8, dy: -8)] } ?? []
+                    let bar = [model.walkThroughBarFrame, model.boardKeyFrame].compactMap { $0 }   // the bar and the key: names keep clear
+                        .map { $0.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -8, dy: -8) }
                     let placed = Self.placed(anchors, plates: model.boardLabelPlates, camera: camera, viewport: geo.size, avoid: bar)
                     ZStack(alignment: .topLeading) {
                         ForEach(placed, id: \.anchor.id) { p in

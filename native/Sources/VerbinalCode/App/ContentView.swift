@@ -129,6 +129,9 @@ struct ContentView: View {
                 if model.repo == nil { emptyState }
                 buildProgressBar
                 BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
+                BoardKeyView(model: model)   // E4: what the board's marks mean now — top right, clear of the column and the bar
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, BoardTopHUD.topInset).padding(.trailing, 12)
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, Self.boardBottomInset)

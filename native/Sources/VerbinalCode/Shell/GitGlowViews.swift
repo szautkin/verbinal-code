@@ -15,25 +15,34 @@ extension GitGlowStyle {
 /// working tree has changes; read-only.
 struct GitGlowLegendPill: View {
     @ObservedObject var model: AppModel
+    @State private var open = false
 
     var body: some View {
         let w = model.gitWorking, style = model.gitGlow
         let changed = w.count(.unstaged) + w.count(.partial), staged = w.count(.staged) + w.count(.partial)
         let new = w.count(.untracked), skipped = w.count(.skipped)
         if style.enabled, !w.isEmpty, model.highlightedFiles.isEmpty {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
-                if changed > 0, style.showUnstaged { item(changed, "changed", style.swatch(.unstaged)) }
-                if staged > 0, style.showStaged { item(staged, "staged", style.swatch(.staged)) }
-                if new > 0, style.showUntracked { item(new, "new", style.swatch(.untracked)) }
-                if skipped > 0, style.showSkipped { item(skipped, "skipped", style.swatch(.skipped)) }
+            Button { open.toggle() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
+                    if changed > 0, style.showUnstaged { item(changed, "changed", style.swatch(.unstaged)) }
+                    if staged > 0, style.showStaged { item(staged, "staged", style.swatch(.staged)) }
+                    if new > 0, style.showUntracked { item(new, "new", style.swatch(.untracked)) }
+                    if skipped > 0, style.showSkipped { item(skipped, "skipped", style.swatch(.skipped)) }
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.8)   // it opens (E2)
+                }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(.black.opacity(0.55), in: Capsule())
+                .contentShape(Capsule())
             }
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(.black.opacity(0.55), in: Capsule())
+            .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .help("The git glow: \(changed) changed, \(staged) staged, \(new) new, \(skipped) skipped (git ignores changes to them) — Settings ▸ General ▸ Git glow")
+            .accessibilityLabel("Git: \(changed) changed, \(staged) staged, \(new) new, \(skipped) skipped — show the files")
+            .help("The git glow: \(changed) changed, \(staged) staged, \(new) new, \(skipped) skipped (git ignores changes to them) — click for the files")
+            .pointable("board.git")
+            .popover(isPresented: $open, arrowEdge: .bottom) { GitChangesList(model: model) }
         }
     }
 

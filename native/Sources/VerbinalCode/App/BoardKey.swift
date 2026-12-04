@@ -1,0 +1,81 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import Foundation
+import simd
+
+/// One line of the board's key (E4, spec D): a mark and what it means here, now.
+struct BoardKeyEntry: Equatable, Identifiable {
+    enum Mark: Equatable { case dot, line, ring, faded }
+    var id: String
+    var mark: Mark
+    var color: SIMD3<Float>
+    var label: String
+    var means: String
+}
+
+extension AppModel {
+    /// What the board's colours and marks mean RIGHT NOW — only what is on (NN/g #8: a key of everything is noise): the
+    /// heights in use and what stands at each, the island links' colours (by the declared rules, or the inferred
+    /// layering), a walk-through's hop and fade, the collision rings. Git keeps its own pill, which already is its key
+    /// (decision 8). The person reads it in the corner of the board; an assistant reads the same lines in
+    /// get_current_view.
+    func boardKeyEntries() -> [BoardKeyEntry] {
+        var out: [BoardKeyEntry] = []
+        // Heights: each height in use, by what stands there — the tags its islands share, or their names.
+        if basesMode {
+            let hidden = hiddenIslandsForBuild
+            let shown = islandKeys.filter { !hidden.contains($0) }
+            let byHeight = Dictionary(grouping: shown) { (islandLift($0) * 2).rounded() / 2 }
+            if byHeight.count > 1 {
+                for (y, keys) in byHeight.sorted(by: { $0.key > $1.key }) {
+                    let shared = keys.map { Set(islandTags($0)) }.reduce(Set(islandTags(keys[0]))) { $0.intersection($1) }
+                    let names = keys.map(islandDisplayName).sorted()
+                    let what = !shared.isEmpty ? shared.sorted().joined(separator: ", ")
+                        : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : "")
+                    out.append(.init(id: "height:\(y)", mark: .dot, color: SIMD3(0.75, 0.8, 1.0),
+                                     label: "height \(y == y.rounded() ? String(Int(y)) : String(y))", means: what))
+                }
+            }
+        }
+        // Island links: what their colours say — the declared rules, or else the inferred layering.
+        if basesMode, showLinks, !flowOnlyLinks, !effectivePartition.links.filter({ $0.from != $0.to }).isEmpty {
+            if !overlay.dependencyRules.isEmpty {
+                out += [.init(id: "link:break", mark: .line, color: SIMD3(0.96, 0.26, 0.22), label: "red link", means: "breaks a dependency rule"),
+                        .init(id: "link:allowed", mark: .line, color: SIMD3(0.30, 0.85, 0.88), label: "cool link", means: "a rule allows it"),
+                        .init(id: "link:none", mark: .line, color: SIMD3(0.62, 0.64, 0.68) * 0.8, label: "grey link", means: "no rule covers it")]
+            } else {
+                out += [.init(id: "link:core", mark: .line, color: SIMD3(0.30, 0.85, 0.88), label: "cool link", means: "toward the core"),
+                        .init(id: "link:out", mark: .line, color: SIMD3(0.96, 0.26, 0.22), label: "red link", means: "outward, against the layering"),
+                        .init(id: "link:side", mark: .line, color: SIMD3(0.85, 0.70, 0.42), label: "amber link", means: "sideways, between peers")]
+            }
+        }
+        // A walk-through: its hops, and what the step isn't about.
+        if let step = codeFlow?.step {
+            if !(step.flow ?? []).isEmpty {
+                out.append(.init(id: "flow:hop", mark: .line, color: SIMD3(0.25, 0.55, 1.0), label: "beaded arc", means: "what travels in this step"))
+            }
+            if codeFlow?.spotlight != nil, codeFlow?.spec.lens?.spotlight != false {
+                out.append(.init(id: "flow:faded", mark: .faded, color: SIMD3(0.45, 0.45, 0.45), label: "faded", means: "not what this step is about"))
+            }
+        }
+        // Collisions between placed islands (C2, C4): allowed, and ringed.
+        if !placedCollisions().isEmpty {
+            out.append(.init(id: "collision", mark: .ring, color: SIMD3(1.0, 0.62, 0.12), label: "amber ring", means: "placed islands that collide"))
+        }
+        return out
+    }
+}
+
+extension AppModel {
+    /// E3: with "Slabs only", the slabs on the board and the files on them.
+    var shownSlabCounts: (slabs: Int, files: Int) {
+        let hidden = hiddenIslandsForBuild
+        let shown = overlay.slabs.filter { $0.enabled && !hidden.contains($0.id) }.map(\.id)
+        let counts = effectivePartition.slabFileCount
+        return (shown.count, shown.reduce(0) { $0 + (counts[$1] ?? 0) })
+    }
+}

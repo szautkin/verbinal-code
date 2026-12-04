@@ -149,13 +149,17 @@ enum BoardLabels {
         var taken = avoid
         var out: [Placed] = []
         for a in anchors {
-            let at = rimPoint(a, eye: eye)
+            // An island's pill hangs on the rim nearest the viewer — or, when an island stacked over it covers that side,
+            // the first side that is in sight (pass-3: the step's own islands, under another, had no name at all).
+            var at = rimPoint(a, eye: eye)
+            if a.kind == .island, let eye, hidden(at, from: eye, by: plates) {
+                guard let seen = rimPoints(a, eye: eye).first(where: { !hidden($0, from: eye, by: plates) }) else { continue }
+                at = seen
+            }
             guard out.count < maxLabels, let p = project(at) else { continue }
             guard CGFloat(a.size) * pointsPerUnit(at) >= minScreenSize(a.kind) else { continue }
-            // Never name what the person can't see: a package hanging under an island, seen from above it — or an island
-            // under another, whose pill would sit on the island above it (pass-3 capture: "Core Types" on App Orchestrator).
+            // Never name what the person can't see: a package hanging under an island, seen from above it.
             if a.kind == .package, let eye, hidden(a.point, from: eye, by: plates) { continue }
-            if a.kind == .island, let eye, hidden(at, from: eye, by: plates) { continue }
             let size = labelSize(a.text, kind: a.kind, detail: a.detail)
             var rect = CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height)
             // An island on screen keeps its name on screen: its pill slides in from the edge instead of being dropped
@@ -179,6 +183,18 @@ enum BoardLabels {
         guard len > 0.001 else { return a.point }   // looking straight down on it: its centre
         toward /= len
         return a.point + toward * rim
+    }
+
+    /// The rim's other sides, nearest the viewer first: an eighth of a turn either way, then a quarter, … the far side.
+    static func rimPoints(_ a: BoardLabelAnchor, eye: SIMD3<Float>) -> [SIMD3<Float>] {
+        guard let rim = a.rim else { return [a.point] }
+        let toward = SIMD2<Float>(eye.x - a.point.x, eye.z - a.point.z)
+        guard simd_length(toward) > 0.001 else { return [a.point] }
+        let base = atan2(toward.y, toward.x)
+        return [1, -1, 2, -2, 3, -3, 4].map { (k: Float) -> SIMD3<Float> in
+            let ang = base + k * .pi / 4
+            return a.point + SIMD3(cos(ang), 0, sin(ang)) * rim
+        }
     }
 
     /// The pill's size for `text` (11 pt rounded semibold; an icon for channels and packages, a dot and the numbers

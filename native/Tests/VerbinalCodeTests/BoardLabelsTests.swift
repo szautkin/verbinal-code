@@ -164,14 +164,21 @@ final class BoardLabelsTests: XCTestCase {
     }
 
     func testAnIslandUnderAnotherIsNotNamedOnTopOfIt() {
-        // Core Types on the water, App Orchestrator raised right over it: seen from above, the lower pill would sit on
-        // the upper island (pass-3 capture) — it waits until the person can see its island.
+        // Core Types on the water, App Orchestrator raised right over it and wider: seen from above, the lower pill would
+        // sit on the upper island (pass-3 capture) — it waits until the person can see its island.
         let under = BoardLabelAnchor(id: "island:low", text: "Core Types", kind: .island, point: SIMD3(0, 0.3, 0), size: 40,
                                      weight: 2, detail: "21 files · 2.1k LOC", rim: 2)
         let plateAbove = BoardLabels.Plate(minX: -6, maxX: 6, minZ: -6, maxZ: 6, y: 12)
         let placed = BoardLabels.place([under], viewport: CGSize(width: 800, height: 600), eye: SIMD3(0, 40, 4), plates: [plateAbove],
                                        project: { _ in CGPoint(x: 400, y: 300) }, pointsPerUnit: { _ in 10 })
         XCTAssertTrue(placed.isEmpty)
+        // An upper island over only the near side: the pill moves to a side the person can see.
+        let nearSideOnly = BoardLabels.Plate(minX: -6, maxX: 6, minZ: 1, maxZ: 6, y: 12)
+        var seenAt: SIMD3<Float>?
+        let moved = BoardLabels.place([under], viewport: CGSize(width: 800, height: 600), eye: SIMD3(0, 40, 4), plates: [nearSideOnly],
+                                      project: { p in seenAt = p; return CGPoint(x: 400, y: 300) }, pointsPerUnit: { _ in 10 })
+        XCTAssertEqual(moved.count, 1, "named from a side in sight")
+        XCTAssertLessThan(seenAt?.z ?? 99, 1, "not the covered near rim (z 2)")
         XCTAssertEqual(BoardLabels.place([under], viewport: CGSize(width: 800, height: 600), eye: SIMD3(0, 40, 4), plates: [],
                                          project: { _ in CGPoint(x: 400, y: 300) }, pointsPerUnit: { _ in 10 }).count, 1)
     }

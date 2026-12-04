@@ -92,6 +92,9 @@ struct AppActions {
         d["server"] = MCPServerIdentity.dict()
         // A walk-through on screen: its step, and how much of what the step is about the camera sees (QA3-05).
         if let flow = codeFlowViewJSON() { d["codeFlow"] = flow }
+        // E4: what the board's marks mean now — the key the person sees in the corner, line for line.
+        let key = m.boardKeyEntries()
+        if !key.isEmpty { d["key"] = key.map { ["mark": $0.label, "means": $0.means] } }
         return json(d)
     }
     func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(max(0, limit)).map { $0.path })) }   // prefix() traps on a negative count

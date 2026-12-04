@@ -51,17 +51,15 @@ struct BoardStatusPills: View {
                 let n = model.selectionFileIDs().count
                 Self.pill("Moving \(n) file\(n == 1 ? "" : "s") — drop on an island", icon: "hand.draw.fill",
                           tint: Color(red: 0.3, green: 1.0, blue: 0.5))   // green = the live drop (matches the command flash)
+                    .allowsHitTesting(false)
             }
-            if !model.selection.isEmpty {
-                Self.pill("\(model.selection.count) selected", icon: "square.dashed",
-                          tint: Color(red: 0.25, green: 1.0, blue: 0.85))
-            }
+            SelectionPill(model: model)   // E1: opens the list of what is selected
             if let mode = Self.activeMode(model) {
                 Self.pill(mode.text, icon: mode.icon, tint: Color(red: 1.0, green: 0.72, blue: 0.2))
+                    .allowsHitTesting(false)
             }
-            GitGlowLegendPill(model: model)   // what the git glow is showing, counted
+            GitGlowLegendPill(model: model)   // what the git glow is showing, counted — opens its files (E2)
         }
-        .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.15), value: model.selection.count)
         .animation(.easeInOut(duration: 0.15), value: model.fileDragActive)
     }
@@ -80,8 +78,11 @@ struct BoardStatusPills: View {
         return nil
     }
 
-    static func pill(_ text: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: 6) { Image(systemName: icon); Text(text) }
+    static func pill(_ text: String, icon: String, tint: Color, opens: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon); Text(text)
+            if opens { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.8) }   // it opens
+        }
             .font(.system(size: 11, weight: .semibold, design: .rounded))
             .foregroundStyle(tint)
             .padding(.horizontal, 11).padding(.vertical, 5)
@@ -122,7 +123,8 @@ struct HiddenIslandsPill: View {
             Button { model.showAllIslands() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "eye.slash")
-                    Text(Self.text(count: n, slabsOnly: model.overlay.slabsOnly, files: model.hiddenFileCount))
+                    Text(Self.text(count: n, slabsOnly: model.overlay.slabsOnly, files: model.hiddenFileCount,
+                                   shown: model.overlay.slabsOnly ? model.shownSlabCounts : nil))
                     Text("Show all").foregroundStyle(.secondary)
                 }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -138,8 +140,12 @@ struct HiddenIslandsPill: View {
         }
     }
 
-    static func text(count: Int, slabsOnly: Bool, files: Int) -> String {
-        let what = "\(count) island\(count == 1 ? "" : "s") hidden (\(files) file\(files == 1 ? "" : "s"))"
-        return slabsOnly ? "Slabs only · \(what)" : what
+    /// E3: with "Slabs only", what is SHOWN as well as what is hidden — "Slabs only · 12 slabs (310 files) · 11 hidden
+    /// (333 files)" — the visible scope, not only what is missing (NN/g #1).
+    static func text(count: Int, slabsOnly: Bool, files: Int, shown: (slabs: Int, files: Int)? = nil) -> String {
+        func plural(_ n: Int, _ w: String) -> String { "\(n) \(w)\(n == 1 ? "" : "s")" }
+        guard slabsOnly else { return "\(plural(count, "island")) hidden (\(plural(files, "file")))" }
+        guard let shown else { return "Slabs only · \(plural(count, "island")) hidden (\(plural(files, "file")))" }
+        return "Slabs only · \(plural(shown.slabs, "slab")) (\(plural(shown.files, "file"))) · \(count) hidden (\(plural(files, "file")))"
     }
 }
