@@ -1,5 +1,6 @@
 import XCTest
 import simd
+import TestSupport
 @testable import VerbinalCode
 
 /// Moving plates (persisted per-module nudge, layered on the auto layout) + the plate base shape.
@@ -31,6 +32,21 @@ final class PlateControlTests: XCTestCase {
 
         m.resetPlateOffsets()
         XCTAssertTrue(m.overlay.plateOffsets.isEmpty, "reset clears the moves")
+    }
+
+    /// A6: Reset Plates is available whenever an island was moved — a slab move included (it read base nudges only).
+    func testResetPlatesIsAvailableAfterOnlyASlabMove() {
+        let m = AppModel(defaults: ephemeralDefaults("reset-plates"), autoLoadOnInit: false, liveWatcher: false)
+        m.repo = repo()
+        XCTAssertFalse(m.hasPlateMoves, "nothing moved yet")
+        let id = m.createSlab(name: "Alpha", rule: GroupRule(under: "alpha"))
+        m.overlay.slabs[0].centerX = nil; m.overlay.slabs[0].centerZ = nil   // as created: not placed by hand
+        XCTAssertFalse(m.hasPlateMoves)
+        m.movePlate(id, dx: 4, dy: 0, dz: 0)
+        XCTAssertTrue(m.overlay.plateOffsets.isEmpty, "a slab move is not a base nudge…")
+        XCTAssertTrue(m.hasPlateMoves, "…but it is a move, so Reset Plates is on")
+        m.resetPlateOffsets()
+        XCTAssertFalse(m.hasPlateMoves)
     }
 
     func testMCPMovePlateAndShape() {

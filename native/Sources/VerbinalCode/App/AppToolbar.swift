@@ -280,7 +280,7 @@ private struct ArrangeMenu: View {
             Divider()
             Button("Reset Layout") { model.resetLayout() }
             Button("Reset Plates") { model.resetPlateOffsets() }
-                .disabled(model.overlay.plateOffsets.isEmpty)
+                .disabled(!model.hasPlateMoves)   // any island moved or turned, slabs included (A6)
         } label: {
             Label { Text("Arrange") } icon: {
                 Image(systemName: "square.grid.3x1.below.line.grid.1x2").accessibilityLabel(Text("Arrange"))

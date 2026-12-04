@@ -1071,11 +1071,16 @@ final class AppModel: ObservableObject {
         overlay.plateOffsets[module, default: .zero] += SIMD3<Float>(dx, dy, dz)
         overlayChanged()
     }
+    /// Whether any island was moved or turned — a base nudged, a slab placed, a plate tumbled. What Reset Plates undoes,
+    /// so also what enables it (A6: the menu read only the base nudges and stayed grey after a slab move).
+    var hasPlateMoves: Bool {
+        !overlay.plateOffsets.isEmpty || !overlay.plateRotations.isEmpty
+            || overlay.slabs.contains { $0.centerX != nil || $0.centerZ != nil }
+    }
     func resetPlateOffsets() {
         // Bases nudge plateOffsets; slabs author their own centre — clear BOTH so "Reset plate moves" returns
         // every island (auto-base AND user slab) to its computed home, not just the bases.
-        let hadSlabMoves = overlay.slabs.contains { $0.centerX != nil || $0.centerZ != nil }
-        guard !overlay.plateOffsets.isEmpty || !overlay.plateRotations.isEmpty || hadSlabMoves else { return }
+        guard hasPlateMoves else { return }
         overlay.plateOffsets = [:]; overlay.plateRotations = [:]
         for i in overlay.slabs.indices { overlay.slabs[i].centerX = nil; overlay.slabs[i].centerZ = nil }
         overlayChanged()
