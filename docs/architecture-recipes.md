@@ -5,7 +5,7 @@ assistant) build from a few small parts, all of which you can also do by hand:
 
 | Part | By hand | By tool |
 | :-- | :-- | :-- |
-| The parts of the architecture | Slabs ▸ Add, with a filter (`under` a folder) | `create_slab` |
+| The parts of the architecture | Slabs ▸ Add, with a filter (`under` one folder or several — ↵ adds each as a token) | `create_slab` (`under`: a folder, or a list of them) |
 | Where each part stands — on the ground (x, z), how high (y), turned | Move tool: drag, ⇧-drag to raise, ⌥-drag to tumble, arrows to nudge; or type x / y / z / turn on the island's card | `set_island` |
 | What each part is (free words) | — (tags are typed by an assistant or in a rule) | `set_island` `tags` |
 | Several parts moved together | ⇧-click their plates, then drag | `set_island` `ids` / `match` |
@@ -26,11 +26,12 @@ a break is red, an allowed link cool, an uncovered one neutral.
 ## Five worked recipes
 
 `architecture_recipes` returns each of these as a ready `apply_changes` batch. Replace each slab's `under` with
-your repository's folders, keep or change the names, positions and tags, and run it. The app's tests run every
+your repository's folders (a folder with no files is refused, with the nearest one that has some), keep or change
+the names, positions and tags, and run it. The app's tests run every
 recipe as written.
 
-1. **Layered, in stepped tiers** — Domain on the ground, Application a tier up, Presentation and Infrastructure
-   on top (tagged `outer`). Rules: the domain depends on neither application nor outer; application not on outer.
+1. **Layered, in stepped tiers** — Domain on the ground, Application a tier up, Presentation (two folders,
+   `presentation` and `ui`: a slab may claim several) and Infrastructure on top (tagged `outer`). Rules: the domain depends on neither application nor outer; application not on outer.
 2. **Hexagonal (ports and adapters)** — the domain in the middle, its ports beside it, the adapters outside.
    Rules: the core (domain and ports) never depends on an adapter; adapters may use ports, but not the domain
    directly.

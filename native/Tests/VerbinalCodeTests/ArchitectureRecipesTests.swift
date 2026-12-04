@@ -7,7 +7,7 @@ import TestSupport
 /// says, its rules judge real dependencies, and one ⌘Z takes it all back. No architecture has code of its own.
 @MainActor
 final class ArchitectureRecipesTests: XCTestCase {
-    private let folders = ["domain", "application", "presentation", "infrastructure", "ports", "web", "db",
+    private let folders = ["domain", "application", "presentation", "ui", "infrastructure", "ports", "web", "db",
                            "model", "controller", "view", "stage1", "stage2", "stage3", "stage4", "core", "plugins/a", "plugins/b", "plugins/c"]
     /// A call from the first folder's file into the second's.
     private let calls: [(String, String)] = [

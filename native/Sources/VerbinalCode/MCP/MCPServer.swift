@@ -1015,8 +1015,16 @@ final class MCPServer {
                                      : "unknown argument `\(key)` — valid: \(valid)"
             }
             if value is NSNull { continue }                                  // explicit null == omitted
-            guard let type = spec["type"] as? String else { continue }
-            if !argTypeMatches(value, type) { return "`\(key)` expects \(type)" }
+            // A type, or a list of them ("a string or an array of strings" — QA3-07): a list used to skip the check.
+            let types = (spec["type"] as? String).map { [$0] } ?? (spec["type"] as? [String]) ?? []
+            guard !types.isEmpty else { continue }
+            let expects = types.count == 1 ? types[0] : types.dropLast().joined(separator: ", ") + " or " + types.last!
+            guard types.contains(where: { argTypeMatches(value, $0) }) else { return "`\(key)` expects \(expects)" }
+            // An array's items, when the schema says what they are.
+            if let items = value as? [Any], let itemType = (spec["items"] as? [String: Any])?["type"] as? String,
+               let bad = items.firstIndex(where: { !($0 is NSNull) && !argTypeMatches($0, itemType) }) {
+                return "`\(key)[\(bad)]` expects \(itemType)"
+            }
         }
         return nil
     }

@@ -219,9 +219,11 @@ struct SlabRow: View {
 
     @State private var name = ""
     @State private var contains = ""
-    @State private var under = ""
+    @State private var newFolder = ""
+    @State private var folderNote: String?   // why the folder just typed wasn't added (no files under it)
 
     private var active: Bool { model.activePlateModule == slab.id }
+    private var folders: [String] { slab.rule?.folders ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -239,10 +241,17 @@ struct SlabRow: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Delete slab — its files return to their default islands")
             }
             HStack(spacing: 6) {
-                // `under` names the folder — the part that tells slabs apart — so it takes the room, and when it
+                // `under` names the folders — the part that tells slabs apart — so it takes the room, and when a path
                 // doesn't fit it loses its START, never the leaf (`…/VerbinalCode/MCP`). (QA-09)
-                ruleField("contains", $contains, "e.g. .test.").frame(width: 112)
-                ruleField("under", $under, "e.g. src/hooks", keepEnd: true)
+                ruleField("contains", $contains, "e.g. .test.", onSubmit: commitRule).frame(width: 112)
+                ruleField("under", $newFolder, folders.isEmpty ? "e.g. src/hooks" : "add a folder", keepEnd: true, onSubmit: addFolder)
+            }
+            // A slab may claim several folders (QA3-07): each is a token, removed by its ×.
+            if !folders.isEmpty {
+                FolderTokens(folders: folders, onRemove: removeFolder)
+            }
+            if let note = folderNote {
+                Text(note).font(.cadCaption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 Picker("", selection: Binding(get: { model.plateShape(for: slab.id) },
@@ -277,28 +286,40 @@ struct SlabRow: View {
         .padding(.vertical, 3).padding(.horizontal, 4)
         .background(SlabsPanel.rowHighlight(active))   // selected on the board → its row lights up here
         .id(slab.id)                                   // scroll-to target for the board-click focus
-        .onAppear { name = slab.name; contains = slab.rule?.query ?? "" ; under = slab.rule?.under ?? "" }
+        .onAppear { name = slab.name; contains = slab.rule?.query ?? "" }
         .onChange(of: slab.name) { _, n in name = n }   // an external rename (island card / MCP) refreshes the field
         .onChange(of: slab.rule?.query) { _, q in contains = q ?? "" }
-        .onChange(of: slab.rule?.under) { _, u in under = u ?? "" }
     }
 
-    private func ruleField(_ label: String, _ text: Binding<String>, _ hint: String, keepEnd: Bool = false) -> some View {
+    private func ruleField(_ label: String, _ text: Binding<String>, _ hint: String, keepEnd: Bool = false,
+                           onSubmit: @escaping () -> Void) -> some View {
         HStack(spacing: 3) {
             Text(label).font(.cadCaption).foregroundStyle(.secondary).fixedSize()
             TextField(hint, text: text).textFieldStyle(.roundedBorder).controlSize(.small)
                 .truncationMode(keepEnd ? .head : .tail)
                 .help(text.wrappedValue.isEmpty ? hint : text.wrappedValue)
-                .onSubmit { commitRule() }
+                .onSubmit(onSubmit)
         }
     }
 
-    private func commitRule() {
-        var r = slab.rule ?? GroupRule()
-        r.query = contains.isEmpty ? nil : contains
-        r.under = under.isEmpty ? nil : under
+    private func setRule(query: String?, folders: [String]) {
+        let r = GroupRule(kind: slab.rule?.kind, query: query, folders: folders, importsModule: slab.rule?.importsModule)
         model.setSlabRule(slab.id, r.isEmpty ? nil : r)
     }
+
+    private func commitRule() { setRule(query: contains.isEmpty ? nil : contains, folders: folders) }
+
+    /// ↵ in "under": the folder joins the slab's — unless no file is under it, which is said, with the nearest that
+    /// exists (error prevention, NN/g #5: a typo used to make an empty island that looked like a working one).
+    private func addFolder() {
+        let f = newFolder.trimmingCharacters(in: .whitespaces)
+        guard !f.isEmpty else { return }
+        if let why = model.folderProblem(f) { folderNote = "Not added — \(why)"; return }
+        folderNote = nil; newFolder = ""
+        if !folders.contains(f) { setRule(query: slab.rule?.query, folders: folders + [f]) }
+    }
+
+    private func removeFolder(_ f: String) { setRule(query: slab.rule?.query, folders: folders.filter { $0 != f }) }
 
 }
 
@@ -427,5 +448,69 @@ private struct IslandFiles: View {
             }
         }
         .padding(.leading, 6).padding(.top, 2)
+    }
+}
+
+/// A slab's folders as tokens (QA3-07): the leaf, which is what tells folders apart, with the full path in its tooltip,
+/// and an × that takes it off the slab. They wrap onto as many lines as they need.
+struct FolderTokens: View {
+    let folders: [String]
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        WrapLayout(spacing: 4) {
+            ForEach(folders, id: \.self) { f in
+                HStack(spacing: 3) {
+                    Image(systemName: "folder").font(.system(size: 9)).foregroundStyle(.secondary)
+                    Text((f as NSString).lastPathComponent.isEmpty ? f : (f as NSString).lastPathComponent)
+                        .font(.cadCaption).lineLimit(1)
+                    Button { onRemove(f) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 9)) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel("Remove \(f)").help("Take “\(f)” off this slab")
+                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.14), in: Capsule())
+                .help(f)
+                .accessibilityElement(children: .contain).accessibilityLabel("Folder \(f)")
+            }
+        }
+    }
+}
+
+/// Lays its children out left to right, wrapping to a new line when the next one doesn't fit.
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(subviews, width: bounds.width) {
+            for (i, x) in zip(row.items, row.xs) {
+                subviews[i].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + row.y), proposal: .unspecified)
+            }
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var xs: [CGFloat] = []; var width: CGFloat = 0; var height: CGFloat = 0; var y: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            var row = rows[rows.count - 1]
+            if !row.items.isEmpty, row.width + spacing + size.width > width {
+                let y = row.y + row.height + spacing
+                rows.append(Row(y: y)); row = rows[rows.count - 1]
+            }
+            row.xs.append(row.items.isEmpty ? 0 : row.width + spacing)
+            row.width = (row.items.isEmpty ? 0 : row.width + spacing) + size.width
+            row.items.append(i)
+            row.height = max(row.height, size.height)
+            rows[rows.count - 1] = row
+        }
+        return rows
     }
 }

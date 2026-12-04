@@ -134,7 +134,7 @@ struct SceneOverlay: Codable, Equatable {
     func effectiveMembers(of group: BoardGroup, in graph: CodeGraph) -> Set<String> {
         var ids = group.members
         if let rule = group.rule, !rule.isEmpty {
-            let (matches, _) = graph.find(kind: rule.kind, query: rule.query, under: rule.under,
+            let (matches, _) = graph.find(kind: rule.kind, query: rule.query, folders: rule.folders,
                                           importsModule: rule.importsModule, limit: 1_000_000)
             ids.formUnion(matches.map { $0.id })
         }
@@ -146,7 +146,7 @@ struct SceneOverlay: Codable, Equatable {
     func slabFiles(of slab: Slab, in graph: CodeGraph) -> Set<String> {
         var ids = slab.members
         if let rule = slab.rule, !rule.isEmpty {
-            let (matches, _) = graph.find(kind: rule.kind, query: rule.query, under: rule.under,
+            let (matches, _) = graph.find(kind: rule.kind, query: rule.query, folders: rule.folders,
                                           importsModule: rule.importsModule, limit: 1_000_000)
             ids.formUnion(matches.map { $0.id })
         }
@@ -210,10 +210,55 @@ struct BoardGroup: Codable, Equatable, Identifiable {
 struct GroupRule: Codable, Equatable {
     var kind: NodeKind? = nil
     var query: String? = nil          // case-insensitive substring on name/path
-    var under: String? = nil          // repo-relative path prefix
+    /// Repo-relative path prefixes: a node matches when it is under ANY of them (QA3-07 — one slab for closely related
+    /// folders, e.g. Scene and Render). Saved as the plain string it always was when there is one, so no existing
+    /// file changes; as a list only when there are several.
+    var folders: [String] = []
     var importsModule: String? = nil  // files importing this module
 
-    var isEmpty: Bool { kind == nil && query == nil && under == nil && importsModule == nil }
+    init(kind: NodeKind? = nil, query: String? = nil, under: String? = nil, importsModule: String? = nil) {
+        self.init(kind: kind, query: query, folders: under.map { [$0] } ?? [], importsModule: importsModule)
+    }
+    init(kind: NodeKind? = nil, query: String? = nil, folders: [String], importsModule: String? = nil) {
+        self.kind = kind; self.query = query; self.importsModule = importsModule
+        var seen = Set<String>()
+        self.folders = folders.filter { !$0.isEmpty && seen.insert($0).inserted }   // each once, in the order given
+    }
+
+    /// The folder, when there is exactly one (nil for none or several).
+    var under: String? { folders.count == 1 ? folders[0] : nil }
+
+    var isEmpty: Bool { kind == nil && query == nil && folders.isEmpty && importsModule == nil }
+
+    private enum CodingKeys: String, CodingKey { case kind, query, under, importsModule }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let under = try c.decodeIfPresent(FolderList.self, forKey: .under)
+        self.init(kind: try c.decodeIfPresent(NodeKind.self, forKey: .kind), query: try c.decodeIfPresent(String.self, forKey: .query),
+                  folders: under?.values ?? [], importsModule: try c.decodeIfPresent(String.self, forKey: .importsModule))
+    }
+    func encode(to encoder: Encoder) throws {   // the synthesized order and omissions, so a one-folder rule is byte-identical
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(query, forKey: .query)
+        if !folders.isEmpty { try c.encode(FolderList(folders), forKey: .under) }
+        try c.encodeIfPresent(importsModule, forKey: .importsModule)
+    }
+}
+
+/// One folder or several, as JSON writes them: `"src/a"` or `["src/a", "src/b"]` (QA3-07). One is written as the plain
+/// string, so a file with a single folder reads and writes exactly as before.
+struct FolderList: Codable, Equatable, Sendable {
+    var values: [String]
+    init(_ values: [String]) { self.values = values }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let one = try? c.decode(String.self) { values = [one] } else { values = try c.decode([String].self) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if values.count == 1 { try c.encode(values[0]) } else { try c.encode(values) }
+    }
 }
 
 /// A user-defined **slab**: a zone that places matching files on their own archipelago island. Files are

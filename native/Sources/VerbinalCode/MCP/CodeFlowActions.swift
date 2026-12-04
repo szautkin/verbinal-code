@@ -25,6 +25,11 @@ extension AppActions {
         let spec: CodeFlowSpec
         do { spec = try Self.codeFlowSpec(from: args) } catch { return fail("not a code flow: \(error.localizedDescription)") }
         guard !spec.steps.isEmpty else { return fail("a code flow needs at least one step") }
+        // A view's slab on a folder with no files would be an empty island that looks like a working one (QA3-07).
+        let folderTrouble = (spec.lens?.slabs ?? []).enumerated().compactMap { i, s in
+            folderProblems(s.under?.values).map { "lens.slabs[\(i)] (“\(s.name)”): \($0)" }
+        }
+        guard folderTrouble.isEmpty else { return fail("nothing changed — " + folderTrouble.joined(separator: "; ")) }
         let lensSlabNames = Set((spec.lens?.slabs ?? []).map(\.name))
         let unknown = Self.unknownIDs(in: spec) { self.resolves($0, lensSlabs: lensSlabNames) }
         guard unknown.isEmpty else {
@@ -165,7 +170,7 @@ extension AppActions {
         if let only = lens.slabsOnly { m.setSlabsOnly(only) }
         let saved = m.slabsOrdered.map(\.id)
         for s in lens.slabs ?? [] {
-            _ = createSlab(s.name, nil, s.query, s.under, nil, s.color, s.shape)
+            _ = createSlab(s.name, nil, s.query, s.under?.values, nil, s.color, s.shape)
         }
         guard !(lens.slabs ?? []).isEmpty else { return }
         // QA2-02: slabs claim files top-down, and new ones were appended BELOW the person's — which then claimed every

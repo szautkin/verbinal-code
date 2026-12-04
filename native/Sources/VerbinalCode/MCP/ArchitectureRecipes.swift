@@ -21,6 +21,10 @@ enum ArchitectureRecipes {
     private static func slab(_ name: String, _ under: String, _ color: String, _ shape: String = "octagon") -> [String: Any] {
         ["tool": "create_slab", "args": ["name": name, "under": under, "color": color, "shape": shape]]
     }
+    /// A slab over several folders (QA3-07): a file under any of them is the slab's.
+    private static func slab(_ name: String, _ under: [String], _ color: String, _ shape: String = "octagon") -> [String: Any] {
+        ["tool": "create_slab", "args": ["name": name, "under": under, "color": color, "shape": shape]]
+    }
     private static func place(_ name: String, x: Double, z: Double, y: Double = 0, tags: [String], yaw: Double? = nil) -> [String: Any] {
         var a: [String: Any] = ["id": name, "x": x, "z": z, "y": y, "tags": tags]
         if let yaw { a["yaw"] = yaw }
@@ -36,7 +40,7 @@ enum ArchitectureRecipes {
                summary: "Domain on the ground, Application a tier up, Presentation and Infrastructure on top; an inner layer never depends on an outer one.",
                steps: [
                    slab("Domain", "domain", "#10B981"), slab("Application", "application", "#F59E0B"),
-                   slab("Presentation", "presentation", "#8B5CF6", "rect"), slab("Infrastructure", "infrastructure", "#64748B", "rect"),
+                   slab("Presentation", ["presentation", "ui"], "#8B5CF6", "rect"), slab("Infrastructure", "infrastructure", "#64748B", "rect"),
                    place("Domain", x: 0, z: 0, y: 0, tags: ["domain"]),
                    place("Application", x: 0, z: 30, y: 10, tags: ["application"]),
                    place("Presentation", x: -22, z: 60, y: 20, tags: ["presentation", "outer"]),

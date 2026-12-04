@@ -27,7 +27,7 @@ final class IslandLookupTests: XCTestCase {
         return m
     }
     private func slab(_ m: AppModel, _ name: String, under: String) -> String {
-        _ = AppActions(model: m).createSlab(name, nil, nil, under, nil, nil, nil)
+        _ = AppActions(model: m).createSlab(name, nil, nil, [under], nil, nil, nil)
         return m.overlay.slabs.last { $0.name == name }!.id
     }
 

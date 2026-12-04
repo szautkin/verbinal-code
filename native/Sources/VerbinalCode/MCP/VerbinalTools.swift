@@ -317,7 +317,7 @@ enum VerbinalTools {
 
     @MainActor private static func group(_ actions: AppActions) -> [VerbinalTool] {
         [
-            tool("create_group", "Create a logical group — a saved overlay that NEVER moves files on disk. Members are explicit NodeIDs and/or a rule (kind/query/under/imports, mirroring find_nodes); a group may use either or both. Returns the group id.", obj(["name": str("group name"), "members": ["type": "array", "items": ["type": "string"], "description": "explicit canonical NodeIDs (optional)"], "kind": str("rule: folder|file|function|module|channel (optional)"), "query": str("rule: substring on name/path (optional)"), "under": str("rule: repo-relative path prefix (optional)"), "imports": str("rule: module name (optional)"), "color": str("#RRGGBB container tint (optional)")], required: ["name"])) { a in actions.createGroup(a["name"] as? String ?? "", (a["members"] as? [String]) ?? [], a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, a["color"] as? String) },
+            tool("create_group", "Create a logical group — a saved overlay that NEVER moves files on disk. Members are explicit NodeIDs and/or a rule (kind/query/under/imports, mirroring find_nodes); a group may use either or both. Returns the group id.", obj(["name": str("group name"), "members": ["type": "array", "items": ["type": "string"], "description": "explicit canonical NodeIDs (optional)"], "kind": str("rule: folder|file|function|module|channel (optional)"), "query": str("rule: substring on name/path (optional)"), "under": folders("rule: repo-relative path prefix, or a list of them — a node under any matches (optional)"), "imports": str("rule: module name (optional)"), "color": str("#RRGGBB container tint (optional)")], required: ["name"])) { a in actions.createGroup(a["name"] as? String ?? "", (a["members"] as? [String]) ?? [], a["kind"] as? String, a["query"] as? String, folderList(a["under"]), a["imports"] as? String, a["color"] as? String) },
             tool("create_group_from_selection", "Create a group from the currently-selected elements.", obj(["name": str("group name"), "color": str("#RRGGBB tint (optional)")], required: ["name"])) { a in actions.createGroupFromSelection(a["name"] as? String ?? "", a["color"] as? String) },
             tool("list_groups", "List the overlay's groups: id, name, explicit + effective member counts, rule, color, collapsed.", obj()) { _ in actions.listGroups() },
             tool("select_group", "Select + glow all members of a group (resolves explicit + rule members against the current graph).", obj(["id": str("group id (group:…)")], required: ["id"])) { a in actions.selectGroup(a["id"] as? String ?? "") },
@@ -340,18 +340,18 @@ enum VerbinalTools {
                  obj(["name": str("slab name"),
                       "kind": str("rule: folder|file|function|module|channel (optional)"),
                       "query": str("rule: case-insensitive substring on name/path — e.g. \".test.\" (optional)"),
-                      "under": str("rule: repo-relative path prefix — e.g. \"src/hooks\" (optional)"),
+                      "under": folders("rule: repo-relative path prefix — e.g. \"src/hooks\" — or a list of them, e.g. [\"src/scene\", \"src/render\"]: a file under any is claimed. Each must hold files (optional)"),
                       "imports": str("rule: module name → its importers (optional)"),
                       "color": str("#RRGGBB slab tint (optional)"),
                       "shape": str("octagon | rect | circle (optional)")], required: ["name"]))
-                { a in actions.createSlab(a["name"] as? String ?? "", a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, a["color"] as? String, a["shape"] as? String) },
+                { a in actions.createSlab(a["name"] as? String ?? "", a["kind"] as? String, a["query"] as? String, folderList(a["under"]), a["imports"] as? String, a["color"] as? String, a["shape"] as? String) },
             tool("list_slabs", "List the user slabs in priority order: id, name, order, enabled, claimed file count, manual-member count, rule, color.", obj())
                 { _ in actions.listSlabs() },
             tool("update_slab", "Update a slab's name / rule / color. Passing ANY rule field (kind/query/under/imports) REPLACES the rule; omit all to leave it. Empty color clears it (back to a hashed colour).",
                  obj(["id": str("slab id"), "name": str("new name (optional)"),
-                      "kind": str("rule (optional)"), "query": str("rule (optional)"), "under": str("rule (optional)"), "imports": str("rule (optional)"),
+                      "kind": str("rule (optional)"), "query": str("rule (optional)"), "under": folders("rule: a folder or a list of them (optional)"), "imports": str("rule (optional)"),
                       "color": str("#RRGGBB, or empty to clear (optional)")], required: ["id"]))
-                { a in actions.updateSlab(a["id"] as? String ?? "", a["name"] as? String, a["kind"] as? String, a["query"] as? String, a["under"] as? String, a["imports"] as? String, a["color"] as? String) },
+                { a in actions.updateSlab(a["id"] as? String ?? "", a["name"] as? String, a["kind"] as? String, a["query"] as? String, folderList(a["under"]), a["imports"] as? String, a["color"] as? String) },
             tool("set_slab_color", "Set a slab's fill colour.", obj(["id": str("slab id"), "color": str("#RRGGBB, or empty to clear")], required: ["id", "color"]))
                 { a in actions.setSlabColor(a["id"] as? String ?? "", a["color"] as? String ?? "") },
             tool("set_slab_order", "Set a slab's priority (ascending — a file lands on the FIRST enabled slab that claims it). Lower = claims first.", obj(["id": str("slab id"), "order": num("priority integer")], required: ["id", "order"]))
@@ -596,6 +596,15 @@ enum VerbinalTools {
         ["type": "object", "properties": props, "required": required]
     }
     private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
+    /// One folder or several (QA3-07): a string, or an array of strings — the server checks both.
+    private static func folders(_ d: String) -> [String: Any] {
+        ["type": ["string", "array"], "items": ["type": "string"], "description": d]
+    }
+    /// The folders a call gives: a string is one.
+    private static func folderList(_ v: Any?) -> [String]? {
+        if let s = v as? String { return [s] }
+        return (v as? [Any])?.compactMap { $0 as? String }
+    }
     private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
     private static func boolp(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
     // Coerce a JSON arg to Int WITHOUT trapping: `Int.init(Double)` crashes on NaN/inf/out-of-Int-range

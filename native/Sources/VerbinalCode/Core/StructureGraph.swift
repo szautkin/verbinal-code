@@ -214,6 +214,12 @@ struct CodeGraph: Sendable {
     /// `importsModule` = files that import that module. Returns up to `limit` matches + the total found.
     func find(kind: NodeKind?, query: String?, under: String?, importsModule: String?, limit: Int)
         -> (matches: [GraphNode], total: Int) {
+        find(kind: kind, query: query, folders: under.map { [$0] } ?? [], importsModule: importsModule, limit: limit)
+    }
+
+    /// The same, with several path prefixes: a node under ANY of `folders` passes (none given: every path does).
+    func find(kind: NodeKind?, query: String?, folders: [String], importsModule: String?, limit: Int)
+        -> (matches: [GraphNode], total: Int) {
         let q = query?.lowercased()
         var importerSet: Set<String>?
         if let m = importsModule {
@@ -225,7 +231,7 @@ struct CodeGraph: Sendable {
         for n in nodes.values {
             if let kind, n.kind != kind { continue }
             if let q, !(n.name.lowercased().contains(q) || (n.path?.lowercased().contains(q) ?? false)) { continue }
-            if let under, !(n.path?.hasPrefix(under) ?? false) { continue }
+            if !folders.isEmpty, !(n.path.map { p in folders.contains { p.hasPrefix($0) } } ?? false) { continue }
             if let importerSet, !importerSet.contains(n.id) { continue }
             total += 1
             if hits.count < limit { hits.append(n) }

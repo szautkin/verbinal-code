@@ -41,8 +41,9 @@ final class QAPanelLayoutTests: XCTestCase {
         let wellFrame = well.convert(well.bounds, to: nil), nameFrame = name.convert(name.bounds, to: nil)
         XCTAssertLessThanOrEqual(wellFrame.maxX, nameFrame.minX, "the swatch ends before the name starts: \(wellFrame) vs \(nameFrame)")
 
-        let under = try XCTUnwrap(fields.first { $0.stringValue == "native/Sources/VerbinalCode/MCP" })
-        XCTAssertEqual(under.cell?.lineBreakMode, .byTruncatingHead, "a long folder loses its start, not its leaf")
+        // QA3-07: the slab's folders are tokens (leaf + tooltip); the `under` field adds one more.
+        let under = try XCTUnwrap(fields.first { $0.placeholderString == "add a folder" }, "with a folder set, the field adds another")
+        XCTAssertEqual(under.cell?.lineBreakMode, .byTruncatingHead, "a long folder being typed loses its start, not its leaf")
         let contains = try XCTUnwrap(fields.first { $0.placeholderString == "e.g. .test." })
         XCTAssertGreaterThan(under.frame.width, contains.frame.width, "the folder gets the room")
     }

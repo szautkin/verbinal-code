@@ -42,7 +42,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         m.setBasesMode(false)                                  // start OFF to prove the handler turns it on
         XCTAssertFalse(m.basesMode)
 
-        let reply = a.createSlab("UI", nil, nil, "src/alpha", nil, "#ff0000", "circle")
+        let reply = a.createSlab("UI", nil, nil, ["src/alpha"], nil, "#ff0000", "circle")
 
         let id = reply.replacingOccurrences(of: "created slab ", with: "")
             .components(separatedBy: " ").first ?? ""
@@ -260,7 +260,7 @@ final class MCPActionsCoverageTests: XCTestCase {
     func testFocusBaseAcceptsSlabAndSelectsItsFiles() {
         let m = freshModel(); let a = AppActions(model: m)
         seedRepo(m)   // src/alpha/{a,b}, src/beta/c
-        let id = a.createSlab("Z", nil, nil, "src/alpha", nil, nil, nil)
+        let id = a.createSlab("Z", nil, nil, ["src/alpha"], nil, nil, nil)
             .replacingOccurrences(of: "created slab ", with: "").components(separatedBy: " ").first ?? ""
         XCTAssertTrue(id.hasPrefix("slab:"))
         let reply = a.focusBase(id)   // a SLAB id — previously rejected as "unknown base"

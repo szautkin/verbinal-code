@@ -968,8 +968,9 @@ struct AppActions {
     }
 
     // MARK: groups (the editable overlay — explicit + rule-based; never touches the filesystem)
-    func createGroup(_ name: String, _ members: [String], _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?) -> String {
-        "created \(m.createGroup(name: name.isEmpty ? "Group" : name, members: Set(members), rule: ruleFrom(kind, query, under, imports), colorHex: color))"
+    func createGroup(_ name: String, _ members: [String], _ kind: String?, _ query: String?, _ under: [String]?, _ imports: String?, _ color: String?) -> String {
+        if let p = folderProblems(under) { return fail("nothing made — " + p) }
+        return "created \(m.createGroup(name: name.isEmpty ? "Group" : name, members: Set(members), rule: ruleFrom(kind, query, under, imports), colorHex: color))"
     }
     func createGroupFromSelection(_ name: String, _ color: String?) -> String {
         guard !m.selection.isEmpty else { return fail("selection is empty — nothing to group") }
@@ -1004,12 +1005,13 @@ struct AppActions {
     // MARK: user slabs — place files on their own island by filter rule and/or by hand
     /// Create a slab: matching files (by rule and/or hand-assigned) move onto its own octagon island,
     /// overriding the auto-base clustering for those files. Auto-enables the archipelago layout.
-    func createSlab(_ name: String, _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?, _ shape: String?) -> String {
+    func createSlab(_ name: String, _ kind: String?, _ query: String?, _ under: [String]?, _ imports: String?, _ color: String?, _ shape: String?) -> String {
         // Checked first (crash early): a bad shape or colour used to be dropped and the slab made anyway.
         if let shape, PlateShape(rawValue: shape) == nil {
             return fail("nothing made — shape is “\(shape)”: use \(PlateShape.allCases.map(\.rawValue).joined(separator: ", "))")
         }
         if let color, !color.isEmpty, !CodeFlowSpec.isHex(color) { return fail("nothing made — color is “\(color)”: use #RRGGBB") }
+        if let p = folderProblems(under) { return fail("nothing made — " + p) }
         let id = m.createSlab(name: name.isEmpty ? "Slab" : name, rule: ruleFrom(kind, query, under, imports), colorHex: color)
         if let shape, let ps = PlateShape(rawValue: shape) { m.setPlateShape(ps, for: id) }
         let n = m.effectivePartition.slabFileCount[id] ?? 0
@@ -1025,8 +1027,9 @@ struct AppActions {
             return d
         })
     }
-    func updateSlab(_ id: String, _ name: String?, _ kind: String?, _ query: String?, _ under: String?, _ imports: String?, _ color: String?) -> String {
+    func updateSlab(_ id: String, _ name: String?, _ kind: String?, _ query: String?, _ under: [String]?, _ imports: String?, _ color: String?) -> String {
         guard m.overlay.slabs.contains(where: { $0.id == id }) else { return fail("unknown slab \(id) — see list_slabs") }
+        if let p = folderProblems(under) { return fail("nothing changed — " + p) }
         if let name, !name.isEmpty { m.renameSlab(id, name) }
         if kind != nil || query != nil || under != nil || imports != nil { m.setSlabRule(id, ruleFrom(kind, query, under, imports)) }
         if let color { m.setSlabColor(id, color.isEmpty ? nil : color) }
@@ -1230,15 +1233,20 @@ struct AppActions {
         return "focused \(name) — flying to frame the island (allow ~1s), \(files.count) file(s) selected"
     }
 
-    private func ruleFrom(_ kind: String?, _ query: String?, _ under: String?, _ imports: String?) -> GroupRule? {
-        let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, under: under, importsModule: imports)
+    private func ruleFrom(_ kind: String?, _ query: String?, _ under: [String]?, _ imports: String?) -> GroupRule? {
+        let r = GroupRule(kind: kind.flatMap { NodeKind(rawValue: $0) }, query: query, folders: under ?? [], importsModule: imports)
         return r.isEmpty ? nil : r
+    }
+    /// Every folder given that holds no file, said once with the nearest that does (nil: all are fine).
+    func folderProblems(_ folders: [String]?) -> String? {
+        let bad = (folders ?? []).compactMap { m.folderProblem($0) }
+        return bad.isEmpty ? nil : bad.joined(separator: "; ")
     }
     private func ruleDict(_ r: GroupRule) -> [String: Any] {
         var d: [String: Any] = [:]
         if let k = r.kind { d["kind"] = k.rawValue }
         if let q = r.query { d["query"] = q }
-        if let u = r.under { d["under"] = u }
+        if !r.folders.isEmpty { d["under"] = r.folders.count == 1 ? r.folders[0] as Any : r.folders as Any }
         if let i = r.importsModule { d["imports"] = i }
         return d
     }

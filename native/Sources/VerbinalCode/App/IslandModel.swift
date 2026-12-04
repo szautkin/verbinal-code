@@ -204,3 +204,23 @@ extension AppModel {
         return .unknown
     }
 }
+
+// MARK: - a slab's folders (QA3-07)
+
+extension AppModel {
+    /// Why `folder` can't be a rule's folder — no file of the repository is under it — with the nearest folder that
+    /// exists; nil when files are under it. Every way to set a folder asks this: a tool, the Slabs panel, a
+    /// walk-through's slab (crash early: a typo made an empty island that looked like a working one).
+    func folderProblem(_ folder: String) -> String? {
+        guard let files = repo?.files, !files.isEmpty else { return nil }   // nothing loaded to check against
+        if files.contains(where: { $0.path.hasPrefix(folder) }) { return nil }
+        var dirs = Set<String>()
+        for f in files {
+            var p = (f.path as NSString).deletingLastPathComponent
+            while !p.isEmpty, dirs.insert(p).inserted { p = (p as NSString).deletingLastPathComponent }
+        }
+        var msg = "no files under “\(folder)”"
+        if let near = Suggest.nearest(folder, in: dirs.sorted()) { msg += " (did you mean “\(near)”?)" }
+        return msg
+    }
+}

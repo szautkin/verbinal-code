@@ -260,7 +260,7 @@ means no tool does it, on purpose — the reason is given.
 | Selection ▸ notes (add, delete) | `add_note`, `update_note`, `delete_note`, `list_notes` | change: Notes, marks & legend; removal |
 | Bases ▸ the islands, collapse, focus, hide | `list_bases`, `set_base_collapsed`, `collapse_all_bases`, `focus_base`, `set_dir_excluded` | read; view; change |
 | Bases ▸ island style | `set_island_style` | change: Layout & islands |
-| Slabs ▸ + Add, a slab's filter, colour, order, shape and size, delete | `create_slab`, `update_slab`, `set_slab_color`, `set_slab_order`, `set_slab_geometry`, `delete_slab`, `list_slabs` | change: Layout & islands; removal |
+| Slabs ▸ + Add, a slab's filter (`under`: one folder or several, each a token — ↵ adds, × removes), colour, order, shape and size, delete | `create_slab`, `update_slab`, `set_slab_color`, `set_slab_order`, `set_slab_geometry`, `delete_slab`, `list_slabs` | change: Layout & islands; removal |
 | Slabs ▸ Store layout in repo | `layout_storage` | change: Verbinal Code's settings |
 | History ▸ commits, one highlighted, the repository at it, back to live | `list_commits`, `get_commit`, `highlight_commit`, `clear_commit_highlight`, `view_repo_at_commit`, `return_to_live` | read; view |
 

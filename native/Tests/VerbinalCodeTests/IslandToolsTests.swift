@@ -102,7 +102,7 @@ final class IslandToolsTests: XCTestCase {
     func testCreateAndDeleteSlabSayWhenTheyDidNothing() {
         let m = model()
         let a = AppActions(model: m)
-        XCTAssertTrue(a.createSlab("X", nil, nil, "core", nil, nil, "hexagon").hasPrefix(ToolOutcome.fail("nothing made")))
+        XCTAssertTrue(a.createSlab("X", nil, nil, ["core"], nil, nil, "hexagon").hasPrefix(ToolOutcome.fail("nothing made")))
         XCTAssertTrue(m.overlay.slabs.isEmpty)
         XCTAssertTrue(a.deleteSlab("slab:nope").hasPrefix(ToolOutcome.fail("nothing deleted")))
         XCTAssertTrue(a.setSlabGeometry("slab:nope", 1, 1, nil).hasPrefix(ToolOutcome.fail("")))

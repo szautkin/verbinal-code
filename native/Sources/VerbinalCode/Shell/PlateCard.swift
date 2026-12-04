@@ -241,7 +241,7 @@ struct SlabCard: View {
     private var ruleText: String? {
         var parts: [String] = []
         if let q = slab.rule?.query, !q.isEmpty { parts.append("contains “\(q)”") }
-        if let u = slab.rule?.under, !u.isEmpty { parts.append("under “\(u)”") }
+        if let fs = slab.rule?.folders, !fs.isEmpty { parts.append("under " + fs.map { "“\($0)”" }.joined(separator: " or ")) }
         if !slab.members.isEmpty { parts.append("\(slab.members.count) hand-placed") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

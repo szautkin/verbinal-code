@@ -54,7 +54,7 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
     }
     struct LensSlab: Codable, Equatable, Sendable {
         var name: String
-        var under: String?
+        var under: FolderList?         // one folder or several (QA3-07)
         var query: String?
         var color: String?
         var shape: String?
@@ -118,7 +118,7 @@ extension CodeFlowSpec {
     /// Every field set — the source of the keys a flow may use, level by level. (`CodeFlowSpecCheckTests` keeps it full.)
     static let fullSample = CodeFlowSpec(
         title: "t",
-        lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: "u", query: "q", color: "#000000", shape: "rect")], gitGlow: true,
+        lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: FolderList(["u"]), query: "q", color: "#000000", shape: "rect")], gitGlow: true,
                    spotlight: true, slabsOnly: true, changes: [Change(tool: "t", args: ["k": .null])]),
         steps: [Step(title: "s", caption: "c", focus: "f", highlight: ["h"], openCode: OpenCode(path: "p", line: 1),
                      flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")], changes: [Change(tool: "t", args: ["k": .null])])])
