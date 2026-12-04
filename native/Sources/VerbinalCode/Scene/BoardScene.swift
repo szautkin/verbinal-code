@@ -249,7 +249,16 @@ enum BoardScene {
                 case .base(let id):    return id
                 case .package, .channel:
                     let c = (p.mn + p.mx) * 0.5
-                    return sortedBounds.first { PlateFootprint(rect: $0.value).contains(c.x, c.z) }?.key
+                    let holding = sortedBounds.filter { PlateFootprint(rect: $0.value).contains(c.x, c.z) }.map(\.key)
+                    guard holding.count > 1 else { return holding.first }
+                    // Islands stacked over each other (X-5): a package hangs under ITS plate — the nearest plate top
+                    // above it — and a channel rises over its own, the nearest below. By footprint alone the upper
+                    // island's packages went to the lower one: a drag left them behind, the spotlight folded the wrong ones.
+                    let top: (String) -> Float = { layout.moduleElevation[$0] ?? 0 }
+                    if case .package = p.target {
+                        return holding.filter { top($0) >= p.mx.y - 0.01 }.min { top($0) < top($1) } ?? holding.first
+                    }
+                    return holding.filter { top($0) <= p.mn.y + 0.01 }.max { top($0) < top($1) } ?? holding.first
                 }
             }
             #if DEBUG
