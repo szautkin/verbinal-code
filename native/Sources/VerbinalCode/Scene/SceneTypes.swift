@@ -124,7 +124,8 @@ struct BoardBuildRequest {
     var baseOf: [String: String] = [:]                   // file path → plate KEY override (bases / archipelago mode):
                                                          // groups files into ISOLATED BASES instead of top-level modules.
                                                          // Empty ⇒ key plates by top-level directory (the default).
-    var baseLinks: [BaseLink] = []                       // bundled inter-base dependency links (from/to = base ids =
+    var baseLinks: [BaseLink] = []
+    var linkVerdicts: [String: Int] = [:]                // C7: "from\tto" → -1 breaks a rule, 0 no rule, 1 allowed; empty = the inferred colouring                       // bundled inter-base dependency links (from/to = base ids =
                                                          // plate keys, weight) → island-to-island ribbons. Empty ⇒ none.
     var hiddenIslands: Set<String> = []                  // islands not drawn at all (C5): laid out with the rest, so hiding one moves nothing
     var collapsedBases: Set<String> = []                 // LOD: base ids whose member glyphs are HIDDEN — the island

@@ -447,7 +447,7 @@ enum BoardScene {
         //    every island links into, reads as the centre by sheer fan-in — no special-casing needed. ──
         s.afterCalls = s.segments.count
         emitBaseLinks(baseLinks: r.baseLinks, plateCenters: layout.plateCenters, plateBounds: layout.plateBounds,
-                      plateRadius: layout.plateRadius, segments: &s.segments)
+                      plateRadius: layout.plateRadius, verdicts: r.linkVerdicts, segments: &s.segments)
     }
 
     /// Phase 3 — plate rotation: tumble each rotated plate's geometry about its 3-D centre (full
@@ -1018,6 +1018,7 @@ enum BoardScene {
     /// — which every other base links into — becomes the visual centre by fan-in, ringed by cool inward links.
     private static func emitBaseLinks(baseLinks: [BaseLink], plateCenters: [String: SIMD3<Float>],
                                       plateBounds: [String: Rect], plateRadius: [String: Float],
+                                      verdicts: [String: Int] = [:],
                                       segments: inout [LineSeg]) {
         guard !baseLinks.isEmpty else { return }
         func radius(_ id: String) -> Float {
@@ -1047,7 +1048,15 @@ enum BoardScene {
             let intensity = Float(min(1.0, 0.5 + Double(link.weight) * 0.05))
             let ru = rank(link.from), rv = rank(link.to)
             let color: SIMD3<Float>
-            if rv < ru {        // toward the core — healthy (cool teal)
+            if !verdicts.isEmpty {
+                // C7: the person's or an assistant's own rules judge the link — a break is red, an allowed link cool,
+                // one no rule covers a faint neutral. (No rules: the inferred layering below, byte for byte.)
+                switch verdicts[link.from + "\t" + link.to] ?? 0 {
+                case -1: color = SIMD3<Float>(0.96, 0.26, 0.22) * (0.7 + 0.3 * intensity)
+                case 1:  color = SIMD3<Float>(0.30, 0.55 + 0.30 * intensity, 0.88)
+                default: color = SIMD3<Float>(0.62, 0.64, 0.68) * 0.6
+                }
+            } else if rv < ru {        // toward the core — healthy (cool teal)
                 color = SIMD3<Float>(0.30, 0.55 + 0.30 * intensity, 0.88)
             } else if rv > ru { // inner → outer — a layering violation (red)
                 color = SIMD3<Float>(0.96, 0.26, 0.22) * (0.7 + 0.3 * intensity)

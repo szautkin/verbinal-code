@@ -213,6 +213,7 @@ means no tool does it, on purpose — the reason is given.
 | Read where every island is (position, height, turn, size, look, tags, bounds) | `list_islands` | read |
 | Place / raise / turn / resize / restyle / tag any island — one or several, as one change | `set_island` (the drag, ⇧-drag, ⌥-drag, arrow keys and the island card's fields reach the same model functions) | change: Layout & islands |
 | Slabs ▸ Show slabs only · the board's “N islands hidden — Show all” pill | `set_slabs_only`, `set_island` (hidden) | change: Layout & islands |
+| Slabs ▸ Dependency rules (add / remove a rule, the default, “N rule breaks” selects their files) · the island card's breaks | `set_dependency_rules`, `list_dependency_rules`, `check_dependencies` | change: Layout & islands; read |
 | Build a whole arrangement in one go — slabs, places, tags, rules — as ONE change with one undo (the person: drags and panel edits, each its own step; ⌘Z walks them) | `apply_changes` | change: by its steps — it waits unless the person allows every kind in it |
 | Drag selected files onto an island · right-click an island ▸ Move here | `move_to_island`, `send_to_auto_base` | change: Layout & islands |
 | Double-click a folder island — open it | `enter_island`, `close_folder` | view |

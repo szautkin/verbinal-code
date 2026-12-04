@@ -590,7 +590,7 @@ final class AppModel: ObservableObject {
     /// overlay edit (it was ~150 ms/edit on a big repo). A federation resolves its imports directly (no
     /// `CodeGraph` — its call graph is gated off, so imports are the only edges it has); its known files come
     /// from `analysisRepo`, which is exactly the structural partition's file set.
-    private var directedFileEdges: [(from: String, to: String, w: Int)] {
+    var directedFileEdges: [(from: String, to: String, w: Int)] {
         fileEdgesMemo.value(at: analysisVersion) {
             if usesStructuralPartition {
                 guard !importsByFile.isEmpty else { return [] }   // no imports yet — skip hashing every path to learn that

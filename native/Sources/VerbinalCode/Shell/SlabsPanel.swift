@@ -45,6 +45,7 @@ struct SlabsPanel: View {
         return ScrollViewReader { proxy in
             List {
                 Section("Custom slabs") { customRows(counts) }
+                Section("Dependency rules") { DependencyRulesSection(model: model) }   // C7: your architecture's rules
                 Section("Default islands") { defaultRows(counts) }
                 if !hidden.isEmpty {
                     Section("Hidden islands") {

@@ -1,0 +1,105 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import SwiftUI
+
+/// The person's dependency rules (C7) — the same rules `set_dependency_rules` declares, added and removed by hand.
+/// Every change goes through the tool's own checks (one place says what a rule may be), and the breaks are one click
+/// from their files.
+struct DependencyRulesSection: View {
+    @ObservedObject var model: AppModel
+    @State private var from = ""
+    @State private var to = ""
+    @State private var allow = false
+
+    private var set: DependencyRuleSet { model.overlay.dependencyRules }
+
+    var body: some View {
+        ForEach(Array(set.rules.enumerated()), id: \.offset) { i, r in
+            HStack(spacing: 6) {
+                Image(systemName: r.allow ? "checkmark.circle" : "nosign").foregroundStyle(r.allow ? .teal : .red)
+                Text("\(label(r.from)) → \(label(r.to))").font(.panelBody).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Button { remove(i) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless).help("Remove this rule").accessibilityLabel("Remove rule \(i + 1)")
+            }
+            .help(r.why ?? "\(r.allow ? "Allowed" : "Not allowed"): \(r.from) → \(r.to)")
+        }
+        HStack(spacing: 4) {
+            TextField("from", text: $from).textFieldStyle(.roundedBorder)
+            Text("→").foregroundStyle(.secondary)
+            TextField("to", text: $to).textFieldStyle(.roundedBorder)
+            Picker("", selection: $allow) { Text("deny").tag(false); Text("allow").tag(true) }
+                .labelsHidden().frame(width: 74)
+            Button("Add") { add() }.disabled(from.isEmpty || to.isEmpty)
+        }
+        .controlSize(.small)
+        .help("An island's name, tag:<word>, kind:slab, kind:base or * — the first matching rule decides")
+        HStack {
+            Picker("Unlisted", selection: Binding(get: { set.defaultAllow }, set: { apply(rules: set.rules, defaultAllow: $0) })) {
+                Text("allowed").tag(true); Text("break a rule").tag(false)
+            }
+            .controlSize(.small).frame(maxWidth: 220)
+            .help("A dependency no rule names: allowed (neutral), or a break")
+            Spacer()
+            let n = model.ruleBreaks().count
+            if !set.isEmpty {
+                Button(n == 0 ? "No rule breaks" : "\(n) rule break\(n == 1 ? "" : "s")") { model.selectRuleBreakFiles() }
+                    .buttonStyle(.link).foregroundStyle(n == 0 ? Color.secondary : Color.red)
+                    .disabled(n == 0)
+                    .help("Select the files whose imports or calls break a rule")
+                    .pointable("slabs.ruleBreaks")
+            }
+        }
+    }
+
+    private func label(_ s: String) -> String {
+        if s.hasPrefix("tag:") { return "#" + s.dropFirst(4) }
+        if s.hasPrefix("slab:") || s.hasPrefix("base:") { return model.islandDisplayName(s) }
+        return s
+    }
+
+    private func remove(_ i: Int) {
+        var rules = set.rules; rules.remove(at: i)
+        apply(rules: rules, defaultAllow: set.defaultAllow)
+    }
+
+    private func add() {
+        apply(rules: set.rules + [DependencyRule(from: from, to: to, allow: allow)], defaultAllow: set.defaultAllow)
+    }
+
+    /// Through the tool's own checks, so a person's rule and an assistant's are judged alike.
+    private func apply(rules: [DependencyRule], defaultAllow: Bool) {
+        let args: [String: Any] = ["rules": rules.map { r -> [String: Any] in
+            var d: [String: Any] = ["from": r.from, "to": r.to, "allow": r.allow]
+            if let w = r.why { d["why"] = w }
+            return d
+        }, "default": defaultAllow ? "allow" : "deny"]
+        let result = AppActions(model: model).setDependencyRules(args)
+        if ToolOutcome.isFailure(result) { model.flashInfo(String(result.dropFirst(ToolOutcome.failureMark.count))) }
+        else { from = ""; to = "" }
+    }
+}
+
+/// On an island's card: the rule breaks it is part of, each with the rule's why (C7).
+struct IslandRuleBreaks: View {
+    @ObservedObject var model: AppModel
+    let key: String
+
+    var body: some View {
+        let mine = model.ruleBreaks().filter { $0.from == key || $0.to == key }
+        if !mine.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(mine.count) RULE BREAK\(mine.count == 1 ? "" : "S")").font(.cadLabel).foregroundStyle(.red)
+                ForEach(Array(mine.prefix(4).enumerated()), id: \.offset) { _, b in
+                    Text("\(model.islandDisplayName(b.from)) → \(model.islandDisplayName(b.to)) · \(b.files.count) file\(b.files.count == 1 ? "" : "s")")
+                        .font(.cadCaption).lineLimit(1)
+                        .help(b.rule?.why ?? (b.rule == nil ? "No rule allows it (the default is deny)" : "Not allowed"))
+                }
+            }
+        }
+    }
+}

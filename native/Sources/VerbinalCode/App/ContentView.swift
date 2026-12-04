@@ -213,7 +213,7 @@ struct ContentView: View {
                               onSetColor: pinned ? { model.setIslandColor(id, $0) } : nil,
                               onSetName: pinned ? { model.setIslandName(id, $0) } : nil,
                               onSetCaption: pinned ? { model.setIslandCaption(id, $0) } : nil,
-                              footer: pinned ? AnyView(IslandTransformFields(model: model, key: id)) : nil)
+                              footer: pinned ? AnyView(VStack(alignment: .leading, spacing: 6) { IslandTransformFields(model: model, key: id); IslandRuleBreaks(model: model, key: id) }) : nil)
                 }
             } else if let slab = model.overlay.slabs.first(where: { $0.id == id }) {   // a user slab island gets its own card
                 anchoredCard(id: id, tint: BoardLayout.groupColor(slab.colorHex, slab.id).swiftColor, pinned: pinned) {
@@ -222,7 +222,7 @@ struct ContentView: View {
                              onRename: pinned ? { model.renameSlab(id, $0) } : nil,
                              caption: model.overlay.baseCaptions[id],
                              onSetCaption: pinned ? { model.setIslandCaption(id, $0) } : nil,
-                             footer: pinned ? AnyView(IslandTransformFields(model: model, key: id)) : nil)
+                             footer: pinned ? AnyView(VStack(alignment: .leading, spacing: 6) { IslandTransformFields(model: model, key: id); IslandRuleBreaks(model: model, key: id) }) : nil)
                 }
             }
         }

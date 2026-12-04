@@ -164,7 +164,7 @@ enum ToolClass: Equatable, Sendable {
             "search_text", "get_structure", "get_node", "find_nodes", "get_dependencies", "find_definitions",
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",
             "list_paradigms", "list_projects", "get_current_project", "list_groups", "list_slabs", "list_bases",
-            "list_skipped", "list_commits", "get_commit", "list_islands",
+            "list_skipped", "list_commits", "get_commit", "list_islands", "list_dependency_rules", "check_dependencies",
         ])
         set(.view, [
             "withdraw_proposal",
@@ -183,7 +183,7 @@ enum ToolClass: Equatable, Sendable {
             "move_plate", "rotate_plate", "promote_directory", "create_group", "create_group_from_selection",
             "move_group", "apply_onion_layout", "scatter_group", "add_to_group", "remove_from_group", "rename_group",
             "create_slab", "update_slab", "set_slab_color", "set_slab_order", "set_slab_geometry", "assign_to_slab",
-            "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island", "set_slabs_only",
+            "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island", "set_slabs_only", "set_dependency_rules",
             "apply_changes",   // resolved per call: the batch waits unless the person allows EVERY kind in it
         ])
         set(.change(.notesMarks), [

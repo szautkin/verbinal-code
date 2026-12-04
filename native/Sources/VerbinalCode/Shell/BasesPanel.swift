@@ -136,7 +136,7 @@ struct BasesPanel: View {
             Text("Inter-base links").font(.panelCaption).foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 swatch(Color(.sRGB, red: 0.30, green: 0.73, blue: 0.88), "toward core")
-                swatch(Color(.sRGB, red: 0.96, green: 0.26, blue: 0.22), "violation")
+                swatch(Color(.sRGB, red: 0.96, green: 0.26, blue: 0.22), model.overlay.dependencyRules.isEmpty ? "violation" : "breaks your rules")
                 swatch(Color(.sRGB, red: 0.85, green: 0.70, blue: 0.42), "peer")
             }
         }
