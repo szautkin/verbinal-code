@@ -51,7 +51,7 @@ struct BoardLabelsOverlay: View {
                 .opacity(faded ? 0.45 : 1)   // under a walk-through's spotlight, the islands it isn't about recede
                 .onHover { inside in onHoverIsland(inside ? key : nil) }
                 .help("\(a.text) — click for its card")
-                .pointable("island.\(key)")
+                .pointable("island.\(key)", opens: "Island Card")   // open_ui pins its card, as the click does (QA4 phase 0)
         } else {
             Self.pill(a).allowsHitTesting(false)
         }

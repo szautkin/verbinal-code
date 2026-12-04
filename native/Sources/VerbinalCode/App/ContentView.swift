@@ -118,6 +118,11 @@ struct ContentView: View {
                                    onHoverIsland: { id in if pinnedPlate == nil, livePinnedFile == nil { hoveredBase = id } })
                 hoverCard
                 baseCard
+                // The pinned island card as a presentation (QA4 phase 0): list_ui_targets lists it while it is up,
+                // open_ui on an island's name pill pins it, close_ui "Island Card" unpins it — as the person does.
+                Color.clear.frame(width: 0, height: 0)
+                    .uiPresented("Island Card", .popover, isPresented: Binding(get: { pinnedPlate != nil },
+                                                                              set: { if !$0 { pinnedPlate = nil } }))
                 fileCard
                 if let r = marqueeRect {
                     Rectangle().fill(Color.cyan.opacity(0.12))
@@ -216,6 +221,7 @@ struct ContentView: View {
                 anchoredCard(id: id, tint: s.kind == "slab" ? s.color.swiftColor : (s.hub ? .holoAmber : .holoCyan), pinned: pinned) {
                     IslandCard(model: model, key: id, pinned: pinned, yawDegrees: cameraYaw(), onJump: pinBase,
                                footer: pinned ? AnyView(VStack(alignment: .leading, spacing: 6) { IslandTransformFields(model: model, key: id); IslandRuleBreaks(model: model, key: id) }) : nil)
+                        .pointableArea("board.islandCard", label: "Island card: \(s.name)")
                 }
             }
         }

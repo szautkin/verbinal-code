@@ -125,6 +125,9 @@ back in view. The button sits right of the bar and never overlaps it.
 
 ## 6. Phase D: verification and docs
 
+- **X-1 · captures show cards where they are:** while `capture_view` renders, the cards drop their 3-D tilt (one frame,
+  flat), so the capture shows the card at its real place; the screen keeps the look.
+
 - `run_qa_scene.py --flow` on all four fixtures, with Phase 0's card checks passing for every island and step. Exit
   must still restore the layout exactly; the selection and the focus are now checked too.
 - The pointer harness: `board.fit`, the pills' `opens`, and the island card through `open_ui` / `close_ui`.
@@ -173,4 +176,27 @@ Folded into the items above:
 
 ## 10. Status
 
-Not started. Phase 0's numbers go here first.
+### Phase 0 — measured before any fix (2026-12-04)
+
+Every island card in sight pinned as the person pins it (`open_ui island.<key>`), its frame read from the
+accessibility tree, at the first and last step of both pass-3 fixtures (board 1,155 × 850 pt):
+
+| Fixture, step | Cards | Problems | Distance card ↔ its island's pill (pt) |
+| :-- | :-: | :-- | :-- |
+| clean-arch, 1 | 4 | **all 4 under the walk-through bar** (by 12 pt), at one spot (625, 200) whichever island | 0, 46, 312, 322 |
+| clean-arch, 2 | 1 | under the "Slabs only" pill | 53 |
+| story, 1 | 1 | — | 258 |
+| story, 8 | 7 | UI Pointer's under the key and the "Slabs only" pill | 0 ×5, 338, 385 |
+
+- **The window cut-off itself did not reproduce at this size** (no card's frame was clipped by the window). A pinned
+  card is 550–640 pt tall (landmarks, connections, actions, the x/y/z fields), so in a shorter board it cannot fit
+  between the status column and the bar, and the clamp only knows the viewport. A1 (the real safe area, both axes)
+  and A2 (the measured size, before it is shown) cover both suspects.
+- **Found while measuring:**
+  - **X-1 · `capture_view` draws the tilted cards somewhere else.** It re-renders the window with `cacheDisplay`
+    (`WindowCapture.swift:24-25`), which places 3-D–transformed layers (the card's `rotation3DEffect`,
+    `HoloPanel.swift`) wrongly: in `pass4-before-story-step1-card.png` the card is drawn at the board's top left while
+    its leader line and close button are where it really is. A capture of a card can mislead the person, an
+    assistant, and QA. In D.
+  - **X-2 · the key's accessibility frame is its fold button** (21 × 13 pt): the tag sits on a `Group`, which hands it
+    to a child. The harness can't keep cards off what it can't measure. In A1.

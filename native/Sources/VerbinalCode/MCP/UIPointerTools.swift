@@ -35,6 +35,8 @@ struct UITargetView: Encodable, Sendable, Equatable {
     var inSight: Bool?
     /// x, y, width, height in its window's points — where it lies, for one out of sight.
     let at: [Int]
+    /// In sight, but only in part: its window or a scrolling area cuts some of it off (`at` is the part in sight).
+    var clipped: Bool?
 
     init(_ element: UIElement) {
         id = element.id
@@ -52,6 +54,7 @@ struct UITargetView: Encodable, Sendable, Equatable {
         inSight = element.inSight ? nil : false
         let v = element.inSight ? element.visible : element.frame
         at = [v.minX, v.minY, v.width, v.height].map { Int($0.rounded()) }
+        clipped = element.inSight && (element.visible.width < element.frame.width - 1 || element.visible.height < element.frame.height - 1) ? true : nil
     }
 }
 

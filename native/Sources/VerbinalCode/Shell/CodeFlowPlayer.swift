@@ -43,6 +43,7 @@ struct CodeFlowPlayer: View {
             .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
             .task(id: model.codeFlow?.playing == true) { await autoplay() }
             // Its real frame, so names on the board never sit under it (they showed through its material).
+            .pointableArea("codeflow.bar", label: "Walk-through: " + FlowText.plain(title))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.walkThroughBarFrame = $0 }
             .onDisappear { model.walkThroughBarFrame = nil }
     }

@@ -142,6 +142,78 @@ def stacked_pairs(r):
     return out
 
 
+def ui_targets(r, contains):
+    ok, text = r.call("list_ui_targets", {"kind": "all", "contains": contains})
+    try:
+        return json.loads(text).get("targets", []) if ok else []
+    except ValueError:
+        return []
+
+
+def box(t):
+    x, y, w, h = t["at"]
+    return (x, y, x + w, y + h)
+
+
+def overlap(a, b):
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+
+
+def check_cards(r, where, shot=None):
+    """QA4-04: each island's card, pinned as the person pins it (open_ui on its name pill), lands whole, on screen,
+    clear of the board's chrome, and near its island. Returns (cards checked, problems)."""
+    ok, text = r.call("list_islands")
+    try:
+        islands = [i for i in json.loads(text).get("islands", []) if i.get("shown") == "shown"] if ok else []
+    except ValueError:
+        islands = []
+    chrome = {}
+    for tid in ("activity.bar", "codeflow.bar", "board.key", "board.selection", "board.git", "board.hiddenIslands"):
+        t = next((t for t in ui_targets(r, tid) if t.get("id") == tid), None)
+        if t:
+            chrome[tid] = box(t)
+    checked, problems, far = 0, [], []
+    for isl in islands:
+        pill_id = "island." + isl["id"]
+        pill = next((t for t in ui_targets(r, pill_id) if t.get("id") == pill_id), None)
+        if not pill:
+            continue   # its pill isn't on screen (out of view, or its island covered)
+        ok, text = r.call("open_ui", {"target": pill_id})
+        if not ok:
+            problems.append(f"{isl['name']}: open_ui failed — {text[:80]}")
+            continue
+        time.sleep(1.0)   # the card lands (its placement settles over a few frames)
+        card = next((t for t in ui_targets(r, "board.islandCard") if t.get("id") == "board.islandCard"), None)
+        if shot and card:   # the first card of the check, as the person sees it
+            png = image_of(r, "capture_view", {"maxWidth": 1600})
+            if png:
+                with open(shot, "wb") as f:
+                    f.write(png)
+            shot = None
+        r.call("close_ui", {"target": "Island Card"})
+        time.sleep(0.4)
+        if not card:
+            problems.append(f"{isl['name']}: no card")
+            continue
+        checked += 1
+        c = box(card)
+        if os.environ.get("QA_CARD_DEBUG"):
+            print(f"    {isl['name']}: card at {card['at']} clipped={card.get('clipped')} pill at {pill['at']} chrome {chrome}")
+        if card.get("clipped"):
+            problems.append(f"{isl['name']}: card cut off by the window ({card['at']})")
+        for tid, ch in chrome.items():
+            if overlap(c, ch):
+                problems.append(f"{isl['name']}: card under {tid}")
+        p = box(pill)
+        px, py = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+        dx = max(c[0] - px, 0, px - c[2]); dy = max(c[1] - py, 0, py - c[3])
+        far.append(round((dx * dx + dy * dy) ** 0.5))
+    print(f"  {where}: {checked} card(s); distance card↔pill {sorted(far)}; problems: {problems or 'none'}")
+    r.check(f"{where}: every island's card lands whole, on screen and clear of the chrome (QA4-04)", checked > 0 and not problems,
+            "; ".join(problems[:6]) or "no card could be opened")
+    return checked, problems
+
+
 def check_breaks(r):
     """check_dependencies, when the view declares rules: every file pair listed once (QA3-03)."""
     ok, text = r.call("check_dependencies")
@@ -194,6 +266,8 @@ def play_flow(r, path, out, label):
             with open(dest, "wb") as f:
                 f.write(png)
         r.check(f"step {n} capture → {dest}", png is not None)
+        if n == 1 or n == len(spec["steps"]):   # after the capture: pinning a card focuses its island (the camera glides)
+            check_cards(r, f"step {n}", shot=os.path.join(out, f"{label}-step{n}-card.png"))
     if len(spec["steps"]) >= 6:   # QA3-05's route: 1 → 6 → 1 must show step 1 as it was the first time
         for n in (6, 1):
             ok, text = r.call("code_flow_step", {"step": str(n)})
