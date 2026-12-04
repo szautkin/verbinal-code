@@ -376,16 +376,39 @@ C is about 2 d for C1, 3 d for C2, 1.5 d each for C3 and C4, 1 d for C5, 4 d for
 ## 10. Status — complete (2026-12-03)
 
 Every item above is built, tested and committed on feat/scene-graph — **locally only**: nothing pushed, because the
-GitHub Actions minutes are out. 24 commits for this plan (2af2dbb…9fe7bd0); the branch is 55 ahead of origin.
+GitHub Actions minutes are out. 26 commits for this plan (2af2dbb…, see `git log`); every one local.
 
 **Final checks:**
 - Full suite: 1,200 tests, 0 failures (19 skips: the opt-in benchmarks and large-repository tests).
 - The pre-push gate, run by hand: native tests, ParserKit tests, no tree-sitter in the binary, release perf budgets —
   all green.
 - The Xcode app scheme builds with all of it.
-- The on-screen pointer harness: 26 pass, 0 fail.
-- `run_qa_scene.py --flow`: the tester's MVC flow, 22/0 (`qa_test/out/pass2-final-step*.png`); the layered recipe on
-  this repository, 22/0 (`qa_test/out/pass2-layered-step*.png`). Before captures: `pass2-before-step*.png`.
+- The on-screen pointer harness: **37 pass, 0 fail**, including 11 new checks for this plan's controls, found by
+  their hand tags and pointed at as the person sees them: Slabs ▸ Show slabs only (`slabs.slabsOnly`), the rule
+  breaks (`slabs.ruleBreaks`), the board's "islands hidden — Show all" pill (`board.hiddenIslands`), the focused
+  slab's x / y / z / turn fields (by their spoken names), and set_island → list_islands round-tripping a height.
+  The new menu items and keys (Edit ▸ Undo / Redo / Delete, Go ▸ Zoom In / Out, ⌘A, ⌘C, arrows) are checked
+  in-process against the real menu and board view (BoardHistoryTests, IslandHandsTests, InteractionMatrixTests): the
+  pointer reads windows, not the menu bar, and a synthesized ⌘Z could land in whatever app is in front.
+- `run_qa_scene.py --flow`, 23/0 each, with the B acceptance checked on BOTH flows: after Exit the scene's 7 saved
+  slabs come back exactly (list_slabs), AND the whole layout does — every island's place, height, turn, tags,
+  shown / hidden, placed and colour (list_islands), slabs-only and the dependency rules.
+  - the tester's MVC flow: `qa_test/out/pass2-final-mvc-architecture-view-step*.png`;
+  - the layered recipe on this repository: `qa_test/out/pass2-final-layered-recipe-this-repo-step*.png`;
+  - before any fix: `qa_test/out/pass2-before-step*.png`.
+
+**Compared with the report's two captures:**
+
+| The report's capture showed | Now (same scene, same flow) |
+| :-- | :-- |
+| MVC step 2 (`qa_pass2_mvc_codeflow.png`): the code header 8 lines tall, `L / n / 1 …` one character wide | One line: `…pp/AppModel.swift  Ln 40, Col 1  ƒ(x) 316` |
+| …the code at line 1, though the step asked for line 40 | The editor centred on line 40, the caret on it |
+| …the MVC slabs as empty plates beside the 7 saved ones | Model 11, Controller 18, View 59, MCP Adapter 30 files; the saved slabs set aside, and back exactly on Exit |
+| …dozens of pale selection arcs over the flow's hops | Only the two hops, beaded, named "Published State" and "Agent Commands" |
+| …the camera too close for the hops and their names | Both hops, both names and the step's islands in frame; the rest dimmed by the spotlight |
+| The Clean Architecture attempt (`qa_pass2_clean_arch_attempt.png`): every slab flat on the water although move_plate answered "dy 20" | The layered recipe on this repository: the core at y 0, Application at 12, Presentation and Rendering at 24, each plate lifted with its files (packages hang below); move_plate / set_island answer where the island really is |
+| …11 bare grey octagons scattered between the slabs | "Slabs only · 12 islands hidden (494 files) — Show all": only the five architecture slabs on the board |
+| …a typed info banner standing in for a legend of the tiers | The tiers' rules declared (`set_dependency_rules`): island links coloured by them, breaks red, and the walk-through's captions explain each tier |
 
 | Item | Commit | Evidence |
 | :-- | :-- | :-- |

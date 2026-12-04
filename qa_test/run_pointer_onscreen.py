@@ -196,7 +196,53 @@ def exercise(r):
     ok, txt = r.call("list_events")
     kinds = [e.get("kind") for e in parsed(txt).get("events", [])]
     r.check("list_events tells hints dismissed", ok and "hintsDismissed" in kinds, str(kinds[-6:]))
+    exercise_pass2(r)
     return 0
+
+
+def ids_with(r, needle):
+    ok, txt = r.call("list_ui_targets", {"kind": "all", "contains": needle})
+    return ok, {t["id"] for t in parsed(txt).get("targets", [])}, {t.get("name") for t in parsed(txt).get("targets", [])}
+
+
+def exercise_pass2(r):
+    """QA pass 2 (2026-12-03): the new controls are on screen, named, and pointable — as the person sees them.
+    (The menu items and keys — Edit ▸ Undo/Redo/Delete, Go ▸ Zoom — are checked in-process against the real menu and
+    board view: the pointer reads windows, not the menu bar, and a synthesized ⌘Z could land in another app.)"""
+    why = "pointer harness: QA pass 2 controls"
+    r.call("set_bases", {"on": True})
+    ok, txt = r.call("create_slab", {"name": "Pointer slab", "under": "Sources", "why": why})
+    r.check("create_slab", ok and "created slab" in txt, txt)
+    slab = next((w for w in txt.split() if w.startswith("slab:")), "")
+    ok, txt = r.call("set_dependency_rules", {"rules": [{"from": "kind:slab", "to": "*", "allow": False}], "why": why})
+    r.check("set_dependency_rules", ok, txt)
+    r.call("set_panel_tab", {"tab": "slabs"})
+    time.sleep(1.5)
+    ok, ids, _ = ids_with(r, "slabs.")
+    r.check("Slabs ▸ Show slabs only, by its hand tag", "slabs.slabsOnly" in ids, str(sorted(ids)))
+    r.check("Slabs ▸ the rule breaks, by its hand tag", "slabs.ruleBreaks" in ids, str(sorted(ids)))
+    ok, txt = r.call("point_at_ui", {"target": "slabs.slabsOnly", "message": "Only the slabs on the board."})
+    r.check("point_at_ui rings Show slabs only", ok and parsed(txt).get("pointed") is True, txt)
+    ok, txt = r.call("set_slabs_only", {"on": True, "why": why})
+    r.check("set_slabs_only on", ok and "slabs only" in txt, txt)
+    time.sleep(1.5)
+    ok, ids, _ = ids_with(r, "board.hiddenIslands")
+    r.check("the board's “islands hidden — Show all” pill, by its hand tag", "board.hiddenIslands" in ids, str(sorted(ids)))
+    ok, txt = r.call("point_at_ui", {"target": "board.hiddenIslands", "message": "One click shows them again."})
+    r.check("point_at_ui rings the hidden-islands pill", ok and parsed(txt).get("pointed") is True, txt)
+    r.call("set_slabs_only", {"on": False, "why": why})
+    # The island in focus shows its place as numbers in its Slabs row (x / y / z / turn).
+    r.call("focus_base", {"base": slab})
+    time.sleep(1.5)
+    ok, _, names = ids_with(r, "of Pointer slab")
+    r.check("the focused slab's x / y / z / turn fields are on screen, named",
+            {"x of Pointer slab", "y of Pointer slab", "z of Pointer slab", "turn of Pointer slab"} <= names, str(sorted(n for n in names if n)))
+    ok, txt = r.call("set_island", {"id": slab, "y": 6, "why": why})
+    r.check("set_island raises it", ok and "placed" in txt, txt)
+    ok, txt = r.call("list_islands")
+    row = next((i for i in parsed(txt).get("islands", []) if i.get("id") == slab), {})
+    r.check("…list_islands says y 6", row.get("y") == 6, str(row))
+    r.call("clear_ui_hints")
 
 
 def throwaway_repo(scratch):

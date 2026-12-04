@@ -90,11 +90,28 @@ def slab_rows(r):
     return data.get("slabs", data) if isinstance(data, dict) else data
 
 
+def whole_layout(r):
+    """Every island as list_islands describes it, keyed by id, plus slabs-only and the dependency rules."""
+    ok, text = r.call("list_islands")
+    out = {}
+    try:
+        data = json.loads(text) if ok else {}
+        for i in data.get("islands", []):
+            out[i["id"]] = json.dumps(i, sort_keys=True)
+        out["slabsOnly"] = str(data.get("slabsOnly"))
+    except ValueError:
+        out["unreadable"] = text
+    ok, text = r.call("list_dependency_rules")
+    out["rules"] = text if ok else ""
+    return out
+
+
 def play_flow(r, path, out, label):
     """Present a saved walk-through, capture each step, then Exit and compare the slabs with before."""
     with open(path, encoding="utf-8") as f:
         spec = json.load(f)
     before = slab_rows(r)
+    whole_before = whole_layout(r)
     ok, text = r.call("present_code_flow", spec, seconds=60)   # a temporary view changes nothing saved: no `why`
     r.check(f"present_code_flow “{spec.get('title')}”", ok, text)
     if not ok:
@@ -120,6 +137,10 @@ def play_flow(r, path, out, label):
     after = slab_rows(r)
     r.check("Exit puts the scene's slabs back exactly", after == before,
             f"before {len(before)} slabs, after {len(after)}")
+    whole_after = whole_layout(r)
+    diff = [k for k in whole_before if whole_before[k] != whole_after.get(k)]
+    r.check("…and the whole layout: every island's place, height, turn, tags, shown, colour — and the rules", not diff,
+            f"differs: {diff[:6]}")
 
 
 def main():
