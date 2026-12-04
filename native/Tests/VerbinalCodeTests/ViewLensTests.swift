@@ -46,6 +46,22 @@ final class ViewLensTests: XCTestCase {
         XCTAssertTrue(m.projectStore.loadOverlay(legacy: ephemeralDefaults("lens-o"))?.slabs.isEmpty ?? true)
     }
 
+    // X-2: a walk-through may hide a tier with set_tier_visibility in lens.changes; Exit gives it back.
+    func testExitPutsTheTiersBack() {
+        let m = model()
+        XCTAssertEqual(m.visibleTiers, Set(Tier.allCases))
+        m.beginLens(title: "Without the underground")
+        XCTAssertFalse(ToolOutcome.isFailure(AppActions(model: m).setTierVisibility("underground", false)))
+        XCTAssertFalse(m.visibleTiers.contains(.underground))
+        m.endLens(keep: false)
+        XCTAssertEqual(m.visibleTiers, Set(Tier.allCases), "Exit: all three tiers again")
+        m.setTierVisible(.sky, false)
+        m.beginLens(title: "Keeps what was off")
+        m.setTierVisible(.sky, true)
+        m.endLens(keep: false)
+        XCTAssertFalse(m.visibleTiers.contains(.sky), "Exit restores the person's own choice, not 'everything on'")
+    }
+
     func testKeepSavesWhatThePersonSees() {
         let m = model()
         m.beginLens(title: "Keep me")

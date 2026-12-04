@@ -34,6 +34,7 @@ struct ViewLens: Equatable {
         let viewMode: ViewMode
         let basesMode: Bool
         let gitGlow: GitGlowStyle
+        let visibleTiers: Set<Tier>   // X-2: a view that hid the underground (set_tier_visibility) gives it back on Exit
     }
 }
 
@@ -49,7 +50,8 @@ extension AppModel {
         historyLensDepth = boardHistory.undoSteps.count
         lens = ViewLens(title: title, startedAt: now, snapshot: .init(
             overlay: overlay, legend: legend, sprays: sprays, notes: notes, madeBy: madeBy, showLinks: showLinks,
-            hiddenLinkKinds: hiddenLinkKinds, viewMode: viewMode, basesMode: basesMode, gitGlow: gitGlow))
+            hiddenLinkKinds: hiddenLinkKinds, viewMode: viewMode, basesMode: basesMode, gitGlow: gitGlow,
+            visibleTiers: visibleTiers))
         projectStore.holdingWrites = true
         return true
     }
@@ -71,6 +73,7 @@ extension AppModel {
             if viewMode != s.viewMode { toggleViewMode() }
             if basesMode != s.basesMode { setBasesMode(s.basesMode) }
             gitGlow = s.gitGlow
+            if visibleTiers != s.visibleTiers { visibleTiers = s.visibleTiers }
             boardHistory.truncate(to: historyLensDepth)   // Exit: the view's steps go with it, and Exit itself is none
             historyBaseline = authoredState
         }
