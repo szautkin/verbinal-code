@@ -20,12 +20,24 @@ struct CodeFlowPlayer: View {
 
     var body: some View {
         if model.lensActive || model.codeFlow != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                header
-                if let flow = model.codeFlow, let step = flow.step { stepRow(flow, step) }
+            GeometryReader { geo in
+                bar(Self.layout(title: title, stepTitle: model.codeFlow?.step?.title, lens: model.lensActive,
+                                available: geo.size.width))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private var title: String { model.codeFlow?.spec.title ?? model.lens?.title ?? "" }
+
+    private func bar(_ fit: Fit) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header(compact: fit.compactLabel)
+            if let flow = model.codeFlow, let step = flow.step { stepRow(flow, step) }
+        }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .frame(maxWidth: 600, alignment: .leading)
+            .frame(width: fit.width, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
             .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
@@ -33,18 +45,61 @@ struct CodeFlowPlayer: View {
             // Its real frame, so names on the board never sit under it (they showed through its material).
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.walkThroughBarFrame = $0 }
             .onDisappear { model.walkThroughBarFrame = nil }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        }
     }
 
-    private var header: some View {
+    // MARK: width (QA3-04: the bar was capped at 600 pt and cut a long title short over a wide, empty board)
+
+    struct Fit: Equatable {
+        var width: CGFloat
+        var compactLabel: Bool   // "Temporary view · not saved" shown as its icon alone, so the title has the room
+    }
+
+    static let minWidth: CGFloat = 600
+    static let titleFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .semibold)
+    static let labelFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .semibold)
+    static let lensLabel = "Temporary view · not saved"
+
+    static func textWidth(_ s: String, _ font: NSFont) -> CGFloat {
+        ceil(NSAttributedString(string: s, attributes: [.font: font]).size().width)
+    }
+
+    /// How wide the bar is: as wide as its title and step title need (at least `minWidth`), never wider than the board
+    /// gives it. When the title can't fit beside the full "not saved" label, the label gives way first (to its icon);
+    /// the title gives way last, and says itself in full in its tooltip.
+    static func layout(title: String, stepTitle: String?, lens: Bool, available: CGFloat) -> Fit {
+        let pad: CGFloat = 28, gap: CGFloat = 8, icon: CGFloat = 18
+        var buttons: CGFloat = 0
+        for word in ["Save", "Keep", lens ? "Exit" : "Done"] { buttons += textWidth(word, labelFont) + 22 + gap }
+        let fullLabel: CGFloat = lens ? icon + 4 + textWidth(lensLabel, labelFont) + gap : 0
+        let iconLabel: CGFloat = lens ? icon + gap : 0
+        let titleW: CGFloat = textWidth(FlowText.plain(title), titleFont)
+        let header: CGFloat = pad + fullLabel + titleW + gap + buttons
+        var step: CGFloat = 0
+        if let stepTitle {
+            let controls: CGFloat = 3 * (icon + 12) + textWidth("Step 88 of 88", labelFont) + 12
+            step = pad + controls + textWidth(FlowText.plain(stepTitle), titleFont)
+        }
+        let room: CGFloat = max(available, 0)
+        let want: CGFloat = max(minWidth, max(header, step))
+        if want <= room { return Fit(width: want, compactLabel: false) }
+        let compact: CGFloat = max(minWidth, max(header - fullLabel + iconLabel, step))
+        return Fit(width: min(room, compact), compactLabel: lens)
+    }
+
+    private func header(compact: Bool) -> some View {
         HStack(spacing: 8) {
             if model.lensActive {
-                Label("Temporary view · not saved", systemImage: "eye.circle")
+                Group {
+                    if compact { Image(systemName: "eye.circle").accessibilityLabel(Self.lensLabel) }
+                    else { Label(Self.lensLabel, systemImage: "eye.circle") }
+                }
                     .font(.caption.weight(.semibold)).foregroundStyle(.orange)
                     .help("Nothing you see here is saved. Keep makes it your layout; Exit puts your layout back.")
             }
-            Text(model.codeFlow?.spec.title ?? model.lens?.title ?? "").font(.callout.weight(.semibold)).lineLimit(1)
+            Text(FlowText.styled(title)).font(.callout.weight(.semibold)).lineLimit(1)
+                .layoutPriority(1)   // the title gives way last
+                .help(FlowText.plain(title))
+                .accessibilityLabel(FlowText.plain(title))
             Spacer(minLength: 8)
             if model.codeFlow != nil {
                 Button("Save") { save() }
@@ -87,11 +142,13 @@ struct CodeFlowPlayer: View {
                     .keyboardShortcut(.rightArrow, modifiers: [.option, .command])
                     .accessibilityLabel("Next step").pointable("codeflow.next")
                 Text("Step \(flow.index + 1) of \(flow.spec.steps.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                Text(step.title).font(.callout.weight(.medium)).lineLimit(1)
+                Text(FlowText.styled(step.title)).font(.callout.weight(.medium)).lineLimit(1)
+                    .help(FlowText.plain(step.title))
             }
             .buttonStyle(.borderless)
             if let caption = step.caption, !caption.isEmpty {
-                Text(caption).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                // `code` as code (QA3-04); links shown as text, never live — a flow is someone else's file.
+                Text(FlowText.styled(caption)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

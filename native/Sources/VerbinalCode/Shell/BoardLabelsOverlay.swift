@@ -69,7 +69,7 @@ struct BoardLabelsOverlay: View {
             case .package: Image(systemName: "shippingbox").accessibilityHidden(true)
             case .file: EmptyView()
             }
-            Text(a.text).lineLimit(1)
+            Text(a.kind == .flow ? FlowText.styled(a.text) : AttributedString(a.text)).lineLimit(1)   // a hop's `name` as code
         }
         .font(.system(size: 11, weight: .semibold, design: .rounded))
         .foregroundStyle(a.kind == .file ? Color.white : Color.white.opacity(0.9))
