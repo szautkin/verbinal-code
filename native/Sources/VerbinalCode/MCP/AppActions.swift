@@ -90,6 +90,8 @@ struct AppActions {
         // instance (the recurring "hang" cause) is now visible as a wrong build/buildStamp or a pid that
         // differs from the one the run started on. See MCPServerIdentity.
         d["server"] = MCPServerIdentity.dict()
+        // A walk-through on screen: its step, and how much of what the step is about the camera sees (QA3-05).
+        if let flow = codeFlowViewJSON() { d["codeFlow"] = flow }
         return json(d)
     }
     func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(max(0, limit)).map { $0.path })) }   // prefix() traps on a negative count

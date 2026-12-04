@@ -19,6 +19,19 @@ import simd
     func flashIsland(_ key: String)   // a brief GREEN pulse on that island's plate — "order landed" on a move/group commit
     func flashNode(_ id: String)      // a brief GREEN pulse on ONE glyph (file box / function) — the "show me THIS" reveal
     func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)?   // union AABB — the F-frame fit
+    func pickBoxes() -> [BoardPickBox]   // every pickable thing's box, target and island — what can stand in a camera's way
+}
+
+/// One pickable thing on the board as a box: what it is and which island it belongs to (StepView's occluders).
+struct BoardPickBox {
+    let mn: SIMD3<Float>
+    let mx: SIMD3<Float>
+    let target: HoverTarget
+    let island: String?
+}
+
+extension BoardRenderProxy {
+    func pickBoxes() -> [BoardPickBox] { [] }   // stubs and probes have no board
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -496,6 +509,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// region outline. nil if none of the ids resolve to a current pick (e.g. functions in file view).
     func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
         picker.boundingBox(ofIDs: ids)
+    }
+
+    func pickBoxes() -> [BoardPickBox] {
+        picks.indices.map { i in
+            BoardPickBox(mn: picks[i].mn, mx: picks[i].mx, target: picks[i].target,
+                         island: i < pickIsland.count ? pickIsland[i] : nil)
+        }
     }
 
     /// Hover: pick + project the target's top-center to a view-space point for a card.

@@ -1,0 +1,65 @@
+{
+  "title": "The Complete 5W+1H Story of Verbinal Code (rebuilt from QA pass 3)",
+  "lens": {
+    "viewMode": "file",
+    "links": "flowOnly",
+    "slabsOnly": true,
+    "slabs": [
+      {"name": "Core Types", "under": "native/Sources/VerbinalCode/Core", "color": "#64748B", "shape": "circle"},
+      {"name": "Analyzer", "under": "native/Sources/VerbinalCode/Analysis", "color": "#10B981", "shape": "circle"},
+      {"name": "Git Layer", "under": "native/Sources/VerbinalCode/Git", "color": "#F97316", "shape": "circle"},
+      {"name": "Meta Repo", "under": "native/Sources/VerbinalCode/MetaRepo", "color": "#22C55E", "shape": "circle"},
+      {"name": "App Orchestrator", "under": "native/Sources/VerbinalCode/App", "color": "#EAB308"},
+      {"name": "Scene Builder", "under": "native/Sources/VerbinalCode/Scene", "color": "#06B6D4"},
+      {"name": "MCP Adapter", "under": "native/Sources/VerbinalCode/MCP", "color": "#EC4899"},
+      {"name": "Activity", "under": "native/Sources/VerbinalCode/Activity", "color": "#A3E635"},
+      {"name": "Human UI Shell", "under": "native/Sources/VerbinalCode/Shell", "color": "#8B5CF6", "shape": "rect"},
+      {"name": "Metal Renderer", "under": "native/Sources/VerbinalCode/Render", "color": "#3B82F6", "shape": "rect"},
+      {"name": "UI Pointer", "under": "native/Sources/VerbinalCode/UIPointer", "color": "#F472B6", "shape": "rect"},
+      {"name": "AI Guide", "under": "native/Sources/VerbinalCode/AIGuide", "color": "#C084FC", "shape": "rect"}
+    ],
+    "changes": [
+      {"tool": "set_island", "args": {"id": "Core Types", "x": -36, "z": 0, "y": 0, "tags": ["ground"]}},
+      {"tool": "set_island", "args": {"id": "Analyzer", "x": -12, "z": 0, "y": 0, "tags": ["ground"]}},
+      {"tool": "set_island", "args": {"id": "Git Layer", "x": 12, "z": 0, "y": 0, "tags": ["ground"]}},
+      {"tool": "set_island", "args": {"id": "Meta Repo", "x": 36, "z": 0, "y": 0, "tags": ["ground"]}},
+      {"tool": "set_island", "args": {"id": "App Orchestrator", "x": -30, "z": 6, "y": 12, "tags": ["middle"]}},
+      {"tool": "set_island", "args": {"id": "Scene Builder", "x": -6, "z": 6, "y": 12, "tags": ["middle"]}},
+      {"tool": "set_island", "args": {"id": "MCP Adapter", "x": 18, "z": 6, "y": 12, "tags": ["middle"]}},
+      {"tool": "set_island", "args": {"id": "Activity", "x": 42, "z": 6, "y": 12, "tags": ["middle"]}},
+      {"tool": "set_island", "args": {"id": "Human UI Shell", "x": -36, "z": 2, "y": 24, "tags": ["top"]}},
+      {"tool": "set_island", "args": {"id": "Metal Renderer", "x": -12, "z": 2, "y": 24, "tags": ["top"]}},
+      {"tool": "set_island", "args": {"id": "UI Pointer", "x": 12, "z": 2, "y": 24, "tags": ["top"]}},
+      {"tool": "set_island", "args": {"id": "AI Guide", "x": 36, "z": 2, "y": 24, "tags": ["top"]}}
+    ]
+  },
+  "steps": [
+    {"title": "1. WHO — the app and the people in it", "focus": "file:native/Sources/VerbinalCode/App/AppDelegate.swift",
+     "highlight": ["file:native/Sources/VerbinalCode/App/AppModel.swift"],
+     "flow": [{"from": "file:native/Sources/VerbinalCode/App/AppDelegate.swift", "to": "file:native/Sources/VerbinalCode/App/AppModel.swift", "label": "launch"}],
+     "caption": "`AppDelegate` starts the app; `AppModel` holds what everyone sees."},
+    {"title": "2. WHAT — a repository as a world", "focus": "slab:Scene Builder",
+     "caption": "BoardScene turns files into islands, buildings and packages."},
+    {"title": "3. WHERE — the facts come from the code", "focus": "slab:Analyzer", "highlight": ["slab:Core Types"],
+     "caption": "The analyzer reads every file; `CodeGraph` links them."},
+    {"title": "4. WHEN — git and the watcher", "focus": "slab:Git Layer",
+     "caption": "What changes in the working tree glows on the board."},
+    {"title": "5. WHY — explaining code by walking it", "focus": "slab:App Orchestrator",
+     "openCode": {"path": "native/Sources/VerbinalCode/App/CodeFlowState.swift"},
+     "caption": "A walk-through like this one is a `CodeFlowSpec`: a view and numbered steps."},
+    {"title": "6. HOW — 3-Strata Scene & Metal GPU Pipeline",
+     "highlight": ["file:native/Sources/VerbinalCode/Scene/BoardScene.swift", "file:native/Sources/VerbinalCode/Render/Renderer.swift", "file:native/Sources/VerbinalCode/Render/Shaders.swift"],
+     "flow": [
+       {"from": "file:native/Sources/VerbinalCode/Scene/BoardScene.swift", "to": "file:native/Sources/VerbinalCode/Render/Renderer.swift", "label": "3-Strata Geometry"},
+       {"from": "file:native/Sources/VerbinalCode/Render/Renderer.swift", "to": "file:native/Sources/VerbinalCode/Render/Shaders.swift", "label": "60fps Metal Frame"}
+     ],
+     "openCode": {"path": "native/Sources/VerbinalCode/Render/Renderer.swift"},
+     "caption": "HOW it renders at 60fps: BoardScene builds 3-strata geometry (sky channels, surface buildings, underground packages) and Metal Renderer draws shaders, edges, decals, bloom, SSAO, and people."},
+    {"title": "7. HOW assistants drive it", "focus": "slab:MCP Adapter",
+     "flow": [{"from": "file:native/Sources/VerbinalCode/MCP/MCPServer.swift", "to": "file:native/Sources/VerbinalCode/MCP/AppActions.swift", "label": "tool call"}],
+     "caption": "Every tool call goes through `MCPServer` to the same model functions the person's hands reach."},
+    {"title": "8. The whole story", "focus": "slab:App Orchestrator",
+     "highlight": ["slab:Human UI Shell", "slab:Analyzer"],
+     "caption": "People and assistants on top, the app in the middle, the facts on the ground."}
+  ]
+}

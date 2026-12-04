@@ -349,4 +349,28 @@ About 18 days in all. The P1s (QA3-01, -02, -05, -06) are done by the end of C.
 
 ## 11. Status
 
-Not started. Phase 0's numbers go here first.
+### Phase 0 — today's numbers, before any fix (2026-12-04)
+
+Measured with `run_qa_scene.py --flow` on the two rebuilt fixtures (`qa_test/out/pass3-before-*`), the step view
+from `get_current_view.codeFlow.view` (StepView: the step's glyph tops, rays toward the camera, against every other
+island's plates, buildings, packages and channels).
+
+| What | Before |
+| :-- | :-- |
+| QA3-01 | `clean-arch-3-tiers`: present_code_flow refused — "lens.changes: … island name “Analysis” is ambiguous". Nothing shown. |
+| QA3-05, in order | `story-5w1h`: steps 1, 2, 5, 6, 7 see all of their subject; **step 3 sees 19 %** (blocked by Human UI Shell's, Metal Renderer's and App Orchestrator's packages), **step 4 sees 0 %** (MCP Adapter's packages), **step 8 sees 90 %** (Scene Builder, Metal Renderer's packages). The camera never turns: every step at azimuth 40.1°, elevation 28.6°. |
+| QA3-05, 1 → 6 → 1 | Step 1's pose differs: target (0.3, 3.9, 20.5), distance 17.1 the first time; (−29.2, 17.4, 5.6), 20.7 after step 6. |
+| QA3-06 | 7 of the fixtures' 16 slab names clip: APP ORCHESTRATOR 44 px each side, APP CONTROLLER 29, METAL RENDERER 28, HUMAN UI SHELL 27, SCENE BUILDER 19, DOMAIN CORE and MCP ADAPTER 8 (texture 512 px). |
+| QA3-02 | Every island raised above the water has its name printed in the air: 8 of the story's 12 slabs, 3 of clean-arch's 5. |
+| QA3-03 | Not reachable before A1 (the clean-arch flow, the one with rules, is refused by QA3-01). |
+
+**Found by measuring:**
+- **X-4 · The first step is framed against the board before the view's changes land.** Step 1's first target was
+  30 units from the file it is about (AppDelegate.swift, on App Orchestrator at x −30, y 12): `showCodeFlowStep(0)`
+  frames at once (`CodeFlowActions.swift:58`), while the board the lens and its changes make is still being built
+  off the main thread. The same holds for any step whose `changes` rebuild the board. In C1: a step is framed once
+  the board it shows is in.
+- **X-5 · A package or channel belongs to the first island whose footprint holds it, at any height**
+  (`BoardScene.swift:245-253`). With islands stacked, an upper island's packages can count as the lower one's: a drag
+  of the upper island leaves them behind, and the spotlight (C3) would fold the wrong ones. In C4: the nearest plate
+  above a package (below a channel) owns it.

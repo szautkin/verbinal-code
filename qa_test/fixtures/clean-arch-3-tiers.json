@@ -1,0 +1,39 @@
+{
+  "title": "Verbinal Code — Clean Architecture (3 Tiers, rebuilt from QA pass 3)",
+  "lens": {
+    "viewMode": "file",
+    "links": "flowOnly",
+    "slabsOnly": true,
+    "slabs": [
+      {"name": "Analysis", "under": "native/Sources/VerbinalCode/Analysis", "color": "#10B981", "shape": "circle"},
+      {"name": "Domain Core", "under": "native/Sources/VerbinalCode/Core", "color": "#22C55E", "shape": "circle"},
+      {"name": "App Controller", "under": "native/Sources/VerbinalCode/App", "color": "#F59E0B"},
+      {"name": "UI Shell", "under": "native/Sources/VerbinalCode/Shell", "color": "#8B5CF6", "shape": "rect"},
+      {"name": "MCP Adapter", "under": "native/Sources/VerbinalCode/MCP", "color": "#EC4899"}
+    ],
+    "changes": [
+      {"tool": "set_island", "args": {"id": "Analysis", "x": -14, "z": 0, "y": 0, "tags": ["domain"]}},
+      {"tool": "set_island", "args": {"id": "Domain Core", "x": 14, "z": 0, "y": 0, "tags": ["domain"]}},
+      {"tool": "set_island", "args": {"id": "App Controller", "x": 0, "z": 10, "y": 12, "tags": ["application"]}},
+      {"tool": "set_island", "args": {"id": "UI Shell", "x": -16, "z": 20, "y": 24, "tags": ["outer"]}},
+      {"tool": "set_island", "args": {"id": "MCP Adapter", "x": 16, "z": 20, "y": 24, "tags": ["outer"]}},
+      {"tool": "set_dependency_rules", "args": {"rules": [
+        {"from": "tag:domain", "to": "tag:application", "allow": false, "why": "the domain knows no use case"},
+        {"from": "tag:domain", "to": "tag:outer", "allow": false, "why": "the domain knows no UI or protocol"},
+        {"from": "tag:application", "to": "tag:outer", "allow": false, "why": "use cases don't reach outward"}
+      ]}}
+    ]
+  },
+  "steps": [
+    {"title": "1. Clean Architecture — 3 Elevation Tiers",
+     "highlight": ["file:native/Sources/VerbinalCode/App/AppModel.swift", "file:native/Sources/VerbinalCode/Analysis/CodeGraph.swift"],
+     "flow": [
+       {"from": "file:native/Sources/VerbinalCode/MCP/AppActions.swift", "to": "file:native/Sources/VerbinalCode/App/AppModel.swift", "label": "Agent Commands"},
+       {"from": "file:native/Sources/VerbinalCode/App/AppModel.swift", "to": "file:native/Sources/VerbinalCode/Analysis/CodeGraph.swift", "label": "CodeGraph"}
+     ],
+     "openCode": {"path": "native/Sources/VerbinalCode/App/AppModel.swift", "line": 40},
+     "caption": "Clean Architecture in 3 stepped tiers: Domain on ground (y=0), App Controller in middle (y=12), UI & MCP Adapters on top (y=24)."},
+    {"title": "2. Where the rules break", "focus": "slab:Analysis",
+     "caption": "Red links break a rule; `check_dependencies` lists each file pair behind them."}
+  ]
+}

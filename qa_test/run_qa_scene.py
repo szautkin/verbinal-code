@@ -106,6 +106,58 @@ def whole_layout(r):
     return out
 
 
+def current_view(r):
+    ok, text = r.call("get_current_view")
+    try:
+        return json.loads(text) if ok else {}
+    except ValueError:
+        return {}
+
+
+def step_view(r):
+    """What the step on screen is about, as the camera sees it now (QA3-05): (visible 0…1, blocked-by names, pose)."""
+    v = current_view(r)
+    seen = (v.get("codeFlow") or {}).get("view") or {}
+    cam = v.get("camera") or {}
+    pose = tuple(round(float(x), 1) for x in (cam.get("azimuthDeg", 0), cam.get("elevationDeg", 0), cam.get("distance", 0),
+                                               *(cam.get("target") or {}).values()))
+    return seen.get("visible"), seen.get("blockedBy") or [], pose
+
+
+def stacked_pairs(r):
+    """Islands whose footprints overlap with less than a package's depth (6) plus a building between them (X-1)."""
+    ok, text = r.call("list_islands")
+    try:
+        isl = [i for i in json.loads(text).get("islands", []) if i.get("shown") == "shown" and i.get("bounds")] if ok else []
+    except ValueError:
+        return []
+    out = []
+    for a in range(len(isl)):
+        for b in range(a + 1, len(isl)):
+            p, q = isl[a], isl[b]
+            pb, qb = p["bounds"], q["bounds"]
+            overlap = pb["minX"] < qb["maxX"] and qb["minX"] < pb["maxX"] and pb["minZ"] < qb["maxZ"] and qb["minZ"] < pb["maxZ"]
+            if overlap and 0 < abs(p["y"] - q["y"]) < 16:
+                out.append(f"{p['name']}@{p['y']:g} / {q['name']}@{q['y']:g}")
+    return out
+
+
+def check_breaks(r):
+    """check_dependencies, when the view declares rules: every file pair listed once (QA3-03)."""
+    ok, text = r.call("check_dependencies")
+    if not ok:
+        return
+    try:
+        breaks = json.loads(text).get("breaks", [])
+    except ValueError:
+        return
+    rows = [f for b in breaks for f in (b.get("files") or [])]
+    keys = [json.dumps(f, sort_keys=True) for f in rows]
+    print(f"  check_dependencies: {len(breaks)} break(s), {len(rows)} file rows, {len(set(keys))} distinct")
+    r.check("check_dependencies lists each file pair once (QA3-03)", len(keys) == len(set(keys)),
+            f"{len(keys) - len(set(keys))} repeated rows")
+
+
 def play_flow(r, path, out, label):
     """Present a saved walk-through, capture each step, then Exit and compare the slabs with before."""
     with open(path, encoding="utf-8") as f:
@@ -116,11 +168,22 @@ def play_flow(r, path, out, label):
     r.check(f"present_code_flow “{spec.get('title')}”", ok, text)
     if not ok:
         return
+    poses = {}
     for n in range(1, len(spec["steps"]) + 1):
         if n > 1:
             ok, text = r.call("code_flow_step", {"step": "next"})
             r.check(f"code_flow_step → {n}", ok, text)
         time.sleep(2.5)   # the camera lands and the beads run
+        visible, blocked, pose = step_view(r)
+        poses[n] = pose
+        print(f"  step {n} view: visible {visible}" + (f", blocked by {', '.join(blocked)}" if blocked else ""))
+        r.check(f"step {n}: the camera sees what the step is about (QA3-05)", visible is not None and visible >= 0.95,
+                f"visible {visible}, blocked by {blocked}")
+        if n == 1:
+            stacked = stacked_pairs(r)
+            if stacked:
+                print(f"  stacked within a package's reach (X-1): {'; '.join(stacked[:8])}" + (" …" if len(stacked) > 8 else ""))
+            check_breaks(r)
         during = slab_rows(r)
         shown = ", ".join(f"{s.get('name')}={s.get('claimedFiles', s.get('files', '?'))}{'' if s.get('enabled', True) else ' (set aside)'}"
                           for s in during)
@@ -131,6 +194,20 @@ def play_flow(r, path, out, label):
             with open(dest, "wb") as f:
                 f.write(png)
         r.check(f"step {n} capture → {dest}", png is not None)
+    if len(spec["steps"]) >= 6:   # QA3-05's route: 1 → 6 → 1 must show step 1 as it was the first time
+        for n in (6, 1):
+            ok, text = r.call("code_flow_step", {"step": str(n)})
+            r.check(f"code_flow_step → {n} (revisit)", ok, text)
+            time.sleep(2.5)
+        visible, blocked, pose = step_view(r)
+        print(f"  step 1 after 6: visible {visible}" + (f", blocked by {', '.join(blocked)}" if blocked else "") + f"; pose {pose} (first time {poses.get(1)})")
+        r.check("step 1 after step 6: the same view as the first time (QA3-05)", pose == poses.get(1), f"{pose} vs {poses.get(1)}")
+        r.check("step 1 after step 6: the camera sees it (QA3-05)", visible is not None and visible >= 0.95,
+                f"visible {visible}, blocked by {blocked}")
+        png = image_of(r, "capture_view", {"maxWidth": 1600})
+        if png:
+            with open(os.path.join(out, f"{label}-step1-after6-window.png"), "wb") as f:
+                f.write(png)
     ok, text = r.call("end_code_flow", {"keep": False})
     r.check("end_code_flow (Exit)", ok, text)
     time.sleep(1.5)
