@@ -33,7 +33,7 @@ extension AppActions {
         let ephemeral = modeName != "persist"
         if m.lensActive { m.endLens(keep: false) }   // a new walk-through replaces the one on screen
         if ephemeral { m.beginLens(title: spec.title) }
-        applyLens(spec.lens)
+        applyLens(spec.lens, ephemeral: ephemeral)
         m.codeFlow = CodeFlowState(spec: spec)
         showCodeFlowStep(0)
         let where_ = ephemeral ? "in a temporary view (nothing saved; the person can Keep or Exit)" : "with the lens applied for real"
@@ -137,13 +137,26 @@ extension AppActions {
         return files.contains(id)   // a bare path
     }
 
-    private func applyLens(_ lens: CodeFlowSpec.Lens?) {
+    private func applyLens(_ lens: CodeFlowSpec.Lens?, ephemeral: Bool) {
         guard let lens else { return }
         if let v = lens.viewMode { _ = setViewMode(v) }
         if lens.links == "flowOnly" { m.showLinks = false }
         if let glow = lens.gitGlow { m.gitGlow.enabled = glow }
+        let saved = m.slabsOrdered.map(\.id)
         for s in lens.slabs ?? [] {
             _ = createSlab(s.name, nil, s.query, s.under, nil, s.color, s.shape)
+        }
+        guard !(lens.slabs ?? []).isEmpty else { return }
+        // QA2-02: slabs claim files top-down, and new ones were appended BELOW the person's — which then claimed every
+        // file, leaving the walk-through's as empty plates. The flow's slabs go on top, in the flow's order…
+        let made = m.slabsOrdered.map(\.id).filter { !saved.contains($0) }
+        for (i, id) in (made + saved).enumerated() { m.setSlabOrder(id, i) }
+        // …and in a temporary view the person's are set aside while it is up (Exit restores them; Keep puts them back
+        // below). For real (`persist`) they stay on, under the new ones.
+        if ephemeral {
+            let on = saved.filter { id in m.overlay.slabs.first { $0.id == id }?.enabled == true }
+            for id in on { m.setSlabEnabled(id, false) }
+            m.lens?.setAside = on
         }
     }
 

@@ -81,6 +81,43 @@ final class CodeFlowTests: XCTestCase {
         XCTAssertEqual(m.rightTab, .code)
     }
 
+    /// QA2-02: the walk-through's slabs claim their files even when the person's own slabs claim the same ones — in a
+    /// temporary view the person's are set aside; Exit restores them exactly; Keep puts them back BELOW, deleting none.
+    func testAFlowsSlabsTakeThePlaceOfTheSavedOnes() {
+        for keep in [false, true] {
+            let m = model()
+            m.setBasesMode(true)
+            let mine = m.createSlab(name: "Mine", rule: GroupRule(under: "parse"))
+            let other = m.createSlab(name: "Other", rule: GroupRule(under: "scene"))
+            let before = m.overlay
+            let a = AppActions(model: m)
+            XCTAssertFalse(a.presentCodeFlow(flow).hasPrefix(ToolOutcome.fail("")))
+            let parsing = m.overlay.slabs.first { $0.name == "Parsing" }!
+            XCTAssertEqual(m.slabsOrdered.first?.id, parsing.id, "the flow's slab is on top")
+            XCTAssertEqual(m.effectivePartition.slabFileCount[parsing.id], 2, "…and holds its files (it was empty)")
+            XCTAssertEqual(Set(m.overlay.slabs.filter { !$0.enabled }.map(\.id)), [mine, other], "the person's are set aside")
+            XCTAssertEqual(m.lens?.setAside, [mine, other])
+
+            _ = a.endCodeFlow(keep: keep)
+            if keep {
+                XCTAssertEqual(m.slabsOrdered.map(\.name), ["Parsing", "Mine", "Other"], "kept above; the person's below, in order")
+                XCTAssertTrue(m.overlay.slabs.allSatisfy(\.enabled), "nothing of the person's is off or gone")
+            } else {
+                XCTAssertEqual(m.overlay, before, "Exit: the person's slabs exactly as they were")
+            }
+        }
+    }
+
+    /// `persist`: the flow's slabs are real and go on top; the person's stay on, under them.
+    func testAPersistedFlowsSlabsGoOnTop() {
+        let m = model()
+        let mine = m.createSlab(name: "Mine", rule: GroupRule(under: "parse"))
+        var f = flow; f["mode"] = "persist"; f["why"] = "test"
+        XCTAssertFalse(AppActions(model: m).presentCodeFlow(f).hasPrefix(ToolOutcome.fail("")))
+        XCTAssertEqual(m.slabsOrdered.map(\.name), ["Parsing", "Mine"])
+        XCTAssertTrue(m.overlay.slabs.first { $0.id == mine }!.enabled)
+    }
+
     /// GIT-04: a flow can turn the git glow on ("what this branch touches"); Exit gives the person their setting back.
     func testAFlowCanShowTheGitGlowAndExitRestoresIt() {
         let m = model()

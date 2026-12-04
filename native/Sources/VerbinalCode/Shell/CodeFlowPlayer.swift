@@ -50,7 +50,7 @@ struct CodeFlowPlayer: View {
             }
             if model.lensActive {
                 Button("Keep") { _ = actions.endCodeFlow(keep: true) }
-                    .help("Save this view as your layout")
+                    .help(keepHelp)
                     .pointable("codeflow.keep")
             }
             Button(model.lensActive ? "Exit" : "Done") { _ = actions.endCodeFlow(keep: false) }
@@ -59,6 +59,14 @@ struct CodeFlowPlayer: View {
                 .pointable("codeflow.exit")
         }
         .controlSize(.small)
+    }
+
+    /// What Keep will do, in numbers (Norman: the outcome is visible before the action).
+    private var keepHelp: String {
+        let mine = model.lens?.setAside.count ?? 0
+        let theirs = model.codeFlow?.spec.lens?.slabs?.count ?? 0
+        guard mine > 0, theirs > 0 else { return "Save this view as your layout" }
+        return "Save this view as your layout — adds these \(theirs) slab\(theirs == 1 ? "" : "s") above your \(mine); nothing is deleted"
     }
 
     private func stepRow(_ flow: CodeFlowState, _ step: CodeFlowSpec.Step) -> some View {

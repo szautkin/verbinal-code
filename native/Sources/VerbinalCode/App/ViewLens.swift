@@ -19,6 +19,9 @@ struct ViewLens: Equatable {
     let title: String
     let startedAt: Date
     fileprivate let snapshot: Snapshot
+    /// The person's slabs a walk-through set aside so its own claim their files (QA2-02). Exit restores them with the
+    /// snapshot; Keep turns them back on BELOW the walk-through's — nothing of the person's is deleted.
+    var setAside: [String] = []
 
     fileprivate struct Snapshot: Equatable {
         let overlay: SceneOverlay
@@ -55,7 +58,9 @@ extension AppModel {
     func endLens(keep: Bool) -> Bool {
         guard let l = lens else { return false }
         codeFlow = nil
-        if !keep {
+        if keep {
+            for id in l.setAside { setSlabEnabled(id, true) }   // back, below the kept slabs (their order says so)
+        } else {
             let s = l.snapshot
             overlay = s.overlay; legend = s.legend; sprays = s.sprays; notes = s.notes; madeBy = s.madeBy
             showLinks = s.showLinks; hiddenLinkKinds = s.hiddenLinkKinds
