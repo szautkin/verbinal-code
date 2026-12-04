@@ -387,9 +387,15 @@ GitHub Actions minutes are out. 26 commits for this plan (2af2dbb…, see `git l
   their hand tags and pointed at as the person sees them: Slabs ▸ Show slabs only (`slabs.slabsOnly`), the rule
   breaks (`slabs.ruleBreaks`), the board's "islands hidden — Show all" pill (`board.hiddenIslands`), the focused
   slab's x / y / z / turn fields (by their spoken names), and set_island → list_islands round-tripping a height.
-  The new menu items and keys (Edit ▸ Undo / Redo / Delete, Go ▸ Zoom In / Out, ⌘A, ⌘C, arrows) are checked
-  in-process against the real menu and board view (BoardHistoryTests, IslandHandsTests, InteractionMatrixTests): the
-  pointer reads windows, not the menu bar, and a synthesized ⌘Z could land in whatever app is in front.
+  The new menu items are checked on the RUNNING app too: `list_ui_targets(kind: "menu")` (added for this) reads the
+  app's own menu bar in process — each item, its key, whether it is available now — and the harness finds Edit ▸
+  Undo ⌘Z, Redo ⇧⌘Z, Select All ⌘A, Copy ⌘C, Delete, Go ▸ Zoom In ⌘+, Zoom Out ⌘− (7/7, live). That last run was made
+  with the screen locked, so its accessibility part skipped (the menu needs none); the 37/0 run above was at the
+  unlocked screen. What the keys DO on the board (⌘Z undoing a move, ⌫ only on a slab, arrows nudging) is checked
+  in-process against the real board view (BoardHistoryTests, IslandHandsTests): a synthesized keystroke could land in
+  whatever app is in front, so the harness never sends one.
+- Last full suite: 1,201 tests, 0 failures (34 skips — the 19 opt-in ones plus 15 accessibility tests that skip
+  while the screen is locked; all of them passed earlier at the unlocked screen).
 - `run_qa_scene.py --flow`, 23/0 each, with the B acceptance checked on BOTH flows: after Exit the scene's 7 saved
   slabs come back exactly (list_slabs), AND the whole layout does — every island's place, height, turn, tags,
   shown / hidden, placed and colour (list_islands), slabs-only and the dependency rules.

@@ -138,6 +138,7 @@ def exercise(r):
     j = parsed(txt)
     if j.get("problem") and not j.get("targets"):
         print("SKIP the screen cannot be read now: " + j["problem"])
+        check_menu(r)   # the menu is read in process: it needs no accessibility
         return 3
     ids = {t["id"] for t in j.get("targets", [])}
     r.check("list_ui_targets reads the main window", ok and j.get("count", 0) > 10 and (j.get("window") or {}).get("kind") == "main", txt)
@@ -242,7 +243,20 @@ def exercise_pass2(r):
     ok, txt = r.call("list_islands")
     row = next((i for i in parsed(txt).get("islands", []) if i.get("id") == slab), {})
     r.check("…list_islands says y 6", row.get("y") == 6, str(row))
+    check_menu(r)
     r.call("clear_ui_hints")
+
+
+def check_menu(r):
+    """The menu bar of the RUNNING app — read in process, so it needs no accessibility and presses nothing: pass 2's
+    items with their keys (Edit ▸ Undo / Redo / Select All / Copy / Delete, Go ▸ Zoom In / Out)."""
+    ok, txt = r.call("list_ui_targets", {"kind": "menu"})
+    menu = {t["id"]: t for t in parsed(txt).get("targets", [])}
+    want = {"menu.Edit.Undo": "⌘Z", "menu.Edit.Redo": "⇧⌘Z", "menu.Edit.Select All": "⌘A", "menu.Edit.Copy": "⌘C",
+            "menu.Go.Zoom In": "⌘+", "menu.Go.Zoom Out": "⌘-"}
+    for mid, key in want.items():
+        r.check(f"the menu bar has {mid[5:].replace('.', ' ▸ ')} on {key}", menu.get(mid, {}).get("key") == key, str(menu.get(mid)))
+    r.check("the menu bar has Edit ▸ Delete (the ⌫ key)", "menu.Edit.Delete" in menu, str(sorted(menu)[:8]))
 
 
 def throwaway_repo(scratch):

@@ -208,6 +208,7 @@ final class UIPointerService {
     }
 
     func listTargets(_ a: [String: Any]) async -> String {
+        if a["kind"] as? String == "menu" { return MenuTargets.json(contains: a["contains"] as? String) }   // the menu bar (E)
         await presenter.ready()
         let snapshot = presenter.snapshot()
         let window = a["window"] as? String
