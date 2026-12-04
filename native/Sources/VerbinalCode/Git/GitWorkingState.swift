@@ -13,13 +13,17 @@ enum GitChange: String, Codable, Sendable, CaseIterable {
     case staged      // staged, ready to commit
     case partial     // both: some hunks staged, more edits after
     case untracked   // a new file git doesn't track yet — a working change too, marked "new"
+    case skipped     // tracked, but git was told to ignore changes to it (skip-worktree / assume-unchanged) — QA2-06
 
-    /// The value the renderer's glow channel carries per instance (0 = none).
+    /// The value the renderer's glow channel carries per instance (0 = none; 5 is History's).
     var glowCode: Float {
-        switch self { case .unstaged: 1; case .staged: 2; case .partial: 3; case .untracked: 4 }
+        switch self { case .unstaged: 1; case .staged: 2; case .partial: 3; case .untracked: 4; case .skipped: 6 }
     }
     var title: String {
-        switch self { case .unstaged: "Unstaged"; case .staged: "Staged"; case .partial: "Partly staged"; case .untracked: "New (untracked)" }
+        switch self {
+        case .unstaged: "Unstaged"; case .staged: "Staged"; case .partial: "Partly staged"; case .untracked: "New (untracked)"
+        case .skipped: "Skipped (git ignores changes to it)"
+        }
     }
 }
 
@@ -75,6 +79,17 @@ enum GitWorkingReader {
         return out
     }
 
+    /// `git ls-files -v -z`: the tracked files git was told to ignore changes to — tag `S` (skip-worktree) or a lowercase
+    /// tag (assume-unchanged). Porcelain status never reports them (QA2-06).
+    static func parseSkipped(_ raw: String) -> Set<String> {
+        var out = Set<String>()
+        for r in raw.split(separator: "\0", omittingEmptySubsequences: true) {
+            guard r.count > 2, let tag = r.first, r.dropFirst().first == " " else { continue }
+            if tag == "S" || tag.isLowercase { out.insert(String(r.dropFirst(2))) }
+        }
+        return out
+    }
+
     /// `git diff -U0`: per path, the NEW side's changed line ranges (a pure deletion marks the line it falls after).
     static func parseHunks(_ raw: String) -> [String: [ClosedRange<Int>]] {
         var out: [String: [ClosedRange<Int>]] = [:]
@@ -98,8 +113,13 @@ enum GitWorkingReader {
 
     /// Files and functions from the parsed outputs: a function is changed when a hunk touches its lines.
     static func combine(status: [String: FileStatus], unstagedHunks: [String: [ClosedRange<Int>]],
-                        stagedHunks: [String: [ClosedRange<Int>]], functionsByFile: [String: [FunctionSymbol]]) -> GitWorkingState {
+                        stagedHunks: [String: [ClosedRange<Int>]], functionsByFile: [String: [FunctionSymbol]],
+                        skipped: Set<String> = []) -> GitWorkingState {
         var state = GitWorkingState()
+        for path in skipped where status[path] == nil {   // what git ignores, it never reports changed: its own state
+            state.files[path] = .skipped
+            for f in functionsByFile[path] ?? [] { state.functions[f.id] = .skipped }
+        }
         func change(staged: Bool, unstaged: Bool) -> GitChange? {
             staged && unstaged ? .partial : staged ? .staged : unstaged ? .unstaged : nil
         }
@@ -128,7 +148,8 @@ enum GitWorkingReader {
         guard let status = git.run(["-C", root, "status", "--porcelain=v2", "-z", "--untracked-files=all"]) else { return nil }
         let diff = ["--no-pager", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"]
         let unstaged = git.run(diff) ?? "", staged = git.run(diff + ["--cached"]) ?? ""
+        let skipped = parseSkipped(git.run(["-C", root, "ls-files", "-v", "-z"]) ?? "")
         return combine(status: parseStatus(status), unstagedHunks: parseHunks(unstaged), stagedHunks: parseHunks(staged),
-                       functionsByFile: functionsByFile)
+                       functionsByFile: functionsByFile, skipped: skipped)
     }
 }

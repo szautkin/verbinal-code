@@ -81,4 +81,6 @@ struct GPUUniforms {
     // Spotlight (appended, B3): x = how far the glyphs outside a walk-through step have faded (0…1, eased), y = the
     // brightness they fade to. Which glyphs are outside is a per-instance bit: flags & 0x100.
     var spotlight: SIMD4<Float> = .zero
+    // Skipped (appended, QA2-06): the colour of files git ignores changes to (linear rgb) + w = shown.
+    var gitSkipped: SIMD4<Float> = .zero
 }

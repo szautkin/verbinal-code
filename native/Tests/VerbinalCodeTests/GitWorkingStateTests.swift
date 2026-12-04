@@ -128,7 +128,7 @@ final class GitGlowControlTests: XCTestCase {
         XCTAssertEqual(m.gitGlow.untrackedHex, "#38BDF8")
         XCTAssertEqual(m.gitGlow.unstagedHex, GitGlowStyle.default.unstagedHex, "a colour not named is left alone")
         let before = m.gitGlow
-        for bad: [String: Any] in [["colors": ["staged": "green"]], ["colors": ["staged": "#22C55E", "skipped": "#000000"]],
+        for bad: [String: Any] in [["colors": ["staged": "green"]], ["colors": ["staged": "#22C55E", "ignored": "#000000"]],
                                    ["colors": ["staged": 3]], ["colors": "#22C55E"], ["colors": ["unstaged": "#22C55E80"]]] {
             let r = a.setGitGlow(bad.merging(["on": false]) { x, _ in x })
             XCTAssertTrue(r.hasPrefix(ToolOutcome.fail("")), "\(bad) → \(r)")

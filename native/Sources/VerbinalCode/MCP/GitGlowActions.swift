@@ -19,7 +19,7 @@ extension AppActions {
             files.append(["path": path, "state": change.rawValue, "functions": fns])
         }
         return json(["files": files, "changed": w.count(.unstaged) + w.count(.partial),
-                     "staged": w.count(.staged) + w.count(.partial), "new": w.count(.untracked),
+                     "staged": w.count(.staged) + w.count(.partial), "new": w.count(.untracked), "skipped": w.count(.skipped),
                      "glow": m.gitGlow.enabled ? "on" : "off"])
     }
 
@@ -31,7 +31,7 @@ extension AppActions {
         if a["reset"] as? Bool == true { g = .default }
         if let colors = a["colors"] {
             guard let c = colors as? [String: Any] else { return fail("colors is an object: {unstaged?, staged?, new?}, each \"#RRGGBB\"") }
-            let known: [String: WritableKeyPath<GitGlowStyle, String>] = ["unstaged": \.unstagedHex, "staged": \.stagedHex, "new": \.untrackedHex]
+            let known: [String: WritableKeyPath<GitGlowStyle, String>] = ["unstaged": \.unstagedHex, "staged": \.stagedHex, "new": \.untrackedHex, "skipped": \.skippedHex]
             for (state, value) in c.sorted(by: { $0.key < $1.key }) {
                 guard let path = known[state] else {
                     return fail("nothing changed — no state “\(state)” (colors: \(known.keys.sorted().joined(separator: ", ")))")
@@ -48,7 +48,8 @@ extension AppActions {
         if let s = a["unstaged"] as? Bool { g.showUnstaged = s }
         if let s = a["staged"] as? Bool { g.showStaged = s }
         if let s = a["new"] as? Bool { g.showUntracked = s }
+        if let s = a["skipped"] as? Bool { g.showSkipped = s }
         m.gitGlow = g
-        return "git glow \(g.enabled ? "on" : "off") — strength \(String(format: "%.1f", g.intensity)), \(g.breathe ? "breathing" : "steady"); colours unstaged \(g.unstagedHex), staged \(g.stagedHex), new \(g.untrackedHex)"
+        return "git glow \(g.enabled ? "on" : "off") — strength \(String(format: "%.1f", g.intensity)), \(g.breathe ? "breathing" : "steady"); colours unstaged \(g.unstagedHex), staged \(g.stagedHex), new \(g.untrackedHex), skipped \(g.skippedHex)"
     }
 }

@@ -216,10 +216,10 @@ fragment float4 fmain(VOut in [[stage_in]],
     // working-tree glow is off, because the person asked for it.
     int gitCode = int(in.git + 0.5);
     if (gitCode > 0 && (u.gitParams.x > 0.0 || gitCode == 5)) {
-        float4 st = gitCode == 2 ? u.gitStaged : (gitCode == 4 ? u.gitUntracked : u.gitUnstaged);
+        float4 st = gitCode == 2 ? u.gitStaged : (gitCode == 4 ? u.gitUntracked : (gitCode == 6 ? u.gitSkipped : u.gitUnstaged));
         if (gitCode == 3) st = N.y > 0.55 ? u.gitStaged : u.gitUnstaged;
         if (gitCode == 5) st = float4(1.0, 0.36, 0.045, 1.0);   // History amber (#FFA229), linear
-        float breathe = (gitCode == 2 || gitCode == 5 || u.gitParams.y < 0.5) ? 1.0 : 0.7 + 0.3 * sin(u.params0.x * 2.6);
+        float breathe = (gitCode == 2 || gitCode == 5 || gitCode == 6 || u.gitParams.y < 0.5) ? 1.0 : 0.7 + 0.3 * sin(u.params0.x * 2.6);   // skipped holds steady
         float rimG = pow(1.0 - ndv, 2.2);
         rgb += st.rgb * (0.16 + rimG * 0.9) * (gitCode == 5 ? 1.0 : u.gitParams.x) * breathe * st.w;
     }

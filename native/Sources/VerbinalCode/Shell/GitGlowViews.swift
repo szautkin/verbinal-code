@@ -19,20 +19,21 @@ struct GitGlowLegendPill: View {
     var body: some View {
         let w = model.gitWorking, style = model.gitGlow
         let changed = w.count(.unstaged) + w.count(.partial), staged = w.count(.staged) + w.count(.partial)
-        let new = w.count(.untracked)
+        let new = w.count(.untracked), skipped = w.count(.skipped)
         if style.enabled, !w.isEmpty, model.highlightedFiles.isEmpty {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
                 if changed > 0, style.showUnstaged { item(changed, "changed", style.swatch(.unstaged)) }
                 if staged > 0, style.showStaged { item(staged, "staged", style.swatch(.staged)) }
                 if new > 0, style.showUntracked { item(new, "new", style.swatch(.untracked)) }
+                if skipped > 0, style.showSkipped { item(skipped, "skipped", style.swatch(.skipped)) }
             }
             .font(.system(size: 11, weight: .semibold, design: .rounded))
             .foregroundStyle(.white.opacity(0.9))
             .padding(.horizontal, 11).padding(.vertical, 5)
             .background(.black.opacity(0.55), in: Capsule())
             .accessibilityElement(children: .combine)
-            .help("The git glow: \(changed) changed, \(staged) staged, \(new) new — Settings ▸ General ▸ Git glow")
+            .help("The git glow: \(changed) changed, \(staged) staged, \(new) new, \(skipped) skipped (git ignores changes to them) — Settings ▸ General ▸ Git glow")
         }
     }
 
@@ -52,6 +53,7 @@ struct GitGlowSettingsSection: View {
             row("Unstaged edits", \.unstagedHex, \.showUnstaged)
             row("Staged", \.stagedHex, \.showStaged)
             row("New files", \.untrackedHex, \.showUntracked)
+            row("Skipped (git ignores changes)", \.skippedHex, \.showSkipped)
             HStack {
                 Text("Strength")
                 Slider(value: $model.gitGlow.intensity, in: 0.3...2.0)

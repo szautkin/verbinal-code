@@ -45,22 +45,44 @@ struct GitGlowStyle: Codable, Equatable, Sendable {
     var unstagedHex = "#FF6B1A"
     var stagedHex = "#FACC15"
     var untrackedHex = "#FF6B1A"
+    var skippedHex = "#38BDF8"      // cold blue — the original spec's (QA2-06)
     var intensity: Float = 1.0
     var breathe = true
     var showUnstaged = true
     var showStaged = true
     var showUntracked = true
+    var showSkipped = true
+
+    init() {}
+    /// Tolerant: a style saved before a state existed keeps everything it had (synthesized decoding would throw on the
+    /// missing key — and the person's colours would silently fall back to the defaults).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = GitGlowStyle.default
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        unstagedHex = try c.decodeIfPresent(String.self, forKey: .unstagedHex) ?? d.unstagedHex
+        stagedHex = try c.decodeIfPresent(String.self, forKey: .stagedHex) ?? d.stagedHex
+        untrackedHex = try c.decodeIfPresent(String.self, forKey: .untrackedHex) ?? d.untrackedHex
+        skippedHex = try c.decodeIfPresent(String.self, forKey: .skippedHex) ?? d.skippedHex
+        intensity = try c.decodeIfPresent(Float.self, forKey: .intensity) ?? d.intensity
+        breathe = try c.decodeIfPresent(Bool.self, forKey: .breathe) ?? d.breathe
+        showUnstaged = try c.decodeIfPresent(Bool.self, forKey: .showUnstaged) ?? d.showUnstaged
+        showStaged = try c.decodeIfPresent(Bool.self, forKey: .showStaged) ?? d.showStaged
+        showUntracked = try c.decodeIfPresent(Bool.self, forKey: .showUntracked) ?? d.showUntracked
+        showSkipped = try c.decodeIfPresent(Bool.self, forKey: .showSkipped) ?? d.showSkipped
+    }
 
     static let `default` = GitGlowStyle()
     static let defaultsKey = "VerbinalGitGlow"
 
     /// The colour a change is drawn in (partly staged shows as staged + unstaged on the glyph; its swatch is staged).
     func color(_ c: GitChange) -> SIMD3<Float> {
-        switch c { case .unstaged: unstaged; case .staged, .partial: staged; case .untracked: untracked }
+        switch c { case .unstaged: unstaged; case .staged, .partial: staged; case .untracked: untracked; case .skipped: skipped }
     }
     var unstaged: SIMD3<Float> { Self.rgb(unstagedHex) }
     var staged: SIMD3<Float> { Self.rgb(stagedHex) }
     var untracked: SIMD3<Float> { Self.rgb(untrackedHex) }
+    var skipped: SIMD3<Float> { Self.rgb(skippedHex) }
 
     static func rgb(_ hex: String) -> SIMD3<Float> {
         let h = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))

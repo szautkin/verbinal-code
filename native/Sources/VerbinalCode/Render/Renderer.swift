@@ -1351,6 +1351,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.gitUnstaged  = SIMD4<Float>(lin(g.unstaged), g.showUnstaged ? 1 : 0)
         u.gitStaged    = SIMD4<Float>(lin(g.staged), g.showStaged ? 1 : 0)
         u.gitUntracked = SIMD4<Float>(lin(g.untracked), g.showUntracked ? 1 : 0)
+        u.gitSkipped   = SIMD4<Float>(lin(g.skipped), g.showSkipped ? 1 : 0)
         u.gitParams    = SIMD4<Float>(g.enabled ? g.intensity : 0, g.breathe && gitBreathes ? 1 : 0, 0, 0)
         u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, 0, 0)
         return u
