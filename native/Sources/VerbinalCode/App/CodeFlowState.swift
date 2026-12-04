@@ -227,3 +227,9 @@ extension CodeFlowSpec.StepCamera {
         StepView.Direction(azimuth: Float(azimuth) * .pi / 180, elevation: Float(elevation) * .pi / 180)
     }
 }
+
+extension AppModel {
+    /// Whether the step on screen folds away what hangs off the islands it isn't about (C3): a spotlight is up. The one
+    /// test for the renderer's packages, their names, and what the step's camera counts as in the way.
+    var foldsOtherIslands: Bool { codeFlow?.spotlight != nil && codeFlow?.spec.lens?.spotlight != false }
+}

@@ -7,6 +7,8 @@ import simd
 /// dependency-light and trivially testable — `Renderer` resolves the matrix and forwards.
 struct ScenePicker {
     private let picks: [PickEntry]
+    /// Picks that can't be hit right now: folded away under a walk-through's spotlight (C3).
+    var hidden: Set<Int> = []
     private let aabbs: [(SIMD3<Float>, SIMD3<Float>)]
     private let pickIndexByID: [String: [Int]]   // canonical NodeID → ALL its pick copies (a shared
                                                  // package/channel appears once under each island — a
@@ -37,7 +39,7 @@ struct ScenePicker {
     private func pickIndex(origin: SIMD3<Float>, dir: SIMD3<Float>) -> Int? {
         var bestT = Float.greatestFiniteMagnitude, best: Int?
         var backT = Float.greatestFiniteMagnitude, back: Int?   // backdrop (plate slab) — only if nothing on it
-        for i in 0..<aabbs.count {
+        for i in 0..<aabbs.count where !hidden.contains(i) {
             let t: Float?
             if i < picks.count, let obb = picks[i].obb {
                 // EXACT ray-OBB for a rotated pick: push the ray into the plate's local (un-rotated) frame
@@ -71,7 +73,7 @@ struct ScenePicker {
     func pickAll(origin: SIMD3<Float>, dir: SIMD3<Float>) -> [HoverTarget] {
         var surface: [(t: Float, target: HoverTarget)] = []
         var back: (t: Float, target: HoverTarget)?
-        for i in 0..<picks.count {
+        for i in 0..<picks.count where !hidden.contains(i) {
             let t: Float?
             if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
@@ -101,7 +103,7 @@ struct ScenePicker {
     func pickNear(origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> HoverTarget? {
         let grow = SIMD3<Float>(repeating: inflate)
         var best: (t: Float, target: HoverTarget)?
-        for i in 0..<picks.count where !picks[i].backdrop {
+        for i in 0..<picks.count where !picks[i].backdrop && !hidden.contains(i) {
             let t: Float?
             if let obb = picks[i].obb {
                 // Rotated pick: push the ray into the plate's local frame and test its TRUE box (same as

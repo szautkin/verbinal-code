@@ -281,7 +281,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             advanceMorph(now: morphStart)   // seat matched picks at their OLD spot before the first frame shows
         }
         applyGitCodes()   // a fresh board carries no git state of its own: put the glow back on it
-        spotOut = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about
+        spotOut = []; folded = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about (and fold)
     }
 
     /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
@@ -324,16 +324,39 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
 
+    /// Whether, under a step's spotlight, pick `target` (on `island`) folds away (C3): the packages and channels of an
+    /// island the step isn't about — those of the step's own islands stay. One rule for the renderer and for what the
+    /// step's camera counts as in the way (StepView).
+    nonisolated static func folds(_ target: HoverTarget, island: String?, stepIslands: Set<String>) -> Bool {
+        switch target {
+        case .package, .channel: return !(island.map(stepIslands.contains) ?? false)
+        default: return false
+        }
+    }
+    static let foldBit: UInt32 = 0x200
+    private var folded: Set<Int> = []   // pick indices folded away under the spotlight (C3)
+
     private func applySpotlight() {
         // While fading out, keep the marks so the fade is visible; they clear when the amount reaches 0 (advance).
-        var next = Set<Int>()
+        var next = Set<Int>(), fold = Set<Int>()
         if let files = spotlight {
             for (i, e) in picks.enumerated() where Self.isOutside(e.target, of: files) { next.insert(i) }
+            var lit = Set<String>()   // the step's islands: those holding its files
+            for (i, e) in picks.enumerated() where i < pickIsland.count {
+                switch e.target {
+                case .file, .function: if !Self.isOutside(e.target, of: files), let k = pickIsland[i] { lit.insert(k) }
+                default: break
+                }
+            }
+            for (i, e) in picks.enumerated() where Self.folds(e.target, island: i < pickIsland.count ? pickIsland[i] : nil, stepIslands: lit) {
+                fold.insert(i)
+            }
         } else if spotAmount > 0.001 {
-            next = spotOut
+            next = spotOut; fold = folded
         }
-        let changed = next.symmetricDifference(spotOut)
-        spotOut = next
+        let changed = next.symmetricDifference(spotOut).union(fold.symmetricDifference(folded))
+        spotOut = next; folded = fold
+        picker.hidden = fold   // a folded thing can't be hovered or clicked
         for i in changed where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
     }
 
@@ -532,7 +555,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // frame of stale glow on a click, which is imperceptible; no other instance field is touched.
     private static let flagsOffset = MemoryLayout<GPUInstance>.offset(of: \.flags)!   // SSOT, not a magic 84
     private func writeFlag(_ state: UInt32, at gi: Int) {
-        let value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
+        var value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
+        if folded.contains(gi) { value |= Self.foldBit }                         // …and so does the fold (C3)
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
         let bound = groups[e.shape]?.count ?? 0
@@ -907,7 +931,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if spotAmount != spotTarget {   // the spotlight eases the same way; once fully off, its marks come off too
             spotAmount = spotlightCuts ? spotTarget : spotAmount + (spotTarget - spotAmount) * Float(1 - exp(-8 * dt))
             if abs(spotAmount - spotTarget) < 0.002 { spotAmount = spotTarget }
-            if spotAmount == 0, spotlight == nil, !spotOut.isEmpty { applySpotlight() }
+            if spotAmount == 0, spotlight == nil, !spotOut.isEmpty || !folded.isEmpty { applySpotlight() }
         }
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)

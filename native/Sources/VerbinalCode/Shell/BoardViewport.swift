@@ -84,7 +84,8 @@ struct BoardViewport: NSViewRepresentable {
                 coord.labelsFlipped = want
                 coord.packageDecals = Self.packageDecals(from: coord.packageLabelSource,
                                                          cache: coord.textureCache, flipped: want)
-                let all = coord.packageDecals + coord.sprayDecals
+                let spotlit = AppModel.shared.foldsOtherIslands
+                let all = (spotlit ? coord.packageDecals.filter { !$0.underground } : coord.packageDecals) + coord.sprayDecals
                 coord.decalPass?.setDecals(all)
                 coord.currentDecals = all
             }
@@ -835,14 +836,16 @@ struct BoardViewport: NSViewRepresentable {
             // its package face — not keeping a world-fixed heading while the package spins under it.
             return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
                                           * scaleMatrix(SIMD3<Float>(-side, 1, side)),
-                                   texture: tex)
+                                   texture: tex, underground: true)
         }
     }
 
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
     // current board's file faces, with textures from the cache.
     private func rebuildDecals(_ coord: Coordinator) {
-        let sig = sprays.map { "\($0.key)=\($0.value.text)/\($0.value.colorIndex)" }.sorted().joined(separator: ";")
+        // Under a walk-through's spotlight the packages fold away (C3) — and their names with them.
+        let spotlit = AppModel.shared.foldsOtherIslands
+        let sig = sprays.map { "\($0.key)=\($0.value.text)/\($0.value.colorIndex)" }.sorted().joined(separator: ";") + (spotlit ? "|spot" : "")
         if coord.appliedSpraysSig == sig { return }
         coord.appliedSpraysSig = sig
 
@@ -856,7 +859,7 @@ struct BoardViewport: NSViewRepresentable {
             sprayDecals.append(DecalPass.Decal(model: model, texture: tex))
         }
         coord.sprayDecals = sprayDecals
-        let decals = coord.packageDecals + sprayDecals
+        let decals = (spotlit ? coord.packageDecals.filter { !$0.underground } : coord.packageDecals) + sprayDecals
         coord.decalPass?.setDecals(decals)
         coord.currentDecals = decals   // cached so a live plate drag can rubber-band the captions
     }

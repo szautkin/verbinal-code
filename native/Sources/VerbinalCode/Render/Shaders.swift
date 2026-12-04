@@ -48,6 +48,16 @@ static inline float shadowFactor(float3 worldPos, float3 N, constant Uniforms& u
     return pcfShadow(worldPos, N * 0.03, u, shadowMap, 1.8);
 }
 
+// C3 (QA3-05): under a walk-through's spotlight, what hangs off an island the step isn't about — its packages below, its
+// channels above — folds to its own middle as the spotlight comes up, instead of darkening into an opaque wall in front
+// of the step (flags bit 0x200). Meshes are unit, bottom-origin: their middle is (0, 0.5, 0). The same fold in every
+// pass, so a folded thing casts no shadow and leaves no depth.
+static inline float3 folded(float3 p, uint flags, constant Uniforms& u) {
+    if ((flags & 0x200u) == 0u || u.spotlight.x <= 0.0) return p;
+    float s = max(1.0 - u.spotlight.x, 0.0);
+    return float3(0.0, 0.5, 0.0) + (p - float3(0.0, 0.5, 0.0)) * s;
+}
+
 vertex VOut vmain(uint vid [[vertex_id]],
                   uint iid [[instance_id]],
                   device const VertexIn* verts   [[buffer(0)]],
@@ -56,7 +66,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
 {
     VertexIn v = verts[vid];
     Instance inst = insts[iid];
-    float4 worldPos = inst.model * float4(v.position, 1.0);
+    float4 worldPos = inst.model * float4(folded(v.position, inst.flags, u), 1.0);
     float3 nWS = normalize((inst.model * float4(v.normal, 0.0)).xyz);
 
     // Assemble-in reveal: rise from below the table + fade in (params0.x=time, params1.z=riseHeight,
@@ -88,7 +98,7 @@ vertex float4 shadow_vertex(uint vid [[vertex_id]],
                             device const Instance* insts [[buffer(1)]],
                             constant Uniforms& u         [[buffer(2)]])
 {
-    float4 worldPos = insts[iid].model * float4(verts[vid].position, 1.0);
+    float4 worldPos = insts[iid].model * float4(folded(verts[vid].position, insts[iid].flags, u), 1.0);
     return u.lightViewProj * worldPos;
 }
 
@@ -99,7 +109,7 @@ vertex float4 prepass_vertex(uint vid [[vertex_id]],
                              device const Instance* insts [[buffer(1)]],
                              constant Uniforms& u         [[buffer(2)]])
 {
-    float4 worldPos = insts[iid].model * float4(verts[vid].position, 1.0);
+    float4 worldPos = insts[iid].model * float4(folded(verts[vid].position, insts[iid].flags, u), 1.0);
     return u.viewProj * worldPos;
 }
 

@@ -14,6 +14,7 @@ final class DecalPass: ScenePass {
         let texture: MTLTexture
         var billboard: Bool = false   // true = face the camera (package labels); false = flat on XZ (spray tags)
         var owner: String? = nil      // the island a name belongs to — it rides that island during a live drag
+        var underground = false       // a package's name, under its resistor: it goes when the packages fold (C3)
     }
 
     /// Quad vertex: position on the XZ plane (`pos.x`, 0, `pos.y`) + texture coord. Stride 16.

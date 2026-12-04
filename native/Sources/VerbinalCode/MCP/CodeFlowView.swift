@@ -31,9 +31,12 @@ extension AppActions {
             if let i = b.island { subjectIslands.insert(i) }
         }
         guard !tops.isEmpty else { return nil }
+        // Under the spotlight, other islands' packages and channels fold away (C3): not in the way.
+        let folding = m.foldsOtherIslands
         var occluders: [StepView.Box] = []
         for b in boxes {
             if let i = b.island, subjectIslands.contains(i) { continue }
+            if folding, Renderer.folds(b.target, island: b.island, stepIslands: subjectIslands) { continue }
             let owner = b.island.map { m.islandDisplayName($0) }
             switch b.target {
             case .base:   // the pick is the plate's top; the plate itself is as thick as BoardScene makes it
