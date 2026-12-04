@@ -112,13 +112,15 @@ struct AgentActivitySnackbar: View {
     /// Content only — it takes its place in the board's top column (`BoardTopHUD`), which does the positioning.
     var body: some View {
         VStack(spacing: 0) {
+            // One banner that stays while calls keep coming — its words change in place — and fades in and out where
+            // it stands. It used to be re-made per burst and slide up as it left: across the status pills above it
+            // (pass-2 captures: a ghost banner over "1 selected"). In the top column nothing travels over anything.
             if let banner = live.banner {
                 content(banner)
-                    .id(banner.id)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.opacity)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: live.banner?.id)
+        .animation(.easeInOut(duration: 0.2), value: live.banner == nil)
     }
 
     private func content(_ banner: AgentLiveActivity.Banner) -> some View {
