@@ -713,6 +713,8 @@ final class AppModel: ObservableObject {
     @Published var boardLabelAnchors: [BoardLabelAnchor] = []
     /// A temporary view (CF-01): while set, nothing is saved, and ending it without Keep puts everything back.
     @Published var lens: ViewLens?
+    /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
+    @Published var walkThroughBarFrame: CGRect?
     /// The guided walk-through shown in the lens (CF-03/04), if any.
     @Published var codeFlow: CodeFlowState?
     /// What is in flight in the working tree (GIT-01) — what the git glow shows. Refreshed off the main actor.

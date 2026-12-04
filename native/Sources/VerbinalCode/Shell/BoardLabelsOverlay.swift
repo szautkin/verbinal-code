@@ -16,11 +16,14 @@ struct BoardLabelsOverlay: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        let anchors = model.flowLabelAnchors + (model.showBoardNames ? model.boardLabelAnchors : [])   // a flow's hops first
+        let names = model.showBoardNames ? BoardLabels.spotlit(model.boardLabelAnchors, files: model.codeFlow?.spotlight) : []
+        let anchors = model.flowLabelAnchors + names   // a flow's hops first
         if !anchors.isEmpty, let camera = model.boardCamera {
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-                    let placed = Self.placed(anchors, plates: model.boardLabelPlates, camera: camera, viewport: geo.size)
+                    let origin = geo.frame(in: .global).origin
+                    let bar = model.walkThroughBarFrame.map { [$0.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -8, dy: -8)] } ?? []
+                    let placed = Self.placed(anchors, plates: model.boardLabelPlates, camera: camera, viewport: geo.size, avoid: bar)
                     ZStack(alignment: .topLeading) {
                         ForEach(placed, id: \.anchor.id) { p in
                             Self.pill(p.anchor).position(x: p.rect.midX, y: p.rect.midY)
@@ -40,7 +43,7 @@ struct BoardLabelsOverlay: View {
     }
 
     static func placed(_ anchors: [BoardLabelAnchor], plates: [BoardLabels.Plate], camera: Camera,
-                       viewport: CGSize) -> [BoardLabels.Placed] {
+                       viewport: CGSize, avoid extra: [CGRect] = []) -> [BoardLabels.Placed] {
         guard viewport.width > 1, viewport.height > 1 else { return [] }
         let vp = camera.viewProjection(aspect: Float(viewport.width / viewport.height))
         let fwd = simd_normalize(camera.target - camera.eye)
@@ -50,7 +53,7 @@ struct BoardLabelsOverlay: View {
             guard c.w > 0.01 else { return nil }
             return CGPoint(x: CGFloat(c.x / c.w * 0.5 + 0.5) * viewport.width, y: CGFloat(0.5 - c.y / c.w * 0.5) * viewport.height)
         }
-        return BoardLabels.place(anchors, viewport: viewport, avoid: chrome(in: viewport), eye: camera.eye, plates: plates,
+        return BoardLabels.place(anchors, viewport: viewport, avoid: chrome(in: viewport) + extra, eye: camera.eye, plates: plates,
                                  project: project,
                                  pointsPerUnit: { p in
                                      guard let a = project(p), let b = project(p + right) else { return 0 }

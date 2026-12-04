@@ -69,4 +69,27 @@ final class BoardLabelsTests: XCTestCase {
         XCTAssertFalse(BoardLabels.hidden(beside, from: SIMD3(40, 30, 0), by: [plate]))
         XCTAssertFalse(BoardLabels.hidden(under, from: below, by: [plate]))
     }
+
+    /// While a step has the spotlight, only its own files' names (and the hop names) stay.
+    func testOnlyTheSpotlitNamesStayDuringAStep() {
+        let a = [BoardLabelAnchor(id: "flow:0", text: "SyntaxTree", kind: .flow, point: .zero, size: 1, weight: 1),
+                 BoardLabelAnchor(id: "ch:timer", text: "Timer", kind: .channel, point: .zero, size: 1, weight: 1),
+                 BoardLabelAnchor(id: "pkg:simd", text: "simd", kind: .package, point: .zero, size: 1, weight: 1),
+                 BoardLabelAnchor(id: "file:a/In.swift", text: "In.swift", kind: .file, point: .zero, size: 1, weight: 1),
+                 BoardLabelAnchor(id: "file:b/Out.swift", text: "Out.swift", kind: .file, point: .zero, size: 1, weight: 1)]
+        XCTAssertEqual(BoardLabels.spotlit(a, files: nil).count, 5, "no step: every name")
+        XCTAssertEqual(BoardLabels.spotlit(a, files: ["a/In.swift"]).map(\.text), ["SyntaxTree", "In.swift"])
+    }
+
+    /// A name never sits under the walk-through bar (it showed through the bar's material, over the caption).
+    @MainActor
+    func testANameKeepsClearOfTheWalkThroughBar() {
+        let cam = Camera(); cam.target = .zero; cam.distance = 20; cam.elevation = 0.6; cam.azimuth = 0
+        let a = [BoardLabelAnchor(id: "file:a.swift", text: "a.swift", kind: .file, point: .zero, size: 20, weight: 1)]
+        let viewport = CGSize(width: 1000, height: 700)
+        XCTAssertEqual(BoardLabelsOverlay.placed(a, plates: [], camera: cam, viewport: viewport).count, 1, "shown in open board")
+        let bar = CGRect(x: 300, y: 250, width: 400, height: 200)   // over the board's centre, where the name hangs
+        XCTAssertEqual(BoardLabelsOverlay.placed(a, plates: [], camera: cam, viewport: viewport, avoid: [bar]).count, 0)
+    }
 }
+

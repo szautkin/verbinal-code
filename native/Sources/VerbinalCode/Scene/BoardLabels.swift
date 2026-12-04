@@ -25,6 +25,14 @@ struct BoardLabelAnchor: Equatable {
 }
 
 enum BoardLabels {
+    /// While a walk-through step has the spotlight, only the names of what it is about stay — a name over a faded
+    /// glyph would pull the eye back to what the step dims (pass-2 capture: Timer, Storage, Console / Log at full
+    /// strength over a dimmed board). Packages and channels are never part of a step's files, so they go too.
+    static func spotlit(_ anchors: [BoardLabelAnchor], files: Set<String>?) -> [BoardLabelAnchor] {
+        guard let files else { return anchors }
+        return anchors.filter { $0.kind == .flow || ($0.kind == .file && files.contains(String($0.id.dropFirst(5)))) }
+    }
+
     /// How big an object must look (points) before its name is worth the room.
     static func minScreenSize(_ kind: BoardLabelAnchor.Kind) -> CGFloat {
         switch kind { case .flow: 0; case .channel: 14; case .package: 22; case .file: 46 }
