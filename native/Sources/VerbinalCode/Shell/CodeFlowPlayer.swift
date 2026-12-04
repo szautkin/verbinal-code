@@ -144,6 +144,15 @@ struct CodeFlowPlayer: View {
                 Text("Step \(flow.index + 1) of \(flow.spec.steps.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 Text(FlowText.styled(step.title)).font(.callout.weight(.medium)).lineLimit(1)
                     .help(FlowText.plain(step.title))
+                Spacer(minLength: 6)
+                // C1: a step is seen from its own direction; this makes it the one the camera has now (by hand, what
+                // code_flow_step(use_current_view:) does for an assistant).
+                Button { model.flashInfo(actions.useCurrentViewForStep()) } label: {
+                    Image(systemName: step.camera == nil ? "camera" : "camera.fill")
+                }
+                    .help(step.camera == nil ? "Use this view for this step — it will always be seen from here"
+                                             : "This step has its own view — click to use the current one instead")
+                    .accessibilityLabel("Use this view for this step").pointable("codeflow.useView")
             }
             .buttonStyle(.borderless)
             if let caption = step.caption, !caption.isEmpty {

@@ -418,6 +418,16 @@ final class Camera {
     /// window and ran under the top HUD).
     static let elementFill: Float = 0.60
 
+    /// A camera like this one looking from another direction — to fit a pose for a view the camera isn't in yet
+    /// (a walk-through step's own direction, C1) with the same fit this camera uses.
+    func looking(azimuth: Float, elevation: Float) -> Camera {
+        let c = Camera()
+        c.azimuth = azimuth; c.elevation = elevation
+        c.isOrthographic = isOrthographic; c.fov = fov; c.sceneRadius = sceneRadius
+        c.target = target; c.distance = distance
+        return c
+    }
+
     /// The pose that frames one element's box: `elementFill` of the view, a pad that grows with the element (a
     /// fixed 0.6 vanished around a big file), flying in close for small ones (floor 6).
     func elementFramePose(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, aspect: Float) -> (target: SIMD3<Float>, distance: Float) {

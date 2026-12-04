@@ -127,6 +127,10 @@ final class AppModel: ObservableObject {
     /// applies the freshly-built scene. Distinct from `renderTick` (which REQUESTS a build); this REPORTS one ready.
     @Published private(set) var boardReadyTick = 0
     func boardBuildFinished() { boardReadyTick &+= 1 }
+    /// The scene version the board on screen was built from (the viewport sets it as it applies a board): the board
+    /// is current when it equals `sceneVersion` — what a walk-through step waits for before it frames (X-4).
+    var boardAppliedVersion = -1
+    var boardIsCurrent: Bool { boardRenderProxy == nil || boardAppliedVersion == sceneVersion }
     private var renderPending = false
     private func scheduleRender() {
         guard !renderPending else { return }

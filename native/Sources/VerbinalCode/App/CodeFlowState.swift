@@ -86,6 +86,13 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
         var openCode: OpenCode?
         var flow: [Hop]?
         var changes: [Change]?         // C8: this step's own changes — on top of every step before it, so ◀ goes back exactly
+        var camera: StepCamera?        // C1: where this step is seen from; omitted, the direction the walk-through opened with
+    }
+    /// A step's view direction in degrees, as `camera_orbit` takes them: azimuth round the vertical, elevation above
+    /// the ground.
+    struct StepCamera: Codable, Equatable, Sendable {
+        var azimuth: Double
+        var elevation: Double
     }
     var title: String
     var lens: Lens?
@@ -101,6 +108,12 @@ struct CodeFlowState: Equatable {
     var spotlight: Set<String>?
     /// The work as the flow's view began, before any step's changes (C8): each step is shown from here.
     var base: AuthoredState?
+    /// Where the walk-through was first seen from (C1): a step with no camera of its own is seen from here, so it
+    /// looks the same however it is reached (QA3-05: step 1 kept step 6's angle when you came back to it).
+    var direction: StepView.Direction?
+    /// The step's camera waits for the board it shows (X-4: framed at once, step 1 aimed at the board as it was
+    /// before the view's changes were built — 30 units from its subject).
+    var frameWhenBuilt = false
 
     var step: CodeFlowSpec.Step? { spec.steps.indices.contains(index) ? spec.steps[index] : nil }
     var canGoBack: Bool { index > 0 }
@@ -121,7 +134,8 @@ extension CodeFlowSpec {
         lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: FolderList(["u"]), query: "q", color: "#000000", shape: "rect")], gitGlow: true,
                    spotlight: true, slabsOnly: true, changes: [Change(tool: "t", args: ["k": .null])]),
         steps: [Step(title: "s", caption: "c", focus: "f", highlight: ["h"], openCode: OpenCode(path: "p", line: 1),
-                     flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")], changes: [Change(tool: "t", args: ["k": .null])])])
+                     flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")], changes: [Change(tool: "t", args: ["k": .null])],
+                     camera: StepCamera(azimuth: 0, elevation: 30))])
 
     /// Names a person or an assistant might reach for, and the key that does it.
     static let didYouMean = ["hideUnmatched": "slabsOnly", "highlights": "highlight", "hops": "flow", "code": "openCode",
@@ -156,6 +170,12 @@ extension CodeFlowSpec {
         }
         for (i, s) in spec.steps.enumerated() {
             if let line = s.openCode?.line, line < 1 { out.append("steps[\(i)].openCode.line is \(line) — lines start at 1") }
+            if let c = s.camera {
+                if !(StepCamera.elevations ~= c.elevation) {
+                    out.append("steps[\(i)].camera.elevation is \(c.elevation) — degrees above the ground, \(Int(StepCamera.elevations.lowerBound))…\(Int(StepCamera.elevations.upperBound))")
+                }
+                if !c.azimuth.isFinite { out.append("steps[\(i)].camera.azimuth is not a number") }
+            }
             for (j, h) in (s.flow ?? []).enumerated() where h.color.map(Self.isHex) == false {
                 out.append("steps[\(i)].flow[\(j)].color is “\(h.color ?? "")” — use #RRGGBB")
             }
@@ -191,4 +211,11 @@ extension CodeFlowSpec {
 extension AppModel {
     /// A walk-through on screen asked that only its own hops be drawn (`lens.links: flowOnly`).
     var flowOnlyLinks: Bool { codeFlow?.spec.lens?.links == "flowOnly" }
+}
+
+extension CodeFlowSpec.StepCamera {
+    static let elevations: ClosedRange<Double> = 5...89
+    var direction: StepView.Direction {
+        StepView.Direction(azimuth: Float(azimuth) * .pi / 180, elevation: Float(elevation) * .pi / 180)
+    }
 }

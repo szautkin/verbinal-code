@@ -1029,6 +1029,16 @@ struct BoardViewport: NSViewRepresentable {
             }, device: dev)
         }
         AppModel.shared.livePlateDragCenter = nil   // rebuild landed → focusPoint(id) is now the moved position; the card hands off from the held drag-centre to it with no jump
+        // The board a walk-through step shows is in: frame the step now, against it (X-4) — next turn, outside the update.
+        AppModel.shared.boardAppliedVersion = coord.appliedVersion
+        if AppModel.shared.codeFlow?.frameWhenBuilt == true {
+            DispatchQueue.main.async {
+                let m = AppModel.shared
+                guard m.codeFlow?.frameWhenBuilt == true, m.boardIsCurrent else { return }
+                m.codeFlow?.frameWhenBuilt = false
+                AppActions(model: m).frameCurrentCodeFlowStep()
+            }
+        }
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection. A Tier 0
         // preview frames under its own key, so it is framed even when it previews the repo already on screen

@@ -59,15 +59,22 @@ extension AppActions {
             }
             m.restoreAuthored(base)
         }
-        m.codeFlow = CodeFlowState(spec: spec, base: base)
+        var state = CodeFlowState(spec: spec, base: base)
+        if let cam = m.boardCamera { state.direction = .init(azimuth: cam.azimuth, elevation: cam.elevation) }   // C1: the flow's own view
+        m.codeFlow = state
         showCodeFlowStep(0)
         let where_ = ephemeral ? "in a temporary view (nothing saved; the person can Keep or Exit)" : "with the lens applied for real"
         return "showing “\(spec.title)” — step 1 of \(spec.steps.count), \(where_). Steps: code_flow_step; finish: end_code_flow."
     }
 
-    /// `code_flow_step`: "next", "prev", or a 1-based number.
-    func codeFlowStep(_ to: Any?) -> String {
+    /// `code_flow_step`: "next", "prev", or a 1-based number. `useCurrentView`: the step on screen keeps the camera's
+    /// direction as its own first (the bar's "Use this view for this step"); with no `step` it stays.
+    func codeFlowStep(_ to: Any?, useCurrentView: Bool = false) -> String {
         guard let flow = m.codeFlow else { return fail("no code flow is showing") }
+        if useCurrentView {
+            let r = useCurrentViewForStep()
+            if ToolOutcome.isFailure(r) || to == nil { return r }
+        }
         let target: Int
         switch to {
         case let s as String where s == "next": target = flow.index + 1
@@ -79,7 +86,13 @@ extension AppActions {
         }
         guard flow.spec.steps.indices.contains(target) else { return fail("step \(target + 1) is not in 1…\(flow.spec.steps.count)") }
         showCodeFlowStep(target)
-        return "step \(target + 1) of \(flow.spec.steps.count): \(flow.spec.steps[target].title)"
+        var out = "step \(target + 1) of \(flow.spec.steps.count): \(flow.spec.steps[target].title)"
+        if let d = stepDirection(flow.spec.steps[target]) {
+            out += " — seen from azimuth \(Int((d.azimuth * 180 / .pi).rounded()))°, elevation \(Int((d.elevation * 180 / .pi).rounded()))°"
+                + (flow.spec.steps[target].camera == nil ? " (the walk-through's own view)" : " (the step's camera)")
+                + "; get_current_view says what it sees once it lands"
+        }
+        return out
     }
 
     /// `end_code_flow`: `keep` saves the temporary view as the person's; otherwise everything goes back.
@@ -205,7 +218,13 @@ extension AppActions {
             let files = spotlightFiles(step)
             m.codeFlow?.spotlight = files.isEmpty ? nil : files   // a step about nothing in particular fades nothing
         }
-        frameCodeFlowStep(step)
+        // An island the step is about alone is the board's focus too (the others recede), as before.
+        if (step.flow ?? []).isEmpty, (step.highlight ?? []).isEmpty, let f = step.focus, let key = islandKey(f) {
+            m.activePlateModule = key
+        }
+        // The camera waits for the board this step shows (X-4): its changes, its focus, a view's slabs may all be
+        // rebuilding it right now.
+        if m.boardIsCurrent { frameCodeFlowStep(step) } else { m.codeFlow?.frameWhenBuilt = true }
         // The code first: opening a file selects that one file (QA2-05a: done last, it replaced a two-node highlight)…
         if let code = step.openCode { _ = openFile(code.path, line: code.line) }
         // …then the step says what is lit. A step with no highlight clears the last one's, so its ribbons don't linger
@@ -250,15 +269,31 @@ extension AppActions {
         return nil
     }
 
+    /// Frames the step on screen (the viewport calls this once the board the step shows is built).
+    func frameCurrentCodeFlowStep() {
+        if let step = m.codeFlow?.step { frameCodeFlowStep(step) }
+    }
+
+    /// Where a step is seen from (C1): its own camera, else the direction the walk-through opened with — never just
+    /// wherever the camera was left (QA3-05: step 1 after step 6 was seen from step 6's side).
+    func stepDirection(_ step: CodeFlowSpec.Step) -> StepView.Direction? {
+        if let c = step.camera { return c.direction }
+        if let d = m.codeFlow?.direction { return d }
+        return m.boardCamera.map { .init(azimuth: $0.azimuth, elevation: $0.elevation) }
+    }
+
     /// Frames what the step is about — its focus, highlights and hops with their arcs and names — not its focus alone
-    /// (QA2-04: a step framed tight on one island had its hop arcs and their names off screen). One part and no hops
-    /// is framed the way the focus always was.
+    /// (QA2-04: a step framed tight on one island had its hop arcs and their names off screen), from the step's own
+    /// direction (C1), so a step looks the same however it is reached.
     private func frameCodeFlowStep(_ step: CodeFlowSpec.Step) {
         let parts = [step.focus].compactMap { $0 } + (step.highlight ?? [])
         let hops = step.flow ?? []
-        if hops.isEmpty, parts.count <= 1 { if let f = step.focus { frameCodeFlowNode(f) }; return }
-        guard let proxy = m.boardRenderProxy, let cam = m.boardCamera else { return }
+        guard let proxy = m.boardRenderProxy, let cam = m.boardCamera, let dir = stepDirection(step) else {
+            if let f = step.focus { frameCodeFlowNode(f) }
+            return
+        }
         func box(_ id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+            if let f = NodeID.functionID(id), let b = proxy.boundingBox(ofIDs: [NodeID.function(f)]) { return b }   // a function: itself
             let files = files(of: id)
             let ids = Set(files.map(NodeID.file) + files.flatMap { (m.functionsByFile[$0] ?? []).map { NodeID.function($0.id) } })
             return proxy.boundingBox(ofIDs: ids)
@@ -270,8 +305,24 @@ extension AppActions {
         }
         let vs = m.boardView?.bounds.size
         let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
-        let pose = cam.elementFramePose(boxMin: b.min, boxMax: b.max, aspect: aspect)   // keeps the top HUD and the bar clear
-        cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.5, now: CACurrentMediaTime())
+        // The fit from the step's direction (a camera like this one, turned there) — keeps the top HUD and the bar clear.
+        let pose = cam.looking(azimuth: dir.azimuth, elevation: dir.elevation).elementFramePose(boxMin: b.min, boxMax: b.max, aspect: aspect)
+        cam.flyTo(target: pose.target, distance: pose.distance, azimuth: dir.azimuth, elevation: dir.elevation,
+                  duration: 0.5, now: CACurrentMediaTime())
+    }
+
+    /// The bar's "Use this view for this step" (and `code_flow_step(use_current_view: true)`): the step on screen is
+    /// seen from where the camera looks now — saved with the flow.
+    @discardableResult
+    func useCurrentViewForStep() -> String {
+        guard let flow = m.codeFlow, flow.step != nil else { return fail("no code flow is showing") }
+        guard let cam = m.boardCamera else { return fail("no board to look from") }
+        let el = min(max(Double(cam.elevation) * 180 / .pi, CodeFlowSpec.StepCamera.elevations.lowerBound), CodeFlowSpec.StepCamera.elevations.upperBound)
+        var az = (Double(cam.azimuth) * 180 / .pi).truncatingRemainder(dividingBy: 360)
+        if az < 0 { az += 360 }
+        let c = CodeFlowSpec.StepCamera(azimuth: (az * 10).rounded() / 10, elevation: (el * 10).rounded() / 10)
+        m.codeFlow?.spec.steps[flow.index].camera = c
+        return "step \(flow.index + 1) is now seen from azimuth \(c.azimuth)°, elevation \(c.elevation)° — save_code_flow keeps it"
     }
 
     private func frameCodeFlowNode(_ id: String) {
