@@ -164,7 +164,7 @@ enum ToolClass: Equatable, Sendable {
             "search_text", "get_structure", "get_node", "find_nodes", "get_dependencies", "find_definitions",
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",
             "list_paradigms", "list_projects", "get_current_project", "list_groups", "list_slabs", "list_bases",
-            "list_skipped", "list_commits", "get_commit", "list_islands", "list_dependency_rules", "check_dependencies",
+            "list_skipped", "list_commits", "get_commit", "list_islands", "list_dependency_rules", "check_dependencies", "architecture_recipes",
         ])
         set(.view, [
             "withdraw_proposal",
