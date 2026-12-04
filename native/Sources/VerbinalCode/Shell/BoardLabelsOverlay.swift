@@ -20,9 +20,9 @@ struct BoardLabelsOverlay: View {
     var onHoverIsland: (String?) -> Void = { _ in }
 
     var body: some View {
-        let names = model.showBoardNames ? BoardLabels.spotlit(model.boardLabelAnchors, files: model.codeFlow?.spotlight) : []
-        let anchors = model.flowLabelAnchors + names   // a flow's hops first
         let lit = Self.stepIslands(model)
+        let names = model.showBoardNames ? Self.stepFirst(BoardLabels.spotlit(model.boardLabelAnchors, files: model.codeFlow?.spotlight), lit) : []
+        let anchors = model.flowLabelAnchors + names   // a flow's hops first
         if !anchors.isEmpty, let camera = model.boardCamera {
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
@@ -54,6 +54,13 @@ struct BoardLabelsOverlay: View {
         } else {
             Self.pill(a).allowsHitTesting(false)
         }
+    }
+
+    /// Under a walk-through's spotlight, the step's own islands are named before the others (they win a contested spot).
+    static func stepFirst(_ anchors: [BoardLabelAnchor], _ lit: Set<String>?) -> [BoardLabelAnchor] {
+        guard let lit else { return anchors }
+        let mine = anchors.filter { $0.kind == .island && lit.contains(islandKey($0)) }
+        return mine + anchors.filter { !($0.kind == .island && lit.contains(islandKey($0))) }
     }
 
     static func islandKey(_ a: BoardLabelAnchor) -> String { a.id.hasPrefix("island:") ? String(a.id.dropFirst(7)) : a.id }

@@ -152,8 +152,10 @@ enum BoardLabels {
             let at = rimPoint(a, eye: eye)
             guard out.count < maxLabels, let p = project(at) else { continue }
             guard CGFloat(a.size) * pointsPerUnit(at) >= minScreenSize(a.kind) else { continue }
-            // Never name what the person can't see: a package hanging under an island, seen from above it.
+            // Never name what the person can't see: a package hanging under an island, seen from above it — or an island
+            // under another, whose pill would sit on the island above it (pass-3 capture: "Core Types" on App Orchestrator).
             if a.kind == .package, let eye, hidden(a.point, from: eye, by: plates) { continue }
+            if a.kind == .island, let eye, hidden(at, from: eye, by: plates) { continue }
             let size = labelSize(a.text, kind: a.kind, detail: a.detail)
             var rect = CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height)
             // An island on screen keeps its name on screen: its pill slides in from the edge instead of being dropped

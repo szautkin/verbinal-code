@@ -162,4 +162,24 @@ final class BoardLabelsTests: XCTestCase {
                                         project: { _ in CGPoint(x: 20, y: 300) }, pointsPerUnit: { _ in 10 }).isEmpty,
                       "other names keep the old rule: on screen whole, or not at all")
     }
+
+    func testAnIslandUnderAnotherIsNotNamedOnTopOfIt() {
+        // Core Types on the water, App Orchestrator raised right over it: seen from above, the lower pill would sit on
+        // the upper island (pass-3 capture) — it waits until the person can see its island.
+        let under = BoardLabelAnchor(id: "island:low", text: "Core Types", kind: .island, point: SIMD3(0, 0.3, 0), size: 40,
+                                     weight: 2, detail: "21 files · 2.1k LOC", rim: 2)
+        let plateAbove = BoardLabels.Plate(minX: -6, maxX: 6, minZ: -6, maxZ: 6, y: 12)
+        let placed = BoardLabels.place([under], viewport: CGSize(width: 800, height: 600), eye: SIMD3(0, 40, 4), plates: [plateAbove],
+                                       project: { _ in CGPoint(x: 400, y: 300) }, pointsPerUnit: { _ in 10 })
+        XCTAssertTrue(placed.isEmpty)
+        XCTAssertEqual(BoardLabels.place([under], viewport: CGSize(width: 800, height: 600), eye: SIMD3(0, 40, 4), plates: [],
+                                         project: { _ in CGPoint(x: 400, y: 300) }, pointsPerUnit: { _ in 10 }).count, 1)
+    }
+
+    func testTheStepsIslandsAreNamedFirst() {
+        let a = BoardLabelAnchor(id: "island:a", text: "A", kind: .island, point: .zero, size: 1, weight: 9)
+        let b = BoardLabelAnchor(id: "island:b", text: "B", kind: .island, point: .zero, size: 1, weight: 1)
+        XCTAssertEqual(BoardLabelsOverlay.stepFirst([a, b], ["b"]).map(\.id), ["island:b", "island:a"])
+        XCTAssertEqual(BoardLabelsOverlay.stepFirst([a, b], nil).map(\.id), ["island:a", "island:b"])
+    }
 }
