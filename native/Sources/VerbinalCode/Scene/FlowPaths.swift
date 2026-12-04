@@ -66,4 +66,25 @@ enum FlowPaths {
         }
         return out
     }
+
+    /// The box a walk-through step needs on screen (B4, QA2-04): every part it names, and every hop's arc — drawn with
+    /// the same `arc` the board uses, from the top of one end's box to the top of the other's — plus room above the
+    /// arcs for the hop names. nil when nothing resolves.
+    static func stepBox(parts: [(min: SIMD3<Float>, max: SIMD3<Float>)],
+                        hops: [(from: (min: SIMD3<Float>, max: SIMD3<Float>), to: (min: SIMD3<Float>, max: SIMD3<Float>))])
+        -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        var pts = parts.flatMap { [$0.min, $0.max] }
+        func top(_ b: (min: SIMD3<Float>, max: SIMD3<Float>)) -> SIMD3<Float> { SIMD3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2) }
+        for h in hops {
+            pts += [h.from.min, h.from.max, h.to.min, h.to.max]
+            pts += arc(from: top(h.from), to: top(h.to)).map { $0 + SIMD3<Float>(0, labelRoom, 0) }
+        }
+        guard var lo = pts.first else { return nil }
+        var hi = lo
+        for p in pts { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+        return (lo, hi)
+    }
+    /// Height kept above an arc for its floating hop name.
+    static let labelRoom: Float = 1.5
 }
+

@@ -170,7 +170,7 @@ extension AppActions {
             let files = spotlightFiles(step)
             m.codeFlow?.spotlight = files.isEmpty ? nil : files   // a step about nothing in particular fades nothing
         }
-        if let focus = step.focus { frameCodeFlowNode(focus) }
+        frameCodeFlowStep(step)
         // The code first: opening a file selects that one file (QA2-05a: done last, it replaced a two-node highlight)…
         if let code = step.openCode { _ = openFile(code.path, line: code.line) }
         // …then the step says what is lit. A step with no highlight clears the last one's, so its ribbons don't linger
@@ -214,6 +214,30 @@ extension AppActions {
             return m.overlay.slabs.first { $0.name == name || $0.id == id }?.id
         }
         return id.hasPrefix("base:") ? id : nil
+    }
+
+    /// Frames what the step is about — its focus, highlights and hops with their arcs and names — not its focus alone
+    /// (QA2-04: a step framed tight on one island had its hop arcs and their names off screen). One part and no hops
+    /// is framed the way the focus always was.
+    private func frameCodeFlowStep(_ step: CodeFlowSpec.Step) {
+        let parts = [step.focus].compactMap { $0 } + (step.highlight ?? [])
+        let hops = step.flow ?? []
+        if hops.isEmpty, parts.count <= 1 { if let f = step.focus { frameCodeFlowNode(f) }; return }
+        guard let proxy = m.boardRenderProxy, let cam = m.boardCamera else { return }
+        func box(_ id: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+            let files = files(of: id)
+            let ids = Set(files.map(NodeID.file) + files.flatMap { (m.functionsByFile[$0] ?? []).map { NodeID.function($0.id) } })
+            return proxy.boundingBox(ofIDs: ids)
+        }
+        let hopBoxes = hops.compactMap { h in box(h.from).flatMap { a in box(h.to).map { (from: a, to: $0) } } }
+        guard let b = FlowPaths.stepBox(parts: parts.compactMap(box), hops: hopBoxes) else {
+            if let f = step.focus { frameCodeFlowNode(f) }
+            return
+        }
+        let vs = m.boardView?.bounds.size
+        let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
+        let pose = cam.elementFramePose(boxMin: b.min, boxMax: b.max, aspect: aspect)   // keeps the top HUD and the bar clear
+        cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.5, now: CACurrentMediaTime())
     }
 
     private func frameCodeFlowNode(_ id: String) {

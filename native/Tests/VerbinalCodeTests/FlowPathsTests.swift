@@ -29,4 +29,28 @@ final class FlowPathsTests: XCTestCase {
         XCTAssertEqual(x, y, "no movement")
         XCTAssertEqual(x.count, 2, "markers at half and four-fifths still show the direction")
     }
+
+    /// B4 (QA2-04): a step framed by its box shows both ends of each hop, the top of its arc and the name above it.
+    func testAStepsFrameHoldsItsHopsArcsAndNames() {
+        let model = (min: SIMD3<Float>(-30, 0, -4), max: SIMD3<Float>(-22, 3, 4))
+        let view = (min: SIMD3<Float>(22, 0, -4), max: SIMD3<Float>(30, 6, 4))
+        let b = FlowPaths.stepBox(parts: [model], hops: [(from: model, to: view)])!
+        let arc = FlowPaths.arc(from: SIMD3(-26, 3, 0), to: SIMD3(26, 6, 0))
+        let apex = arc.max { $0.y < $1.y }!
+        XCTAssertGreaterThanOrEqual(b.max.y, apex.y + FlowPaths.labelRoom - 0.001, "room for the hop's name above the arc")
+        XCTAssertLessThanOrEqual(b.min.x, -30); XCTAssertGreaterThanOrEqual(b.max.x, 30, "both ends")
+
+        let cam = Camera(); cam.elevation = 0.7; cam.azimuth = 0.3
+        let aspect: Float = 1.45
+        let pose = cam.elementFramePose(boxMin: b.min, boxMax: b.max, aspect: aspect)
+        cam.target = pose.target; cam.distance = pose.distance
+        let vp = cam.viewProjection(aspect: aspect)
+        for p in arc + [apex + SIMD3(0, FlowPaths.labelRoom, 0), SIMD3(-30, 0, 0), SIMD3(30, 6, 0)] {
+            let c = vp * SIMD4<Float>(p, 1)
+            XCTAssertLessThanOrEqual(abs(c.x / c.w), 1, "on screen: \(p)")
+            XCTAssertLessThanOrEqual(abs(c.y / c.w), 1, "on screen: \(p)")
+        }
+        XCTAssertNil(FlowPaths.stepBox(parts: [], hops: []))
+    }
 }
+
