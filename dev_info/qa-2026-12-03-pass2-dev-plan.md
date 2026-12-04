@@ -370,3 +370,78 @@ C is about 2 d for C1, 3 d for C2, 1.5 d each for C3 and C4, 1 d for C5, 4 d for
 - **Dependency rules default to `allow`:** a link no rule names is neutral, not red.
 - **A collision between two placed islands is allowed and shown,** never prevented or silently fixed.
 - **"Skipped"** means skip-worktree or assume-unchanged, in cold blue.
+
+---
+
+## 10. Status — complete (2026-12-03)
+
+Every item above is built, tested and committed on feat/scene-graph — **locally only**: nothing pushed, because the
+GitHub Actions minutes are out. 24 commits for this plan (2af2dbb…9fe7bd0); the branch is 55 ahead of origin.
+
+**Final checks:**
+- Full suite: 1,200 tests, 0 failures (19 skips: the opt-in benchmarks and large-repository tests).
+- The pre-push gate, run by hand: native tests, ParserKit tests, no tree-sitter in the binary, release perf budgets —
+  all green.
+- The Xcode app scheme builds with all of it.
+- The on-screen pointer harness: 26 pass, 0 fail.
+- `run_qa_scene.py --flow`: the tester's MVC flow, 22/0 (`qa_test/out/pass2-final-step*.png`); the layered recipe on
+  this repository, 22/0 (`qa_test/out/pass2-layered-step*.png`). Before captures: `pass2-before-step*.png`.
+
+| Item | Commit | Evidence |
+| :-- | :-- | :-- |
+| 0 · pass-2 scene + settings isolation | 2af2dbb | `--flow` reproduced QA2-02 (MVC slabs 0 files); a harness run left the person's 27 settings unchanged. |
+| A1 · QA2-01 header | 0580b3a | The REAL header row at the panel's 340 pt minimum stays ≤ 32 pt (172 pt on the old rules — put back to check). |
+| A2 · QA2-05a highlights | 78aa920 | Two highlights + openCode → both selected, the opened file in the code tab. |
+| A3 · QA2-05b line | 43b1ce9 | Reproduced first (caret 0, view at top); a reveal now waits for its file's buffer. |
+| A4 · QA2-06a colours | 906f135 | `colors {…}` set; a bad one changes nothing, not even `on`. |
+| A5 · X-2 strict flows | 79ac253 | Unknown keys at any depth and bad values named at once; broken saved flows listed with their problem. |
+| A6 · X-3 Reset Plates | a55c3da | Enabled after a slab-only move (`hasPlateMoves`). |
+| B1 · QA2-02 | 448f6a7 | Flow slabs on top, saved ones set aside; Exit byte-identical; Keep adds above, deletes none. |
+| B2 · QA2-03 | d481ada | flowOnly: the selection lights no arcs. |
+| B3 · X-1 spotlight | 1b701c8 | GPU: the step's file keeps its look, the other goes darker and greyer; kept across a new board. |
+| B4 · QA2-04 | 0cccb08 | The fitted pose projects both hop ends, the arc top and its name on screen. |
+| B acceptance follow-ups | d47527f, 74df60b, 55b6d12 | Found in the captures: arcs laid against the OLD board; a ghost banner sliding over the pill; names over the dimmed board and under the walk-through bar. All fixed, recaptured clean. |
+| C1 · X-5 undo + keys | 6f544d7 | Move → ⌘Z byte-identical → ⇧⌘Z; loads no step; Keep one step; Delete only a slab; a menu audit: no two items share a key. |
+| C2 · QA2-07, X-4 | 6dbac81 | A raised slab lifts its files and plate centre by 10, nothing else; placed islands never move; same-height overlaps named and ringed. |
+| C3 · list/set_island | 97a915b | Every property round-trips; the old tool and set_island give the same bytes; eight bad calls change nothing. |
+| C4 · apply_changes | 06a0da3 | 12 steps = one ⌘Z; a failure at step 7 byte-identical; code edits can't be smuggled in; a batch waits unless every kind is allowed. |
+| C5 · §3.2 visibility | ee40ca8 | Slabs only leaves exactly the slabs' files; off puts every island back exactly; the pill says what's hidden. |
+| C6 · X-6 hands | cc07678 | ⇧ raises, snapping to units / a named island's line, a structure turns about its centre, view-relative nudges, typed numbers = set_island. |
+| C7 · rules | ab7bfec | A domain → ui call under the layered rule is red and named with its file and why; no rules = identical segments. |
+| C8 · flow changes | 09eb75b | Three steps raising an island each; ◀ gives step 2 byte for byte; a broken step refuses the flow. |
+| D · QA2-06b skipped | ca4e4e3 | A real `--skip-worktree` file is `.skipped`; cold blue on the GPU; an old saved style keeps its colours. |
+| E · recipes | 9fe7bd0 | Five recipes, each one batch, geometry and breaks checked, one ⌘Z each; `architecture_recipes`; docs/architecture-recipes.md. |
+
+**Decisions, as taken:** §9 as revised — slab defaults; no architecture in the app; Mac keys with undo/redo; ⌘Z covers
+assistant steps (labelled), an assistant still undoes only its own; snapping on, ⌘ off; rules default allow; placed
+collisions allowed and shown; "skipped" = skip-worktree / assume-unchanged. The tester's flow is a fixture
+(`qa_test/fixtures/`); `.verbinal-code/flows/` stays untracked — whether the repository ships it is a `save_code_flow`
+for the person or an assistant.
+
+**Where the build differs from the plan, and why — every one:**
+- **Triage, QA2-06 (A4):** wrong — the server already refused a colour passed where a switch is expected
+  (`MCPServer.invalidArgument` type-checks every argument). The missing part was only the colours; the test pins both.
+- **A1:** the tests measure at the right panel's real minimum (340 pt), not 260 pt: below 340 the fixed parts (file
+  name, caret, jump bar) cannot fit, and the panel never goes there.
+- **C2 storage:** NOT one transform record per island. A slab's ground position stays its centre (now with `placed`),
+  height is the island's `plateOffsets[key].y` for every island, and a base is still nudged from its automatic spot.
+  The one-model-function-per-property promise holds at the API (IslandModel.swift: every drag, field and tool goes
+  through it), with far less migration risk. Consequence: a **base** has no "placed" — if the automatic layout shifts
+  (files added), a moved base moves with its spot; slabs, which architectures are built from, never do.
+- **C2:** an empty slab (no files) can't be raised — a plate takes its height from its files.
+- **C6:** islands are added to the hand by ⇧-click only; marquee-selecting islands was not built. ⇧-click covers the
+  need, and a marquee over plates would have to tell island picks from glyph picks in one gesture.
+- **C6:** the plan put arrow nudges under "standard keys"; they are Move-tool-only (otherwise arrows still pan), as in
+  Keynote, where arrows nudge only what is selected.
+- **C8:** the older lens keys (`viewMode`, `links`, `gitGlow`, `slabsOnly`, `slabs`) are applied as before, not
+  translated into changes: the lens's slabs have semantics no plain tool call has (on top, the person's set aside,
+  back below on Keep).
+- **E:** the recipes reach an assistant through a tool (`architecture_recipes`), not through `describe_app` linking a
+  doc — a doc in this repository is invisible when the app is open on someone else's. The doc mirrors them, and a test
+  keeps it naming every recipe.
+- **D:** the file card says "Skipped (git ignores changes to it)", shorter than the plan's sentence.
+
+**Found and fixed along the way:** set_slab_geometry / delete_slab / create_slab answered as if done when they did
+nothing; resolveIslandKey returned unmarked errors and counted emptied bases (an ambiguous "Domain" in a batch); the
+Flows tab threw a failed Play away; a ghost agent banner; hop arcs laid against the old board; names under the
+walk-through bar; GitGlowStyle would have reset a saved style when a state was added; `Ln 1,204` thousands separator.

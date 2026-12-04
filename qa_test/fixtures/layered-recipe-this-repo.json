@@ -1,0 +1,34 @@
+{
+  "title": "Verbinal Code — layered, in tiers",
+  "lens": {
+    "viewMode": "file",
+    "slabsOnly": true,
+    "slabs": [
+      {"name": "Domain", "under": "native/Sources/VerbinalCode/Core", "color": "#10B981", "shape": "circle"},
+      {"name": "Analyzer", "under": "native/Sources/VerbinalCode/Analysis", "color": "#22C55E", "shape": "circle"},
+      {"name": "Application", "under": "native/Sources/VerbinalCode/App", "color": "#F59E0B"},
+      {"name": "Presentation", "under": "native/Sources/VerbinalCode/Shell", "color": "#8B5CF6", "shape": "rect"},
+      {"name": "Rendering", "under": "native/Sources/VerbinalCode/Render", "color": "#3B82F6", "shape": "rect"}
+    ],
+    "changes": [
+      {"tool": "set_island", "args": {"id": "Domain", "x": -16, "z": 0, "y": 0, "tags": ["domain"]}},
+      {"tool": "set_island", "args": {"id": "Analyzer", "x": 16, "z": 0, "y": 0, "tags": ["domain"]}},
+      {"tool": "set_island", "args": {"id": "Application", "x": 0, "z": 40, "y": 12, "tags": ["application"]}},
+      {"tool": "set_island", "args": {"id": "Presentation", "x": -24, "z": 80, "y": 24, "tags": ["outer"]}},
+      {"tool": "set_island", "args": {"id": "Rendering", "x": 24, "z": 80, "y": 24, "tags": ["outer"]}},
+      {"tool": "set_dependency_rules", "args": {"rules": [
+        {"from": "tag:domain", "to": "tag:application", "allow": false, "why": "the core knows no use case"},
+        {"from": "tag:domain", "to": "tag:outer", "allow": false, "why": "the core knows no UI or GPU"},
+        {"from": "tag:application", "to": "tag:outer", "allow": false, "why": "app state doesn't reach outward"}
+      ]}}
+    ]
+  },
+  "steps": [
+    {"title": "1. The core on the ground", "focus": "slab:Domain", "highlight": ["slab:Analyzer"],
+     "caption": "Core types and the analyzer: what the rest is built on. Nothing here should depend on anything above it."},
+    {"title": "2. Application, one tier up", "focus": "slab:Application",
+     "caption": "AppModel and its controllers coordinate the core and the outside. Red links show where a lower tier reaches up."},
+    {"title": "3. The outer tier", "focus": "slab:Presentation", "highlight": ["slab:Rendering"],
+     "caption": "Panels and the Metal renderer on top: they may use everything below."}
+  ]
+}
