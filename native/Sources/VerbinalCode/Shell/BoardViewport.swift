@@ -937,6 +937,10 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedCycles = []         // re-apply the cycle highlight against the rebuilt picks
         coord.appliedGroupsSig = nil     // re-derive group outlines against the rebuilt pick AABBs
         coord.appliedLinkSig = nil       // re-feed the visible links against the rebuilt scene
+        // A walk-through's hop arcs end on nodes the rebuild may have moved — a flow's own slabs move EVERY file — so
+        // they are laid again against the new picks, now (pass-2 capture: arcs drawn to the old spots, feet in the water).
+        coord.appliedFlowSig = ""
+        rebuildFlow(coord)
         AppModel.shared.livePlateDragCenter = nil   // rebuild landed → focusPoint(id) is now the moved position; the card hands off from the held drag-centre to it with no jump
         // Frame the camera only when the REPO changes — not on the async-analysis re-bump of the
         // same repo, which would otherwise throw away the user's orbit/pan/zoom mid-inspection. A Tier 0
