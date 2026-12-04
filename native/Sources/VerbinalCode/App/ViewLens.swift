@@ -45,6 +45,8 @@ extension AppModel {
     func beginLens(title: String, now: Date = Date()) -> Bool {
         guard lens == nil else { return false }
         flushOverlaySave()   // what the person had before the lens is on disk first
+        flushHistory()       // …and in the history: the view's own steps start here
+        historyLensDepth = boardHistory.undoSteps.count
         lens = ViewLens(title: title, startedAt: now, snapshot: .init(
             overlay: overlay, legend: legend, sprays: sprays, notes: notes, madeBy: madeBy, showLinks: showLinks,
             hiddenLinkKinds: hiddenLinkKinds, viewMode: viewMode, basesMode: basesMode, gitGlow: gitGlow))
@@ -60,6 +62,8 @@ extension AppModel {
         codeFlow = nil
         if keep {
             for id in l.setAside { setSlabEnabled(id, true) }   // back, below the kept slabs (their order says so)
+            flushHistory()
+            boardHistory.collapse(from: historyLensDepth, into: "Keep “\(l.title)”")   // the whole view: one step
         } else {
             let s = l.snapshot
             overlay = s.overlay; legend = s.legend; sprays = s.sprays; notes = s.notes; madeBy = s.madeBy
@@ -67,6 +71,8 @@ extension AppModel {
             if viewMode != s.viewMode { toggleViewMode() }
             if basesMode != s.basesMode { setBasesMode(s.basesMode) }
             gitGlow = s.gitGlow
+            boardHistory.truncate(to: historyLensDepth)   // Exit: the view's steps go with it, and Exit itself is none
+            historyBaseline = authoredState
         }
         lens = nil
         projectStore.holdingWrites = false

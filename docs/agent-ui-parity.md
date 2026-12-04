@@ -144,7 +144,8 @@ means no tool does it, on purpose — the reason is given.
 | File ▸ Export Board Image… | `capture_scene` (`path`: a .png in the repository; the save panel is the person's) | change: New files, or Overwrite when the file exists |
 | File ▸ Re-analyze Repo | `reanalyze` | view |
 | File ▸ Auto-Save Code Edits | `set_autosave` | change: Verbinal Code's settings |
-| Edit ▸ Undo, Redo | — the person's undo; an assistant takes back its own change with `undo_last_change` | — |
+| Edit ▸ Undo, Redo | — on the board, ONE history of the layout, legend, notes and marks — the person's steps and the assistants', each named with who made it (⌘Z / ⇧⌘Z while the board has focus; the code keeps its own text undo). An assistant takes back its own last change with `undo_last_change` | — |
+| Edit ▸ Delete | `delete_slab` — on the board, the slab in focus leaves the layout (an undoable step); a file glyph is never deleted | layout |
 | Edit ▸ Cut, Copy, Paste, Select All | — the person's clipboard and selection; `copy_to_clipboard` puts text there | — |
 | Edit ▸ Find in Project… | `search_text`; the Search tab: `navigate_to` "search" | read; view |
 | Edit ▸ Find…, Find Next, Find Previous, Find and Replace…, Use Selection for Find | `search_text` (the whole project); the editor's find bar is the person's | read |
@@ -168,6 +169,7 @@ means no tool does it, on purpose — the reason is given.
 | Go ▸ Home | `navigate_to` "home", `camera_reset` | view |
 | Go ▸ Files, Code, Search, Legend, Selection, Bases, Slabs, History, Flows | `navigate_to`, `set_panel_tab` | view |
 | Go ▸ Back | `camera_back` | view |
+| Go ▸ Zoom In, Zoom Out | `camera_zoom` | view |
 | Go ▸ Frame Selection | `frame_selection`, `camera_frame` | view |
 | Window ▸ Minimize, Zoom, Bring All to Front | — the person's window management; `open_ui` "Main Window" brings it back | — |
 | Help ▸ What Verbinal Code Can Do… | `describe_app`, `list_apps`, `search_tools`, `man` | read |

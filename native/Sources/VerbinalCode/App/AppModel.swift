@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import UniformTypeIdentifiers
 import simd
 import os
@@ -713,6 +714,12 @@ final class AppModel: ObservableObject {
     @Published var boardLabelAnchors: [BoardLabelAnchor] = []
     /// A temporary view (CF-01): while set, nothing is saved, and ending it without Keep puts everything back.
     @Published var lens: ViewLens?
+    /// The board's undo history (C1) — see BoardHistory.swift. Published: the Edit menu's titles read it.
+    @Published var boardHistory = BoardHistory()
+    var historyBaseline = AuthoredState(overlay: .default, legend: .default, notes: .default, sprays: [:])
+    var historyFlushPending = false
+    var historyWatch: AnyCancellable?
+    var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?
     /// The guided walk-through shown in the lens (CF-03/04), if any.
@@ -1522,6 +1529,7 @@ final class AppModel: ObservableObject {
         self.watch = WatchController(model: self, makeWatcher: makeWatcher, liveWatcher: liveWatcher)
         self.history = HistoryController(model: self)
         self.overlayController = OverlayController(model: self)
+        startBoardHistory()   // every change to the authored work from here on is an undoable step (C1)
         document.autosaveEnabled = autosaveCodeEdits   // apply the persisted pref (the onSet hook only fires on writes)
         wireDocumentReanalysis()   // editor save/autosave → re-analysis (same-process writes emit no FSEvent)
         // Tests seed AppModel state explicitly; skip the launch-time auto-load so its async analysis

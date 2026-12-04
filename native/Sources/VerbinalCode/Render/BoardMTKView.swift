@@ -11,6 +11,7 @@ final class BoardMTKView: MTKView {
     var onHoverExit: (() -> Void)?
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
     var moveMode = false              // drag relocates the active group instead of orbiting the camera
+    weak var editing: BoardEditing?   // the Edit menu's undo / redo / select all / copy / delete (C1)
     var rotateMode = false            // drag SPINS the active plate instead of orbiting (the Rotate button)
     var hasActiveGroup = false
     var onMoveDrag: ((Float, Float, Bool) -> Void)?   // total dx, dz (world XZ), committed-on-release
@@ -389,6 +390,9 @@ final class BoardMTKView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 51 || event.keyCode == 117 {   // ⌫ / ⌦ — the standard Delete (C1)
+            delete(nil); return
+        }
         if event.keyCode == 53 {   // Escape → cancel any in-progress gesture + clear all selection/mode state
             resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil
             fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false
@@ -419,6 +423,53 @@ final class BoardMTKView: MTKView {
         default:  super.keyDown(with: event)
         }
     }
+}
+
+// MARK: - the Mac's standard edit keys on the board (C1)
+
+/// What the board's Edit menu does — the model's history, selection and slabs. A protocol so the view stays the view.
+@MainActor protocol BoardEditing: AnyObject {
+    var undoMenuTitle: String { get }
+    var redoMenuTitle: String { get }
+    var boardHistory: BoardHistory { get }
+    @discardableResult func undoBoard() -> Bool
+    @discardableResult func redoBoard() -> Bool
+    func selectAllOnBoard()
+    func boardSelectionText() -> String?
+    var canDeleteOnBoard: Bool { get }
+    func deleteOnBoard()
+}
+
+extension BoardMTKView: NSMenuItemValidation {
+    /// ⌘Z / ⇧⌘Z while the board has focus walk the board's history; the menu names the step and who made it. ⌘A, ⌘C and
+    /// Delete act on the board. Cut, Paste and Duplicate are not offered here: a key that seems to work but does
+    /// nothing would be a false signifier, so those stay greyed out.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let e = editing else { return false }
+        switch item.action {
+        case #selector(undo(_:)): item.title = e.undoMenuTitle; return e.boardHistory.canUndo
+        case #selector(redo(_:)): item.title = e.redoMenuTitle; return e.boardHistory.canRedo
+        case #selector(selectAll(_:)): return true
+        case #selector(copy(_:)): return e.boardSelectionText() != nil
+        case #selector(delete(_:)): return e.canDeleteOnBoard
+        case #selector(zoomIn(_:)), #selector(zoomOut(_:)): return true
+        default: return false
+        }
+    }
+    @objc func undo(_ sender: Any?) { if editing?.undoBoard() != true { NSSound.beep() } }
+    @objc func redo(_ sender: Any?) { if editing?.redoBoard() != true { NSSound.beep() } }
+    @objc override func selectAll(_ sender: Any?) { editing?.selectAllOnBoard() }
+    @objc func copy(_ sender: Any?) {
+        guard let text = editing?.boardSelectionText() else { NSSound.beep(); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+    @objc func delete(_ sender: Any?) {
+        guard let e = editing, e.canDeleteOnBoard else { NSSound.beep(); return }   // the Mac's "can't do that here"
+        e.deleteOnBoard()
+    }
+    @objc func zoomIn(_ sender: Any?) { camera.zoom(+25); onCameraMove?() }
+    @objc func zoomOut(_ sender: Any?) { camera.zoom(-25); onCameraMove?() }
 }
 
 /// An NSMenuItem that runs a Swift closure when chosen (NSMenuItem's target/action is selector-based, so

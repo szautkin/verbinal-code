@@ -355,6 +355,7 @@ struct BoardViewport: NSViewRepresentable {
         // The board may have degraded to the error placeholder (no GPU / renderer init threw): there's no
         // MTKView to drive, so skip the scene/overlay updates rather than poke a half-wired coordinator.
         guard let bv = nsView as? BoardMTKView else { return }
+        bv.editing = AppModel.shared   // the Edit menu: undo / redo / select all / copy / delete (C1)
         bv.moveMode = moveMode
         bv.rotateMode = rotateMode
         bv.resizeMode = resizeMode

@@ -144,6 +144,9 @@ private final class FakeWork: AuthoredWork {
     var authoredState: AuthoredState { state }
     func restoreAuthored(_ s: AuthoredState) { state = s }
     var madeBy: [String: MadeBy] = [:]
+    var historySteps: [String?] = []   // the authors of the steps the server recorded (C1)
+    func recordHistoryStep(author: String?) { historySteps.append(author) }
+    func forgetHistoryStep(after: AuthoredState) { _ = historySteps.popLast() }
 }
 private struct NoReply: Error { let id: Int }
 

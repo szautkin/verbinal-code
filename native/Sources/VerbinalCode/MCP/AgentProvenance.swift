@@ -63,6 +63,10 @@ protocol AuthoredWork: AnyObject {
     var authoredState: AuthoredState { get }
     func restoreAuthored(_ state: AuthoredState)
     var madeBy: [String: MadeBy] { get set }
+    /// The call just applied is one step of the board's history, by `author` (C1).
+    func recordHistoryStep(author: String?)
+    /// An assistant took its own last change back: it leaves the board's history too.
+    func forgetHistoryStep(after: AuthoredState)
     /// Fires when the work changes, by anyone (the server tells the person's changes apart: K2).
     var authoredChanged: AnyPublisher<Void, Never> { get }
     /// Which project the work belongs to: a switch is not a change.
@@ -76,6 +80,11 @@ extension AppModel: AuthoredWork {
             .eraseToAnyPublisher()
     }
     var authoredProject: String? { repo?.root }
+    func recordHistoryStep(author: String?) { flushHistory(author: author) }
+    func forgetHistoryStep(after: AuthoredState) {
+        boardHistory.forget(after: after)
+        historyBaseline = authoredState
+    }
 }
 
 /// One applied change an assistant can take back: the work before and after it, and the made-by record before it.

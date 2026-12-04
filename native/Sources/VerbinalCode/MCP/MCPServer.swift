@@ -525,6 +525,7 @@ final class MCPServer {
         }
         let after = work?.authoredState
         let authored = before != nil && before != after
+        if authored { work?.recordHistoryStep(author: agent) }   // one call, one step of the board's history (C1)
         if authored, let before, let after, let work {
             let made = MadeBy(session: session, agent: agent, at: Date(), tool: tool, why: why)
             let madeNow = after.entityKeys.subtracting(before.entityKeys)
@@ -630,6 +631,7 @@ final class MCPServer {
             return toolError(id, "changedSince — the work changed after your last change (\(step.tool)), by the person or another change, so undoing it would discard that. Ask the person.")
         }
         work.restoreAuthored(before)
+        work.forgetHistoryStep(after: after)
         work.madeBy = step.madeByBefore
         steps.removeLast()
         undoSteps[session] = steps
