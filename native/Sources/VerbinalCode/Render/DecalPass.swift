@@ -65,7 +65,9 @@ final class DecalPass: ScenePass {
         }
 
         fragment float4 decal_fragment(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
-            constexpr sampler s(filter::linear, mip_filter::none, address::clamp_to_edge);
+            // Mip + anisotropic filtering (QA3-06): an island name seen small or at a grazing angle reads instead of
+            // breaking into jagged lines. A texture with no mips (the spray tags) samples its one level as before.
+            constexpr sampler s(filter::linear, mip_filter::linear, max_anisotropy(8), address::clamp_to_edge);
             return tex.sample(s, in.uv);   // premultiplied RGBA
         }
         """

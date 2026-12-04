@@ -120,7 +120,7 @@ final class SprayDecalTests: XCTestCase {
 
         let expectedAtlas = translationMatrix(atlas.center)
                           * rotationMatrix(simd_quatf(angle: .pi, axis: SIMD3<Float>(0, 1, 0)))
-                          * scaleMatrix(SIMD3<Float>(atlas.half, 1, atlas.half))
+                          * scaleMatrix(SIMD3<Float>(atlas.half, 1, atlas.half * SprayTextureCache.captionAspect))
         for c in 0..<4 {
             XCTAssertEqual(simd_distance(turned[0].model.columns.0, expectedAtlas.columns.0), 0, accuracy: 1e-5)
             XCTAssertEqual(simd_distance(turned[0].model[c], expectedAtlas[c]), 0, accuracy: 1e-5,
@@ -128,6 +128,35 @@ final class SprayDecalTests: XCTestCase {
             XCTAssertEqual(simd_distance(turned[1].model[c], plain[1].model[c]), 0, accuracy: 1e-5,
                            "paint that is not a map label never reorients (column \(c))")
         }
+    }
+
+    // QA3-06: a long name was fitted at a reference size and drawn smaller with the SAME letter spacing, so it grew
+    // wider than its canvas and lost its first and last letters ("HUMAN UI SHELL" → "IUMAN UI SHELI").
+    func testALongNameIsNeverClipped() {
+        for name in ["HUMAN UI SHELL", "APP ORCHESTRATOR", "METAL RENDERER", "WWWWWWWWWWWWWWWW", "message_operations", "UI"] {
+            guard let img = SprayTextureCache.renderCaptionImage(text: name, muted: false) else { return XCTFail(name) }
+            let px = pixels(img), w = img.width, h = img.height
+            func inkInColumns(_ cols: Range<Int>) -> Bool {
+                for y in 0..<h { for x in cols where px[(y * w + x) * 4 + 3] > 0 { return true } }
+                return false
+            }
+            XCTAssertFalse(inkInColumns(0..<8), "\(name): ink within 8 px of the left edge — clipped")
+            XCTAssertFalse(inkInColumns((w - 8)..<w), "\(name): ink within 8 px of the right edge — clipped")
+            XCTAssertTrue(inkInColumns(0..<w), "\(name): something is painted")
+        }
+    }
+
+    func testTheCaptionCanvasIsShapedLikeALine() {
+        guard let img = SprayTextureCache.renderCaptionImage(text: "domain", muted: true) else { return XCTFail() }
+        XCTAssertEqual(img.width, SprayTextureCache.captionCanvas.width)
+        XCTAssertEqual(img.height, SprayTextureCache.captionCanvas.height)
+        XCTAssertEqual(SprayTextureCache.captionAspect, Float(img.height) / Float(img.width))
+    }
+
+    func testACaptionTextureCarriesMipmaps() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let t = try XCTUnwrap(SprayTextureCache(device: device).captionTexture(text: "Human UI Shell", muted: false))
+        XCTAssertGreaterThan(t.mipmapLevelCount, 1, "seen small or at a grazing angle, a smaller copy is sampled — no jaggies")
     }
 
     private func pixels(_ img: CGImage) -> [UInt8] {

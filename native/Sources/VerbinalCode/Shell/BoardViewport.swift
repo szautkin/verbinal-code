@@ -820,8 +820,10 @@ struct BoardViewport: NSViewRepresentable {
                 let flip = (flipped && label.atlas)   // a map label turns to face the reader
                     ? rotationMatrix(simd_quatf(angle: .pi, axis: SIMD3<Float>(0, 1, 0)))
                     : matrix_identity_float4x4
+                // The quad takes the caption canvas's shape (2:1), so the lettering is neither stretched nor clipped.
+                let depth = label.half * SprayTextureCache.captionAspect
                 return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
-                                              * flip * scaleMatrix(SIMD3<Float>(label.half, 1, label.half)),
+                                              * flip * scaleMatrix(SIMD3<Float>(label.half, 1, depth)),
                                        texture: tex, owner: label.owner)
             }
             guard let tex = cache?.texture(text: label.text, colorIndex: 6) else { return nil }
