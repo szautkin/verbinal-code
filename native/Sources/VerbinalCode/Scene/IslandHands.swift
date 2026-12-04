@@ -35,6 +35,22 @@ enum IslandHands {
         centers.map { c in rotation.act(c - pivot) + pivot - c + translation }
     }
 
+    /// The heights at which an island just clears each island it is stacked over or under (C4) — another line to snap
+    /// to while raising: its packages (or plate) just over the other's buildings, or its buildings just under the
+    /// other's packages. Only islands whose footprints overlap its own, at plate height `y`.
+    static func clearHeights(mine: IslandGeometry, reach r: IslandSeparation.Reach,
+                             others: [(name: String, geometry: IslandGeometry, reach: IslandSeparation.Reach)],
+                             gap: Float = 0.5) -> [(name: String, center: SIMD3<Float>)] {
+        var out: [(name: String, center: SIMD3<Float>)] = []
+        for o in others {
+            let g = o.geometry
+            guard g.minX < mine.maxX, mine.minX < g.maxX, g.minZ < mine.maxZ, mine.minZ < g.maxZ else { continue }
+            out.append((name: "just clear above “\(o.name)”", center: SIMD3(g.center.x, g.center.y + o.reach.above + r.below + gap, g.center.z)))
+            out.append((name: "just clear below “\(o.name)”", center: SIMD3(g.center.x, g.center.y - o.reach.below - r.above - gap, g.center.z)))
+        }
+        return out
+    }
+
     enum Arrow { case left, right, up, down }
 
     /// An arrow key's nudge, relative to the view (as in Keynote and Freeform): ← → along the screen, ↑ ↓ away from

@@ -467,9 +467,8 @@ struct AppActions {
             ? String(format: "now at x %.1f, y %.1f, z %.1f", at.x, at.y, at.z)
             : String(format: "now nudged x %.1f, y %.1f, z %.1f from its place", at.x, at.y, at.z)
         let hits = m.placedCollisions().filter { $0.a == module || $0.b == module }
-        let warn = hits.isEmpty ? "" : " — overlaps " + hits.map { h in
-            String(format: "“%@” by %.1f", m.islandDisplayName(h.a == module ? h.b : h.a), h.depth)
-        }.joined(separator: ", ") + " (allowed: placed islands stay where they are put)"
+        let warn = hits.isEmpty ? "" : " — overlaps: " + hits.map(m.collisionText).joined(separator: "; ")
+            + " (allowed: placed islands stay where they are put)"
         return "moved \(m.islandDisplayName(module)) — \(place)\(warn)"
     }
     func resetPlates() -> String { m.resetPlateOffsets(); return "plate moves + spins cleared — back to the auto layout" }

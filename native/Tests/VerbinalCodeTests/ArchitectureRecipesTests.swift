@@ -36,6 +36,7 @@ final class ArchitectureRecipesTests: XCTestCase {
         let recipe = try XCTUnwrap(ArchitectureRecipes.all.first { $0.key == key })
         let r = VerbinalTools.all(model: m).first { $0.name == "apply_changes" }!.invoke(["steps": recipe.steps])
         XCTAssertTrue(r.hasPrefix("applied"), "\(key): \(r)")
+        XCTAssertTrue(m.placedCollisions().isEmpty, "\(key): every part stands clear — \(m.placedCollisions().map(m.collisionText))")
         return m
     }
     private func id(_ m: AppModel, _ name: String) -> String { m.overlay.slabs.first { $0.name == name }!.id }

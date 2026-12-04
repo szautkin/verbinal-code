@@ -20,6 +20,8 @@ extension AppActions {
         let hidden = m.hiddenIslandsForBuild
         let counts = m.basesMode ? Dictionary(m.effectivePartition.keyByFile.map { ($0.value, 1) }, uniquingKeysWith: +) : [:]
         var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        let reaches = m.islandReaches()
+        let collisions = m.placedCollisions()
         let islands = keys.map { key -> [String: Any] in
             let g = geo[key]
             let turn = m.islandTurn(key)
@@ -35,6 +37,14 @@ extension AppActions {
                 "collapsed": m.collapsedBases.contains(key),
                 "shown": hidden.contains(key) ? "hidden" : (m.collapsedBases.contains(key) ? "collapsed" : "shown"),
             ]
+            // C4: how far it reaches below (packages, or its plate) and above (its tallest building) — what an island
+            // stacked over or under it must clear — and the placed islands it collides with, in words.
+            if let r = reaches[key] {
+                let y = m.islandLift(key)
+                d["reach"] = ["bottom": r1(y - r.below), "top": r1(y + r.above), "below": r.packages ? "packages" : "plate"]
+            }
+            let mine = collisions.filter { $0.a == key || $0.b == key }
+            if !mine.isEmpty { d["collisions"] = mine.map(m.collisionText) }
             if let c = slab?.colorHex ?? m.overlay.baseColors[key] { d["color"] = c }
             if let cap = m.overlay.baseCaptions[key], !cap.isEmpty { d["caption"] = cap }
             if let g {
@@ -134,7 +144,7 @@ extension AppActions {
         if a["hidden"] != nil { did.append((a["hidden"] as? Bool) == true ? "hid" : "showed") }
         guard !did.isEmpty else { return fail("nothing to change — pass a position, turn, size, look, tags or collapsed (list_islands shows them)") }
         let hits = m.placedCollisions().filter { keys.contains($0.a) || keys.contains($0.b) }
-        let warn = hits.isEmpty ? "" : " — overlaps: " + hits.map { String(format: "“%@” and “%@” by %.1f", m.islandDisplayName($0.a), m.islandDisplayName($0.b), $0.depth) }.joined(separator: ", ")
+        let warn = hits.isEmpty ? "" : " — overlaps: " + hits.map(m.collisionText).joined(separator: "; ")
         let names = keys.count <= 3 ? keys.map { "“\(m.islandDisplayName($0))”" }.joined(separator: ", ") : "\(keys.count) islands"
         return "\(did.joined(separator: ", ")) \(names)\(warn)"
     }

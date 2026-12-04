@@ -588,8 +588,16 @@ struct BoardViewport: NSViewRepresentable {
         var alignedNames: [String] = []
         if snap, !rotation.isMeaningfulRotation, coord.platePreviewActive || committed {
             let geo = m.islandGeometry()
-            let others = geo.filter { !mods.contains($0.key) }.map { (name: m.islandDisplayName($0.key), center: $0.value.center) }
+            var others = geo.filter { !mods.contains($0.key) }.map { (name: m.islandDisplayName($0.key), center: $0.value.center) }
             let raise = rawDelta.y != 0
+            if raise, let me = mods.first, let mine = geo[me] {
+                // C4: one more height to snap to — just clear of an island under (or over) this one: its packages over
+                // the other's buildings, or the other's packages over its own.
+                let reaches = m.islandReaches()
+                others += IslandHands.clearHeights(mine: mine, reach: reaches[me] ?? .plate, others: geo.filter { !mods.contains($0.key) }.map {
+                    (name: m.islandDisplayName($0.key), geometry: $0.value, reach: reaches[$0.key] ?? .plate)
+                })
+            }
             let s = IslandHands.snap(delta: rawDelta, from: renderer.previewCenter, others: others,
                                      axes: raise ? SIMD3(0, 1, 0) : SIMD3(1, 0, 1))
             delta = s.delta

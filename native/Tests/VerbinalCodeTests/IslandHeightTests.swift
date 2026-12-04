@@ -56,7 +56,7 @@ final class IslandHeightTests: XCTestCase {
         XCTAssertEqual(m.slabZonesForBuild[b]?.center, SIMD2(0, 0), "still exactly where it was put")
         XCTAssertTrue(m.placedCollisions().isEmpty, "a floor above another is not a collision")
         let r = AppActions(model: m).movePlate(b, 0, 0, -12)
-        XCTAssertTrue(r.contains("overlaps “A”"), "the answer names it: \(r)")
+        XCTAssertTrue(r.contains("“A” and “B” overlap on one floor"), "the answer names it: \(r)")
     }
 
     func testAnUnplacedSlabMakesRoomForAPlacedOneEvenIfItCameFirst() {

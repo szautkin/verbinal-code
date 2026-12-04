@@ -16,6 +16,15 @@ assistant) build from a few small parts, all of which you can also do by hand:
 `apply_changes` runs any number of these as **one change**: one approval, one undo step. If any step fails,
 nothing changes and the answer names the step.
 
+## Stacking islands
+
+An island reaches below its plate — its packages hang 6 units under it, or else just its plate — and above it, to
+its tallest building. Two islands stacked over each other must clear both: `list_islands` gives each island's
+`reach` (`bottom`, `top`, and whether packages or the plate reach down) and names any collision in words
+(“Application”'s packages reach into “Domain”'s buildings by 1.0). Placed islands are never moved to fix it —
+the board rings them amber — and ⇧-drag snaps to "just clear above" or "below" the island under or over the one in
+hand. Hiding the underground tier (`set_tier_visibility`) takes the packages out of the reach.
+
 ## Rules
 
 A rule is `{from, to, allow, why?}`. `from` and `to` select islands: an island's name or id, `tag:<word>`,

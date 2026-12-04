@@ -909,12 +909,34 @@ final class AppModel: ObservableObject {
         for f in repo.files { if let k = keyByFile[f.path], zones[k] != nil { filesOf[k, default: []].append((f.path, f.loc)) } }
         return IslandSeparation.settleSlabs(zones, order: overlay.slabs.map(\.id), filesOf: filesOf, unitArea: unit,
                                             placed: Set(overlay.slabs.filter(\.placed).map(\.id)),
-                                            heights: overlay.plateOffsets.mapValues(\.y))
+                                            heights: overlay.plateOffsets.mapValues(\.y),
+                                            packages: islandsWithPackages(filesOf))
+    }
+
+    /// The islands with packages hanging under them (C4): the underground tier is shown and a file of theirs imports.
+    func islandsWithPackages(_ filesOf: [String: [(path: String, loc: Int)]]) -> Set<String> {
+        guard visibleTiers.contains(.underground) else { return [] }
+        return Set(filesOf.filter { $0.value.contains { !(importsByFile[$0.path] ?? []).isEmpty } }.keys)
+    }
+
+    /// Every island's reach below and above its plate (C4) — what list_islands reports and stacking must clear.
+    func islandReaches() -> [String: IslandSeparation.Reach] {
+        guard let repo = displayRepo else { return [:] }
+        let byFile = basesMode ? effectivePartition.keyByFile : [:]
+        var filesOf: [String: [(path: String, loc: Int)]] = [:]
+        for f in repo.files {
+            guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
+            filesOf[k, default: []].append((f.path, f.loc))
+        }
+        let pk = islandsWithPackages(filesOf)
+        return Dictionary(uniqueKeysWithValues: filesOf.map {
+            ($0.key, IslandSeparation.reach(fileLOCs: $0.value.map(\.loc), packages: pk.contains($0.key)))
+        })
     }
 
     /// Placed slabs that collide at their drawn size and height (C2) — allowed, but never silent: tool answers name
     /// them and the board rings them.
-    func placedCollisions() -> [(a: String, b: String, depth: Float)] {
+    func placedCollisions() -> [IslandSeparation.Collision] {
         let zones = slabZonesForBuild
         let placed = overlay.slabs.filter { $0.placed && zones[$0.id] != nil }
         guard placed.count > 1, let repo = displayRepo else { return [] }
@@ -922,9 +944,22 @@ final class AppModel: ObservableObject {
         let keyByFile = effectivePartition.keyByFile
         var filesOf: [String: [(path: String, loc: Int)]] = [:]
         for f in repo.files { if let k = keyByFile[f.path] { filesOf[k, default: []].append((f.path, f.loc)) } }
+        let pk = islandsWithPackages(filesOf)
         return IslandSeparation.collisions(placed.map { s in
-            (s.id, IslandSeparation.slabDisc(zones[s.id]!, files: filesOf[s.id] ?? [], unitArea: unit), overlay.plateOffsets[s.id]?.y ?? 0)
+            (s.id, IslandSeparation.slabDisc(zones[s.id]!, files: filesOf[s.id] ?? [], unitArea: unit), overlay.plateOffsets[s.id]?.y ?? 0,
+             IslandSeparation.reach(fileLOCs: (filesOf[s.id] ?? []).map(\.loc), packages: pk.contains(s.id)))
         })
+    }
+
+    /// A collision in words (C4): which island reaches into which, and how far — "“Application”'s packages reach into
+    /// “Domain”'s buildings by 2.3"; or two on one floor, by how much their footprints overlap.
+    func collisionText(_ c: IslandSeparation.Collision) -> String {
+        guard let up = c.upper else {
+            return String(format: "“%@” and “%@” overlap on one floor by %.1f", islandDisplayName(c.a), islandDisplayName(c.b), c.depth)
+        }
+        let low = up == c.a ? c.b : c.a
+        let part = islandReaches()[up]?.packages == true ? "packages reach" : "plate reaches"
+        return String(format: "“%@”'s %@ into “%@”'s buildings by %.1f", islandDisplayName(up), part, islandDisplayName(low), c.into)
     }
     // LOD: bases collapsed to a bare octagon slab (member glyphs hidden). Transient view state keyed by base
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
