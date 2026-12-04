@@ -23,6 +23,7 @@ struct CodeFlowSpec: Codable, Equatable, Sendable {
         var slabs: [LensSlab]?
         var gitGlow: Bool?             // show what is changing in git (e.g. "what my branch touches") — Exit restores the person's setting
         var spotlight: Bool?           // false: don't fade what a step is not about (on by default)
+        var slabsOnly: Bool?           // true: only the slabs on the board while the view is up (Exit restores)
     }
     struct Hop: Codable, Equatable, Sendable {
         var from: String
@@ -72,7 +73,7 @@ extension CodeFlowSpec {
     static let fullSample = CodeFlowSpec(
         title: "t",
         lens: Lens(viewMode: "file", links: "all", slabs: [LensSlab(name: "n", under: "u", query: "q", color: "#000000", shape: "rect")], gitGlow: true,
-                   spotlight: true),
+                   spotlight: true, slabsOnly: true),
         steps: [Step(title: "s", caption: "c", focus: "f", highlight: ["h"], openCode: OpenCode(path: "p", line: 1),
                      flow: [Hop(from: "a", to: "b", label: "l", color: "#000000")])])
 

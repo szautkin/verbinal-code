@@ -22,6 +22,7 @@ struct BoardTopHUD: View {
     var body: some View {
         VStack(spacing: Self.spacing) {
             BoardStatusPills(model: model)
+            HiddenIslandsPill(model: model)   // C5: a board with things missing says so, and one click shows them
             AgentActivitySnackbar()
             if let info = model.mcpInfo {
                 InfoBanner(text: info) { model.mcpInfo = nil }
@@ -102,5 +103,38 @@ struct InfoBanner: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.black.opacity(0.6), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
+    }
+}
+
+/// "3 islands hidden · Slabs only" — while islands are off the board (C5). A board with things missing must say so
+/// (NN/g #1), and the way back is one click on the message itself (#3: user control and freedom).
+struct HiddenIslandsPill: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let n = model.hiddenIslandsForBuild.count
+        if n > 0 {
+            Button { model.showAllIslands() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "eye.slash")
+                    Text(Self.text(count: n, slabsOnly: model.overlay.slabsOnly, files: model.hiddenFileCount))
+                    Text("Show all").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color(red: 0.75, green: 0.8, blue: 1.0))
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(.black.opacity(0.55), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color(red: 0.75, green: 0.8, blue: 1.0).opacity(0.5)))
+            }
+            .buttonStyle(.plain)
+            .help("Put every island back on the board")
+            .pointable("board.hiddenIslands")
+            .transition(.opacity)
+        }
+    }
+
+    static func text(count: Int, slabsOnly: Bool, files: Int) -> String {
+        let what = "\(count) island\(count == 1 ? "" : "s") hidden (\(files) file\(files == 1 ? "" : "s"))"
+        return slabsOnly ? "Slabs only · \(what)" : what
     }
 }

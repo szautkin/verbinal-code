@@ -113,3 +113,39 @@ extension AppModel {
     }
     func islandTags(_ key: String) -> [String] { overlay.islandTags[key] ?? [] }
 }
+
+// MARK: - shown or hidden (C5)
+
+extension AppModel {
+    /// The islands off the board now: those hidden one by one, and — with "Show slabs only" — every island no slab
+    /// claims. Island mode only. Laid out still (BoardScene.hiding), so showing them again moves nothing.
+    var hiddenIslandsForBuild: Set<String> {
+        guard basesMode else { return [] }
+        let onBoard = Set(effectivePartition.keyByFile.values)
+        var hidden = overlay.hiddenIslands.intersection(onBoard.union(overlay.slabs.map(\.id)))
+        if overlay.slabsOnly { hidden.formUnion(onBoard.filter { !$0.isSlabKey }) }
+        return hidden
+    }
+    /// How many files are off the board with them — what the status pill and the Slabs panel say.
+    var hiddenFileCount: Int {
+        let hidden = hiddenIslandsForBuild
+        guard !hidden.isEmpty else { return 0 }
+        return effectivePartition.keyByFile.values.filter(hidden.contains).count
+    }
+
+    func setIslandHidden(_ key: String, _ hidden: Bool) {
+        if hidden { overlay.hiddenIslands.insert(key) } else { overlay.hiddenIslands.remove(key) }
+        overlayChanged()
+    }
+    func setSlabsOnly(_ on: Bool) {
+        guard overlay.slabsOnly != on else { return }
+        overlay.slabsOnly = on
+        overlayChanged()
+    }
+    /// The pill's one click: every island back on the board.
+    func showAllIslands() {
+        guard !overlay.hiddenIslands.isEmpty || overlay.slabsOnly else { return }
+        overlay.hiddenIslands = []; overlay.slabsOnly = false
+        overlayChanged()
+    }
+}

@@ -126,6 +126,7 @@ struct BoardBuildRequest {
                                                          // Empty ⇒ key plates by top-level directory (the default).
     var baseLinks: [BaseLink] = []                       // bundled inter-base dependency links (from/to = base ids =
                                                          // plate keys, weight) → island-to-island ribbons. Empty ⇒ none.
+    var hiddenIslands: Set<String> = []                  // islands not drawn at all (C5): laid out with the rest, so hiding one moves nothing
     var collapsedBases: Set<String> = []                 // LOD: base ids whose member glyphs are HIDDEN — the island
                                                          // shows only its bare octagon slab + links (overview level).
     var hubBases: Set<String> = []                       // clustering-flagged hubs → quiet visual primacy (the code heart)

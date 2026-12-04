@@ -159,8 +159,28 @@ struct SlabsPanel: View {
             }
             Text("Custom slabs claim matching files first (top→down); everything else stays on its default island. Type a filter and press ↵.")
                 .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !slabs.isEmpty {
+                // C5: an architecture view without the scatter of bare default islands — and it says what it hides.
+                Toggle(isOn: Binding(get: { model.overlay.slabsOnly }, set: { model.setSlabsOnly($0) })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Show slabs only").font(.panelBody)
+                        Text(slabsOnlyNote).font(.panelCaption).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .help("Take every island no slab claims off the board — laid out still, so turning this off puts each back where it was")
+                .pointable("slabs.slabsOnly")
+            }
         }
         .padding(10)
+    }
+
+    /// What "Show slabs only" hides (or would), in numbers.
+    private var slabsOnlyNote: String {
+        let keyByFile = model.effectivePartition.keyByFile
+        let bases = Set(keyByFile.values.filter { !$0.isSlabKey })
+        let files = keyByFile.values.filter { !$0.isSlabKey }.count
+        return "\(model.overlay.slabsOnly ? "hides" : "would hide") \(bases.count) island\(bases.count == 1 ? "" : "s") · \(files) file\(files == 1 ? "" : "s")"
     }
 
     private var empty: some View {

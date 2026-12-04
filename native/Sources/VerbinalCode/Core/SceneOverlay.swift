@@ -50,6 +50,10 @@ struct SceneOverlay: Codable, Equatable {
     /// Free words on any island (`domain`, `port`, `stage-2`…) — what dependency rules select by (C3/C7). Authored &
     /// persisted; written only when some island has tags.
     var islandTags: [String: [String]] = [:]
+    /// Islands the person or an assistant took off the board (C5) — laid out still, not drawn. Written when any.
+    var hiddenIslands: Set<String> = []
+    /// "Show slabs only" (C5): every island no slab claims is off the board — now and after a re-cluster.
+    var slabsOnly = false
     var version: Int = 1
 
     /// The overlay schema version THIS build fully understands and writes. Bump it whenever a new
@@ -61,14 +65,14 @@ struct SceneOverlay: Codable, Equatable {
     /// The version a layout is WRITTEN with: 2 only when it uses something a version-1 build would drop (a placed
     /// slab, tags…) — so such a build refuses to re-commit it — and 1 otherwise, so a layout file that uses none of
     /// it keeps its bytes.
-    var writtenVersion: Int { (slabs.contains(where: \.placed) || !islandTags.isEmpty) ? 2 : 1 }
+    var writtenVersion: Int { (slabs.contains(where: \.placed) || !islandTags.isEmpty || !hiddenIslands.isEmpty || slabsOnly) ? 2 : 1 }
 
     static let `default` = SceneOverlay()
 
     init() {}
     // Tolerant decode: a persisted overlay missing newer keys loads with defaults rather than failing
     // (which would silently reset the user's groups). The synthesized encoder is kept.
-    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, basePins, baseColors, baseNames, baseCaptions, islandTags, version }
+    enum CodingKeys: String, CodingKey { case groups, slabs, plateOffsets, plateRotations, plateShapes, excludedDirs, includedDirs, basePins, baseColors, baseNames, baseCaptions, islandTags, hiddenIslands, slabsOnly, version }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         groups = try c.decodeIfPresent([BoardGroup].self, forKey: .groups) ?? []
@@ -91,6 +95,8 @@ struct SceneOverlay: Codable, Equatable {
         baseNames = try c.decodeIfPresent([String: String].self, forKey: .baseNames) ?? [:]
         baseCaptions = try c.decodeIfPresent([String: String].self, forKey: .baseCaptions) ?? [:]
         islandTags = try c.decodeIfPresent([String: [String]].self, forKey: .islandTags) ?? [:]
+        hiddenIslands = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenIslands) ?? []
+        slabsOnly = try c.decodeIfPresent(Bool.self, forKey: .slabsOnly) ?? false
         // Clamp to THIS build's schema: if we load a NEWER file (dropping keys we can't decode) we must
         // NOT re-encode it still labeled with the newer version — that version-laundering defeated the
         // schema-newer write guard, so the older build would happily clobber the newer overlay.
@@ -113,6 +119,8 @@ struct SceneOverlay: Codable, Equatable {
         try c.encode(baseNames, forKey: .baseNames)
         try c.encode(baseCaptions, forKey: .baseCaptions)
         if !islandTags.isEmpty { try c.encode(islandTags.mapValues { $0.sorted() }, forKey: .islandTags) }
+        if !hiddenIslands.isEmpty { try c.encode(hiddenIslands.sorted(), forKey: .hiddenIslands) }
+        if slabsOnly { try c.encode(true, forKey: .slabsOnly) }
         try c.encode(writtenVersion, forKey: .version)
     }
 

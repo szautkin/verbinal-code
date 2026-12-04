@@ -56,11 +56,34 @@ enum BoardScene {
     static func build(_ request: BoardBuildRequest) -> BuiltBoard {
         // The selected plate's slab is highlighted (in emitPlateSlabs); the UNSELECTED plates dim via a smooth
         // shader fade keyed on `focusRect` + `focusDim` (applyFocusDim) — so colours stay full in the build.
-        let layout = computeLayout(request)
+        var layout = computeLayout(request)   // EVERY island laid out — hiding one never moves another (C5)
+        let r = hiding(request, &layout)
         let state = BuildState()
-        classifyAndEmitTiers(request, layout, into: state)
-        if request.platesActive { applyPlateRotations(request, layout, in: state) }
-        return state.finish(request: request, layout: layout)
+        classifyAndEmitTiers(r, layout, into: state)
+        if r.platesActive { applyPlateRotations(r, layout, in: state) }
+        return state.finish(request: r, layout: layout)
+    }
+
+    /// Hidden islands (C5) leave the drawing, not the layout: their glyphs are skipped like a collapsed island's,
+    /// their plates leave the plan, and every link, import and channel that touches one of their files goes with them.
+    private static func hiding(_ request: BoardBuildRequest, _ layout: inout LayoutPlan) -> BoardBuildRequest {
+        let hidden = request.hiddenIslands
+        guard !hidden.isEmpty else { return request }
+        var r = request
+        func hiddenFile(_ p: String) -> Bool { r.baseOf[p].map(hidden.contains) ?? false }
+        var fileOfFunction: [String: String] = [:]
+        for (path, fns) in r.functionsByFile { for f in fns { fileOfFunction[f.id] = path } }
+        func hiddenFunction(_ id: String) -> Bool { fileOfFunction[id].map(hiddenFile) ?? false }
+        r.collapsedBases.formUnion(hidden)
+        r.callEdges = r.callEdges.filter { !hiddenFunction($0.fromID) && !hiddenFunction($0.toID) }
+        r.externalRefs = r.externalRefs.filter { !hiddenFunction($0.functionID) }
+        r.importsByFile = r.importsByFile.filter { !hiddenFile($0.key) }
+        r.baseLinks = r.baseLinks.filter { !hidden.contains($0.from) && !hidden.contains($0.to) }
+        for key in hidden {
+            layout.plateBounds[key] = nil; layout.plateCenters[key] = nil
+            layout.plateRadius[key] = nil; layout.moduleElevation[key] = nil
+        }
+        return r
     }
 
     // MARK: build pipeline

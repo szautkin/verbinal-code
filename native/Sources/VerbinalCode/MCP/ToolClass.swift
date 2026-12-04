@@ -183,7 +183,7 @@ enum ToolClass: Equatable, Sendable {
             "move_plate", "rotate_plate", "promote_directory", "create_group", "create_group_from_selection",
             "move_group", "apply_onion_layout", "scatter_group", "add_to_group", "remove_from_group", "rename_group",
             "create_slab", "update_slab", "set_slab_color", "set_slab_order", "set_slab_geometry", "assign_to_slab",
-            "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island",
+            "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island", "set_slabs_only",
             "apply_changes",   // resolved per call: the batch waits unless the person allows EVERY kind in it
         ])
         set(.change(.notesMarks), [

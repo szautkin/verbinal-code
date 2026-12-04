@@ -142,6 +142,7 @@ extension AppActions {
         if let v = lens.viewMode { _ = setViewMode(v) }
         if lens.links == "flowOnly" { m.showLinks = false }
         if let glow = lens.gitGlow { m.gitGlow.enabled = glow }
+        if let only = lens.slabsOnly { m.setSlabsOnly(only) }
         let saved = m.slabsOrdered.map(\.id)
         for s in lens.slabs ?? [] {
             _ = createSlab(s.name, nil, s.query, s.under, nil, s.color, s.shape)

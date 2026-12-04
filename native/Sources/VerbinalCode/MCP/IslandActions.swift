@@ -17,6 +17,7 @@ extension AppActions {
         let keys = m.islandKeys
         guard !keys.isEmpty else { return fail("no islands on this board — set_bases(on: true) shows the repository as islands") }
         let geo = m.islandGeometry()
+        let hidden = m.hiddenIslandsForBuild
         let counts = m.basesMode ? Dictionary(m.effectivePartition.keyByFile.map { ($0.value, 1) }, uniquingKeysWith: +) : [:]
         var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
         let islands = keys.map { key -> [String: Any] in
@@ -32,6 +33,7 @@ extension AppActions {
                 "shape": m.plateShape(for: key).rawValue,
                 "placed": slab?.placed ?? false,
                 "collapsed": m.collapsedBases.contains(key),
+                "shown": hidden.contains(key) ? "hidden" : (m.collapsedBases.contains(key) ? "collapsed" : "shown"),
             ]
             if let c = slab?.colorHex ?? m.overlay.baseColors[key] { d["color"] = c }
             if let cap = m.overlay.baseCaptions[key], !cap.isEmpty { d["caption"] = cap }
@@ -41,7 +43,7 @@ extension AppActions {
             }
             return d
         }
-        var out: [String: Any] = ["islands": islands, "count": islands.count]
+        var out: [String: Any] = ["islands": islands, "count": islands.count, "slabsOnly": m.overlay.slabsOnly]
         if lo.x <= hi.x { out["extents"] = ["minX": r1(lo.x), "maxX": r1(hi.x), "minZ": r1(lo.y), "maxZ": r1(hi.y)] }
         return json(out)
     }
@@ -102,6 +104,7 @@ extension AppActions {
         if let size, size <= 0 { bad.append("size must be above 0") }
         if size != nil, let base = keys.first(where: { !$0.isSlabKey }) { bad.append("\(m.islandDisplayName(base)) is a base: its size follows its files (slabs have a size)") }
         if a["collapsed"] != nil, let slab = keys.first(where: { $0.isSlabKey }) { bad.append("\(m.islandDisplayName(slab)) is a slab: only bases collapse") }
+        if a["hidden"] != nil, !m.basesMode { bad.append("islands are hidden in island mode (set_bases on)") }
         if let name = a["name"] as? String, keys.count > 1, !name.isEmpty { bad.append("one name for several islands — name them one at a time") }
         guard bad.isEmpty else { return fail("nothing changed — " + bad.joined(separator: "; ")) }
 
@@ -118,6 +121,7 @@ extension AppActions {
             if let caption = a["caption"] as? String { m.setIslandCaption(key, caption) }
             if let tags { m.setIslandTags(key, tags) }
             if let c = a["collapsed"] as? Bool { m.setBaseCollapsed(key, c) }
+            if let h = a["hidden"] as? Bool { m.setIslandHidden(key, h) }
             noteReading(key)
         }
         if x != nil || y != nil || z != nil { did.append("placed") }
@@ -127,10 +131,22 @@ extension AppActions {
         if shape != nil || color != nil || a["name"] != nil || a["caption"] != nil { did.append("restyled") }
         if tags != nil { did.append("tagged") }
         if a["collapsed"] != nil { did.append((a["collapsed"] as? Bool) == true ? "collapsed" : "expanded") }
+        if a["hidden"] != nil { did.append((a["hidden"] as? Bool) == true ? "hid" : "showed") }
         guard !did.isEmpty else { return fail("nothing to change — pass a position, turn, size, look, tags or collapsed (list_islands shows them)") }
         let hits = m.placedCollisions().filter { keys.contains($0.a) || keys.contains($0.b) }
         let warn = hits.isEmpty ? "" : " — overlaps: " + hits.map { String(format: "“%@” and “%@” by %.1f", m.islandDisplayName($0.a), m.islandDisplayName($0.b), $0.depth) }.joined(separator: ", ")
         let names = keys.count <= 3 ? keys.map { "“\(m.islandDisplayName($0))”" }.joined(separator: ", ") : "\(keys.count) islands"
         return "\(did.joined(separator: ", ")) \(names)\(warn)"
+    }
+}
+
+extension AppActions {
+    /// `set_slabs_only`: every island no slab claims off the board (on), or back (off).
+    func setSlabsOnly(_ on: Bool) -> String {
+        guard m.basesMode else { return fail("slabs show in island mode — set_bases(on: true) first") }
+        m.setSlabsOnly(on)
+        let n = m.hiddenIslandsForBuild.count
+        return on ? "slabs only — \(n) island\(n == 1 ? "" : "s") off the board (\(m.hiddenFileCount) files); set_slabs_only(false) brings them back"
+                  : "every island is on the board again" + (n > 0 ? " except \(n) hidden one by one (set_island hidden: false)" : "")
     }
 }
