@@ -84,6 +84,7 @@ struct PlacedCard<Card: View>: View {
     var chrome: [CGRect] = []     // the board's own controls, never covered (status column, key, bar, minimap)
     var own: CGRect? = nil        // the island the card is about: covered only as a last resort
     var avoid: [CGRect] = []      // other islands: covered a little rather than crossing the board
+    var roomHeight: CGFloat? = nil // the tallest the card may be: the free band between the board's top and bottom chrome
     var tether: Color? = nil      // nil → no tether (the cursor hover card)
     @ViewBuilder let card: () -> Card
 
@@ -108,7 +109,7 @@ struct PlacedCard<Card: View>: View {
             card()
                 // Never taller than the safe area (QA4-04: a 600-pt card in a short board ran off its bottom) — the
                 // card is told the room there is, and a pinned card scrolls its lower part when it needs to.
-                .environment(\.cardRoomHeight, max(area.height, 120))
+                .environment(\.cardRoomHeight, max(min(roomHeight ?? area.height, area.height), 120))
                 .background(GeometryReader { g in
                     Color.clear
                         .onAppear { size = g.size }

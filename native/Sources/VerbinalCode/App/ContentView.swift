@@ -268,7 +268,7 @@ struct ContentView: View {
                 if let anchor = plateScreenPoint(id, in: geo.size) {
                     let room = cardRoom(geo, island: id)
                     PlacedCard(anchor: anchor, viewport: geo.size, bounds: room.bounds, chrome: room.chrome, own: room.own,
-                               avoid: room.islands, tether: tint) {
+                               avoid: room.islands, roomHeight: room.height, tether: tint) {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
                     }
@@ -285,7 +285,7 @@ struct ContentView: View {
     /// walk-through bar, the minimap — never to be covered; the island the card is about; and every other island,
     /// projected at its OWN height range (its plate up to its tallest building), not at the ground.
     private func cardRoom(_ geo: GeometryProxy, island: String?)
-        -> (bounds: CGRect, chrome: [CGRect], own: CGRect?, islands: [CGRect]) {
+        -> (bounds: CGRect, chrome: [CGRect], own: CGRect?, islands: [CGRect], height: CGFloat?) {
         let size = geo.size
         let room = model.boardRoom(origin: geo.frame(in: .global).origin, size: size)   // shared with Center & Fit
         let bounds = room?.bounds ?? CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
@@ -310,7 +310,10 @@ struct ContentView: View {
                 if key == island { own = r } else { islands.append(r) }
             }
         }
-        return (bounds, chrome, own, islands)
+        // The tallest a card may be: the free band between the chrome along the top and along the bottom (a card taller
+        // than that can sit nowhere without covering the bar or the pills; its lower part scrolls instead).
+        let height = room.map { AppModel.framingRect($0).height }
+        return (bounds, chrome, own, islands, height)
     }
 
     private var closeButton: some View {
@@ -356,7 +359,7 @@ struct ContentView: View {
             GeometryReader { geo in
                 let room = cardRoom(geo, island: nil)
                 PlacedCard(anchor: hoverPoint, viewport: geo.size, bounds: room.bounds, chrome: room.chrome,
-                           avoid: room.islands) {   // placed clear of the shape, islands + chrome
+                           avoid: room.islands, roomHeight: room.height) {   // placed clear of the shape, islands + chrome
                     cardView(for: target)
                         .overlay(alignment: .topTrailing) {
                             Button(action: closeCard) {
