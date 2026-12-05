@@ -149,6 +149,11 @@ enum ToolClass: Equatable, Sendable {
         case "clear_spray": return removing((args["path"] as? String).map { "spray:\($0)" })
         case "clear_override": return removing((args["id"] as? String).map { "override:\($0)" })
         case "clear_category_style": return removing((args["category"] as? String).map { "style:\($0)" })
+        case "remove_blueprint_node": return removing((args["id"] as? String).map { "bp:\($0)" })
+        case "register_shape_type":
+            if (args["scope"] as? String) == "global" { return .change(.settings) }
+            guard let id = (args["definition"] as? [String: Any])?["id"] as? String, BlueprintGraph.isSlug(id) else { return base }
+            return fileExists("\(ShapeCatalog.projectFolder)/\(id).json") ? .change(.overwriteCode) : .change(.newFiles)
         default: return base
         }
     }
@@ -165,7 +170,7 @@ enum ToolClass: Equatable, Sendable {
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",
             "list_paradigms", "list_projects", "get_current_project", "list_groups", "list_slabs", "list_bases",
             "list_skipped", "list_commits", "get_commit", "list_islands", "list_dependency_rules", "check_dependencies", "architecture_recipes",
-            "get_blueprint",
+            "get_blueprint", "list_shape_catalog",
         ])
         set(.view, [
             "withdraw_proposal",
@@ -185,7 +190,7 @@ enum ToolClass: Equatable, Sendable {
             "move_group", "apply_onion_layout", "scatter_group", "add_to_group", "remove_from_group", "rename_group",
             "create_slab", "update_slab", "set_slab_color", "set_slab_order", "set_slab_geometry", "assign_to_slab",
             "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island", "set_slabs_only", "set_dependency_rules",
-            "add_blueprint_node", "connect_blueprint_nodes",   // the blueprint file is committed work, like the layout
+            "add_blueprint_node", "connect_blueprint_nodes", "update_blueprint_node", "update_blueprint_edge", "update_blueprint",   // the blueprint file is committed work, like the layout
             "apply_changes",   // resolved per call: the batch waits unless the person allows EVERY kind in it
         ])
         set(.change(.notesMarks), [
@@ -198,7 +203,8 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.settings), ["set_watch", "set_autosave", "set_dir_excluded", "layout_storage", "set_folder_map"])
         set(.change(.stopWork), ["close_repository"])
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
-                                         "clear_category_style"])   // resolved per call: an assistant's own → removeAssistantMade
+                                         "clear_category_style", "remove_blueprint_node", "remove_blueprint_edge"])   // resolved per call: an assistant's own → removeAssistantMade
+        set(.change(.newFiles), ["register_shape_type"])   // resolved per call: an existing project shape overwrites; global is the person's setting
         set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
         set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
         set(.read, ["explain_log_entry", "list_ui_targets", "list_events"])

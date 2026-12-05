@@ -32,7 +32,7 @@ extension AppModel {
     /// observer). Its parts are slabs, so the board shows islands.
     func applyBlueprint(_ g: BlueprintGraph?) {
         if g != nil, !basesMode { setBasesMode(true) }
-        blueprint = g
+        blueprint = g?.canonical
         reprojectBlueprint()
     }
 
@@ -65,12 +65,13 @@ extension AppModel {
         let file = BlueprintStore.load(root: root)
         blueprintProblem = file.problem
         if let p = file.problem { flashInfo("The blueprint file can’t be read: \(p)"); return }
-        guard file.graph != blueprint else { reprojectBlueprint(); return }   // a role's file changed: its colour, its caption
+        let graph = file.graph?.canonical
+        guard graph != blueprint else { reprojectBlueprint(); return }   // a role's file changed: its colour, its caption
         let adopt = {
             self.blueprintLoading = true
-            self.blueprint = file.graph
+            self.blueprint = graph
             self.blueprintLoading = false
-            if file.graph != nil, !self.basesMode { self.setBasesMode(true) }
+            if graph != nil, !self.basesMode { self.setBasesMode(true) }
             self.reprojectBlueprint()
         }
         if announce {

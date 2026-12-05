@@ -257,7 +257,14 @@ watches the board.
 | The blueprint — its parts, wires, lint, build order, roles | `get_blueprint` | read |
 | Add a planned part (its ghost appears on its own slab, on its role's tier) | `add_blueprint_node` | change: Layout & islands |
 | Wire two parts (an arc, beads running the way the data goes, what travels named on it) | `connect_blueprint_nodes` | change: Layout & islands |
-| Build a whole chain in one change, one undo | `apply_changes` with the two tools above | change: Layout & islands |
+| Change a part — name, role, intent, contracts, where its code lives, its prompt, “building” | `update_blueprint_node` | change: Layout & islands |
+| Remove a part (its slab, its wires, a flow it started) | `remove_blueprint_node` | removal (an assistant's own part: Remove what an assistant made) |
+| Change a wire — what travels, failure and cancel policy, ports, kind | `update_blueprint_edge` | change: Layout & islands |
+| Remove a wire | `remove_blueprint_edge` | removal |
+| The project — name, summary, system-wide invariants, stack notes, named flows | `update_blueprint` | change: Layout & islands |
+| The roles a part can play, with their system prompts; a broken shape file and why | `list_shape_catalog` | read |
+| Add a role (the project's, committed; or the person's own) | `register_shape_type` | change: New files (an existing project shape: Overwrite; global: Settings) |
+| Build a whole chain in one change, one undo | `apply_changes` with the tools above | change: Layout & islands |
 
 ### Right panel
 

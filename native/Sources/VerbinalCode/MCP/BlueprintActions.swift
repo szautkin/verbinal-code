@@ -151,3 +151,227 @@ struct BlueprintArgError: Error, CustomStringConvertible {
     let description: String
     init(_ d: String) { description = d }
 }
+
+// MARK: - Phase 3: the whole authoring surface — every field of the blueprint reachable by a tool
+
+extension AppActions {
+    private func part(_ g: BlueprintGraph, _ id: String) -> Result<Int, BlueprintArgError> {
+        if let i = g.nodes.firstIndex(where: { $0.id == id }) { return .success(i) }
+        let near = Suggest.nearest(id, in: g.nodes.map(\.id)).map { " (did you mean “\($0)”?)" } ?? ""
+        return .failure(BlueprintArgError("no part “\(id)”\(near); parts: \(g.nodes.map(\.id).joined(separator: ", "))"))
+    }
+    private func wire(_ g: BlueprintGraph, _ a: [String: Any]) -> Result<Int, BlueprintArgError> {
+        if let id = a["id"] as? String {
+            if let i = g.edges.firstIndex(where: { $0.id == id }) { return .success(i) }
+            let near = Suggest.nearest(id, in: g.edges.map(\.id)).map { " (did you mean “\($0)”?)" } ?? ""
+            return .failure(BlueprintArgError("no wire “\(id)”\(near)"))
+        }
+        if let from = a["from"] as? String, let to = a["to"] as? String {
+            let hits = g.edges.indices.filter { g.edges[$0].from == from && g.edges[$0].to == to }
+            if hits.count == 1 { return .success(hits[0]) }
+            return .failure(BlueprintArgError(hits.isEmpty ? "no wire \(from) → \(to)" : "\(hits.count) wires \(from) → \(to) — name one by id: \(hits.map { g.edges[$0].id }.joined(separator: ", "))"))
+        }
+        return .failure(BlueprintArgError("name the wire by id (get_blueprint lists them), or by from and to"))
+    }
+
+    /// `update_blueprint_node`: change what a part is — its name, role, intent, contracts (the sections given replace
+    /// those sections), where its code lives, its prompt, or whether an assistant is building it. Its id stays: the
+    /// specs, its slab and the wires name it.
+    func updateBlueprintNode(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard var g = m.blueprint else { return fail("nothing changed — there is no blueprint yet") }
+        let i: Int
+        switch part(g, a["id"] as? String ?? "") { case .success(let x): i = x; case .failure(let e): return fail("nothing changed — " + e.description) }
+        var n = g.nodes[i]
+        if let name = a["name"] as? String {
+            guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return fail("nothing changed — a part needs a name") }
+            n.name = name
+        }
+        if let shapeID = a["shapeID"] as? String {
+            guard m.shapeCatalog[shapeID] != nil else {
+                return fail("nothing changed — no role “\(shapeID)”: use \(m.shapeCatalog.ordered.map(\.id).joined(separator: ", "))")
+            }
+            n.shapeID = shapeID
+        }
+        if let intent = a["intent"] as? String { n.intent = intent }
+        if let p = a["customSystemPrompt"] as? String { n.customSystemPrompt = p.isEmpty ? nil : p }
+        if let raw = a["contracts"] {
+            guard let patch = raw as? [String: Any] else { return fail("nothing changed — contracts is an object of the sections to replace") }
+            var merged = ((try? JSONSerialization.jsonObject(with: JSONEncoder().encode(n.contracts))) as? [String: Any]) ?? [:]
+            for (k, v) in patch { merged[k] = v }
+            switch Self.decodeContracts(merged) {
+            case .success(let c): n.contracts = c
+            case .failure(let why): return fail("nothing changed — " + why.description)
+            }
+        }
+        if let paths = a["boundPaths"] as? [String] {
+            if let p = Self.boundPathProblem(paths) { return fail("nothing changed — " + p) }
+            n.boundPaths = paths
+        }
+        if let ex = a["exports"] {
+            if ex is NSNull { n.exports = nil }
+            else if let d = ex as? [String: Any] { n.exports = BlueprintExports(interface: d["interface"] as? String, operation: d["operation"] as? String) }
+        }
+        if let b = a["building"] as? Bool { n.building = b }
+        if let status = a["status"] as? String {
+            switch status {
+            case "planned": n.building = false
+            case "building", "inProgress", "in_progress": n.building = true
+            case "implemented", "verified":
+                return fail("nothing changed — “\(status)” is worked out from the repository, never set: bind the part's code (boundPaths) and the board shows it built; verified is built with no lint errors and no broken rules")
+            default: return fail("nothing changed — status “\(status)”: use planned or building")
+            }
+        }
+        guard n != g.nodes[i] else { return "nothing to change — \(n.id) already says that. " + lintLine(g) }
+        g.nodes[i] = n
+        m.applyBlueprint(g)
+        return "updated part \(n.id) (“\(n.name)”). " + lintLine(g)
+    }
+
+    /// `remove_blueprint_node`: a part, its wires, and any flow that started at it — one change, one undo.
+    func removeBlueprintNode(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard var g = m.blueprint else { return fail("nothing removed — there is no blueprint") }
+        let i: Int
+        switch part(g, a["id"] as? String ?? "") { case .success(let x): i = x; case .failure(let e): return fail("nothing removed — " + e.description) }
+        let id = g.nodes[i].id, name = g.nodes[i].name
+        let wires = g.edges.filter { $0.from == id || $0.to == id }.map(\.id)
+        let flows = g.flows.filter { $0.entry == id }.map(\.id)
+        g.nodes.remove(at: i)
+        g.edges.removeAll { wires.contains($0.id) }
+        g.flows.removeAll { flows.contains($0.id) }
+        m.applyBlueprint(g)
+        var line = "removed part \(id) (“\(name)”) and its slab"
+        if !wires.isEmpty { line += ", its wire\(wires.count == 1 ? "" : "s") \(wires.joined(separator: ", "))" }
+        if !flows.isEmpty { line += ", the flow\(flows.count == 1 ? "" : "s") it started (\(flows.joined(separator: ", ")))" }
+        return line + ". " + lintLine(g)
+    }
+
+    /// `update_blueprint_edge`: what travels on a wire, what happens when it fails, its ports, its kind ("" = by the
+    /// tiers). Its ends stay — to move a wire, remove it and connect again.
+    func updateBlueprintEdge(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard var g = m.blueprint else { return fail("nothing changed — there is no blueprint") }
+        let i: Int
+        switch wire(g, a) { case .success(let x): i = x; case .failure(let e): return fail("nothing changed — " + e.description) }
+        var e = g.edges[i]
+        func text(_ key: String) -> String?? { a[key].map { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } } }
+        if let l = a["label"] as? String { e.label = l }
+        if let v = text("payloadType") { e.payloadType = v }
+        if let v = text("errorPolicy") { e.errorPolicy = v }
+        if let v = text("cancelPolicy") { e.cancelPolicy = v }
+        if let v = text("fromPort") { e.fromPort = v }
+        if let v = text("toPort") { e.toPort = v }
+        if let k = a["kind"] as? String {
+            if k.isEmpty { e.kind = nil }
+            else {
+                guard let parsed = BlueprintEdge.Kind(rawValue: k) else { return fail("nothing changed — kind “\(k)”: use call, flow or feedback, or \"\" for the tiers") }
+                e.kind = parsed
+            }
+        }
+        guard e != g.edges[i] else { return "nothing to change — \(e.id) already says that. " + lintLine(g) }
+        var trial = g; trial.edges[i] = e
+        if let loop = trial.topologicalOrder().cycle, g.topologicalOrder().cycle == nil {
+            return fail("nothing changed — it would close the loop \(loop.joined(separator: " → ")); keep it kind: feedback")
+        }
+        g = trial
+        m.applyBlueprint(g)
+        return "updated wire \(e.id) (\(e.from) → \(e.to), \(m.shapeCatalog.kind(of: e, in: g).rawValue)). " + lintLine(g)
+    }
+
+    /// `remove_blueprint_edge`: one wire.
+    func removeBlueprintEdge(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard var g = m.blueprint else { return fail("nothing removed — there is no blueprint") }
+        let i: Int
+        switch wire(g, a) { case .success(let x): i = x; case .failure(let e): return fail("nothing removed — " + e.description) }
+        let e = g.edges.remove(at: i)
+        m.applyBlueprint(g)
+        return "removed wire \(e.id) (\(e.from) → \(e.to)). " + lintLine(g)
+    }
+
+    /// `update_blueprint`: the project itself — its name, summary, system-wide invariants, notes on the stack — and
+    /// its named flows (the list given replaces them). Starts the blueprint when there is none.
+    func updateBlueprint(_ a: [String: Any]) -> String {
+        guard let repo = m.repo else { return fail("no repo loaded") }
+        var g = m.blueprint ?? BlueprintGraph(project: BlueprintProjectMeta(name: (repo.root as NSString).lastPathComponent))
+        if let v = a["name"] as? String {
+            guard !v.trimmingCharacters(in: .whitespaces).isEmpty else { return fail("nothing changed — the project needs a name") }
+            g.project.name = v
+        }
+        if let v = a["summary"] as? String { g.project.summary = v }
+        if let v = a["globalInvariants"] as? [String] { g.project.globalInvariants = v }
+        if let v = a["targetNotes"] as? String { g.project.targetNotes = v.isEmpty ? nil : v }
+        if let raw = a["flows"] {
+            guard let list = raw as? [[String: Any]] else { return fail("nothing changed — flows is a list of {id, name, trigger, entry}") }
+            var flows: [BlueprintFlow] = []
+            for (k, f) in list.enumerated() {
+                guard let id = f["id"] as? String, BlueprintGraph.isSlug(id) else { return fail("nothing changed — flows[\(k)].id: lowercase letters, digits and _") }
+                guard let entry = f["entry"] as? String, g.node(entry) != nil else {
+                    return fail("nothing changed — flows[\(k)].entry names no part (parts: \(g.nodes.map(\.id).joined(separator: ", ")))")
+                }
+                guard !flows.contains(where: { $0.id == id }) else { return fail("nothing changed — two flows have the id “\(id)”") }
+                flows.append(BlueprintFlow(id: id, name: f["name"] as? String ?? id, trigger: f["trigger"] as? String ?? "", entry: entry))
+            }
+            g.flows = flows
+        }
+        guard g != m.blueprint else { return "nothing to change. " + lintLine(g) }
+        m.applyBlueprint(g)
+        let flows = g.flows.map { "\($0.id) (\(g.steps(of: $0).count) step\(g.steps(of: $0).count == 1 ? "" : "s"))" }
+        return "updated the blueprint “\(g.project.name)”" + (flows.isEmpty ? "" : " — flows: " + flows.joined(separator: ", ")) + ". " + lintLine(g)
+    }
+
+    /// `list_shape_catalog`: every role a part can play — built in, the person's, the project's — with its system
+    /// prompt; a definition file that can't be used is listed with what is wrong with it.
+    func listShapeCatalog() -> String {
+        let c = m.shapeCatalog
+        let used = Set(c.ordered.map(\.id))
+        return json(["roles": c.ordered.map { a -> [String: Any] in
+            var d: [String: Any] = ["id": a.id, "name": a.displayName, "glyph": a.glyph2D, "geometry": a.geometry, "color": a.color,
+                                    "tier": a.defaultElevation, "layer": a.defaultTag, "summary": a.summary, "pslConstructs": a.pslConstructs,
+                                    "ports": ["in": a.ports.in.map(\.name), "out": a.ports.out.map(\.name), "branches": a.ports.branches],
+                                    "neverDependsOn": a.neverDependsOn, "systemPrompt": a.systemPrompt]
+            if let e = c.entries.last(where: { $0.id == a.id && $0.archetype != nil }) { d["source"] = e.source.label }
+            return d
+        }, "problems": c.entries.filter { $0.problem != nil }.map { ["id": $0.id, "file": $0.source.label, "problem": $0.problem!] },
+           "geometries": ShapeCatalog.geometries.keys.sorted(),
+           "unused": c.entries.filter { $0.archetype != nil && !used.contains($0.id) }.map(\.id)])
+    }
+
+    /// `register_shape_type`: a new role (or the project's own version of one) as a JSON definition — written into
+    /// `.verbinal-code/shapes/<id>.json` (committed, shared with the team) or the person's own shapes folder.
+    func registerShapeType(_ a: [String: Any]) -> String {
+        guard let def = a["definition"] as? [String: Any] else { return fail("nothing registered — definition is the shape's JSON object (list_shape_catalog shows the format)") }
+        let known = Set(["id", "displayName", "glyph2D", "geometry", "color", "defaultElevation", "defaultTag", "summary", "pslConstructs",
+                         "ports", "lintPolicy", "neverDependsOn", "systemPrompt", "pslTemplate", "$schema"])
+        let unknown = def.keys.filter { !known.contains($0) }.sorted()
+        guard unknown.isEmpty else { return fail("nothing registered — unknown key\(unknown.count == 1 ? "" : "s") \(unknown.map { "`\($0)`" }.joined(separator: ", ")) — valid: \(known.sorted().joined(separator: ", "))") }
+        let shape: ShapeArchetype
+        do { shape = try JSONDecoder().decode(ShapeArchetype.self, from: JSONSerialization.data(withJSONObject: def)) }
+        catch let DecodingError.keyNotFound(key, _) { return fail("nothing registered — missing `\(key.stringValue)`") }
+        catch { return fail("nothing registered — \(error.localizedDescription)") }
+        let problems = ShapeCatalog.problems(shape)
+        guard problems.isEmpty else { return fail("nothing registered — " + problems.joined(separator: "; ")) }
+        let data: Data
+        do { data = try ShapeCatalog.encode(shape) } catch { return fail("nothing registered — \(error.localizedDescription)") }
+        let scope = a["scope"] as? String ?? "project"
+        let builtIn = ShapeCatalog.builtIn.contains { $0.id == shape.id }
+        switch scope {
+        case "project":
+            guard let root = m.repo?.root else { return fail("no repo loaded — a project shape lives in the repository") }
+            do { try RepoPaths.write(data, to: "\(ShapeCatalog.projectFolder)/\(shape.id).json", root: root) }
+            catch { return fail("nothing registered — \(error.localizedDescription)") }
+        case "global":
+            let dir = ShapeCatalog.globalFolder
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: dir.appendingPathComponent("\(shape.id).json"))
+            } catch { return fail("nothing registered — \(error.localizedDescription)") }
+        default: return fail("nothing registered — scope “\(scope)”: project or global")
+        }
+        m.reloadShapeCatalog()
+        m.reprojectBlueprint()
+        return "registered \(shape.glyph2D) \(shape.displayName) (\(shape.id)) for \(scope == "project" ? "this project (\(ShapeCatalog.projectFolder)/\(shape.id).json — commit it to share it)" : "you, in every project")"
+            + (builtIn ? " — it replaces the built-in \(shape.id) here" : "") + ". add_blueprint_node(shapeID: \"\(shape.id)\") uses it."
+    }
+}

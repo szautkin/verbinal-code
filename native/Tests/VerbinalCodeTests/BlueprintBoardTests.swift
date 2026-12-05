@@ -54,10 +54,11 @@ final class BlueprintBoardTests: XCTestCase {
         let r = tool(m, "apply_changes", ["steps": chain])
         XCTAssertTrue(r.hasPrefix("applied 7 steps"), r)
         let g = try XCTUnwrap(m.blueprint)
-        XCTAssertEqual(g.nodes.map(\.id), ["entry_signup", "validate_access", "account_store", "route_dashboard"])
+        XCTAssertEqual(g.topologicalOrder().order, ["entry_signup", "validate_access", "account_store", "route_dashboard"])
+        XCTAssertEqual(g.nodes.map(\.id), g.nodes.map(\.id).sorted(), "kept in id order: the file is the same however it was built")
         XCTAssertEqual(g.edges.count, 3)
         // Each part is a slab: named, coloured and tagged by it, standing on its role's tier, left → right in build order.
-        let ids = g.nodes.map(\.id)
+        let ids = g.topologicalOrder().order
         let geo = m.islandGeometry()
         XCTAssertEqual(ids.map { geo[BlueprintProjection.slabID($0)]?.center.y }, [20, 10, 0, 10])
         let xs = ids.map { geo[BlueprintProjection.slabID($0)]!.center.x }
@@ -145,7 +146,7 @@ final class BlueprintBoardTests: XCTestCase {
         try fixture.write(to: URL(fileURLWithPath: file))
         let m = model()
         m.loadBlueprintFromRepo()
-        XCTAssertEqual(m.blueprint, try BlueprintFixtures.signup())
+        XCTAssertEqual(m.blueprint, try BlueprintFixtures.signup().canonical)
         XCTAssertEqual(FileManager.default.contents(atPath: file), fixture, "a load never writes the file back")
         XCTAssertEqual(m.overlay.slabs.filter { $0.blueprintNode != nil }.count, 4, "its parts are on the board")
         // A broken edit on disk: said, and the board keeps the blueprint it had.
@@ -159,7 +160,7 @@ final class BlueprintBoardTests: XCTestCase {
         try BlueprintStore.encode(g).write(to: URL(fileURLWithPath: file))
         m.applyRepoChanges([BlueprintStore.path], structural: false)
         XCTAssertNil(m.blueprintProblem)
-        XCTAssertEqual(m.blueprint, g)
+        XCTAssertEqual(m.blueprint, g.canonical)
         XCTAssertNotNil(slab(m, "dashboard"))
     }
 

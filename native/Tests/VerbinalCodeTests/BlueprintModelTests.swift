@@ -27,7 +27,7 @@ final class BlueprintModelTests: XCTestCase {
         XCTAssertEqual(BlueprintGraph.problems(in: raw), [])
         // Decoding then encoding loses nothing: the re-encoded file decodes to the same graph and says the same.
         let again = try JSONDecoder().decode(BlueprintGraph.self, from: BlueprintStore.encode(g))
-        XCTAssertEqual(again, g)
+        XCTAssertEqual(again, g.canonical, "…in the one order the app writes")
     }
 
     func testOrderKindsFlowsAndRecords() throws {
@@ -145,7 +145,7 @@ final class BlueprintModelTests: XCTestCase {
         XCTAssertTrue(try BlueprintStore.save(g, root: root))
         let first = try Data(contentsOf: URL(fileURLWithPath: root + "/" + BlueprintStore.path))
         XCTAssertFalse(try BlueprintStore.save(g, root: root), "the same blueprint twice: no write")
-        XCTAssertEqual(BlueprintStore.load(root: root).graph, g)
+        XCTAssertEqual(BlueprintStore.load(root: root).graph, g.canonical)
         XCTAssertEqual(try BlueprintStore.encode(BlueprintStore.load(root: root).graph!), first)
         XCTAssertEqual(first.last, UInt8(ascii: "\n"))
         let text = String(decoding: first, as: UTF8.self)

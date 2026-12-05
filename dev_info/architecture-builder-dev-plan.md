@@ -737,3 +737,51 @@ Suite: 1,298 tests, 0 failures.
 - `get_blueprint` reports what is there.
 
 Suite: 1,305 tests, 0 failures.
+
+### Phase 3: done (2026-12-05) — the complete MCP authoring surface
+
+**The tools** (15 in all, with Phase 2's three):
+- **`update_blueprint_node`:**
+  - **What it changes:** name, role, intent, `customSystemPrompt` (`""` clears it), `boundPaths`, `exports` (null
+    clears them), and `building` / `status`.
+  - **Contracts are patched by section:** the sections given replace those sections and leave the rest.
+  - **`status` takes only `planned` and `building`.** `implemented` and `verified` are refused with the reason
+    (R3: worked out from the repository).
+  - **The id stays.** The specs, the slab and the wires name it.
+- **`remove_blueprint_node`:** the part, its slab, its wires and any flow it started. It is one change, and one undo
+  brings all of it back.
+- **`update_blueprint_edge`:** label, payload, error and cancel policy, ports, kind (`""` reverts to the tiers).
+  - **Naming a wire:** by id, or by from and to (refused, with the ids, when two wires share both ends).
+  - **Loops:** un-marking a loop's feedback wire is refused, with the loop named.
+- **`remove_blueprint_edge`:** one wire.
+- **`update_blueprint`:** the project's name, summary, invariants and stack notes, and its flows (validated, and the
+  list replaces). It starts a blueprint when there is none.
+- **`list_shape_catalog`:** every role with its full system prompt, its source, and the problem of each broken
+  file.
+- **`register_shape_type`:**
+  - **Checking:** unknown keys are refused by name, and the shape is checked like any catalog file.
+  - **Project scope** writes `.verbinal-code/shapes/<id>.json`; **global** writes into the app's own shapes folder.
+    The catalog reloads and the parts re-project.
+- **Classes:**
+  - the updates are Layout & islands;
+  - the removals are removals; removing an assistant's own part is “take back what an assistant made” (`bp:<id>`);
+  - `register_shape_type` is New files, or Overwrite for an existing project shape, or Settings for global.
+- **Docs:** every tool is in the parity doc's Blueprint rows.
+
+**Deviation: canonical order.** Parts, wires and flows are kept and written in id order (`BlueprintGraph.canonical`)
+so that the same blueprint built in any order is the same file (spec 01's symmetry). The build order is still worked
+out from the wires. Phase 1 and 2 tests that read insertion order now read the build order.
+
+**Tests:** `BlueprintAuthoringTests` (8):
+- **Every field reachable:** the whole sign-up fixture is rebuilt through the tools alone, equal to the fixture,
+  and the fields it leaves out are set by updates.
+- **Symmetry:** the same blueprint built in reverse order, one call at a time, with a part made bare and filled in
+  after, is byte-identical.
+- Patching a part section by section, and the refusals.
+- Removal and its one-step undo.
+- Wires: naming, ambiguity, loops.
+- Flows.
+- The catalog, and registering a role (new, overwrite, global).
+- Removing an assistant's own part.
+
+Suite: 1,313 tests, 0 failures.

@@ -16,7 +16,7 @@ enum BlueprintStore {
     static func encode(_ graph: BlueprintGraph) throws -> Data {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try e.encode(graph) + Data("\n".utf8)
+        return try e.encode(graph.canonical) + Data("\n".utf8)
     }
 
     /// Writes the blueprint unless the file already holds exactly these bytes (no needless writes for the watcher).

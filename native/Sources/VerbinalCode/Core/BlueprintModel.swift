@@ -41,6 +41,15 @@ struct BlueprintGraph: Codable, Equatable, Sendable {
         try c.encodeUnlessEmpty(flows, forKey: .flows)
     }
 
+    /// Parts, wires and flows in id order — the one form the app keeps and writes, so a blueprint built by hand and
+    /// the same one built by an assistant, in any order, is the same file (spec 01: human ↔ AI symmetry). The build
+    /// order is worked out from the wires, never from where an entry sits in the file.
+    var canonical: BlueprintGraph {
+        var g = self
+        g.nodes.sort { $0.id < $1.id }; g.edges.sort { $0.id < $1.id }; g.flows.sort { $0.id < $1.id }
+        return g
+    }
+
     func node(_ id: String) -> BlueprintNode? { nodes.first { $0.id == id } }
     func edge(_ id: String) -> BlueprintEdge? { edges.first { $0.id == id } }
     func outgoing(_ id: String) -> [BlueprintEdge] { edges.filter { $0.from == id } }

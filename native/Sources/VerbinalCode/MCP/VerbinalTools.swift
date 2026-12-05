@@ -363,6 +363,36 @@ enum VerbinalTools {
                 "kind": str("call | flow | feedback (optional; from the tiers)"),
                 "id": str("the wire's id (optional; e_<from>_<to>)"),
             ], required: ["from", "to"])) { a in actions.connectBlueprintNodes(a) },
+            tool("update_blueprint_node", "Change a planned part: its name, role (shapeID), intent, contracts (each section given REPLACES that section — e.g. {ensures: [...]} leaves the others), boundPaths, customSystemPrompt (\"\" clears), exports (null clears), or `building` — true while you implement it (its ghost breathes on the board), false when you stop. `status` takes planned | building; implemented and verified are worked out from the repository, never set. The id stays.", obj([
+                "id": str("the part's id"), "name": str("its name"), "shapeID": str("its role"), "intent": str("what to build, in a sentence"),
+                "customSystemPrompt": str("instructions for this part only (\"\" clears)"), "contracts": contracts,
+                "boundPaths": ["type": "array", "items": ["type": "string"], "description": "repo-relative folders or files its code lives in"],
+                "exports": ["type": "object", "description": "{interface?, operation?}"],
+                "building": boolp("an assistant is implementing it now"), "status": str("planned | building"),
+            ], required: ["id"])) { a in actions.updateBlueprintNode(a) },
+            tool("remove_blueprint_node", "Remove a planned part — with its slab, its wires, and any flow that started at it. One change, one undo.", obj([
+                "id": str("the part's id"),
+            ], required: ["id"])) { a in actions.removeBlueprintNode(a) },
+            tool("update_blueprint_edge", "Change a wire: label, payloadType, errorPolicy, cancelPolicy, fromPort, toPort (\"\" clears any of them), or kind (call | flow | feedback; \"\" = by the tiers). Name it by id, or by from and to. Its ends stay — to move a wire, remove it and connect again.", obj([
+                "id": str("the wire's id"), "from": str("…or its from part"), "to": str("…and its to part"),
+                "label": str("what travels"), "payloadType": str("the RECORD"), "errorPolicy": str("what happens when the hop fails"),
+                "cancelPolicy": str("PSL CANCEL AT"), "fromPort": str("from's port / a decision's branch"), "toPort": str("to's port"),
+                "kind": str("call | flow | feedback, or \"\" for the tiers"),
+            ])) { a in actions.updateBlueprintEdge(a) },
+            tool("remove_blueprint_edge", "Remove one wire, named by id (or by from and to).", obj([
+                "id": str("the wire's id"), "from": str("…or its from part"), "to": str("…and its to part"),
+            ])) { a in actions.removeBlueprintEdge(a) },
+            tool("update_blueprint", "The project itself: name, summary, globalInvariants (system-wide truths every part keeps; the list replaces), targetNotes (non-binding notes on the stack), and its named flows — each {id, name, trigger, entry: a part's id}; its steps are the parts reachable from entry, in build order (the list replaces). Starts a blueprint if there is none.", obj([
+                "name": str("the project's name"), "summary": str("one line: what it is for"),
+                "globalInvariants": ["type": "array", "items": ["type": "string"], "description": "system-wide invariants"],
+                "targetNotes": str("non-binding notes on the stack (\"\" clears)"),
+                "flows": ["type": "array", "items": ["type": "object"], "description": "[{id, name, trigger, entry}]"],
+            ])) { a in actions.updateBlueprint(a) },
+            tool("list_shape_catalog", "Every role a blueprint part can play — built in, yours, the project's (.verbinal-code/shapes) — with its silhouette, colour, tier, PSL constructs, ports, what it must never depend on, and its full system prompt (the discipline you follow when you specify or build a part of that role). A definition file that can't be used is listed with its problem.", obj()) { _ in actions.listShapeCatalog() },
+            tool("register_shape_type", "Add a role (or the project's own version of a built-in one) from a JSON definition: {id, displayName, glyph2D, geometry (list_shape_catalog lists them — the renderer's own meshes), color #RRGGBB, defaultElevation (0 | 10 | 20), defaultTag, summary, pslConstructs, ports {in, out, branches}, lintPolicy, neverDependsOn, systemPrompt, pslTemplate?}. scope project (default) writes .verbinal-code/shapes/<id>.json — commit it to share it; global keeps it for you in every project.", obj([
+                "definition": ["type": "object", "description": "the shape's definition"],
+                "scope": str("project (default) | global"),
+            ], required: ["definition"])) { a in actions.registerShapeType(a) },
         ]
     }
 
