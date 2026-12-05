@@ -1,0 +1,17 @@
+-- GENERATED FROM .verbinal-code/architecture.json · sha256:9f67fe3b4c0b
+-- Edit the blueprint (Verbinal Code, or its MCP tools), then compile_blueprint. A hand edit here is kept: the next compile leaves this file alone.
+
+FLOW user_signup
+  TRIGGER: User submits email and username
+  STEPS:
+    1. entry_signup -- △ Entry: Sign-Up Entry → SignupRequest
+    2. validate_access -- ▭ Process: Validate & Grant Access → ValidatedIdentity
+    3. account_store -- ⌭ Store: Account Store → AccountCreationOutcome
+    4. route_dashboard -- ◇ Decision: Load Dashboard Router
+  ERROR AT 1: InputError -> Display inline form validation message
+  ERROR AT 2: AccessDeniedError -> Reject request and explain denial reason
+  ERROR AT 3: DuplicateAccountError -> Prompt user to choose a different unique username or sign in
+END FLOW
+
+INVARIANT: No account is persisted before validate_access grants access
+INVARIANT: Account usernames are globally unique

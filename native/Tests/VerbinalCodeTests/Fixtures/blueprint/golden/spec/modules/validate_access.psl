@@ -1,0 +1,30 @@
+-- GENERATED FROM .verbinal-code/architecture.json · sha256:59dc5c2309c0
+-- Edit the blueprint (Verbinal Code, or its MCP tools), then compile_blueprint. A hand edit here is kept: the next compile leaves this file alone.
+
+MODULE validate_access
+  LAYER: application
+  USES: contracts.SignupRequest, contracts.ValidatedIdentity, contracts.AccountRepository
+  EXPORTS: AccessValidator
+  IMPLEMENTS: contracts.AccessValidator
+---
+
+NOTE: ▭ Process — Validate & Grant Access
+NOTE: Role — Business rules, validation and policy: pure where it can be, every outcome a typed result. The full discipline: get_build_packet("validate_access").roleSystemPrompt
+NOTE: Never depends on — entry, view (its role)
+
+EXCEPTION AccessDeniedError
+  MESSAGE: "policy denies access for this email/username"
+END EXCEPTION
+
+SERVICE AccessValidator
+  REQUIRES: AccountRepository
+  PROVIDES: AccessValidator
+  FUNCTION validate(request: SignupRequest) -> ValidatedIdentity
+    SUMMARY: Validate the email and username against access policy and decide whether to grant access or not.
+    REQUIRES: request.email and request.username are syntactically normalized
+    ENSURES: returns Granted(ValidatedIdentity) OR Denied(reason) explicitly
+    THROWS: AccessDeniedError WHEN policy denies access for this email/username
+  END FUNCTION
+END SERVICE
+
+INVARIANT: Never grants access to blocked domains or malformed identities

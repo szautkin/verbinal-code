@@ -1,0 +1,56 @@
+{
+  "acceptanceTests" : [
+    "Checks its precondition: identity has passed validate_access policy",
+    "Ensures: Persisted Account has a unique username and unique email",
+    "Raises DuplicateAccountError when username or email already exists in store",
+    "Keeps: No two accounts may share the same case-insensitive username or email",
+    "Refuses a second record with the same username",
+    "Refuses a second record with the same email",
+    "Imports nothing from entry_signup, route_dashboard, validate_access"
+  ],
+  "boundPaths" : [
+
+  ],
+  "dependencyRules" : [
+    "ALLOWED to depend on: no other part (and the shared contracts)",
+    "FORBIDDEN to depend on: entry_signup, route_dashboard, validate_access",
+    "A store never depends on an entry or a view — its role"
+  ],
+  "downstreamContracts" : [
+    {
+      "errorPolicy" : "Return DuplicateAccountError when username or email already exists",
+      "kind" : "flow",
+      "payload" : "AccountCreationOutcome",
+      "to" : "route_dashboard"
+    }
+  ],
+  "globalInvariants" : [
+    "No account is persisted before validate_access grants access",
+    "Account usernames are globally unique"
+  ],
+  "nodeId" : "account_store",
+  "of" : 4,
+  "order" : 1,
+  "pslSpec" : "MODULE account_store\n  LAYER: domain\n  USES: contracts.AccountCreationOutcome, contracts.ValidatedIdentity\n  EXPORTS: Account, AccountRepository\n  IMPLEMENTS: contracts.AccountRepository\n---\n\nNOTE: ⌭ Store — Account Store\nNOTE: Role — The data and its identity: an entity with its keys and invariants, behind a narrow repository. The full discipline: get_build_packet(\"account_store\").roleSystemPrompt\nNOTE: Never depends on — entry, view (its role)\n\nEXCEPTION DuplicateAccountError\n  MESSAGE: \"username or email already exists in store\"\nEND EXCEPTION\n\nENTITY Account\n  PRIMARY KEY: id\n  id : UUID\n  username : Text  [unique, non_empty]\n  email : Text  [unique, non_empty]\n  createdAt : Timestamp  [non_empty]\n  INDEX: username, email\nEND ENTITY\n\nREPOSITORY AccountRepository\n  ENTITY: Account\n  QUERY createAccount(identity: ValidatedIdentity) -> AccountCreationOutcome:\n    SUMMARY: Create and persist a new account guaranteeing a unique username and email.\n    REQUIRES: identity has passed validate_access policy\n    ENSURES: Persisted Account has a unique username and unique email\n    THROWS: DuplicateAccountError WHEN username or email already exists in store\nEND REPOSITORY\n\nINVARIANT: No two accounts may share the same case-insensitive username or email\n",
+  "pslSpecPath" : "spec/modules/account_store.psl",
+  "roleSystemPrompt" : "ROLE: Persistence & Identity Store Node (PSL: ENTITY, REPOSITORY, CONFIG, INVARIANT).\nMANDATE:\n1. Own the canonical data schema (ENTITY with explicit PRIMARY KEY, field types, nullability, RELATIONs, and INDEXes).\n2. Enforce data-integrity INVARIANTs (e.g., uniqueness constraints, referential integrity, atomic writes, idempotency).\n3. Expose a narrow, capability-named REPOSITORY INTERFACE (create, findBy..., update, delete) hiding all concrete storage mechanics.\n4. Translate storage conflicts (e.g., duplicate key, not found, unavailable) into explicit domain EXCEPTIONs.\nCONSTRAINTS (MUST NOT):\n- NEVER import UI components, HTTP routing, or presentation formatting logic.\n- NEVER leak raw ORM/SQL cursor types across the module boundary.",
+  "shape" : {
+    "displayName" : "Store",
+    "id" : "store",
+    "pslConstructs" : [
+      "ENTITY",
+      "REPOSITORY",
+      "CONFIG",
+      "INVARIANT"
+    ]
+  },
+  "upstreamContracts" : [
+    {
+      "from" : "validate_access",
+      "interface" : "AccountRepository.createAccount(identity: ValidatedIdentity) -> AccountCreationOutcome",
+      "kind" : "call",
+      "payload" : "ValidatedIdentity"
+    }
+  ],
+  "userIntent" : "Create and persist a new account guaranteeing a unique username and email."
+}

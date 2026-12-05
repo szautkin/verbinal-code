@@ -393,6 +393,15 @@ enum VerbinalTools {
                 "definition": ["type": "object", "description": "the shape's definition"],
                 "scope": str("project (default) | global"),
             ], required: ["definition"])) { a in actions.registerShapeType(a) },
+            tool("compile_blueprint", "Compile the blueprint: PSL specs into spec/ (interfaces/contracts.psl, modules/<part>.psl, flows/<flow>.psl), spec/ARCHITECTURE.md and spec/IMPLEMENTATION_PLAN.md; the dependency rules its roles and wires imply onto the board (ahead of the person's own; check_dependencies judges code by them); a walk-through per named flow into .verbinal-code/flows. Refused while the linter has errors. Byte-deterministic: compiling again without a change writes nothing. A spec file edited by hand is kept unless overwrite: true; one no longer made is removed.", obj([
+                "generateCodeFlow": boolp("save a walk-through per flow (default true)"),
+                "updateDependencyRules": boolp("put the blueprint's rules on the board (default true)"),
+                "overwrite": boolp("replace spec files edited by hand (default false)"),
+            ])) { a in actions.compileBlueprint(a) },
+            tool("get_build_plan", "Read this before building the blueprint: the order to build its parts in (foundation first — every part after what it may depend on), each part's spec file and dependencies, the shared contracts, the invariants, the lint line.", obj()) { _ in actions.getBuildPlan() },
+            tool("get_build_packet", "Everything needed to build one part, in any stack: its role's full system prompt (the discipline to follow), what to build, its PSL spec, the contracts of the wires in and out, what it may and must never depend on, and the acceptance checks it is done by.", obj([
+                "nodeId": str("the part's id (get_build_plan lists them in order)"),
+            ], required: ["nodeId"])) { a in actions.getBuildPacket(a["nodeId"] as? String ?? "") },
         ]
     }
 

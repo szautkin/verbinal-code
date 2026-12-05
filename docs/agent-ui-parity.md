@@ -265,6 +265,8 @@ watches the board.
 | The roles a part can play, with their system prompts; a broken shape file and why | `list_shape_catalog` | read |
 | Add a role (the project's, committed; or the person's own) | `register_shape_type` | change: New files (an existing project shape: Overwrite; global: Settings) |
 | Build a whole chain in one change, one undo | `apply_changes` with the tools above | change: Layout & islands |
+| Compile — PSL specs, ARCHITECTURE.md, IMPLEMENTATION_PLAN.md into spec/; the blueprint's dependency rules; a walk-through per flow | `compile_blueprint` | change: New files (once spec/ exists: Overwrite) |
+| What to build, in what order; one part's build packet | `get_build_plan`, `get_build_packet` | read |
 
 ### Right panel
 

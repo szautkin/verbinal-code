@@ -785,3 +785,78 @@ out from the wires. Phase 1 and 2 tests that read insertion order now read the b
 - Removing an assistant's own part.
 
 Suite: 1,313 tests, 0 failures.
+
+### Phase 4: done (2026-12-05) — compilers, rules, walk-throughs and build packets
+
+**What was built:**
+- **`Analysis/PSLCompiler.swift`:**
+  - **The names (R8):** `BlueprintNames` derives every name the same way every time.
+    - A part's `exports` wins.
+    - Otherwise the id's subject (a trailing role word dropped) plus the role's noun: `account_store` →
+      `AccountRepository` and entity `Account`.
+    - A parameter is named after its type: `SignupRequest` → `request`.
+  - **`BlueprintCompileContext`:** a part's roles, its wires' kinds, its records (R8's field rule), and its
+    signature.
+    - **Two orders:** the flow order (entry first), and the build order (foundation first: a call's target before
+      its caller, a flow's source before its consumer).
+  - **The files:** `contracts.psl` (records, a decision's outcome enum, an interface per invoked part), and
+    `modules/<id>.psl` with each role in its own PSL:
+    - **entry:** FUNCTION, with a DETAIL that calls on;
+    - **process:** SERVICE, where `REQUIRES:` is its dependencies (R11) and the DbC clauses sit on its FUNCTION;
+    - **external:** EXTERNAL SERVICE;
+    - **store:** ENTITY (PRIMARY KEY, attributes in brackets, INDEX) plus REPOSITORY / QUERY `…:` (no END QUERY);
+    - **decision:** FUNCTION with a MATCH over its branches and states;
+    - **view:** COMPONENT, with a phase enum (loading, empty, success, error) and a HANDLER per wire out;
+    - plus an EXCEPTION per error, and the part's invariants.
+  - **Flows:** `flows/<flow>.psl` has TRIGGER, numbered STEPS, an ERROR AT per error (a wire's policy only where
+    the part declares none, so nothing repeats), CANCEL AT, and the global invariants.
+- **`Analysis/PlanCompiler.swift`:**
+  - **`ARCHITECTURE.md`:** 5W+1H, the chain as a Mermaid diagram (a shape per role; calls solid, flows dotted,
+    feedback ↺), the parts table, the invariants, and the dependency rules in words.
+  - **`IMPLEMENTATION_PLAN.md`:** contracts first, then each part in build order, with spec, role, intent, what it
+    offers and uses, where its code goes, and a “done when” checklist.
+  - **The build packet** (spec 04 §5's shape) and the build plan, both pure: there are no cache files.
+- **`Analysis/BlueprintDerivers.swift`:**
+  - **`RuleDeriver` (R1/R13):**
+    - each role's MUST NOT, between the roles used, is forbidden;
+    - a call allows caller → callee; a flow allows consumer → source;
+    - anything else between two parts is forbidden ("not on the chain");
+    - all over slab tags, marked `Blueprint:`, first, and replaced as a block. The person's rules and default are
+      kept.
+  - **`FlowDeriver`:** a walk-through per named flow, with a step per part framed on its slab, the wire to the
+    next part as a hop, and `links: flowOnly`.
+- **`MetaRepo/SpecFiles.swift` (R10):** each file's header carries the hash of its body.
+  - **Hand edits:** a file edited by hand is kept unless `overwrite: true`.
+  - **Stale files:** the compiler's own files it no longer makes are removed, but only while unedited.
+  - **Other files:** a file without the header is never touched.
+  - There is no manifest.
+- **The tools:**
+  - **`compile_blueprint`:** refused on BP-E findings. It writes the specs, puts the rules on the board and saves
+    the walk-throughs, and answers with what was written, unchanged, removed and kept. Its class is New files the
+    first time, then Overwrite.
+  - **`get_build_plan` and `get_build_packet`:** read.
+
+**The PSL check (R11):** `Fixtures/psl/` holds the PSL repository's keyword inventory and grammar summary, pinned to
+commit `2f4c5e8`. Every line the compiler writes, for all six roles, leads with a keyword those name.
+
+**Golden files** (`Fixtures/blueprint/golden/`): the sign-up chain's eight spec files and the `account_store`
+packet. They were reviewed, and the review fixed three things:
+- the router's interface returned `Nothing` while its module returned an outcome enum (the enum now lives in the
+  contracts, and both use it);
+- the flow listed each error twice;
+- the rules read “a entry”.
+
+**Tests:** `PSLCompilerTests` (8).
+- **Goldens and purity:** the golden files, and compiling as a pure function (the order parts were added in
+  changes nothing).
+- **The two orders.**
+- **R9:** a new part rewrites only its own file, its neighbour's, the contracts, the flow and the two docs. The
+  other modules are byte-identical.
+- **R10:** hand edits, stale files, and files that aren't the compiler's.
+- **R11:** keywords.
+- **R1/R13:** rule verdicts: router → store allowed; store → router, process → entry and entry → store break; the
+  person's rule and default kept; idempotent.
+- **End to end:** compile → recompile (0 written) → plan → packet → play the saved walk-through (steps framed on
+  `slab:bp-…`). A loop the blueprint didn't mark refuses the compile (BP-E04).
+
+Suite: 1,321 tests, 0 failures.

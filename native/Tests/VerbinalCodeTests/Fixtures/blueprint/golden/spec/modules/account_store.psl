@@ -1,0 +1,37 @@
+-- GENERATED FROM .verbinal-code/architecture.json · sha256:a92c04100199
+-- Edit the blueprint (Verbinal Code, or its MCP tools), then compile_blueprint. A hand edit here is kept: the next compile leaves this file alone.
+
+MODULE account_store
+  LAYER: domain
+  USES: contracts.AccountCreationOutcome, contracts.ValidatedIdentity
+  EXPORTS: Account, AccountRepository
+  IMPLEMENTS: contracts.AccountRepository
+---
+
+NOTE: ⌭ Store — Account Store
+NOTE: Role — The data and its identity: an entity with its keys and invariants, behind a narrow repository. The full discipline: get_build_packet("account_store").roleSystemPrompt
+NOTE: Never depends on — entry, view (its role)
+
+EXCEPTION DuplicateAccountError
+  MESSAGE: "username or email already exists in store"
+END EXCEPTION
+
+ENTITY Account
+  PRIMARY KEY: id
+  id : UUID
+  username : Text  [unique, non_empty]
+  email : Text  [unique, non_empty]
+  createdAt : Timestamp  [non_empty]
+  INDEX: username, email
+END ENTITY
+
+REPOSITORY AccountRepository
+  ENTITY: Account
+  QUERY createAccount(identity: ValidatedIdentity) -> AccountCreationOutcome:
+    SUMMARY: Create and persist a new account guaranteeing a unique username and email.
+    REQUIRES: identity has passed validate_access policy
+    ENSURES: Persisted Account has a unique username and unique email
+    THROWS: DuplicateAccountError WHEN username or email already exists in store
+END REPOSITORY
+
+INVARIANT: No two accounts may share the same case-insensitive username or email

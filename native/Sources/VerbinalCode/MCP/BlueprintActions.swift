@@ -375,3 +375,66 @@ extension AppActions {
             + (builtIn ? " — it replaces the built-in \(shape.id) here" : "") + ". add_blueprint_node(shapeID: \"\(shape.id)\") uses it."
     }
 }
+
+// MARK: - Phase 4: compiling the blueprint, and what an assistant builds from
+
+extension AppActions {
+    /// `compile_blueprint`: the specs (PSL), the architecture and the implementation plan into `spec/`; the dependency
+    /// rules onto the board; a walk-through per flow into `.verbinal-code/flows`. Refused while the linter has errors.
+    /// A spec file edited by hand is kept (overwrite: true replaces it); one no longer made is removed.
+    func compileBlueprint(_ a: [String: Any]) -> String {
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        guard let g = m.blueprint else { return fail("nothing compiled — there is no blueprint (add_blueprint_node starts one)") }
+        let catalog = m.shapeCatalog
+        let lint = BlueprintLinter.lint(g, catalog: catalog)
+        let errors = BlueprintLinter.errors(lint)
+        guard errors.isEmpty else {
+            return fail("nothing compiled — fix \(errors.count == 1 ? "this error" : "these errors") first:\n" + errors.map(\.line).joined(separator: "\n"))
+        }
+        let c = BlueprintCompileContext(g, catalog: catalog)
+        let files = PSLCompiler.compile(c).merging(PlanCompiler.compile(c)) { a, _ in a }
+        let report = SpecFiles.write(files, root: root, overwrite: (a["overwrite"] as? Bool) ?? false)
+        var lines = ["compiled \(files.count) spec files: \(report.written.count) written, \(report.unchanged.count) unchanged"
+                     + (report.removed.isEmpty ? "" : ", \(report.removed.count) removed (\(report.removed.joined(separator: ", ")))")]
+        if !report.keptEdited.isEmpty { lines.append("kept, edited by hand: \(report.keptEdited.joined(separator: ", ")) — overwrite: true replaces them") }
+        if !report.keptNotOurs.isEmpty { lines.append("left alone, not the compiler's files: \(report.keptNotOurs.joined(separator: ", "))") }
+        if !report.failed.isEmpty { lines.append("couldn't write: \(report.failed.joined(separator: ", "))") }
+        if (a["updateDependencyRules"] as? Bool) ?? true {
+            let generated = RuleDeriver.rules(c)
+            let merged = RuleDeriver.merged(generated, into: m.overlay.dependencyRules)
+            if merged != m.overlay.dependencyRules { m.overlay.dependencyRules = merged; m.overlayChanged() }
+            lines.append("dependency rules: \(generated.count) from the blueprint, ahead of your own (check_dependencies judges the code)")
+        }
+        if (a["generateCodeFlow"] as? Bool) ?? true {
+            var saved: [String] = []
+            for (slug, spec) in FlowDeriver.flows(c) {
+                do { _ = try CodeFlowStore.save(spec, slug: slug, root: root); saved.append(slug) }
+                catch { lines.append("couldn't save the walk-through \(slug): \(error.localizedDescription)") }
+            }
+            if !saved.isEmpty { lines.append("walk-throughs: \(saved.joined(separator: ", ")) — play_code_flow plays one") }
+        }
+        let warnings = lint.count
+        lines.append(warnings == 0 ? "lint: clean" : BlueprintLinter.summary(lint) + " — gaps the specs carry as they are")
+        return lines.joined(separator: "\n")
+    }
+
+    /// `get_build_plan`: the order to build the parts in (foundation first), each part's spec and what it depends on.
+    func getBuildPlan() -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard let g = m.blueprint else { return fail("there is no blueprint") }
+        let c = BlueprintCompileContext(g, catalog: m.shapeCatalog)
+        return json(PlanCompiler.buildPlan(c, lint: BlueprintLinter.lint(g, catalog: m.shapeCatalog)))
+    }
+
+    /// `get_build_packet`: one part, everything needed to build it in any stack.
+    func getBuildPacket(_ nodeId: String) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard let g = m.blueprint else { return fail("there is no blueprint") }
+        let c = BlueprintCompileContext(g, catalog: m.shapeCatalog)
+        guard let p = PlanCompiler.packet(nodeId, c) else {
+            let near = Suggest.nearest(nodeId, in: g.nodes.map(\.id)).map { " (did you mean “\($0)”?)" } ?? ""
+            return fail("no part “\(nodeId)”\(near) — get_build_plan lists them in order")
+        }
+        return json(p.json)
+    }
+}

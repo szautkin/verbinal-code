@@ -1,0 +1,47 @@
+-- GENERATED FROM .verbinal-code/architecture.json · sha256:692183502200
+-- Edit the blueprint (Verbinal Code, or its MCP tools), then compile_blueprint. A hand edit here is kept: the next compile leaves this file alone.
+
+MODULE contracts
+  LAYER: shared
+  EXPORTS: AccountCreationOutcome, SignupRequest, ValidatedIdentity, RouteDashboardOutcome, AccessValidator, AccountRepository, DashboardRouter
+---
+
+RECORD AccountCreationOutcome:
+  accountId : UUID?
+  status : Text  -- one_of:created,duplicate
+END RECORD
+
+RECORD SignupRequest:
+  email : Text  -- non_empty, email
+  username : Text  -- non_empty, min_len:3, max_len:32
+END RECORD
+
+RECORD ValidatedIdentity:
+  email : Text
+  username : Text
+  grantedAt : Timestamp
+END RECORD
+
+ENUM RouteDashboardOutcome = GrantedDashboard | AccessDeniedView | DuplicateAccountPrompt
+
+INTERFACE AccessValidator
+  FUNCTION validate(request: SignupRequest) -> ValidatedIdentity
+    SUMMARY: Validate the email and username against access policy and decide whether to grant access or not.
+    REQUIRES: request.email and request.username are syntactically normalized
+    ENSURES: returns Granted(ValidatedIdentity) OR Denied(reason) explicitly
+    THROWS: AccessDeniedError WHEN policy denies access for this email/username
+END INTERFACE
+
+INTERFACE AccountRepository
+  FUNCTION createAccount(identity: ValidatedIdentity) -> AccountCreationOutcome
+    SUMMARY: Create and persist a new account guaranteeing a unique username and email.
+    REQUIRES: identity has passed validate_access policy
+    ENSURES: Persisted Account has a unique username and unique email
+    THROWS: DuplicateAccountError WHEN username or email already exists in store
+END INTERFACE
+
+INTERFACE DashboardRouter
+  FUNCTION route(outcome: AccountCreationOutcome) -> RouteDashboardOutcome
+    SUMMARY: If access is granted and account is created, load the dashboard; otherwise route to the appropriate denial or conflict view.
+    ENSURES: Granted + created account routes to Dashboard; denied/error routes to ErrorState
+END INTERFACE

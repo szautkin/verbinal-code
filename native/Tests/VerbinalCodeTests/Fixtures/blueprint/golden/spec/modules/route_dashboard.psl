@@ -1,0 +1,24 @@
+-- GENERATED FROM .verbinal-code/architecture.json · sha256:ed16089f1182
+-- Edit the blueprint (Verbinal Code, or its MCP tools), then compile_blueprint. A hand edit here is kept: the next compile leaves this file alone.
+
+MODULE route_dashboard
+  LAYER: application
+  USES: contracts.AccountCreationOutcome, contracts.RouteDashboardOutcome
+  EXPORTS: DashboardRouter
+  IMPLEMENTS: contracts.DashboardRouter
+---
+
+NOTE: ◇ Decision — Load Dashboard Router
+NOTE: Role — Branching and routing: every outcome goes down a named branch — no silent fall-through. The full discipline: get_build_packet("route_dashboard").roleSystemPrompt
+
+FUNCTION route(outcome: AccountCreationOutcome) -> RouteDashboardOutcome
+  SUMMARY: If access is granted and account is created, load the dashboard; otherwise route to the appropriate denial or conflict view.
+  ENSURES: Granted + created account routes to Dashboard; denied/error routes to ErrorState
+  DETAIL:
+    MATCH outcome WITH
+      | GrantedDashboard -> RETURN GrantedDashboard
+      | AccessDeniedView -> RETURN AccessDeniedView
+      | DuplicateAccountPrompt -> RETURN DuplicateAccountPrompt
+    END MATCH
+  END DETAIL
+END FUNCTION

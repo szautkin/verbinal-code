@@ -1,0 +1,29 @@
+-- GENERATED FROM .verbinal-code/architecture.json · sha256:9acc3790ea94
+-- Edit the blueprint (Verbinal Code, or its MCP tools), then compile_blueprint. A hand edit here is kept: the next compile leaves this file alone.
+
+MODULE entry_signup
+  LAYER: outer
+  USES: contracts.SignupRequest, contracts.AccessValidator
+  EXPORTS: entrySignup
+---
+
+NOTE: △ Entry — Sign-Up Entry
+NOTE: Role — Where input enters the system: a form, a route, a command or an event — parsed into a typed record. The full discipline: get_build_packet("entry_signup").roleSystemPrompt
+NOTE: Never depends on — store (its role)
+NOTE: Starts flow user_signup — TRIGGER: User submits email and username
+
+EXCEPTION InputError
+  MESSAGE: "email or username syntax is invalid"
+END EXCEPTION
+
+FUNCTION entrySignup(email: Text, username: Text) -> SignupRequest
+  SUMMARY: User enters their email and username to request access and create an account.
+  REQUIRES: email is present
+  REQUIRES: username is present
+  ENSURES: email is trimmed and lowercased
+  ENSURES: username is trimmed and non-empty
+  THROWS: InputError WHEN email or username syntax is invalid
+  DETAIL:
+    CALL AccessValidator.validate(…)
+  END DETAIL
+END FUNCTION
