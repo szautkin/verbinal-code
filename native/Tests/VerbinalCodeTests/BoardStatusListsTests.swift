@@ -78,6 +78,23 @@ final class BoardStatusListsTests: XCTestCase {
         XCTAssertEqual((view["key"] as? [[String: Any]])?.first?["mark"] as? String, "height 12", "an assistant reads the same key")
     }
 
+    // QA4-03: every height wore the same dot; each now has its own stepped mark and says where it sits.
+    func testEachHeightHasItsOwnMarkAndSaysWhereItSits() throws {
+        let m = model()
+        let d = m.createSlab(name: "Domain", rule: GroupRule(under: "domain")), u = m.createSlab(name: "UI", rule: GroupRule(under: "ui"))
+        m.movePlate(u, dx: 0, dy: 24, dz: 0)
+        m.movePlate(d, dx: 0, dy: 12, dz: 0)
+        let heights = m.boardKeyEntries().filter { $0.id.hasPrefix("height:") }
+        XCTAssertEqual(heights.map(\.label), ["height 24", "height 12"], "the top first")
+        XCTAssertEqual(heights.map(\.mark), [.tier(level: 0, of: 2), .tier(level: 1, of: 2)])
+        XCTAssertEqual(Set(heights.map(\.mark)).count, 2, "no two alike")
+        XCTAssertEqual(heights.map(\.tierWords), ["top of 2", "bottom of 2"])
+        let three = BoardKeyEntry(id: "h", mark: .tier(level: 1, of: 3), color: .zero, label: "height 12", means: "")
+        XCTAssertEqual(three.tierWords, "2nd of 3 from the top")
+        let view = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(AppActions(model: m).currentView().utf8)) as? [String: Any])
+        XCTAssertEqual((view["key"] as? [[String: Any]])?.first?["tier"] as? String, "top of 2")
+    }
+
     func testAWalkThroughAddsItsMarks() {
         let m = model()
         _ = AppActions(model: m).presentCodeFlow(["title": "t", "steps": [["title": "1", "focus": "file:ui/View.swift",

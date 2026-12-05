@@ -190,11 +190,12 @@ struct BoardKeyView: View {
                         }
                         ForEach(entries) { e in
                             HStack(spacing: 7) {
-                                Self.mark(e).frame(width: 18, height: 10)
+                                Self.mark(e).frame(width: 18, height: 12)
                                 Text(e.label).fontWeight(.semibold)
                                 Text(e.means).foregroundStyle(.white.opacity(0.7))
                             }
                             .accessibilityElement(children: .combine)
+                            .accessibilityLabel([e.label, e.tierWords, e.means].compactMap { $0 }.joined(separator: ", "))
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
@@ -227,6 +228,14 @@ struct BoardKeyView: View {
         case .line: Capsule().fill(c).frame(width: 16, height: 3)
         case .ring: Circle().strokeBorder(c, lineWidth: 2).frame(width: 10, height: 10)
         case .faded: RoundedRectangle(cornerRadius: 2).fill(c.opacity(0.5)).frame(width: 10, height: 8)
+        case .tier(let level, let n):
+            // A little stack, one bar per height in use (at most 5), its own lit: the top tier lights the top bar.
+            let bars = min(max(n, 2), 5), lit = n > 1 ? Int((Double(level) * Double(bars - 1) / Double(n - 1)).rounded()) : 0
+            VStack(spacing: 1.5) {
+                ForEach(0..<bars, id: \.self) { b in
+                    RoundedRectangle(cornerRadius: 1).fill(b == lit ? c : c.opacity(0.22)).frame(width: 12, height: 2)
+                }
+            }
         }
     }
 }

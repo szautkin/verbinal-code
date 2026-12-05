@@ -9,7 +9,12 @@ import simd
 
 /// One line of the board's key (E4, spec D): a mark and what it means here, now.
 struct BoardKeyEntry: Equatable, Identifiable {
-    enum Mark: Equatable { case dot, line, ring, faded }
+    enum Mark: Hashable {
+        case dot, line, ring, faded
+        /// A height in use: `level` of `of` from the top (0 = the highest) — a stepped mark (QA4-03: all the heights wore
+        /// one pale dot).
+        case tier(level: Int, of: Int)
+    }
     var id: String
     var mark: Mark
     var color: SIMD3<Float>
@@ -31,12 +36,13 @@ extension AppModel {
             let shown = islandKeys.filter { !hidden.contains($0) }
             let byHeight = Dictionary(grouping: shown) { (islandLift($0) * 2).rounded() / 2 }
             if byHeight.count > 1 {
-                for (y, keys) in byHeight.sorted(by: { $0.key > $1.key }) {
+                let tiers = byHeight.sorted(by: { $0.key > $1.key })
+                for (i, (y, keys)) in tiers.enumerated() {
                     let shared = keys.map { Set(islandTags($0)) }.reduce(Set(islandTags(keys[0]))) { $0.intersection($1) }
                     let names = keys.map(islandDisplayName).sorted()
                     let what = !shared.isEmpty ? shared.sorted().joined(separator: ", ")
                         : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : "")
-                    out.append(.init(id: "height:\(y)", mark: .dot, color: SIMD3(0.75, 0.8, 1.0),
+                    out.append(.init(id: "height:\(y)", mark: .tier(level: i, of: tiers.count), color: SIMD3(0.75, 0.8, 1.0),
                                      label: "height \(y == y.rounded() ? String(Int(y)) : String(y))", means: what))
                 }
             }
@@ -77,5 +83,17 @@ extension AppModel {
         let shown = overlay.slabs.filter { $0.enabled && !hidden.contains($0.id) }.map(\.id)
         let counts = effectivePartition.slabFileCount
         return (shown.count, shown.reduce(0) { $0 + (counts[$1] ?? 0) })
+    }
+}
+
+extension BoardKeyEntry {
+    /// Where a height sits in the stack, in words — "top of 3", "2nd of 3", "bottom of 3"; nil for other marks.
+    var tierWords: String? {
+        guard case .tier(let level, let n) = mark else { return nil }
+        if level == 0 { return "top of \(n)" }
+        if level == n - 1 { return "bottom of \(n)" }
+        let k = level + 1
+        let suffix = k % 100 / 10 == 1 ? "th" : [1: "st", 2: "nd", 3: "rd"][k % 10] ?? "th"
+        return "\(k)\(suffix) of \(n) from the top"
     }
 }

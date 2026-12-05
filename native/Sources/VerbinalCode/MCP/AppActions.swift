@@ -94,7 +94,13 @@ struct AppActions {
         if let flow = codeFlowViewJSON() { d["codeFlow"] = flow }
         // E4: what the board's marks mean now — the key the person sees in the corner, line for line.
         let key = m.boardKeyEntries()
-        if !key.isEmpty { d["key"] = key.map { ["mark": $0.label, "means": $0.means] } }
+        if !key.isEmpty {
+            d["key"] = key.map { e -> [String: Any] in
+                var k: [String: Any] = ["mark": e.label, "means": e.means]
+                if let t = e.tierWords { k["tier"] = t }   // QA4-03: where this height sits in the stack
+                return k
+            }
+        }
         return json(d)
     }
     func listFiles(_ limit: Int) -> String { json(Array((m.repo?.files ?? []).prefix(max(0, limit)).map { $0.path })) }   // prefix() traps on a negative count
