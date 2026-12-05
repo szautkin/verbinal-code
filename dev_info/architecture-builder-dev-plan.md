@@ -1,0 +1,571 @@
+# Architecture Builder (Blueprint Mode): review and phased dev plan
+
+**Source:** the multi-page spec in [architecture-builder-plan/](architecture-builder-plan/README.md): the README,
+pages 01–07 and the [sign-up sketch](architecture-builder-plan/sketch-signup-chain.jpg). Reviewed 2026-12-05.
+
+**The spec's core bets stand, and this plan keeps them:**
+- one canonical `architecture.json`;
+- PSL as the stack-free output;
+- no LLM inside the app; MCP does the agent work;
+- the human and MCP do the same things;
+- lint findings are warnings, so sketching stays fast;
+- six built-in shapes, plus shapes defined in JSON.
+
+**Where the spec must change before it is built:**
+- **Three corrections change the design** (§2, R1–R3).
+- **Fifteen more** are gaps, contradictions or sandbox problems (R4–R18).
+
+The plan below builds the spec with those corrections, in phases. The order puts the riskiest unknowns first, and
+each phase ends with something visible.
+
+**Branch:** feat/scene-graph. Every commit leaves the suite green and is local only: nothing is pushed until the
+GitHub Actions minutes are back. The pre-push gate is run by hand.
+
+**Design rule (standing):** every UI decision cites Norman or an NN/g heuristic.
+- Norman: signifiers, mapping, feedback, constraints.
+- NN/g: #1 visibility of status, #3 user control, #4 consistency, #5 error prevention, #6 recognition rather than
+  recall, #9 help users recover from errors.
+
+Engineering follows The Pragmatic Programmer: DRY, orthogonality, tracer bullets, crash early, no broken windows.
+
+---
+
+## 1. What the code already has: the spec's reuse claims, checked
+
+Every reuse claim was checked against the source. Most hold; a few hold differently from what the spec says, and the
+difference changes the design.
+
+| Spec says | In the code | What it means for the plan |
+| :-- | :-- | :-- |
+| Write through `RepoPaths.write(_:to:root:)` | ✓ `Shell/RepoPaths.swift:29`: a confined writer that refuses `..` and absolute paths | `BlueprintStore` and the compilers write through it. |
+| Copy `CodeFlowStore`'s pattern | ✓ `MetaRepo/CodeFlowStore.swift`:<br>- `encode` writes sorted keys, no escaped slashes and a trailing `\n`;<br>- `list` returns `Entry(spec, problem)`, so a broken file is never just dropped. | `BlueprintStore` copies the pattern line for line. |
+| `DependencyRuleSet` reused verbatim | ✓ `Core/DependencyRules.swift`:<br>- selectors: island id, `tag:<word>`, `kind:slab\|base`, `*`;<br>- the first matching rule decides;<br>- otherwise `defaultAllow` decides. | Rules judge **island** links, not blueprint nodes, so each node must be an island (R2).<br>The rules live in `overlay.dependencyRules` (`Core/SceneOverlay.swift:58`), and `set_dependency_rules` replaces all of them, so generated rules must merge with the person's own (R13).<br>Rules need bases mode (`MCP/DependencyActions.swift:15`). |
+| `apply_changes` makes atomic batches | ✓ `MCP/BatchActions.swift`:<br>- every step is checked first;<br>- a failed step is rolled back through a `m.authoredState` snapshot;<br>- only view and layout-like classes can be batched. | Blueprint edits are atomic only if the graph is part of `AuthoredState` (`MCP/AgentProvenance.swift:18`). With it there, undo, provenance ("made by the assistant") and batch rollback all come free. |
+| (not mentioned) | `MCP/ArchitectureRecipes.swift` already composes an architecture: slabs, then `set_island` (x, y, z, tags), then `set_dependency_rules`, in **one** `apply_changes` call | A blueprint is the same thing plus intent and contracts. The projection in R2 reuses this path, not a new one. |
+| (not mentioned) | ✓ `Slab` (`Core/SceneOverlay.swift:269`):<br>- has `centerX/Z`, `radius`, `placed`, `colorHex`, a `rule` and `members`;<br>- **an empty slab still renders**. | A slab is a blueprint node's footprint before any code exists, and its rule binds `boundPaths` once code does (R2). |
+| CodeFlow beaded arcs | ✓ `CodeFlowSpec.Step.focus` takes `slab:<name>`, and `Hop` has `from`, `to`, `label` and `color` (`App/CodeFlowState.swift:71-89`) | `FlowDeriver` emits steps on the node slabs and plays them with no new code. |
+| Meshes in `Render/Geometry/` named `box`, `capped`… | `ShapeClass` in `Core/FunctionGlyph.swift`: `prism`, `panel`, `cappedPrism`, `cylinder`, `frustum`, `capsule`, `sphere`, `octahedron`, `icosahedron`, `cone`, `pyramid`, `torus`, `strata`, `spikedSphere`, `shard`, `octagon` | Zero new meshes, as claimed. The catalog maps two names: `box` → `prism` and `capped` → `cappedPrism`. |
+| A ghost shader uses `ghostFactor` | The main instance pipeline is **opaque** (no blending).<br>`GPUInstance` is 112 bytes, with `flags` at byte offset 84: the low byte is the interaction state, bit `0x100` is "outside the spotlight", bit `0x200` is "folded".<br>(`Render/ShaderTypes.swift:33-45`, `Shaders.swift:53-56,238`) | Ghost rendering uses a flag bit, not a new field and not a transparent pass (R16). |
+| Approval classes "Layout & islands", "New / overwrite spec files" | `MCP/ToolClass.swift` has `.layout`, `.newFiles`, `.overwriteCode` (resolved per call), `.projects` and `.removeNotesMarks`.<br>"New / overwrite spec files" **does not exist**. | `compile_blueprint` is `.newFiles`, resolved per call to an overwrite class, as `apply_edit` and `save_code_flow` already are. |
+| Bundled `Resources/Shapes/*.json` | `Package.swift:27` copies only `AppIcon.icns` and `Sounds`. The Xcode target, pinned by `XcodeProjectTests`, would need the files added separately. | The built-in shapes are written in Swift (R14). |
+| `~/.config/verbinal-code/shapes/` | The app is sandboxed (`native/VerbinalCode.entitlements`: user-selected read-write and app-scope bookmarks). `~/.config` is outside the container. | Global shapes go in the app's Application Support folder (R12). |
+| `SystemGitRunner` runs `git init` and `commit` | It runs the installed git with `core.fsmonitor=false` and sets **no HOME** (`Git/GitRunner.swift`).<br>Sandboxed, git cannot read the person's `~/.gitconfig`, so there is no identity.<br>Git *writing* inside a folder granted through the Open panel is **still unproven** (sandbox memory, 2026-11-30). | Phase 0 spike; and the app never commits under an invented identity (R12). |
+| Output follows the `szautkin/psl` grammar | The repo has `reference/grammar-summary.md`, which says it is "not a formal EBNF (that's on the roadmap)". There is no validator to run. | Golden files, plus a pinned keyword list (R11). |
+| Okabe-Ito-safe hues | The six hex values are the Tailwind ones `ArchitectureRecipes` already uses, not Okabe-Ito. | Acceptable, because the silhouette carries the role redundantly. Drop the claim, or adopt the palette in `arc-dec/07` (§4, D10). |
+
+---
+
+## 2. Review findings
+
+Ranked: design-changing first, then gaps, then sandbox, then delivery.
+
+### Design-changing
+
+**R1. One edge means two different things: data flow and dependency.**
+
+The spec's `RuleDeriver` emits "A may depend on B" for every edge A → B and sets `defaultAllow = false`. The worked
+example shows why that is wrong.
+- **The wrong permission:** `account_store → route_dashboard` means the outcome flows to the router. Derived this way,
+  it **allows the store to import the router**. Yet the same example's BuildPacket says "FORBIDDEN outgoing to …
+  route_dashboard", and the store's own system prompt forbids it.
+- **The false break:** with `defaultAllow = false`, the real direction (the router or orchestrator calls the store) is
+  flagged as a break. That is a false positive, against the project's false-positive-free bar.
+
+**Fix:** an edge carries a `kind`.
+- **`call`:** A uses B's interface, so A may depend on B.
+- **`flow`:** A hands its result onward. It grants no import either way; B reads A's output record from the contracts.
+- **`feedback`:** a deliberate loop; see R6.
+
+**The default comes from the tiers:**
+- An edge to the same tier or a lower one is a `call` (entry → process, process → store, process → external).
+- An edge to a higher tier is a `flow` (store → decision).
+
+**Where rules come from:**
+- **Layer rules:** from the catalog's `defaultDependencyRule`. A lower tier never depends on a higher one.
+- **Node rules:** only `call` edges add them.
+
+The example then comes out right:
+- the router (or an orchestrator) importing the store is allowed;
+- the store importing the router is a break.
+
+**R2. A blueprint node should be a slab, not a new kind of scene object.**
+
+The spec stores node `x, y, z` in `architecture.json`, invents `bp:` pick ids, and adds blueprint instances to
+`BoardBuildRequest`. Page 06 also says that implemented nodes "bind their `boundPaths` files as a slab/footprint".
+Take that seriously all the way.
+
+**The node is projected as one slab:**
+- id `slab:bp-<nodeId>`, named after the node;
+- coloured by its archetype;
+- tagged `[<nodeId>, <archetype tag>, blueprint]`;
+- with the rule `under: boundPaths`;
+- placed at its tier height.
+
+**What comes free:**
+- The ghost renders where islands render, because an empty slab already shows.
+- Position, drag, `move_plate`, `set_island`, overlap avoidance and undo all work.
+- Files that appear under `boundPaths` land on the slab by its rule. That is the convergence of page 06, with no new
+  code.
+- Rules match by `tag:<nodeId>`, with no new selector.
+- CodeFlow plays `focus: slab:<name>` today.
+- The name pill, the island card, selection and Center & Fit all apply, and so does the pass-4 card solver for the
+  BlueprintCard.
+
+**Who owns what:**
+- `architecture.json` owns the meaning: intent, contracts, edges, `boundPaths`, the shape.
+- The slab in the committable `overlay.json` owns **where** the node stands.
+- One append-only field, `Slab.blueprintNode` (written only when set, so older layout files stay byte-identical, the
+  same pattern as `placed`), marks a slab as projected: it is renamed, recoloured or deleted only through the
+  blueprint.
+- A node with no placed slab is auto-placed: x by topological rank, height by tier, z by branch lane. MCP agents never
+  have to choose coordinates.
+
+**The archetype silhouette (cone, cylinder, octahedron…)** renders as a ghost **shell** standing on the slab, at island
+scale. When files land, it thins to an outline and the files become the solid. This keeps it from competing with the
+function glyphs in the "Both" view; see R17.
+
+**R3. The lifecycle status is stored, but most of it is derived data.**
+
+`implemented` (bound files exist and parse) and `verified` (zero lint findings and zero rule breaks) are facts about
+the repository. Stored, they go stale: an agent says "verified", then someone adds an illegal import.
+
+**Fix:**
+- **Stored:** only what cannot be derived: `building: Bool`, an agent's claim that it is working on the node.
+- **Shown:** the state the verifier works out on every analysis: planned → building → implemented → verified.
+- `update_blueprint_node(status:)` accepts only `planned` and `building`.
+- `building` clears itself when the bound files appear.
+
+This is DRY, and Norman: what the board shows is true.
+
+### Gaps and contradictions
+
+**R4. The MCP surface has no inverse edits.**
+
+The spec's 13 tools miss these:
+- **No tool to remove or update an edge.** BP-W06 asks for an edge label that no tool can then add.
+- **No way to edit flows.**
+- **No way to edit the project's summary or global invariants after init.**
+
+The UI will need every one of these, and parity requires the MCP side too.
+- **Add:** `update_blueprint_edge`, `remove_blueprint_edge`, and `update_blueprint` (project meta and flows).
+- **Drop:** `lint_blueprint`, because its output is part of `get_blueprint` and of every edit's answer (DRY).
+
+That makes 15 tools in all (§5, Phase 3).
+
+**R5. Flow membership is undefined.**
+
+`flows[]` appears in the JSON but is not in the Swift types, and nothing says which nodes belong to which flow.
+
+**Define:** a flow is `{id, name, trigger, entry: <nodeId>}`.
+- Its steps are the nodes reachable from `entry`, in topological order with id order breaking ties.
+- No per-flow node lists to keep in step (DRY).
+
+**R6. The cycle marker does not exist.**
+
+BP-E04 exempts a "STATE MACHINE / feedback marker", but `BlueprintEdge` has no such field.
+
+**Fix:** use `kind: "feedback"` (R1). It is left out of the topological order, and drawn and compiled as a loop.
+
+**R7. The worked example fails its own linter.**
+
+- **The decision has no outgoing edges.** `route_dashboard` is a decision with zero, so BP-W03 fires. Yet Phase 1's
+  definition of done demands "zero false positives on the valid Sign-Up chain".
+- **Define a decision's branches** as its named outgoing edges plus its `states` taken as terminal outcomes. It must
+  have two or more.
+- **The heights disagree.** The entry stands at y = 12 in the example but on the top tier in the table.
+- **Use the recipes' heights.** Use 0 / 10 / 20, the tiers the recipes and walk-throughs already use.
+
+Fix the fixture before it becomes the golden file.
+
+**R8. The compiler cannot derive the names the example prints.**
+
+`contracts.psl` shows names that are nowhere in the data model:
+- `INTERFACE AccessValidator.validate(…)`;
+- `AccountRepository.createAccount(…)`;
+- the records `ValidatedIdentity` and `AccountCreationOutcome`.
+
+`EXPORTS` also lists `DashboardRouter` and two records that are never defined.
+
+**Fix:**
+- **An optional `exports: {interface, operation}` per node.** When it is absent, it defaults deterministically:
+  PascalCase(id) plus the archetype's noun (store → `Repository`, process → `Service`, …), and camelCase(id) for the
+  operation.
+- **Every edge's `payloadType` becomes a `RECORD`.** Its fields come from the source node's `outputs`. With no outputs
+  it is a stub (`-- fields to be specified`), which also raises a warning (BP-W08).
+
+**R9. Numbered module files churn.**
+
+With `spec/modules/03-account-store.psl`, inserting one node renames every file after it: noisy diffs, and a stale
+`pslSpecPath` in packets already handed out.
+
+**Fix:**
+- **One file per node, named by id:** `spec/modules/account_store.psl`.
+- **Order lives elsewhere:** in `IMPLEMENTATION_PLAN.md` and `get_build_plan`.
+- **One slug style:** the node ids as written (snake_case), for flows too.
+
+**R10. Stale and hand-edited outputs.**
+
+The spec says "detect dirty hand-edits via content hash" but does not say where the hash lives. It also never removes
+the file of a deleted node.
+
+**Fix: the header carries the hash of the body.** `-- GENERATED FROM .verbinal-code/architecture.json · sha256:<12 hex>`.
+- **A hand-edited file is protected.** A mismatch means a hand edit, so that file is not overwritten, and the answer
+  names it. `overwrite: true` replaces it anyway.
+- **Stale files are removed.** A file whose header is valid but which the compiler no longer produces is deleted.
+- **Other files are left alone.** A file without a valid header is never touched.
+
+The check is self-contained: no manifest file.
+
+**R11. The example's PSL drifts from the grammar.** Measured against `reference/grammar-summary.md`:
+- **ENTITY:** fields take `[column: …, nullable]`. The example writes `[primary_key]` and puts an `INVARIANT` inside
+  the ENTITY.
+- **QUERY:** the grammar's form is `QUERY name(params) -> Type:` followed by a body. The example adds `END QUERY` and
+  DbC clauses.
+- **SERVICE `REQUIRES:` means *dependencies* in PSL, not preconditions.** Emitting DbC `REQUIRES` at service level
+  would be misread.
+  - DbC clauses go on `FUNCTION` and `QUERY`.
+  - Service dependencies come from the `call` edges.
+
+With no formal grammar, the tests are:
+- **a pinned copy of `reference/keyword-inventory.md`:** every block opener and closer the compiler emits must be in
+  it;
+- **golden files the person reviews once.**
+
+### Sandbox and App Store
+
+**R12. Creating a project from MCP does not work as written in the sandbox.**
+- **(a) Location.** `init_architecture_project {path}` cannot create a folder at an arbitrary path.
+  - Its approval opens a **Save panel** with the name and location filled in; the panel's grant is the access.
+  - The unsandboxed dev build takes the path directly.
+- **(b) Global shapes.** They go in the app's Application Support folder, not `~/.config`. `list_shape_catalog`
+  answers with each shape's folder.
+- **(c) No invented identity.** The app never commits under an identity it made up. The spec's fallback,
+  `blueprint@verbinal.local`, would be the author of every first commit in the store build, and would then be pushed
+  to GitHub.
+  - **Init and stage, but don't commit:** run `git init -b main` and stage the files.
+  - **Commit only when `git config user.email` resolves.** Otherwise answer "staged, commit when ready".
+- **(d) Spike first.** Git *writing* inside a granted folder is unproven, so it is a Phase 0 spike.
+
+**R13. Generated rules must not clobber the person's rules, or break an existing repository.**
+
+`set_dependency_rules` replaces the whole set. And `defaultAllow = false` turns every island outside the blueprint
+into a break; that is exactly the "add a feature to an existing repository" case the README promises.
+
+**Fix:**
+- **Merge.** Generated rules are marked (`why` starts with `Blueprint:`), go first, and are replaced only as a block.
+- **Scope.** They name `tag:` selectors of blueprint nodes only, so the person's default is never changed.
+
+### Delivery
+
+**R14. Built-in shapes as resources means two build systems.**
+
+SwiftPM copies only listed resources, and the Xcode target is pinned by tests.
+
+**Fix:**
+- **Built-ins:** written as Swift values, one source.
+- **Custom shapes:** the JSON format is for these.
+- **One format for agents:** `list_shape_catalog` emits the built-ins in that same JSON.
+- **No drift:** a test round-trips every built-in through the JSON format.
+
+**R15. An empty project has never been a target.**
+
+The code has `files.isEmpty` guards in many places, for example the call graph (`AppModel.swift:1518`) and sizing
+(`BoardScene.swift:583`), but no test loads a repository with zero source files. A new architecture project has
+exactly that: zero files and a handful of empty slabs.
+- **Check:** the board builds, Center & Fit frames the slabs, and nothing says "no repository".
+- **When:** a Phase 0 spike, because everything visible rests on it.
+
+**R16. Ghost rendering with no transparent pass.**
+
+**Ghost = flag bit `0x400`**, with three effects in the existing opaque pass:
+- an ordered-dither discard (screen-door translucency);
+- a strong Fresnel rim, which reuses the selection rim;
+- for "building", a pulse driven by `params0.x` (time), which honours Reduce Motion.
+
+**Why:**
+- no sorting and no new pipeline;
+- SSAO, shadows and picking stay consistent;
+- the instance stride stays 112.
+
+The bloom of the existing emissive gives the rim its glow against the sky. That answers the spec's "muddy ghosts"
+risk.
+
+**R17. The six-silhouette ceiling in the "Both" view.**
+
+CodeWorld already spends silhouettes on function glyphs. Blueprint shapes must read as a different layer:
+- **Island-scale shells, never glyph-scale solids** (R2).
+- **Fading as code arrives:** the key's Ghost / Building / Built / Verified rows say so.
+
+**R18. The spec's Phase 1 is horizontal, not a tracer bullet.**
+
+It builds every compiler before anything shows, yet the compilers are pure functions with little risk.
+
+**The real unknowns:**
+- git in the sandbox;
+- the empty board;
+- the ghost look;
+- a node as a slab.
+
+**Fix:** prove these first (Phase 0), then a thin slice from JSON to ghosts on the board (Phase 2), then widen.
+
+---
+
+## 3. The corrected data model (deltas against page 03)
+
+```swift
+struct BlueprintGraph: Codable, Equatable, Sendable {
+    var schemaVersion = 1
+    var project: BlueprintProjectMeta
+    var nodes: [BlueprintNode] = []
+    var edges: [BlueprintEdge] = []
+    var flows: [BlueprintFlow] = []            // R5
+}
+struct BlueprintNode {                          // as page 03, except:
+    // no `position`: where it stands is its slab's (R2)
+    // no `status`: replaced by `building` (R3)
+    var building = false
+    var exports: BlueprintExports?              // R8, defaulted deterministically
+}
+struct BlueprintEdge {                          // as page 03, plus:
+    var kind: Kind?                             // R1/R6; nil = by tiers (call down or level, flow up)
+    enum Kind: String, Codable { case call, flow, feedback }
+}
+struct BlueprintFlow: Codable, Equatable, Sendable { var id, name, trigger, entry: String }   // R5
+struct BlueprintExports: Codable, Equatable, Sendable { var interface: String?; var operation: String? }
+enum BlueprintLifecycle { case planned, building, implemented, verified }   // derived only, never stored (R3)
+```
+
+The decode is tolerant: only `id`, `shapeID` and `name` are required, and unknown keys are reported, never dropped
+silently. This is the `CodeFlowSpec.problems` pattern.
+
+---
+
+## 4. Decisions taken in this plan
+
+Each decision can be overruled; each says where it bites.
+
+| # | Decision | Why | Overrule cost |
+| :-: | :-- | :-- | :-- |
+| D1 | Node = projected slab; position in `overlay.json` | R2: reuses the whole island stack | High: blueprint objects get their own scene path, picking, card and convergence |
+| D2 | Edge `kind` (`call` / `flow` / `feedback`), defaulted by tiers | R1: correct rules, no false breaks | — (without it the rules are wrong) |
+| D3 | Store `building` only; lifecycle derived | R3: DRY, nothing stale | Low |
+| D4 | Module files named by id, no order prefix | R9 | Low |
+| D5 | Built-in shapes in Swift | R14 | Low: resources in two build systems |
+| D6 | Generated header carries a body hash | R10 | Low |
+| D7 | Init through a Save panel; stage, and commit only with a real identity | R12 | Product call: the person may prefer the spec's fallback identity |
+| D8 | Generated rules marked and merged, scoped to blueprint tags | R13 | — |
+| D9 | `lint_blueprint` dropped; three tools added (15 total) | R4 | Low |
+| D10 | Keep the recipes' Tailwind hues for the six roles; drop "Okabe-Ito" | Consistent with the board today; silhouette is the redundant cue | Low |
+| D11 | Tiers 0 / 10 / 20, matching the recipes and walk-throughs | R7 | Low |
+
+---
+
+## 5. Phases
+
+Every phase:
+- ends green, with one always-green commit per item and local commits only;
+- is checked against the parity suite (`InteractionMatrixTests`, `UIMCPParityTests`) and `docs/agent-ui-parity.md`
+  for every new tool or control.
+
+**How the spec's phases map onto these:**
+- spec 1 → Phases 1 and 4;
+- spec 2 → Phases 2 and 3;
+- spec 3 → Phase 5;
+- spec 4 → Phase 6.
+
+### Phase 0: spikes for the four unknowns
+
+Each spike either ships a fix or writes a finding into §7.
+
+| # | Spike | How | Done when |
+| :-- | :-- | :-- | :-- |
+| 0.1 | Git writes in the sandbox | On the signed `.app`, with a repo folder in the container's `Data/tmp` and `--args --repo` (the trick from the sandbox memory), run `init -b main`, `add` and `commit`, with and without an identity. Read denials with `/usr/bin/log show`. | We know which of init, add and commit work sandboxed, and D7 is confirmed or changed. |
+| 0.2 | The empty board | Load a repository with zero source files and four placed empty slabs on three tiers. `capture_view`, then Center & Fit, the first-run text and the island cards. | It renders, fits and explains itself. Every early return that blanks it is fixed, with tests. |
+| 0.3 | The ghost look | Flag `0x400`: dither, rim and pulse on one archetype shell standing on a slab. Run `RenderSnapshotTests` on the GPU, plus the hero shot. | A ghost reads clearly against the sky and against solid islands, at home zoom and close up. The person signs off the look. |
+| 0.4 | Node as slab | Build the sign-up chain by hand as four slabs with `ArchitectureRecipes`-style steps (slabs, `set_island`, tags), then add files under one slab's folder. | The files land on the slab, and the walk-through `focus: slab:` frames it. This proves R2 before any model code exists. |
+
+### Phase 1: model, catalog, store and linter (headless)
+
+- **`Core/BlueprintModel.swift`:** the types of §3, with a tolerant decode and `problems(in:)`.
+- **`Core/ShapeCatalog.swift`:**
+  - the six built-ins as Swift values, each carrying the spec's system prompts verbatim;
+  - a JSON loader for the project's `.verbinal-code/shapes/` and the app's Application Support folder;
+  - precedence order: built-in, then global, then project;
+  - broken files listed with their problem;
+  - geometry names mapped onto `ShapeClass`.
+- **`MetaRepo/BlueprintStore.swift`:** the `CodeFlowStore` pattern, `RepoPaths.write`, `Entry(graph, problem)`.
+- **`Analysis/BlueprintLinter.swift`:**
+  - errors BP-E01–E04 and warnings BP-W01–W07, with R7's decision rule and R6's feedback exemption;
+  - a new warning, BP-W08 (R8);
+  - every finding carries a suggestion.
+- **`AuthoredState.blueprint`:** undo, provenance and batch rollback for free; `entityKeys` gains `bp:<id>`.
+- **Fixture:** `Tests/Fixtures/blueprint-signup.json`, the corrected sign-up chain (R7).
+
+**Tests:**
+- the catalog loads, overrides in order, and surfaces problems;
+- every built-in round-trips through the JSON format;
+- the store encodes byte-deterministically, and a broken file surfaces its problem;
+- each lint rule fires once on a crafted graph, and **zero** fire on the fixture;
+- the linter takes under 1 ms on a 200-node graph.
+
+### Phase 2: the tracer bullet, from JSON to ghosts on the board
+
+- **`App/BlueprintProjection.swift`:** graph to slabs, by the D1 projection rules.
+  - **Unplaced nodes:** placed by rank, tier and lane.
+  - **Re-running it:** it is idempotent, and it only touches slabs it owns (`blueprintNode` set).
+- **The shells:** each node's archetype shell rendered as a ghost on its slab (the look from 0.3).
+- **The edges:** arcs drawn by the existing `EdgePass` hop path, labelled with the edge label.
+  - `call` arcs are solid.
+  - `flow` arcs are beaded.
+  - `feedback` arcs are dashed.
+- **Load:** a repository with `.verbinal-code/architecture.json` shows its blueprint. The watcher reloads on an edit
+  outside the app.
+- **MCP:**
+  - `get_blueprint` (read): the graph plus diagnostics;
+  - `add_blueprint_node` and `connect_blueprint_nodes` (layout): both can be batched;
+  - every answer carries the live lint summary.
+
+**Done when:**
+- An MCP script builds the four-node chain in **one** `apply_changes` call.
+- One undo takes it all back.
+- `capture_view` shows four ghosts on three tiers with labelled arcs.
+
+### Phase 3: the complete MCP authoring surface
+
+- **The tools:**
+  - nodes: `update_blueprint_node` and `remove_blueprint_node`;
+  - edges: `update_blueprint_edge` and `remove_blueprint_edge`;
+  - project and flows: `update_blueprint`;
+  - shapes: `list_shape_catalog` and `register_shape_type`.
+- **Classes:**
+  - remove is `.removeNotesMarks`, resolved per call to "the assistant's own";
+  - `register_shape_type` is `.newFiles`, since it writes into the repository.
+- **Validation:** each edit checks shape ids, edge ends, `boundPaths` (relative paths inside the repository) and port
+  names.
+- **A cycle answers with the loop it would close,** and suggests `kind: feedback`.
+- **The parity rows and the `docs/agent-ui-parity.md` rows** are added for all of these.
+
+**Done when:**
+- Every field of the model is reachable by a tool.
+- A test builds the same chain through two different tool orders and gets byte-identical `architecture.json` (the
+  page-01 symmetry test, MCP side).
+
+### Phase 4: compilers, rules, walk-through and build packets
+
+- **`Analysis/PSLCompiler.swift`:**
+  - writes `spec/interfaces/contracts.psl`, `spec/modules/<id>.psl` and `spec/flows/<flow>.psl`;
+  - follows the grammar (R11);
+  - uses R8's names.
+- **`Analysis/PlanCompiler.swift`:**
+  - `ARCHITECTURE.md`: 5W+1H, a Mermaid chain, the shape table, the invariants and the rules;
+  - `IMPLEMENTATION_PLAN.md`: in topological order, one section per node, each with its role, intent, interfaces and
+    contract checklist.
+- **BuildPlan and BuildPacket:** pure functions of the graph, the catalog and the node id. The acceptance tests are
+  derived:
+  - `ENSURES` becomes a check;
+  - `THROWS` becomes "raises X when …";
+  - `INVARIANT` becomes a property;
+  - each forbidden dependency becomes "imports nothing from …".
+- **`RuleDeriver`:** R1 and R13.
+- **`FlowDeriver`:** builds a `CodeFlowSpec` over the node slabs and saves it through `CodeFlowStore`.
+- **`compile_blueprint`:**
+  - its class is `.newFiles`, resolved per call to overwrite;
+  - it refuses while any BP-E finding stands, and lists them;
+  - it applies R10's hash header and stale-file removal;
+  - its options are `generateCodeFlow` and `updateDependencyRules`.
+- **`get_build_plan` and `get_build_packet`** (read).
+
+**Tests:**
+- golden files for the sign-up chain, which the person reviews once;
+- compiling twice gives zero diff;
+- inserting a node changes only the new file and its neighbours (R9);
+- a hand-edited file is refused, and a removed node's file is deleted (R10);
+- the pinned keyword check (R11);
+- rules: the router importing the store is allowed, and the store importing the router is flagged (R1);
+- the person's own rules survive a recompile (R13).
+
+**Done when:** the spec's Phase 2 end-to-end test passes:
+- init a temporary project;
+- build the chain in one batch;
+- compile, then `get_build_plan` and `get_build_packet("account_store")`;
+- every file matches its golden copy.
+
+### Phase 5: new project and the human authoring UI
+
+- **File ▸ New Architecture Project…** opens a sheet:
+  - fields: name, location (panel), one-line purpose, and a starter (Blank or Sign-up example);
+  - it creates the project through `GitInit`, as Phase 0.1 decides.
+- **`init_architecture_project`:** class `.projects`; its approval opens the Save panel (R12).
+- **The Shape Dock** sits at the bottom of the board.
+  - **Layout:** it gives way to the walk-through bar and the Center & Fit reserve.
+  - **Contents:** the six shapes with labels, then the custom shapes, then `+ Custom`, then `Compile` with a lint
+    badge.
+  - **Placing:** click places a shape right of the selection and opens its card; drag places it where it is dropped.
+  - **For the pointer:** every control is pointable.
+  - Grounded in NN/g #6: recognition, not recall.
+- **Wiring:** click an out-port bead, then a target. The edge label is asked for inline. There are no hidden gestures
+  (Norman: signifiers).
+  - **Esc cancels.**
+  - **An invalid target** (a cycle, or the node itself) refuses visibly (NN/g #5).
+- **The BlueprintCard** reuses `PlacedCard`, `CardPlacement` (the pass-4 solver: bounds, chrome, own island) and the
+  island card's chrome. It has these sections:
+  - a header: glyph, name, status pill, PSL chips;
+  - **What to build**, always open;
+  - Contracts, collapsed;
+  - Role prompt, collapsed: read-only, plus a per-node override;
+  - a live PSL preview;
+  - a footer: Open .psl, Compile, Connect →, Delete;
+  - this node's lint lines, each clickable to its fix (NN/g #9).
+- **The HUD pill:** `Blueprint · 4 shapes · 0/4 built · ⚠ 1 gap ⌄`, beside the selection and git pills. Its list flies
+  to a node and opens its card (NN/g #1). It is registered with `uiPresented` and `pointable` like the pass-4 pills.
+- **The key:** Ghost, Building, Built and Verified rows.
+- **The view toggle:** Blueprint | Code | Both.
+- **The starter cue:** shown on an empty blueprint, and dismissible.
+
+**Done when:**
+- The pointer harness exercises it: dock, place, wire, card, compile, with no synthesized keystrokes.
+- The card is checked at the four corners with the `check_cards` logic.
+- The `capture_view` review is done.
+- The UI-side symmetry test passes: building by the UI equals building by MCP.
+
+### Phase 6: convergence and verification
+
+- **`Analysis/BlueprintVerifier.swift`** runs in the existing analysis and watch cycle.
+  - **Per node:** are the bound files present and parsed, and does the node's island have any rule breaks?
+  - **It derives the lifecycle** (R3) and clears `building` when the files land.
+- **`verify_blueprint`** (read): the nodes not yet implemented, the bound-file coverage, and rule breaks named by file
+  pair.
+- **The card:** live file counts, tests present, rule breaks, and "Play as walk-through".
+
+**Done when:** the spec's Phase 4 scenario passes in a temporary repository.
+- Files written for `entry_signup` and `validate_access` turn those two solid.
+- An illegal import from `account_store` to `entry_signup` lights red.
+- `verify_blueprint` names the file pair.
+
+### Phase 7: QA pass and docs
+
+- **A fresh-domain run, with the first-run trick:**
+  - the five-second test of page 01: role, direction, ghost or solid, gaps;
+  - a new project from nothing to compile, by hand and by an agent.
+- **Docs:**
+  - `docs/agent-ui-parity.md`;
+  - a Blueprint page;
+  - an agent recipe: build from packets, in plan order.
+- **Video:** a Blueprint chapter for the tour script.
+
+---
+
+## 6. Risks
+
+| Risk | Mitigation |
+| :-- | :-- |
+| Git cannot write in a granted folder (0.1) | The project still opens: the files are written and the card says to run `git init` (spec 05 §4 already allows this). |
+| Ghosts read as noise next to real islands | 0.3 needs the person's sign-off, and the Blueprint \| Code \| Both toggle stays. |
+| Projected slabs collide with the person's own slabs or bases | `blueprintNode` marks ownership. Auto-placement keeps clear of placed islands, as `set_island` already does. |
+| The PSL grammar changes upstream | The keyword list is pinned to a commit, and a bump is a reviewed change to the golden files. |
+| Over-specification slows sketching | Only BP-E findings block a compile; everything else is a calm warning (the spec's own mitigation, kept). |
+| Adding 15 tools makes the catalog harder to search | One "Blueprint" group in `list_apps` and `man`. Every answer names the next useful tool. |
+
+## 7. Status
+
+Not started. Each phase's commits, measurements and deviations are recorded here as they land.
