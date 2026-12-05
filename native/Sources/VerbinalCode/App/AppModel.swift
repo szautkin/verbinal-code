@@ -731,10 +731,15 @@ final class AppModel: ObservableObject {
     var historyWatch: AnyCancellable?
     var islandGeometryMemo = Memoized<[String: IslandGeometry]>()   // list_islands: positions per board version (C3)
     var islandSummaryMemo = KeyedMemo<IslandSummaryKey, IslandSummary?>()   // the island card, re-drawn every frame it follows the camera (D2)
+    var islandReachesMemo = Memoized<[String: IslandSeparation.Reach]>()   // per board version: the card asks every frame (QA4-04)
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?
     @Published var boardKeyFrame: CGRect?   // the key's real frame, so names on the board keep clear of it (E4)
+    // The board's other chrome at its real frames (global), so a floating card keeps off it (QA4-04, A1).
+    @Published var statusColumnFrame: CGRect?
+    @Published var minimapFrame: CGRect?
+    @Published var activityBarFrame: CGRect?
     /// Islands added to the one in focus by ⇧-click (C6): a hand-move carries them together, as one structure.
     @Published var selectedIslands: Set<String> = []
     /// What a live island drag says while it moves — "x 12.0 · y 4.0 · z -3.0 · lined up with “Core”" (C6).
@@ -923,7 +928,11 @@ final class AppModel: ObservableObject {
     }
 
     /// Every island's reach below and above its plate (C4) — what list_islands reports and stacking must clear.
+    /// Kept per board version (tier visibility bumps it too).
     func islandReaches() -> [String: IslandSeparation.Reach] {
+        islandReachesMemo.value(at: sceneVersion) { computeIslandReaches() }
+    }
+    private func computeIslandReaches() -> [String: IslandSeparation.Reach] {
         guard let repo = displayRepo else { return [:] }
         let byFile = basesMode ? effectivePartition.keyByFile : [:]
         var filesOf: [String: [(path: String, loc: Int)]] = [:]

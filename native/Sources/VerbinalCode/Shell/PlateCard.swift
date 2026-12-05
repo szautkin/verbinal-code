@@ -19,6 +19,8 @@ struct IslandCard: View {
     @State private var nameDraft = ""
     @State private var captionDraft = ""
     @State private var explaining = false
+    @State private var lowerHeight: CGFloat = 0          // the pinned card's lower part, as laid out
+    @SwiftUI.Environment(\.cardRoomHeight) private var room: CGFloat?   // the height the board can give the card (QA4-04)
 
     var body: some View {
         if let s = model.cachedIslandSummary(key) {
@@ -40,15 +42,36 @@ struct IslandCard: View {
             purpose(s)
             numbers(s)
             if pinned {
-                if !s.landmarks.isEmpty { divider; landmarks(s) }
-                if !s.inbound.isEmpty || !s.outbound.isEmpty { divider; connections(s) }
-                divider
-                actions(s)
-                if explaining { explanation(s) }
-                if let footer { divider; footer }
+                // Whole when it fits; when the board is too short for it, the lower part scrolls and the card stays
+                // inside the board (QA4-04: a 600-pt card ran off the bottom of a short window). Measured, so the card
+                // is never taller than it needs to be (a scroll view would take all the room it is offered).
+                let fits = room.map { lowerHeight + Self.upperHeight <= $0 } ?? true
+                if fits {
+                    lower(s).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
+                } else {
+                    ScrollView {
+                        lower(s).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
+                    }
+                    .scrollIndicators(.visible)
+                    .frame(height: max(80, (room ?? 0) - Self.upperHeight))
+                }
             }
         }
         .holoPanel(width: 272, tint: tint(s), yawDegrees: yawDegrees)
+    }
+
+    /// The header, purpose and numbers with the panel's padding — what stays above the scrolling part.
+    static let upperHeight: CGFloat = 150
+
+    private func lower(_ s: IslandSummary) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if !s.landmarks.isEmpty { divider; landmarks(s) }
+            if !s.inbound.isEmpty || !s.outbound.isEmpty { divider; connections(s) }
+            divider
+            actions(s)
+            if explaining { explanation(s) }
+            if let footer { divider; footer }
+        }
     }
 
     // MARK: what it is

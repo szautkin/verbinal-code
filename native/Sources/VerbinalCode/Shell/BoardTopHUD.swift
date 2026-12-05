@@ -33,6 +33,7 @@ struct BoardTopHUD: View {
                     .transition(.opacity)
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.statusColumnFrame = $0.height > 1 ? $0 : nil }
         .padding(.top, Self.topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.easeInOut(duration: 0.15), value: model.mcpInfo)

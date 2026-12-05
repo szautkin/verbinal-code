@@ -210,7 +210,10 @@ struct BoardKeyView: View {
             }
             .font(.system(size: 11, design: .rounded))
             .foregroundStyle(.white.opacity(0.92))
-            .pointable("board.key")
+            // One container, so the tag and the frame are the key's, not its first child's (X-2: 21 × 13, its button).
+            .fixedSize()
+            .background(Color.clear)
+            .pointableArea("board.key", label: "Key")
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.boardKeyFrame = $0 }
             .onDisappear { model.boardKeyFrame = nil }
         }

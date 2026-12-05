@@ -179,11 +179,18 @@ def check_cards(r, where, shot=None):
         if not pill:
             continue   # its pill isn't on screen (out of view, or its island covered)
         ok, text = r.call("open_ui", {"target": pill_id})
-        if not ok:
-            problems.append(f"{isl['name']}: open_ui failed — {text[:80]}")
+        if not ok:   # its pill slid away while the camera settled from the last pin: not this check's subject
+            print(f"    ({isl['name']}: pill gone when pressed — skipped)")
             continue
-        time.sleep(1.0)   # the card lands (its placement settles over a few frames)
-        card = next((t for t in ui_targets(r, "board.islandCard") if t.get("id") == "board.islandCard"), None)
+        card = None
+        for _ in range(8):   # pinning focuses the island (the camera glides to it); the card lands with it
+            time.sleep(0.5)
+            card = next((t for t in ui_targets(r, "board.islandCard") if t.get("id") == "board.islandCard"), None)
+            if card:
+                time.sleep(0.6)
+                card = next((t for t in ui_targets(r, "board.islandCard") if t.get("id") == "board.islandCard"), card)
+                break
+        pill = next((t for t in ui_targets(r, pill_id) if t.get("id") == pill_id), pill)   # where its island is NOW
         if shot and card:   # the first card of the check, as the person sees it
             png = image_of(r, "capture_view", {"maxWidth": 1600})
             if png:
@@ -191,7 +198,7 @@ def check_cards(r, where, shot=None):
                     f.write(png)
             shot = None
         r.call("close_ui", {"target": "Island Card"})
-        time.sleep(0.4)
+        time.sleep(1.2)   # the camera's glide to that island settles before the next pill is read
         if not card:
             problems.append(f"{isl['name']}: no card")
             continue

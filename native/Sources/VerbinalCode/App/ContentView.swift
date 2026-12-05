@@ -138,6 +138,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(.top, BoardTopHUD.topInset).padding(.trailing, 12)
                 MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.minimapFrame = $0 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, Self.boardBottomInset)
                 CodeFlowPlayer(model: model)   // the walk-through bar (CF-03): bottom-centre, clear of the minimap
@@ -173,7 +174,10 @@ struct ContentView: View {
             if model.inspectorVisible { RightPanel(model: model) }
         }
         // Verbinal's bottom activity bar: what the app is doing, what went wrong — and "N assistants" beside it.
-        .safeAreaInset(edge: .bottom, spacing: 0) { ActivityStatusBar() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ActivityStatusBar()
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.activityBarFrame = $0 }
+        }
         .frame(minWidth: 960, minHeight: 600)
         // Drop a repo folder anywhere on the window to open it — the native first move a Mac user tries
         // before hunting for a menu. (The Dock icon can't take drops as a bare SwiftPM binary — no
@@ -255,7 +259,9 @@ struct ContentView: View {
         GeometryReader { geo in
             TimelineView(.animation) { _ in
                 if let anchor = plateScreenPoint(id, in: geo.size) {
-                    PlacedCard(anchor: anchor, viewport: geo.size, avoid: avoidRects(in: geo.size), tether: tint) {
+                    let room = cardRoom(geo, island: id)
+                    PlacedCard(anchor: anchor, viewport: geo.size, bounds: room.bounds, chrome: room.chrome, own: room.own,
+                               avoid: room.islands, tether: tint) {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
                     }
@@ -267,33 +273,41 @@ struct ContentView: View {
         .transition(.opacity)
     }
 
-    /// The screen regions a floating card should stay OFF: the toolbar/HUD strip, the minimap, and every
-    /// island's projected footprint (ground rect swept up to typical glyph height, so tall towers count).
-    private func avoidRects(in size: CGSize) -> [CGRect] {
-        var rects: [CGRect] = [
-            CGRect(x: 0, y: 0, width: size.width, height: 48),                      // the floating HUD pills (the toolbar is real chrome now, above the scene)
-            CGRect(x: 0, y: max(0, size.height - 350), width: 370, height: 350),    // RTS minimap
-        ]
-        guard let cam = model.boardCamera, size.width > 0, size.height > 0 else { return rects }
-        let vp = cam.viewProjection(aspect: Float(size.width / size.height))
-        for isle in model.minimapIslands {
-            let r = isle.rect
-            var mnX = CGFloat.greatestFiniteMagnitude, mnY = CGFloat.greatestFiniteMagnitude
-            var mxX = -CGFloat.greatestFiniteMagnitude, mxY = -CGFloat.greatestFiniteMagnitude
-            var corners = 0
-            for y in [Float(0), 6] {                       // ground plane + a typical glyph height
-                for c in [SIMD3<Float>(r.x, y, r.z), SIMD3<Float>(r.x + r.w, y, r.z),
-                          SIMD3<Float>(r.x, y, r.z + r.d), SIMD3<Float>(r.x + r.w, y, r.z + r.d)] {
-                    guard let p = projectWorldToScreen(c, viewProjection: vp, screenSize: size) else { continue }
-                    mnX = min(mnX, p.x); mxX = max(mxX, p.x); mnY = min(mnY, p.y); mxY = max(mxY, p.y)
-                    corners += 1
+    /// Where a floating card may go (QA4-04, A1/A4): the board less a margin and anything at its bottom edge that isn't
+    /// board (the activity bar); the board's own controls at their real frames — the status column, the key, the
+    /// walk-through bar, the minimap — never to be covered; the island the card is about; and every other island,
+    /// projected at its OWN height range (its plate up to its tallest building), not at the ground.
+    private func cardRoom(_ geo: GeometryProxy, island: String?)
+        -> (bounds: CGRect, chrome: [CGRect], own: CGRect?, islands: [CGRect]) {
+        let size = geo.size, origin = geo.frame(in: .global).origin
+        func local(_ r: CGRect?) -> CGRect? { r.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) } }
+        var bounds = CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
+        if let bar = local(model.activityBarFrame), bar.minY < bounds.maxY, bar.maxY > bounds.minY {
+            bounds.size.height = max(120, bar.minY - 6 - bounds.minY)
+        }
+        let chrome = [model.statusColumnFrame, model.boardKeyFrame, model.walkThroughBarFrame, model.minimapFrame]
+            .compactMap(local).filter { $0.width > 1 && $0.height > 1 }.map { $0.insetBy(dx: -6, dy: -6) }
+        var islands: [CGRect] = [], own: CGRect?
+        if let cam = model.boardCamera, size.width > 0, size.height > 0 {
+            let vp = cam.viewProjection(aspect: Float(size.width / size.height))
+            let reaches = model.islandReaches(), hidden = model.hiddenIslandsForBuild
+            for (key, g) in model.islandGeometry() where !hidden.contains(key) {
+                let lo = g.center.y - BoardScene.plateThickness, hi = g.center.y + max(reaches[key]?.above ?? 0, 1)
+                var mn = CGPoint(x: CGFloat.greatestFiniteMagnitude, y: .greatestFiniteMagnitude)
+                var mx = CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: -.greatestFiniteMagnitude), n = 0
+                for y in [lo, hi] {
+                    for c in [SIMD3<Float>(g.minX, y, g.minZ), SIMD3<Float>(g.maxX, y, g.minZ),
+                              SIMD3<Float>(g.minX, y, g.maxZ), SIMD3<Float>(g.maxX, y, g.maxZ)] {
+                        guard let p = projectWorldToScreen(c, viewProjection: vp, screenSize: size) else { continue }
+                        mn = CGPoint(x: min(mn.x, p.x), y: min(mn.y, p.y)); mx = CGPoint(x: max(mx.x, p.x), y: max(mx.y, p.y)); n += 1
+                    }
                 }
-            }
-            if corners >= 4, mxX > mnX, mxY > mnY {
-                rects.append(CGRect(x: mnX, y: mnY, width: mxX - mnX, height: mxY - mnY))
+                guard n >= 4, mx.x > mn.x, mx.y > mn.y else { continue }
+                let r = CGRect(x: mn.x, y: mn.y, width: mx.x - mn.x, height: mx.y - mn.y)
+                if key == island { own = r } else { islands.append(r) }
             }
         }
-        return rects
+        return (bounds, chrome, own, islands)
     }
 
     private var closeButton: some View {
@@ -337,7 +351,9 @@ struct ContentView: View {
         if model.livePlateDragCenter == nil, livePinnedFile == nil, pinnedPlate == nil,
            let target = hoveredTarget {
             GeometryReader { geo in
-                PlacedCard(anchor: hoverPoint, viewport: geo.size, avoid: avoidRects(in: geo.size)) {   // placed clear of the shape, islands + chrome
+                let room = cardRoom(geo, island: nil)
+                PlacedCard(anchor: hoverPoint, viewport: geo.size, bounds: room.bounds, chrome: room.chrome,
+                           avoid: room.islands) {   // placed clear of the shape, islands + chrome
                     cardView(for: target)
                         .overlay(alignment: .topTrailing) {
                             Button(action: closeCard) {
