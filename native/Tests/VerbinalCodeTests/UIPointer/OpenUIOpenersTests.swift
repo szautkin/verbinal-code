@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import TestSupport
 @testable import VerbinalCode
 
 /// open_ui on what a control opens — the robot's "AI Agent", "Lights" — pressed once, as the person's click would, and
@@ -50,6 +51,28 @@ final class OpenUIOpenersTests: XCTestCase {
         XCTAssertTrue(closed.contains("\"done\":true"), closed)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertNil(UIPresentations.shared.shown(named: "Lamp"))
+    }
+
+    // QA4-02: the board's status pills open their lists for an assistant as they do for the person.
+    func testTheStatusPillsListsOpenAndClose() async throws {
+        try await AXReadable.require()
+        let m = AppModel(defaults: ephemeralDefaults("pills"), autoLoadOnInit: false, liveWatcher: false)
+        m.repo = RepoModel(root: "/r", files: [FileEntry(path: "a/x.swift", loc: 10, bytes: 100)])
+        m.selection = ["file:a/x.swift"]
+        let window = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: SelectionPill(model: m).padding(40).frame(width: 400, height: 200).uiWindowPlace(.main))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        let service = UIPointerService.shared
+        let opened = await service.setOpen(["target": "Selection"], open: true)
+        XCTAssertTrue(opened.contains("\"done\":true"), opened)
+        XCTAssertNotNil(UIPresentations.shared.shown(named: "Selection"))
+        let closed = await service.setOpen(["target": "Selection"], open: false)
+        XCTAssertTrue(closed.contains("\"done\":true"), closed)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(UIPresentations.shared.shown(named: "Selection"))
     }
 
     func testTheSystemTooltipIsNeverAWindowOfTheApp() throws {

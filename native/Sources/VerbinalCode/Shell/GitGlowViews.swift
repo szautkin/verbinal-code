@@ -41,8 +41,9 @@ struct GitGlowLegendPill: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Git: \(changed) changed, \(staged) staged, \(new) new, \(skipped) skipped — show the files")
             .help("The git glow: \(changed) changed, \(staged) staged, \(new) new, \(skipped) skipped (git ignores changes to them) — click for the files")
-            .pointable("board.git")
             .popover(isPresented: $open, arrowEdge: .bottom) { GitChangesList(model: model) }
+            .pointable("board.git", opens: "Git Changes")        // QA4-02: open_ui / close_ui "Git Changes", as the click
+            .uiPresented("Git Changes", .popover, isPresented: $open)
         }
     }
 

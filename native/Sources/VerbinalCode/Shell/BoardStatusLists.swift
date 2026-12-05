@@ -25,8 +25,9 @@ struct SelectionPill: View {
             .buttonStyle(.plain)
             .help("What is selected — click for the list")
             .accessibilityLabel("\(model.selection.count) selected — show the list")
-            .pointable("board.selection")
             .popover(isPresented: $open, arrowEdge: .bottom) { SelectionList(model: model, close: { open = false }) }
+            .pointable("board.selection", opens: "Selection")    // QA4-02: open_ui / close_ui "Selection", as the click
+            .uiPresented("Selection", .popover, isPresented: $open)
         }
     }
 }
