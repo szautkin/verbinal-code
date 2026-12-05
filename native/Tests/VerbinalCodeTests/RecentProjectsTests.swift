@@ -58,4 +58,13 @@ final class RecentProjectsTests: XCTestCase {
         XCTAssertNil(AppDefaults.developmentSuite(environment: env, packaged: true), "the packaged app ignores it")
         XCTAssertNil(AppDefaults.developmentSuite(environment: [:], packaged: false), "unset: the standard store")
     }
+
+    /// …and its MCP socket: a QA run's app took over the file the person's assistants read (QA pass 4), so their
+    /// bridges reached the test app, and nothing once it quit.
+    func testHarnessMCPSocketStaysOutOfThePersonsApp() {
+        let env = ["VERBINAL_MCP_DIR": "/tmp/harness-run/mcp"]
+        XCTAssertEqual(AppDefaults.developmentMCPDirectory(environment: env, packaged: false)?.path, "/tmp/harness-run/mcp")
+        XCTAssertNil(AppDefaults.developmentMCPDirectory(environment: env, packaged: true), "the packaged app ignores it")
+        XCTAssertNil(AppDefaults.developmentMCPDirectory(environment: [:], packaged: false), "unset: the shared folders")
+    }
 }

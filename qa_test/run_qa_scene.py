@@ -243,6 +243,7 @@ def play_flow(r, path, out, label):
         spec = json.load(f)
     before = slab_rows(r)
     whole_before = whole_layout(r)
+    selected_before = any(t.get("id") == "board.selection" for t in ui_targets(r, "board.selection"))
     ok, text = r.call("present_code_flow", spec, seconds=60)   # a temporary view changes nothing saved: no `why`
     r.check(f"present_code_flow “{spec.get('title')}”", ok, text)
     if not ok:
@@ -295,6 +296,9 @@ def play_flow(r, path, out, label):
     after = slab_rows(r)
     r.check("Exit puts the scene's slabs back exactly", after == before,
             f"before {len(before)} slabs, after {len(after)}")
+    selected_after = any(t.get("id") == "board.selection" for t in ui_targets(r, "board.selection"))
+    r.check("…and the selection as it was before the walk-through (QA4-01)", selected_after == selected_before,
+            f"selected before: {selected_before}, after Exit: {selected_after}")
     whole_after = whole_layout(r)
     diff = [k for k in whole_before if whole_before[k] != whole_after.get(k)]
     r.check("…and the whole layout: every island's place, height, turn, tags, shown, colour — and the rules", not diff,

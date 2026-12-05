@@ -13,6 +13,9 @@ struct VerbinalTool {
     /// A tool that waits on the screen (the UI pointer: reading the windows, scrolling something into view): answered
     /// by `dispatch`, awaited. Its `invoke` is what `handle` says without waiting.
     var live: (@MainActor ([String: Any]) async -> String)? = nil
+    /// An image tool that waits a moment first (capture_view lets the floating cards redraw flat — X-1): awaited by
+    /// `dispatch`; `rich` is what `handle` does without waiting.
+    var liveRich: (@MainActor ([String: Any]) async -> (content: [[String: Any]], isError: Bool))? = nil
     /// Which area of the app it belongs to (`VerbinalTools.areas`) — the tool map list_apps / describe_app show.
     var area = ""
 }
@@ -57,6 +60,7 @@ enum MCPSidecar {
     /// `~/Library/Application Support/VerbinalCode`, which a non-sandboxed app + bridge both resolve to
     /// the same real path; then temp as a last resort.
     static func hostCandidates() -> [URL] {
+        if let own = AppDefaults.developmentMCPDirectory() { return [own] }   // a harness run keeps to its own folder
         var dirs: [URL] = []
         if let group = groupContainerDirectory() { dirs.append(group) }
         if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
@@ -70,6 +74,7 @@ enum MCPSidecar {
     /// legacy sandboxed-container path. Symmetric with `hostCandidates()` so the bridge finds the sidecar
     /// in whichever host dir the app's bind succeeded.
     static func candidateDirectories() -> [URL] {
+        if let own = AppDefaults.developmentMCPDirectory() { return [own] }   // its bridge looks only there
         var paths = hostCandidates()
         let home = FileManager.default.homeDirectoryForCurrentUser
         paths.append(home.appendingPathComponent(
@@ -941,12 +946,18 @@ final class MCPServer {
     /// `handle` itself.
     func dispatch(_ frame: Data) async -> Data? {
         guard let obj = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any], obj["method"] as? String == "tools/call",
-              let params = obj["params"] as? [String: Any], let tool = byName[params["name"] as? String ?? ""], let live = tool.live
+              let params = obj["params"] as? [String: Any], let tool = byName[params["name"] as? String ?? ""],
+              tool.live != nil || tool.liveRich != nil
         else { return handle(frame) }
         let args = params["arguments"] as? [String: Any] ?? [:]
         if Self.missingRequired(args, schema: tool.inputSchema) != nil || Self.invalidArgument(args, schema: tool.inputSchema) != nil {
             return handle(frame)   // its own words for a bad call
         }
+        if let liveRich = tool.liveRich {
+            let r = await liveRich(args)
+            return reply(obj["id"], ["content": r.content, "isError": r.isError])
+        }
+        guard let live = tool.live else { return handle(frame) }
         let text = await live(args)
         return reply(obj["id"], ["content": [["type": "text", "text": ToolOutcome.message(text)]], "isError": ToolOutcome.isFailure(text)])
     }

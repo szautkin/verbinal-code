@@ -36,7 +36,11 @@ class Run:
                # the folders this run opens are the harness's, not the person's recent projects…
                "VERBINAL_PROJECTS_DIR": os.path.join(scratch, "projects"),
                # …and the settings it changes are its own (a path: the plist stays in the scratch folder)
-               "VERBINAL_DEFAULTS_SUITE": os.path.join(scratch, "settings")}
+               "VERBINAL_DEFAULTS_SUITE": os.path.join(scratch, "settings"),
+               # …and its MCP socket is its own: the person's assistants keep reaching the person's app (QA pass 4)
+               "VERBINAL_MCP_DIR": os.path.join(scratch, "mcp")}
+        os.makedirs(env["VERBINAL_MCP_DIR"], exist_ok=True)
+        self.env = env
         self.app = subprocess.Popen([binary, "--repo", repo], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.inbox, self.lock = [], threading.Lock()
         self.bridge = None
@@ -47,7 +51,7 @@ class Run:
         while time.time() < end:
             time.sleep(2)
             self.bridge = subprocess.Popen([self.binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                           stderr=subprocess.DEVNULL)
+                                           stderr=subprocess.DEVNULL, env=self.env)
             threading.Thread(target=self._read, args=(self.bridge,), daemon=True).start()
             self._send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                         "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "pointer-onscreen", "version": "1"}}})
@@ -199,6 +203,7 @@ def exercise(r):
     r.check("list_events tells hints dismissed", ok and "hintsDismissed" in kinds, str(kinds[-6:]))
     exercise_pass2(r)
     exercise_pass3(r)
+    exercise_pass4(r)
     return 0
 
 
@@ -288,13 +293,48 @@ def exercise_pass3(r):
     r.call("clear_ui_hints")
 
 
+def exercise_pass4(r):
+    """QA pass 4 (2026-12-04): the board's Center & Fit button and the fit itself; an island's card and the selection's
+    list opened and closed through open_ui / close_ui, as the person's click does."""
+    ok, ids, _ = ids_with(r, "board.fit")
+    r.check("the board's Center & Fit button, by its hand tag", "board.fit" in ids, str(sorted(ids)))
+    ok, txt = r.call("point_at_ui", {"target": "board.fit", "message": "One click: everything back in view."})
+    r.check("point_at_ui rings Center & Fit", ok and parsed(txt).get("pointed") is True, txt)
+    r.call("camera_orbit", {"azimuth": 170, "elevation": 40})
+    r.call("camera_zoom", {"delta": 85})   # far in: the islands leave the view
+    time.sleep(1)
+    ok, txt = r.call("camera_reset")
+    r.check("camera_reset is Center & Fit", ok and "fitted to what is shown" in txt, txt)
+    time.sleep(1.5)
+    ok, ids, _ = ids_with(r, "island.")
+    r.check("…and every island's pill is back in view", any(i.startswith("island.") for i in ids), str(sorted(ids)))
+    pill = next((i for i in sorted(ids) if i.startswith("island.")), None)
+    if pill:
+        ok, txt = r.call("open_ui", {"target": pill})
+        time.sleep(2)
+        ok2, card, _ = ids_with(r, "board.islandCard")
+        r.check("open_ui on an island's pill pins its card", ok and "board.islandCard" in card, txt)
+        ok, txt = r.call("close_ui", {"target": "Island Card"})
+        time.sleep(1)
+        ok2, card, _ = ids_with(r, "board.islandCard")
+        r.check("close_ui “Island Card” unpins it", ok and "board.islandCard" not in card, txt)
+    r.call("select_file", {"path": "Sources/main.swift"})
+    time.sleep(1)
+    ok, txt = r.call("open_ui", {"target": "Selection"})
+    r.check("open_ui “Selection” opens the selection's list", ok and "presented:Selection" in txt, txt)
+    ok, txt = r.call("close_ui", {"target": "Selection"})
+    r.check("close_ui “Selection” closes it", ok, txt)
+    r.call("clear_selection")
+    r.call("clear_ui_hints")
+
+
 def check_menu(r):
     """The menu bar of the RUNNING app — read in process, so it needs no accessibility and presses nothing: pass 2's
     items with their keys (Edit ▸ Undo / Redo / Select All / Copy / Delete, Go ▸ Zoom In / Out)."""
     ok, txt = r.call("list_ui_targets", {"kind": "menu"})
     menu = {t["id"]: t for t in parsed(txt).get("targets", [])}
     want = {"menu.Edit.Undo": "⌘Z", "menu.Edit.Redo": "⇧⌘Z", "menu.Edit.Select All": "⌘A", "menu.Edit.Copy": "⌘C",
-            "menu.Go.Zoom In": "⌘+", "menu.Go.Zoom Out": "⌘-"}
+            "menu.Go.Zoom In": "⌘+", "menu.Go.Zoom Out": "⌘-", "menu.Go.Center & Fit": "⌘0"}
     for mid, key in want.items():
         r.check(f"the menu bar has {mid[5:].replace('.', ' ▸ ')} on {key}", menu.get(mid, {}).get("key") == key, str(menu.get(mid)))
     r.check("the menu bar has Edit ▸ Delete (the ⌫ key)", "menu.Edit.Delete" in menu, str(sorted(menu)[:8]))

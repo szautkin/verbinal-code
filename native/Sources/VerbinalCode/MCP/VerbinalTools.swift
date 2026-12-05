@@ -83,7 +83,7 @@ enum VerbinalTools {
                 }
                 return ([["type": "image", "data": shot.data.base64EncodedString(), "mimeType": "image/png"],
                          ["type": "text", "text": "\(window.title.isEmpty ? "main window" : window.title) — \(shot.width)×\(shot.height)"]], false)
-            },
+            }.flatCardsFirst(),
         ]
     }
 
@@ -628,4 +628,22 @@ enum VerbinalTools {
 extension Array where Element == VerbinalTool {
     /// These tools, in an area of the tool map.
     func `in`(_ area: String) -> [VerbinalTool] { map { var t = $0; t.area = area; return t } }
+}
+
+extension VerbinalTool {
+    /// The capture waits for the floating cards to redraw flat (X-1): a window snapshot (`cacheDisplay`) draws a 3-D
+    /// tilted layer away from where it is, so a card's capture showed it elsewhere. For one redraw the cards lie flat,
+    /// the window is drawn, and they lean again.
+    @MainActor func flatCardsFirst() -> VerbinalTool {
+        guard let rich else { return self }
+        var t = self
+        t.liveRich = { args in
+            AppModel.shared.cardsFlat = true
+            try? await Task.sleep(for: .milliseconds(80))
+            let r = rich(args)
+            AppModel.shared.cardsFlat = false
+            return r
+        }
+        return t
+    }
 }

@@ -22,4 +22,13 @@ enum AppDefaults {
         guard !packaged, let suite = environment["VERBINAL_DEFAULTS_SUITE"], !suite.isEmpty else { return nil }
         return suite
     }
+
+    /// The harness's own MCP folder (socket + the file that says where it is), or nil for the shared ones. Without it a
+    /// QA run's app took over the file the person's assistants read, so their bridges reached the test app — and, once
+    /// it quit, nothing (QA pass 4). A `swift run` binary only, like the settings suite.
+    nonisolated static func developmentMCPDirectory(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                                    packaged: Bool = Bundle.main.bundleURL.pathExtension == "app") -> URL? {
+        guard !packaged, let dir = environment["VERBINAL_MCP_DIR"], !dir.isEmpty else { return nil }
+        return URL(fileURLWithPath: dir, isDirectory: true)
+    }
 }

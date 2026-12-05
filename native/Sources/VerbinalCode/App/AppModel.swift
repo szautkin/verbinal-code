@@ -738,6 +738,7 @@ final class AppModel: ObservableObject {
     @Published var boardKeyFrame: CGRect?   // the key's real frame, so names on the board keep clear of it (E4)
     // The board's other chrome at its real frames (global), so a floating card keeps off it (QA4-04, A1).
     @Published var boardFrame: CGRect?          // the board's own frame (global)
+    @Published var cardsFlat = false            // floating cards lie flat for a window capture (X-1)
     @Published var fitButtonFrame: CGRect?
     @Published var statusColumnFrame: CGRect?
     @Published var minimapFrame: CGRect?

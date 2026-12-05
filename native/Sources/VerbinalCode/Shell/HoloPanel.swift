@@ -13,6 +13,8 @@ struct HoloPanel: ViewModifier {
     var tiltDegrees: Double = 11      // forward lean (top away) — the card is a plane, not a sticker
     var yawDegrees: Double = 0        // camera-driven turn, fed per-frame so it lives in 3-D
 
+    @SwiftUI.Environment(\.flatCards) private var flat: Bool
+
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 13).padding(.vertical, 11)
@@ -26,8 +28,8 @@ struct HoloPanel: ViewModifier {
             .shadow(color: tint.opacity(0.55), radius: 7)        // crisp cyan edge glow (not a soft drop shadow)
             .shadow(color: tint.opacity(0.30), radius: 1.5)      // tight inner sharpening halo
             .shadow(color: .black.opacity(0.55), radius: 3, y: 3)
-            .rotation3DEffect(.degrees(tiltDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.42)
-            .rotation3DEffect(.degrees(yawDegrees),  axis: (x: 0, y: 1, z: 0), perspective: 0.42)
+            .rotation3DEffect(.degrees(flat ? 0 : tiltDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.42)
+            .rotation3DEffect(.degrees(flat ? 0 : yawDegrees),  axis: (x: 0, y: 1, z: 0), perspective: 0.42)
     }
 
     private static let radius: CGFloat = 11
@@ -100,5 +102,14 @@ extension View {
     func holoPanel(width: CGFloat = 256, tint: Color = .holoCyan,
                    tiltDegrees: Double = 11, yawDegrees: Double = 0) -> some View {
         modifier(HoloPanel(width: width, tint: tint, tiltDegrees: tiltDegrees, yawDegrees: yawDegrees))
+    }
+}
+
+/// Floating cards lie flat (no 3-D lean) — while the window is captured (X-1).
+private struct FlatCardsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var flatCards: Bool {
+        get { self[FlatCardsKey.self] }
+        set { self[FlatCardsKey.self] = newValue }
     }
 }

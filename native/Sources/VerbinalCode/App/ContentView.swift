@@ -170,6 +170,7 @@ struct ContentView: View {
                 }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.boardFrame = $0 }   // Center & Fit measures it
+            .environment(\.flatCards, model.cardsFlat)   // X-1: flat while capture_view draws the window
             .frame(minWidth: 480, minHeight: 400)
             .layoutPriority(1)   // spare width goes to the BOARD: without this the HStack grew the right
                                  // panel to its 560 max and opened the 3-D world as a portrait porthole
