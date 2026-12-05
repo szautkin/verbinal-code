@@ -71,6 +71,11 @@ struct ContentView: View {
                                   // Double-click ALWAYS opens the code — even in shape-edit mode, so you can
                                   // restyle a shape (single-click) and still jump to its source without first
                                   // leaving Edit mode (the "double-click stopped opening code" report).
+                                  // Wiring a blueprint part (spec 06 §3.2): this click is the wire's end — a part, or anything else to stop.
+                                  if model.blueprintWiringFrom != nil {
+                                      if case .base(let id)? = target { model.finishWiring(onSlab: id) } else { model.finishWiring(onSlab: nil) }
+                                      return
+                                  }
                                   if clicks >= 2 { model.openInCode(target); return }     // double → show code
                                   if model.shapeEditMode {           // edit mode: single-click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
@@ -150,7 +155,19 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         .padding(.trailing, 14).padding(.bottom, Self.boardBottomInset)
                 }
-                if model.repo != nil, !model.controlHintsSeen, !model.lensActive, model.codeFlow == nil {
+                BlueprintStarterCue(model: model)   // an empty blueprint says what to do first
+                if model.blueprint != nil, model.codeFlow == nil {
+                    VStack(spacing: 8) {
+                        BlueprintWiringBanner(model: model)
+                        BlueprintLabelPrompt(model: model)
+                        ShapeDock(model: model)   // the roles, the layer, Compile — bottom-centre, between the minimap and the fit button
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.blueprintDockFrame = $0 }
+                            .onDisappear { model.blueprintDockFrame = nil }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.leading, 200).padding(.trailing, 16 + CenterFitButton.reserve).padding(.bottom, Self.boardBottomInset)
+                }
+                if model.repo != nil, !model.controlHintsSeen, !model.lensActive, model.codeFlow == nil, model.blueprint == nil {
                     ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, 16)
@@ -176,6 +193,12 @@ struct ContentView: View {
                                  // panel to its 560 max and opened the 3-D world as a portrait porthole
             .animation(.easeInOut(duration: 0.2), value: editTarget)
             .onChange(of: model.shapeEditMode) { _, on in if !on { editTarget = nil } }   // toolbar Edit off → close the editor popover
+            .onChange(of: model.blueprintPinRequest) { _, req in   // the dock added a part / the list opened one: pin its card
+                guard let id = req else { return }
+                model.blueprintPinRequest = nil
+                pinBase(id)
+                model.frameSelectionOrHome()
+            }
             .animation(.easeInOut(duration: 0.25), value: model.buildProgress)
 
             if model.inspectorVisible { RightPanel(model: model) }
@@ -227,6 +250,13 @@ struct ContentView: View {
         // ONE popover at a time: a pinned FILE card suppresses the transient island hover card too.
         if model.livePlateDragCenter == nil, let id = pinnedPlate ?? (livePinnedFile == nil ? hoveredBase : nil) {
             let pinned = (pinnedPlate == id)
+            // A blueprint part's slab: its own card — what to build, its contracts, its role, its PSL, its gaps.
+            if let node = BlueprintProjection.nodeID(ofSlab: id), let n = model.blueprint?.node(node) {
+                anchoredCard(id: id, tint: Color(hex: model.shapeCatalog[n.shapeID]?.color ?? ""), pinned: pinned) {
+                    BlueprintCard(model: model, nodeID: node, pinned: pinned)
+                        .pointableArea("board.blueprintCard", label: "Blueprint part: \(n.name)")
+                }
+            } else
             // D2: ONE card for every island, base or slab — its summary, and the pinned card edits it.
             if let s = model.cachedIslandSummary(id) {
                 anchoredCard(id: id, tint: s.kind == "slab" ? s.color.swiftColor : (s.hub ? .holoAmber : .holoCyan), pinned: pinned) {

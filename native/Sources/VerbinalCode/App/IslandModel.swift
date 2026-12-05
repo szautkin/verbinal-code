@@ -124,6 +124,9 @@ extension AppModel {
         let onBoard = Set(effectivePartition.keyByFile.values)
         var hidden = overlay.hiddenIslands.intersection(onBoard.union(overlay.slabs.map(\.id)))
         if overlay.slabsOnly { hidden.formUnion(onBoard.filter { !$0.isSlabKey }) }
+        if blueprint != nil, blueprintLayer == .blueprint {   // the plan alone: every island that is not a part
+            hidden.formUnion(onBoard.union(overlay.slabs.map(\.id)).filter { BlueprintProjection.nodeID(ofSlab: $0) == nil })
+        }
         return hidden
     }
     /// How many files are off the board with them — what the status pill and the Slabs panel say.

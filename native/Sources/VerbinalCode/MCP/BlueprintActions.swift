@@ -438,3 +438,36 @@ extension AppActions {
         return json(p.json)
     }
 }
+
+// MARK: - Phase 5: a new architecture project
+
+extension AppActions {
+    /// `init_architecture_project`: a new folder with its blueprint, first specs and git repository, opened. In the
+    /// sandboxed app the person says where, in the Save panel (an app may only create where the person points); the
+    /// unsandboxed development build takes `path`.
+    func initArchitectureProject(_ a: [String: Any]) -> String {
+        let name = (a["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return fail("nothing created — the project needs a name") }
+        let starter = a["starter"] as? String ?? "blank"
+        guard ["blank", "signup"].contains(starter) else { return fail("nothing created — starter “\(starter)”: blank or signup") }
+        let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+        let path = (a["path"] as? String).map { ($0 as NSString).expandingTildeInPath }
+        let url: URL
+        if let path, !path.isEmpty, !sandboxed {
+            url = URL(fileURLWithPath: path, isDirectory: true)
+        } else {
+            let near = path.map { URL(fileURLWithPath: ($0 as NSString).deletingLastPathComponent, isDirectory: true) }
+            guard let picked = chooseNewProjectLocation(name: path.map { ($0 as NSString).lastPathComponent } ?? name, near: near) else {
+                return fail("nothing created — the person closed the Save panel")
+            }
+            url = picked
+        }
+        switch m.createArchitectureProject(at: url, name: name, summary: a["summary"] as? String ?? "", example: starter == "signup") {
+        case .failure(let f): return fail("nothing created — " + f.description)
+        case .success(let r):
+            return "created \(r.root) and opened it — its blueprint (\(BlueprintStore.path)), its first specs (spec/)"
+                + (r.gitInitialized ? ", a git repository" + (r.committed ? " with a first commit" : "") : "")
+                + (r.warning.map { "; \($0)" } ?? "") + ". Next: add_blueprint_node, or get_blueprint."
+        }
+    }
+}

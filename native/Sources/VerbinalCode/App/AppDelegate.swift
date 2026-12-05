@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor @objc private func showSettings() { SettingsWindowController.shared.show() }
 
+    @MainActor @objc private func newArchitectureProject() { NewArchitectureWindow.shared.show() }
+
     @MainActor @objc private func openFolder() {
         AppModel.shared.promptAndLoad()
     }
@@ -173,6 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let open = NSMenuItem(title: "Open Folder…", action: #selector(openFolder), keyEquivalent: "o")
         open.target = self
         fileMenu.addItem(open)
+        let newArch = NSMenuItem(title: "New Architecture Project…", action: #selector(newArchitectureProject), keyEquivalent: "N")
+        newArch.target = self
+        fileMenu.addItem(newArch)
         // Open Recent ▸ — populated fresh from the ProjectStore each time it opens (menuNeedsUpdate).
         let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         let recents = NSMenu(title: "Open Recent")

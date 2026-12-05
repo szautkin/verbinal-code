@@ -230,6 +230,15 @@ final class AppModel: ObservableObject {
     /// Set while the blueprint is adopted from its file — a load never writes the file back.
     var blueprintLoading = false
     var shapeCatalogCache: (root: String?, catalog: ShapeCatalog)?
+    /// Wiring by hand (spec 06 §3.2): the part a wire is being drawn from — the next part clicked is its end.
+    @Published var blueprintWiringFrom: String?
+    /// The wire just drawn, waiting for what travels on it.
+    @Published var blueprintLabelPrompt: String?
+    /// Which layer the board shows: the planned parts, the code, or both together.
+    @Published var blueprintLayer: BlueprintLayer = .both { didSet { if blueprintLayer != oldValue { sceneVersion += 1 } } }
+    /// A part whose card should open (the dock just added it; the list was clicked) — the board pins it.
+    @Published var blueprintPinRequest: String?
+    @Published var blueprintDockFrame: CGRect?
 
     // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
     // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.

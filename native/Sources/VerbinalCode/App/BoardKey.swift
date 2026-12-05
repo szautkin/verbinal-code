@@ -47,6 +47,17 @@ extension AppModel {
                 }
             }
         }
+        // Blueprint: a ghost is a part planned with no code yet; one that breathes is being built.
+        let shells = blueprintShellsForBuild
+        if !shells.isEmpty {
+            out.append(.init(id: "blueprint:ghost", mark: .faded, color: SIMD3(0.55, 0.85, 1.0), label: "ghost", means: "a planned part, no code yet"))
+            if shells.values.contains(where: \.building) {
+                out.append(.init(id: "blueprint:building", mark: .ring, color: SIMD3(0.55, 0.85, 1.0), label: "breathing ghost", means: "being built now"))
+            }
+        }
+        if !blueprintWires.isEmpty {
+            out.append(.init(id: "blueprint:wire", mark: .line, color: SIMD3(0.95, 0.75, 0.30), label: "wire", means: "solid: a call · pale: a result handed on · broken: a loop"))
+        }
         // Island links: what their colours say — the declared rules, or else the inferred layering.
         if basesMode, showLinks, !flowOnlyLinks, !effectivePartition.links.filter({ $0.from != $0.to }).isEmpty {
             if !overlay.dependencyRules.isEmpty {

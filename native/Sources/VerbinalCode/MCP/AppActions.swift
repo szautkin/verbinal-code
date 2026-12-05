@@ -72,6 +72,17 @@ struct AppActions {
             d["camera"] = ["azimuthDeg": azDeg, "elevationDeg": elDeg, "distance": dist, "orthographic": c.isOrthographic,
                            "target": ["x": Double(c.target.x), "y": Double(c.target.y), "z": Double(c.target.z)]]
         }
+        // What Center & Fit measures (QA): the board's free band between its chrome, each chrome frame, the shown box —
+        // so where a fit lands can be explained, not guessed.
+        if let room = m.boardRoom() {
+            func r(_ x: CGRect) -> [Int] { [Int(x.minX), Int(x.minY), Int(x.width), Int(x.height)] }
+            var fit: [String: Any] = ["board": [Int(room.size.width), Int(room.size.height)], "band": r(AppModel.framingRect(room)),
+                                      "chrome": room.chrome.map(r)]
+            if let v = m.boardView { fit["boardView"] = [Int(v.bounds.width), Int(v.bounds.height)] }
+            if let f = m.boardFrame { fit["boardFrame"] = r(f) }
+            if let b = m.shownBox() { fit["shownBox"] = [[b.min.x, b.min.y, b.min.z].map(Double.init), [b.max.x, b.max.y, b.max.z].map(Double.init)] }
+            d["fit"] = fit
+        }
         // The Code panel's header, agent-readable: what's open, dirty?, where's the caret, how many
         // diagnostics, is auto-save on — the same facts the human sees at a glance.
         var ed: [String: Any] = ["path": m.document.path ?? "", "dirty": m.document.isDirty,

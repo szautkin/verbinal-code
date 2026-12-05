@@ -5,6 +5,7 @@
 // Copyright (C) 2025-2026 Serhii Zautkin
 
 import XCTest
+import AppKit
 import simd
 import TestSupport
 @testable import VerbinalCode
@@ -103,6 +104,21 @@ final class CenterFitTests: XCTestCase {
             XCTAssertLessThan(simd_distance(p.target, fit.target), 1e-3, name)
             XCTAssertEqual(p.distance, fit.distance, accuracy: 1e-3, name)
         }
+    }
+
+    /// Seen live (Blueprint Phase 5): the SwiftUI geometry callback kept the window's FIRST layout (480 × 400 at a negative
+    /// origin) after the window grew, and the fit framed into a phantom corner. The board's frame is read from its view.
+    func testTheBoardsFrameComesFromItsLiveViewNotAStaleReport() throws {
+        let m = model()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: true)
+        let board = NSView(frame: NSRect(x: 100, y: 50, width: 900, height: 700))   // content is not flipped: y from the bottom
+        window.contentView?.addSubview(board)
+        m.boardView = board
+        m.boardFrame = CGRect(x: -190, y: -98, width: 480, height: 400)   // the stale report
+        XCTAssertEqual(m.liveBoardFrame, CGRect(x: 100, y: 50, width: 900, height: 700), "top-left space: 800 − (50 + 700) = 50")
+        XCTAssertEqual(try XCTUnwrap(m.boardRoom()).size, CGSize(width: 900, height: 700))
+        m.boardView = nil
+        XCTAssertEqual(m.liveBoardFrame, m.boardFrame, "no live view (tests, early launch): the reported frame")
     }
 
     func testItFramesTheBoardAsItIsNowNotAsItLoaded() {

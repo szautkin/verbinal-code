@@ -136,6 +136,7 @@ means no tool does it, on purpose — the reason is given.
 | Verbinal Code ▸ Settings… | `open_settings` (`section`), `close_settings` | view |
 | Verbinal Code ▸ Services, Hide Verbinal Code, Hide Others, Show All, Quit Verbinal Code | — the person's: macOS's own, and quitting ends every assistant's connection | — |
 | File ▸ Open Folder… | `open_project`, `load_repo` (a path; the folder panel is the person's) | change: Open or switch projects |
+| File ▸ New Architecture Project… (⇧⌘N) | `init_architecture_project` (in the sandboxed app the person picks the folder in the Save panel) | change: Open or switch projects |
 | File ▸ Open Recent | `list_projects`, `get_current_project`, `open_project` | read; change |
 | File ▸ Close Repository | `close_repository` | change: Close the repository |
 | File ▸ Close Window | — the person's (`close_ui` closes what is presented over a window) | — |
@@ -247,10 +248,9 @@ means no tool does it, on purpose — the reason is given.
 ### Blueprint (planning an architecture before its code)
 
 A blueprint is `.verbinal-code/architecture.json`, committed with the code it plans. Each planned part is shown as a
-slab of its own, with its role's silhouette standing on it as a ghost until code stands there. So a part moves, opens
-its card, is selected and framed with the island tools (`set_island`, `move_plate`, `open_ui`, `camera_frame`). The
-dock, the wiring by hand and the part's card come in a later phase; until then, an assistant authors and the person
-watches the board.
+slab of its own, with its role's silhouette standing on it as a ghost until code stands there. So a part moves, is
+selected and framed with the island tools (`set_island`, `move_plate`, `camera_frame`), and its name pill opens its card
+(`open_ui island.slab:bp-<id>`). Every control below edits through the same tool an assistant calls.
 
 | Interaction | Tool | Kind |
 |---|---|---|
@@ -266,6 +266,14 @@ watches the board.
 | Add a role (the project's, committed; or the person's own) | `register_shape_type` | change: New files (an existing project shape: Overwrite; global: Settings) |
 | Build a whole chain in one change, one undo | `apply_changes` with the tools above | change: Layout & islands |
 | Compile — PSL specs, ARCHITECTURE.md, IMPLEMENTATION_PLAN.md into spec/; the blueprint's dependency rules; a walk-through per flow | `compile_blueprint` | change: New files (once spec/ exists: Overwrite) |
+| The dock (`blueprint.dock.<role>`) — add a part of that role; its card opens | `add_blueprint_node` | change: Layout & islands |
+| The dock — Blueprint · Both · Code (`blueprint.dock.layer`) | — the person's view (`get_current_view` shows the board as it is) | — |
+| The dock — Compile, with the lint's count (`blueprint.dock.compile`) | `compile_blueprint` | change: New files |
+| The part's card (`board.blueprintCard`) — name, what to build, contracts, the part's own prompt | `update_blueprint_node` | change: Layout & islands |
+| The part's card — Connect →, then a click on the next part; what travels on it (`blueprint.wireLabel`) | `connect_blueprint_nodes`, `update_blueprint_edge` | change: Layout & islands |
+| The part's card — Open .psl · Delete | `open_file` · `remove_blueprint_node` | view · removal |
+| The Blueprint pill (`board.blueprint`) — its gaps and its parts; a row opens that part | `get_blueprint`; `open_ui` "board.blueprint" | read; view |
+| An empty blueprint's cue — Load the sign-up example (`blueprint.example`) | `init_architecture_project(starter: signup)`, or `apply_changes` | change |
 | What to build, in what order; one part's build packet | `get_build_plan`, `get_build_packet` | read |
 
 ### Right panel

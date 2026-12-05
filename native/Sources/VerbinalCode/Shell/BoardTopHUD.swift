@@ -55,6 +55,7 @@ struct BoardStatusPills: View {
                     .allowsHitTesting(false)
             }
             SelectionPill(model: model)   // E1: opens the list of what is selected
+            BlueprintPill(model: model)   // Blueprint Mode: its parts and gaps — opens them
             if let mode = Self.activeMode(model) {
                 Self.pill(mode.text, icon: mode.icon, tint: Color(red: 1.0, green: 0.72, blue: 0.2))
                     .allowsHitTesting(false)

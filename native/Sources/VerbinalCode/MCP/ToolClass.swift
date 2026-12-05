@@ -201,7 +201,7 @@ enum ToolClass: Equatable, Sendable {
         ])
         set(.change(.editCode), ["save_file", "rename_symbol", "move_function", "extract_function", "edit_lines"])
         set(.change(.overwriteCode), ["apply_edit"])   // resolved per call: a new path is New files
-        set(.change(.projects), ["open_project", "load_repo"])
+        set(.change(.projects), ["open_project", "load_repo", "init_architecture_project"])
         set(.change(.settings), ["set_watch", "set_autosave", "set_dir_excluded", "layout_storage", "set_folder_map"])
         set(.change(.stopWork), ["close_repository"])
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",

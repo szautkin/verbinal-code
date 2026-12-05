@@ -860,3 +860,89 @@ packet. They were reviewed, and the review fixed three things:
   `slab:bp-…`). A loop the blueprint didn't mark refuses the compile (BP-E04).
 
 Suite: 1,321 tests, 0 failures.
+
+### Phase 5: done (2026-12-05) — a new project and authoring by hand
+
+**A new project:**
+- **`Git/GitInit.swift`:** creates the folder (it must be new or empty), then:
+  - writes `.gitignore`, the blueprint, `.verbinal-code/shapes/.gitkeep`, and a committable `overlay.json` that skips
+    `spec/` from the board (see the finding below; it also makes part positions shared from the first minute, R2);
+  - compiles the first specs, so `spec/` is the compiler's;
+  - runs `git init -b main` and `add -A`, then commits with `user.useConfigOnly=true`. Without an identity the files
+    stay staged and the answer says so (Phase 0.1). Without git, it is a plain folder, and that is said too.
+- **`BlueprintExamples.signup`:** the starter. A test keeps it equal to the fixture.
+- **File ▸ New Architecture Project… (⇧⌘N):** a small window (name, purpose, blank or the sign-up example), then the
+  system's Save panel for where. In the sandbox, the panel's grant is the access, and the bookmark is kept like an
+  opened folder's.
+- **`init_architecture_project`:** class Open or switch projects. The Save panel is used in the sandbox; the
+  development build creates at `path`.
+
+**Authoring on the board.** Every edit goes through the tool an assistant calls.
+- **The dock:** bottom-centre, and part of the board's chrome, so cards and Center & Fit keep off it.
+  - **Roles:** the six roles and the project's, each with glyph, name and summary on hover. Clicking one adds a
+    part and opens its card.
+  - **Layer:** Blueprint · Both · Code. Code alone hides the ghosts and wires; the plan alone hides every island
+    that isn't a part.
+  - **Compile:** with the lint's count and colour.
+- **The part's card:** the island card's place and chrome (`PlacedCard`, the pass-4 solver), with:
+  - name, status, role and PSL chips;
+  - What to build (always open);
+  - Contracts, as one-entry-per-line forms (`BlueprintCardText`, round-trip tested);
+  - Role discipline, with the prompt and a box for this part;
+  - the PSL;
+  - the part's gaps;
+  - Connect →, Open .psl, Delete.
+  - Each field is saved when the person leaves it: one undo step, and no half-typed word reaches the specs.
+- **Wiring:** Connect →, then a click on the next part.
+  - The mode is said in a banner with Cancel (Esc). A click on anything else stops it.
+  - The new wire asks what travels on it.
+- **The Blueprint pill:** “Blueprint · 4 parts · 0 with code · ✓”. Its list shows the gaps (each with its
+  suggestion) and the parts; a row opens that part's card.
+- **The key:** a ghost row, a breathing-ghost row, and a wire row (call, result, loop).
+- **The starter cue:** on an empty blueprint, it says what to do first, with “Load the sign-up example”.
+
+**Findings fixed on the way:**
+- **Compiled specs showed as code islands.** The compiled `spec/` showed on the board as islands of `.psl` and
+  `.md`, crowding the parts.
+  - Now `spec/` is skipped at project creation and when a blueprint starts in a repository.
+  - It is skipped through the existing skip mechanism, which is reversible in the Bases panel.
+  - A `spec/` folder of the person's own is left alone.
+- **Pre-existing, from pass 4: Center & Fit could frame into a phantom corner.**
+  - **Symptom:** `boardFrame`, reported by a SwiftUI geometry callback inside the split view, kept the window's
+    first layout (480 × 400 at (−190, −98)) after the window grew. The fit then framed the parts into the top
+    corner, under the status column.
+  - **Fix:** `liveBoardFrame` reads the board's frame from its live view (AppKit), falling back to the reported
+    frame.
+  - **Diagnostic:** `get_current_view.fit` now reports the free band, the chrome, both frames and the shown box, so
+    where a fit lands is explained.
+
+**Live check (the real app, MCP only, no synthesized input), all six pass:**
+- `init_architecture_project` creates and opens the project with its blueprint on the board.
+- The dock's roles, layer and Compile are pointable.
+- The Blueprint pill opens its list.
+- Every part's card lands whole, on screen, and clear of the chrome, the dock included.
+- Compile works from the app.
+- Captures: [the project with the dock](architecture-builder-plan/captures/phase5-project-dock.png), and
+  [a part's card](architecture-builder-plan/captures/phase5-part-card.png).
+- On the first runs, macOS's accessibility service was not answering (the screen was locked), so the UI-target
+  checks waited for the person's screen.
+
+**Deviation: drawn ports and drag-and-drop placement are deferred.** There are no 3-D port beads and no drag from the
+dock to a spot on the board.
+- **Instead:** wiring is Connect → then a click, said in the banner (a visible mode, no hidden gesture). A part is
+  placed right of the chain, then moved like any island.
+- **Why:** both deferred items need a new picking or drop path, and the click flow already covers the job.
+
+**Tests:**
+- `BlueprintUITests` (9):
+  - a new project, with a fake git for both commit outcomes and with real git;
+  - the spec/ skip, and its exception;
+  - the example equals the fixture;
+  - the tool;
+  - by hand = by tool, byte for byte: the dock, the card's updates, Connect → and a click, the label;
+  - the card's text forms;
+  - the layer toggle, the key, the dock as chrome;
+  - the dock and the card rendered offscreen.
+- `CenterFitTests` adds the live-frame test.
+
+Suite: 1,331 tests, 0 failures.

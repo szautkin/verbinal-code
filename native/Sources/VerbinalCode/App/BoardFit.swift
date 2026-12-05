@@ -14,15 +14,27 @@ extension AppModel {
     /// The board in its own points: a margin in from its edges, stopping above the activity bar (`bounds`); and its own
     /// controls at their real frames — the status column, the key, the walk-through bar, the minimap, the fit button —
     /// nothing should cover (`chrome`). nil until the board has reported its frame.
+    /// The board's frame in SwiftUI's global space, read from the live board view — AppKit's truth. The SwiftUI geometry
+    /// callback inside the split view can miss a window's resize and keep the first layout (480 × 400 at a negative
+    /// origin, seen live), and then Center & Fit framed into a phantom corner of the board. Else the reported frame.
+    var liveBoardFrame: CGRect? {
+        if let v = boardView, let content = v.window?.contentView, v.bounds.width > 1, v.bounds.height > 1 {
+            let r = v.convert(v.bounds, to: content)
+            return content.isFlipped ? r : CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+        }
+        return boardFrame
+    }
+
     func boardRoom(origin: CGPoint? = nil, size: CGSize? = nil) -> (size: CGSize, bounds: CGRect, chrome: [CGRect])? {
-        guard let size = size ?? boardFrame?.size, let origin = origin ?? boardFrame?.origin, size.width > 1, size.height > 1
+        let frame = (origin == nil || size == nil) ? liveBoardFrame : nil
+        guard let size = size ?? frame?.size, let origin = origin ?? frame?.origin, size.width > 1, size.height > 1
         else { return nil }
         func local(_ r: CGRect?) -> CGRect? { r.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) } }
         var bounds = CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
         if let bar = local(activityBarFrame), bar.minY < bounds.maxY, bar.maxY > bounds.minY {
             bounds.size.height = max(120, bar.minY - 6 - bounds.minY)
         }
-        let chrome = [statusColumnFrame, boardKeyFrame, walkThroughBarFrame, minimapFrame, fitButtonFrame]
+        let chrome = [statusColumnFrame, boardKeyFrame, walkThroughBarFrame, minimapFrame, fitButtonFrame, blueprintDockFrame]
             .compactMap(local).filter { $0.width > 1 && $0.height > 1 }.map { $0.insetBy(dx: -6, dy: -6) }
         return (size, bounds, chrome)
     }
