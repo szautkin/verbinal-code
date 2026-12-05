@@ -737,6 +737,8 @@ final class AppModel: ObservableObject {
     @Published var walkThroughBarFrame: CGRect?
     @Published var boardKeyFrame: CGRect?   // the key's real frame, so names on the board keep clear of it (E4)
     // The board's other chrome at its real frames (global), so a floating card keeps off it (QA4-04, A1).
+    @Published var boardFrame: CGRect?          // the board's own frame (global)
+    @Published var fitButtonFrame: CGRect?
     @Published var statusColumnFrame: CGRect?
     @Published var minimapFrame: CGRect?
     @Published var activityBarFrame: CGRect?
@@ -1946,7 +1948,7 @@ final class AppModel: ObservableObject {
             cam.flyTo(target: (bb.min + bb.max) * 0.5,
                       distance: Camera.fitDistance(forHalfExtent: max(s.x, max(s.y, s.z)) * 0.5), now: now)
         } else {
-            cam.goHome(now: now)
+            fitWhatIsShown()   // QA4-05: nothing selected → Center & Fit
         }
     }
     /// Fly back through the camera history — B, the toolbar's Back button, Navigate ▸ Back.

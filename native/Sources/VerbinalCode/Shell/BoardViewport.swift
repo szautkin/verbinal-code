@@ -231,17 +231,8 @@ struct BoardViewport: NSViewRepresentable {
             }
             // F key: FLY the camera to frame the current selection — glide the target to its bounding-box
             // centre AND fit the distance to its extent (a true frame, not just a re-pivot) — or ease home if none.
-            view.onFrameView = { [weak renderer, weak coord = context.coordinator] in
-                let m = AppModel.shared
-                let nowT = CACurrentMediaTime()
-                if !m.selection.isEmpty, let r = renderer, let bb = r.boundingBox(ofIDs: m.selection) {
-                    let s = bb.max - bb.min
-                    coord?.camera?.flyTo(target: (bb.min + bb.max) * 0.5,
-                                         distance: Camera.fitDistance(forHalfExtent: max(s.x, max(s.y, s.z)) * 0.5),
-                                         now: nowT)
-                } else {
-                    coord?.camera?.goHome(now: nowT)
-                }
+            view.onFrameView = {   // the same as the toolbar's Frame and Go ▸ Center & Fit (QA4-05: one fit)
+                AppModel.shared.frameSelectionOrHome()
                 cameraMove()
             }
             // Grab cursor: one pick → open-hand over what's draggable RIGHT NOW. In move-files mode that's a

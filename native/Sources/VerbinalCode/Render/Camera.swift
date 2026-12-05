@@ -1,4 +1,5 @@
 import simd
+import CoreGraphics
 
 // Orbit camera. Orthographic by default (the CAD "drafting table" framing),
 // perspective on toggle. Shared by reference between the input view and the renderer.
@@ -417,6 +418,27 @@ final class Camera {
     /// band at the top for the board's status column (QA-07: fitted to 90 %, as a whole island is, it filled the
     /// window and ran under the top HUD).
     static let elementFill: Float = 0.60
+
+    /// The direction the board opens with (its home angle) — where "Center & Fit" looks from (QA4-05, decision 1).
+    var homeDirection: (azimuth: Float, elevation: Float) { (homeAzimuth, homeElevation) }
+
+    /// The pose that fits a box into `safe` — the part of a `viewport`-sized view the board's chrome leaves free — centred
+    /// THERE, not in the middle of the view, looking from `azimuth`/`elevation` (QA4-05: the fit filled the whole view,
+    /// under the status pills, the key, the minimap and the walk-through bar).
+    func fitPose(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, inside safe: CGRect, viewport: CGSize,
+                 azimuth: Float, elevation: Float, margin: Float = 0.9) -> (target: SIMD3<Float>, distance: Float) {
+        let sw = Float(max(safe.width, 1)), sh = Float(max(safe.height, 1))
+        let vw = Float(max(viewport.width, 1)), vh = Float(max(viewport.height, 1))
+        let fit = looking(azimuth: azimuth, elevation: elevation)
+            .fitPose(boxMin: boxMin, boxMax: boxMax, around: (boxMin + boxMax) * 0.5, aspect: sw / sh, margin: margin, floor: 6)
+        let d = min(fit.distance * vh / sh, Self.maxDistance)   // the box fills the safe part's height, not the view's
+        let perPoint = (isOrthographic ? d : 2 * d * tan(fov / 2)) / vh   // world units per point at the target
+        let back = StepView.back(.init(azimuth: azimuth, elevation: elevation))
+        let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), back)), up = simd_cross(back, right)
+        // Move the view so the box's centre lands on the safe part's centre (points, y down).
+        let dx = Float(safe.midX) - vw / 2, dy = Float(safe.midY) - vh / 2
+        return (fit.target - right * (dx * perPoint) + up * (dy * perPoint), d)
+    }
 
     /// A camera like this one looking from another direction — to fit a pose for a view the camera isn't in yet
     /// (a walk-through step's own direction, C1) with the same fit this camera uses.

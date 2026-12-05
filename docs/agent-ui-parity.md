@@ -166,7 +166,7 @@ means no tool does it, on purpose — the reason is given.
 | View ▸ Watch Repo for Changes | `set_watch` | change: Verbinal Code's settings |
 | View ▸ Show Inspector | `set_inspector_visible`, `open_ui` "Inspector" | view |
 | View ▸ Show Toolbar, Customize Toolbar…, Enter Full Screen | — the person's window chrome | — |
-| Go ▸ Home | `navigate_to` "home", `camera_reset` | view |
+| Go ▸ Center & Fit (⌘0) · the board's Center & Fit button (bottom right) · F with nothing selected | `camera_reset`, `navigate_to` "home" | view |
 | Go ▸ Files, Code, Search, Legend, Selection, Bases, Slabs, History, Flows | `navigate_to`, `set_panel_tab` | view |
 | Go ▸ Back | `camera_back` | view |
 | Go ▸ Zoom In, Zoom Out | `camera_zoom` | view |

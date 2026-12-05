@@ -141,10 +141,15 @@ struct ContentView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.minimapFrame = $0 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, Self.boardBottomInset)
-                CodeFlowPlayer(model: model)   // the walk-through bar (CF-03): bottom-centre, clear of the minimap
+                CodeFlowPlayer(model: model)   // the walk-through bar (CF-03): bottom-centre, clear of the minimap and the fit button
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.leading, 256).padding(.trailing, 16).padding(.bottom, Self.boardBottomInset)
+                    .padding(.leading, 256).padding(.trailing, 16 + CenterFitButton.reserve).padding(.bottom, Self.boardBottomInset)
                     .animation(.easeOut(duration: 0.2), value: model.lensActive)
+                if model.repo != nil {
+                    CenterFitButton(model: model)   // QA4-05: bottom right, opposite the minimap — minimap · bar · fit
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(.trailing, 14).padding(.bottom, Self.boardBottomInset)
+                }
                 if model.repo != nil, !model.controlHintsSeen, !model.lensActive, model.codeFlow == nil {
                     ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -164,6 +169,7 @@ struct ContentView: View {
                     .transition(.opacity)
                 }
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.boardFrame = $0 }   // Center & Fit measures it
             .frame(minWidth: 480, minHeight: 400)
             .layoutPriority(1)   // spare width goes to the BOARD: without this the HStack grew the right
                                  // panel to its 560 max and opened the 3-D world as a portrait porthole
@@ -279,14 +285,10 @@ struct ContentView: View {
     /// projected at its OWN height range (its plate up to its tallest building), not at the ground.
     private func cardRoom(_ geo: GeometryProxy, island: String?)
         -> (bounds: CGRect, chrome: [CGRect], own: CGRect?, islands: [CGRect]) {
-        let size = geo.size, origin = geo.frame(in: .global).origin
-        func local(_ r: CGRect?) -> CGRect? { r.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) } }
-        var bounds = CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
-        if let bar = local(model.activityBarFrame), bar.minY < bounds.maxY, bar.maxY > bounds.minY {
-            bounds.size.height = max(120, bar.minY - 6 - bounds.minY)
-        }
-        let chrome = [model.statusColumnFrame, model.boardKeyFrame, model.walkThroughBarFrame, model.minimapFrame]
-            .compactMap(local).filter { $0.width > 1 && $0.height > 1 }.map { $0.insetBy(dx: -6, dy: -6) }
+        let size = geo.size
+        let room = model.boardRoom(origin: geo.frame(in: .global).origin, size: size)   // shared with Center & Fit
+        let bounds = room?.bounds ?? CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
+        let chrome = room?.chrome ?? []
         var islands: [CGRect] = [], own: CGRect?
         if let cam = model.boardCamera, size.width > 0, size.height > 0 {
             let vp = cam.viewProjection(aspect: Float(size.width / size.height))

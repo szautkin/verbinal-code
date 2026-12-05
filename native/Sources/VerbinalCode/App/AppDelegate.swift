@@ -295,7 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainMenu.addItem(navItem)
         let navMenu = NSMenu(title: "Go")
         navItem.submenu = navMenu
-        let homeItem = NSMenuItem(title: "Home", action: #selector(goHome), keyEquivalent: "0")
+        let homeItem = NSMenuItem(title: "Center & Fit", action: #selector(goHome), keyEquivalent: "0")
         homeItem.target = self
         navMenu.addItem(homeItem)
         navMenu.addItem(.separator())
@@ -409,7 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor @objc private func navigateBack() { AppModel.shared.navigateBack() }
     @MainActor @objc private func frameSelection() { AppModel.shared.frameSelectionOrHome() }
-    @MainActor @objc private func goHome() { AppModel.shared.boardCamera?.goHome(now: CACurrentMediaTime()) }
+    @MainActor @objc private func goHome() { AppModel.shared.fitWhatIsShown() }   // QA4-05: what is shown, not the load's framing
     @MainActor @objc private func closeRepository() { AppModel.shared.closeRepository() }
 
     @MainActor @objc private func saveFileAs() {

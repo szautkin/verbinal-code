@@ -568,9 +568,9 @@ final class UIPointerService {
     func navigate(_ a: [String: Any]) -> String {
         let wanted = UIPointerMatcher.normalise(a["area"] as? String ?? "")
         let m = AppModel.shared
-        if wanted == "home" {
-            m.boardCamera?.goHome(now: CACurrentMediaTime())
-            return "home — the camera's home view"
+        if wanted == "home" {   // Go ▸ Center & Fit's own (QA4-05): what is shown, clear of the board's controls
+            m.fitWhatIsShown()
+            return "home — Center & Fit: what is shown, framed from the home angle"
         }
         guard let area = AppDelegate.goAreas.first(where: { UIPointerMatcher.normalise($0.title) == wanted || $0.tab.rawValue == wanted }) else {
             return ToolOutcome.fail("no area \"\(a["area"] as? String ?? "")\" — home, " + AppDelegate.goAreas.map(\.tab.rawValue).joined(separator: ", "))

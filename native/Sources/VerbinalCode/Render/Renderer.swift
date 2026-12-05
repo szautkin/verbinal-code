@@ -535,7 +535,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     func pickBoxes() -> [BoardPickBox] {
-        picks.indices.map { i in
+        picks.indices.filter { !folded.contains($0) }.map { i in   // folded away under a spotlight: not on the board now
             BoardPickBox(mn: picks[i].mn, mx: picks[i].mx, target: picks[i].target,
                          island: i < pickIsland.count ? pickIsland[i] : nil)
         }

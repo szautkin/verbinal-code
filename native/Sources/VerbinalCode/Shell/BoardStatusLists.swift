@@ -229,3 +229,33 @@ struct BoardKeyView: View {
         }
     }
 }
+
+// MARK: - QA4-05 · Center & Fit
+
+/// The board's way back to "I can see everything" (QA4-05): bottom right, opposite the minimap. It frames what is shown
+/// clear of the board's controls, from the board's home angle — the same as Go ▸ Center & Fit (⌘0) and F with nothing
+/// selected (Norman: a signifier for a hidden key; NN/g #3: an emergency exit from any camera).
+struct CenterFitButton: View {
+    @ObservedObject var model: AppModel
+    static let size: CGFloat = 34
+    /// What the walk-through bar leaves free at its right for this button.
+    static let reserve: CGFloat = size + 12
+
+    var body: some View {
+        Button { model.fitWhatIsShown() } label: {
+            Image(systemName: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(width: Self.size, height: Self.size)
+                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.12)))
+                .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .help("Center & Fit — F, ⌘0")
+        .accessibilityLabel("Center & Fit")
+        .pointable("board.fit")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.fitButtonFrame = $0 }
+        .onDisappear { model.fitButtonFrame = nil }
+    }
+}

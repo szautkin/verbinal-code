@@ -242,7 +242,8 @@ struct AppActions {
     }
     func pan(_ dx: Double, _ dy: Double) -> String { m.boardCamera?.pan(dx: Float(dx), dy: Float(dy)); return "ok" }
     func zoom(_ d: Double) -> String { m.boardCamera?.zoom(Float(d)); return "ok" }
-    func resetCamera() -> String { m.boardCamera?.goHome(now: CACurrentMediaTime()); return "ok" }   // eased, like the GUI F-home
+    /// `camera_reset`: Center & Fit — what is shown, framed clear of the board's controls, from its home angle (QA4-05).
+    func resetCamera() -> String { m.fitWhatIsShown(); return "centered and fitted to what is shown" }
     /// "Show me X in the CodeWorld" as ONE gesture: select it (cyan rim + the Selection tab lists it +
     /// the Slabs panel scrolls to its island), fly the camera to frame it, and PULSE its glyph green.
     /// Accepts a repo-relative file path, a `file:`/`fn:` canonical id, or a raw function id.
