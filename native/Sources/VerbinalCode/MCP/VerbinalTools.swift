@@ -22,6 +22,7 @@ enum VerbinalTools {
         t += legend(actions).in("legend")
         t += group(actions).in("groups")
         t += slabs(actions).in("slabs")
+        t += blueprint(actions).in("blueprint")
         t += bases(actions).in("bases")
         t += history(actions).in("history")
         t += spray(actions).in("marks")
@@ -54,6 +55,7 @@ enum VerbinalTools {
         ("legend", "Legend", "How code looks: category styles, per-element overrides, promoted folders."),
         ("groups", "Groups", "Logical groups of elements and their arrangement on the board."),
         ("slabs", "Slabs & islands", "Your own islands (slabs), moving files between islands, where the layout is stored."),
+        ("blueprint", "Blueprint", "Planning an architecture before its code: parts with a role, an intent and contracts, wired into a chain — each part a ghost on its own slab until code stands there."),
         ("bases", "Bases", "The repository split into islands: list, cluster, collapse, hide folders, focus, style."),
         ("history", "History", "Commits: list, inspect, highlight, view the repository at a commit."),
         ("marks", "Marks", "Graffiti sprays and bulk file marks."),
@@ -334,6 +336,36 @@ enum VerbinalTools {
 
     /// User SLABS — place files on their own island by a filter rule and/or by hand, overriding the auto
     /// "base" clustering (unmatched files keep their auto-island). Position/shape reuse the plate tools by id.
+    /// Blueprint Mode (dev_info/architecture-builder-dev-plan.md): plan an architecture as parts and wires.
+    @MainActor private static func blueprint(_ actions: AppActions) -> [VerbinalTool] {
+        let contracts: [String: Any] = ["type": "object", "description": "Design by Contract: {inputs?: [{name, type, constraints?}], outputs?: [same], requires?: [text], ensures?: [text], invariants?: [text], throwsErrors?: [{name, when, handling?}], entityFields?: [{name, type, constraints?}] (a store's entity — mark one primary_key), states?: [text] (a decision's outcomes)}"]
+        return [
+            tool("get_blueprint", "The repository's planned architecture (.verbinal-code/architecture.json): its parts and wires, what the linter says (errors stop a compile; warnings are gaps to fill), the build order, each part's slab on the board, each wire's kind, and the roles a part can play. Read this first.", obj()) { _ in actions.getBlueprint() },
+            tool("add_blueprint_node", "Add a planned PART to the blueprint: a role (shapeID — entry △, process ▭, store ⌭, decision ◇, view ▯, external ⬭, or a project shape), a name, and what it must do (intent, in a plain sentence), optionally its contracts and the folders its code will live in (boundPaths). It appears as a ghost of its role's silhouette on its own slab, on its role's tier, right of the build order. Answers with its id and the lint line. Starts the blueprint if there is none. Composable in apply_changes — a whole chain in one change.", obj([
+                "shapeID": str("the role: entry | process | store | decision | view | external | a project shape"),
+                "name": str("the part's name, e.g. \"Validate & Grant Access\""),
+                "id": str("a stable id: lowercase letters, digits and _ (optional; from the name)"),
+                "intent": str("what to build, in a sentence (the linter asks for one)"),
+                "customSystemPrompt": str("instructions for this part only, added to its role's system prompt (optional)"),
+                "contracts": contracts,
+                "boundPaths": ["type": "array", "items": ["type": "string"], "description": "repo-relative folders or files its code will live in — files there land on its slab (optional; they need not exist yet)"],
+                "exports": ["type": "object", "description": "{interface?, operation?} — the interface it offers callers, e.g. AccountRepository.createAccount (optional; from its id and role)"],
+            ], required: ["shapeID", "name"])) { a in actions.addBlueprintNode(a) },
+            tool("connect_blueprint_nodes", "Wire one part to another: what travels (label, payloadType — the RECORD), and what happens if the hop fails (errorPolicy). `kind` says what the wire means for the code: call (from uses to's interface: it may depend on it), flow (from hands its result on: to may know from's output), feedback (a meant loop — a retry, a state machine). Omitted: by the tiers — down or level is a call, up is a flow. A wire that would close a loop is refused unless it is feedback. A decision's branches are named with fromPort (granted / denied).", obj([
+                "from": str("the part the wire leaves (its id)"),
+                "to": str("the part it reaches (its id)"),
+                "label": str("what travels, e.g. SignupRequest"),
+                "payloadType": str("the RECORD it travels as (its fields: from's outputs)"),
+                "errorPolicy": str("what happens when this hop fails"),
+                "cancelPolicy": str("PSL CANCEL AT behaviour (optional)"),
+                "fromPort": str("a port of from, or a decision's branch name (optional)"),
+                "toPort": str("a port of to (optional)"),
+                "kind": str("call | flow | feedback (optional; from the tiers)"),
+                "id": str("the wire's id (optional; e_<from>_<to>)"),
+            ], required: ["from", "to"])) { a in actions.connectBlueprintNodes(a) },
+        ]
+    }
+
     @MainActor private static func slabs(_ actions: AppActions) -> [VerbinalTool] {
         [
             tool("create_slab", "Create a SLAB — a user zone that pulls matching files onto their OWN octagon island, overriding the auto-base clustering for them (everything unmatched keeps its auto-island). Claim files by a rule (kind/query/under/imports — same vocabulary as find_nodes; e.g. query \".test.\" for test files, under \"src/hooks\" for hooks) and/or hand-assign via assign_to_slab. Auto-turns the archipelago layout on. Reposition with move_plate using the returned slab id; reshape with set_plate_shape(module: <slab id>). Returns the slab id.",

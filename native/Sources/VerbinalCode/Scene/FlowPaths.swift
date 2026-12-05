@@ -13,6 +13,7 @@ struct FlowHopPath: Equatable {
     let points: [SIMD3<Float>]   // the arc, from → to
     let color: SIMD3<Float>
     let label: String?
+    var dashed = false           // a blueprint's feedback wire: a meant loop, drawn broken
 }
 
 enum FlowPaths {
@@ -34,7 +35,9 @@ enum FlowPaths {
 
     /// The arc as line pieces (the hop's track).
     static func track(_ p: FlowHopPath) -> [LineSeg] {
-        zip(p.points, p.points.dropFirst()).map { LineSeg(a: $0, b: $1, color: p.color) }
+        zip(p.points, p.points.dropFirst()).enumerated().compactMap { i, ab in
+            p.dashed && i % 2 == 1 ? nil : LineSeg(a: ab.0, b: ab.1, color: p.color)
+        }
     }
 
     /// The point `f` (0…1) of the way along a polyline, by length.

@@ -138,6 +138,7 @@ struct BoardBuildRequest {
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var waterNames: Bool = true                          // letter island names on the water — only where there IS water under them (B2)
+    var blueprintShells: [String: BlueprintShell] = [:]  // slab key → the planned part's ghost standing on it (Blueprint Mode, R2)
     var mode: ViewMode
     var globalTreemap: GlobalTreemap? = nil               // the repo-wide treemap, precomputed once per file list;
                                                          // used only if it `matches` `repo`, else computed here

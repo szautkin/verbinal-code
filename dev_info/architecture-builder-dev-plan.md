@@ -671,3 +671,69 @@ That gave four warnings whenever the file recompiled. It now reads the menu insi
 - Undo and history names.
 
 Suite: 1,298 tests, 0 failures.
+
+### Phase 2: done (2026-12-05) — the tracer bullet, from JSON to ghosts on the board
+
+**What was built:**
+- **`App/BlueprintProjection.swift`:** a pure function, (blueprint, catalog, overlay) → overlay. Each part becomes a
+  slab, `slab:bp-<id>`, with these properties:
+  - **What it carries:** the part's name, its role's colour, a caption naming the role (“△ Entry”), the tags
+    `[<id>, bp-<role>, blueprint]` and the rule `under: boundPaths`.
+  - **Where it stands:** on its role's tier.
+  - **Ownership:** the new append-only field `Slab.blueprintNode` marks it as projected.
+  - **Placement:** a new part goes right of the rightmost part already planned; several new at once go in build
+    order. Its slab gets radius 7, so the silhouette reads from overview. A part is placed only when its slab is
+    new: where the person puts it stays theirs.
+  - **Removal:** removing a part removes its slab and everything the overlay kept for that island.
+- **`App/BlueprintController.swift`:**
+  - **`applyBlueprint`:** the graph, then its slabs, then the file. It is one change and one undo.
+  - **The `blueprint` observer:** rebuilds the board and writes the file. It never writes while loading, so a
+    hand-formatted file stays as written. A blueprint undone whole removes its file, but only while the file still
+    holds exactly what the app wrote.
+  - **`loadBlueprintFromRepo`:** runs on load, after the overlay. The repository watcher adopts a teammate's edit;
+    our own write reads back equal. A broken file is reported, and the board keeps the blueprint it had.
+  - **The shape catalog** is cached per repository and reloaded when `.verbinal-code/shapes/` changes.
+- **The ghosts:**
+  - **`BoardScene.emitBlueprintShells`:** a planned part whose slab holds no code yet gets its role's silhouette on
+    its plate, flagged ghost (`0x400`), plus building (`0x800`) when claimed. It picks as its island (`.base`), so
+    a click opens the island card and a drag carries it.
+  - **`Renderer.keepBits`:** `writeFlag` rewrote the whole flags word, so hovering a ghost would have turned it
+    solid. Each pick's persistent bits now survive every state write.
+- **The wires:** drawn through the walk-through hop path: an arc, beads running the way the data goes, and a label
+  pill “→ SignupRequest”.
+  - A `call` wire is in its source's colour.
+  - A `flow` wire is paler.
+  - A `feedback` wire is dashed (`FlowHopPath.dashed`).
+- **The MCP tools:** `get_blueprint` (read), and `add_blueprint_node` and `connect_blueprint_nodes` (Layout &
+  islands; they can be batched).
+  - **Checked first:** an unknown role, a bad or taken id, a misspelt contracts key, a non-relative bound path, an
+    unknown part (with “did you mean”), a duplicate wire, a bad kind.
+  - **A wire that would close a loop** is refused unless it is `kind: feedback`.
+  - **Every answer** carries the lint line.
+  - **Discoverability:** a new “Blueprint” area in `list_apps`, rows in `docs/agent-ui-parity.md`, and the tool
+    classes.
+
+**Live check:** the app was run on a fresh git repository whose only file is a project-only `architecture.json`
+(what Phase 5's New Architecture Project will write).
+- One `apply_changes` built the sign-up chain: four ghosts on three tiers (cone, box, cylinder, octahedron) with
+  three labelled arcs ([capture](architecture-builder-plan/captures/phase2-signup-chain-live.png)).
+- `list_islands` showed the four parts with their tags, heights 20 / 10 / 0 / 10, and 0 files.
+- `get_blueprint` reported `lint: clean`, and the file was written.
+
+**Finding:** a completely empty repository still says “Nothing to show yet”.
+- That is right: git lists nothing, so there is nothing to open.
+- A repository with only `.verbinal-code/architecture.json` opens, because git lists untracked files.
+- So the way in is the new-project flow (Phase 5) that writes the file first, not a change to the loader.
+
+**Tests:** `BlueprintBoardTests` (7):
+- one batch makes the parts, their tiers, tags, colours, rules and the file, and one undo takes it all back (redo
+  brings it back);
+- a placed part is kept, and projecting again changes nothing;
+- a removed part takes its slab;
+- a ghost stands only while there is no code;
+- a hovered or selected ghost stays a ghost (GPU);
+- the file loads, is watched and is never rewritten by a load;
+- every refusal says why;
+- `get_blueprint` reports what is there.
+
+Suite: 1,305 tests, 0 failures.

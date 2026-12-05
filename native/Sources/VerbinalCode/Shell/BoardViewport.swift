@@ -449,7 +449,9 @@ struct BoardViewport: NSViewRepresentable {
     /// at the arc's top. Rebuilt when the step changes or the board does (the nodes may have moved).
     private func rebuildFlow(_ coord: Coordinator) {
         let m = AppModel.shared
-        let sig = m.codeFlow.map { "\($0.spec.title)#\($0.index)#\(version)" } ?? ""
+        let wires = m.blueprintWires
+        let sig = (m.codeFlow.map { "\($0.spec.title)#\($0.index)" } ?? "") + "#\(version)#"
+            + wires.map { "\($0.edge.id):\($0.edge.from)>\($0.edge.to):\($0.edge.label):\($0.kind.rawValue)" }.joined(separator: ",")
         guard coord.appliedFlowSig != sig, let dev = coord.device else { return }
         coord.appliedFlowSig = sig
         var paths: [FlowHopPath] = []
@@ -457,6 +459,17 @@ struct BoardViewport: NSViewRepresentable {
             guard let a = Self.flowPoint(hop.from, coord), let b = Self.flowPoint(hop.to, coord) else { continue }
             paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b),
                                      color: BoardLayout.groupColor(hop.color, hop.from + "→" + hop.to), label: hop.label))
+        }
+        // The blueprint's wires (R1): the beads run the way the data goes. A call in its source's colour, a flow paler
+        // (a result handed on, not a dependency), a feedback wire broken (a meant loop).
+        for w in wires {
+            guard let r = coord.renderer,
+                  let a = r.focusPoint(forID: BlueprintProjection.slabID(w.edge.from)),
+                  let b = r.focusPoint(forID: BlueprintProjection.slabID(w.edge.to)) else { continue }
+            let c = BoardLayout.parseHexColor(w.color) ?? SIMD3(0.8, 0.8, 0.8)
+            paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b),
+                                     color: w.kind == .call ? c : simd_mix(c, SIMD3(repeating: 1), SIMD3(repeating: 0.45)),
+                                     label: w.edge.label.isEmpty ? nil : "→ " + w.edge.label, dashed: w.kind == .feedback))
         }
         coord.flowPaths = paths
         coord.flowTrack?.setSegments(paths.flatMap(FlowPaths.track), device: dev)
@@ -913,6 +926,7 @@ struct BoardViewport: NSViewRepresentable {
             rotations: AppModel.shared.plateRotations, mode: viewMode,
             globalTreemap: AppModel.shared.globalTreemap)   // the same once-per-file-list treemap the offsets used
         request.waterNames = AppModel.shared.waterNames   // names pills by default; lettering on the water when asked (B2)
+        request.blueprintShells = AppModel.shared.blueprintShellsForBuild   // planned parts with no code yet: ghosts (R2)
         coord.buildingVersion = v
         Self.buildQueue.async {
             let board = BoardScene.build(request)

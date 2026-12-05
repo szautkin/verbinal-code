@@ -224,7 +224,12 @@ final class AppModel: ObservableObject {
 
     // Blueprint Mode: the architecture planned for this repository (`.verbinal-code/architecture.json`); nil when it has
     // none. Part of the authored work, so undo, an assistant's take-back and a batch's all-or-nothing all cover it.
-    @Published var blueprint: BlueprintGraph?
+    @Published var blueprint: BlueprintGraph? { didSet { if blueprint != oldValue { blueprintDidChange(from: oldValue) } } }
+    /// What is wrong with the blueprint file on disk, when it can't be read (the board keeps the blueprint it had).
+    @Published var blueprintProblem: String?
+    /// Set while the blueprint is adopted from its file — a load never writes the file back.
+    var blueprintLoading = false
+    var shapeCatalogCache: (root: String?, catalog: ShapeCatalog)?
 
     // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
     // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.
@@ -1853,6 +1858,7 @@ final class AppModel: ObservableObject {
            let marks = projectStore.repoStore.loadMarks(root: root) {
             adoptRepoMarks(marks, validPaths: validPaths())
         }
+        loadBlueprintFromRepo()   // after the overlay: its parts are projected onto the layout just loaded
     }
 
     // MARK: legend (shape/material editing)
@@ -2496,6 +2502,7 @@ final class AppModel: ObservableObject {
         releaseRepoScope()   // stop accessing the security-scoped folder — an explicit close must not leak the grant
         history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
         repo = nil
+        blueprintLoading = true; blueprint = nil; blueprintLoading = false; blueprintProblem = nil; shapeCatalogCache = nil
         tree = []
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
@@ -3380,6 +3387,11 @@ final class AppModel: ObservableObject {
         }
         if changed.contains(RepoOverlayStore.marksRelPath) || changed.contains(RepoOverlayStore.dirName) {
             repoMarksFileChanged()
+        }
+        if changed.contains(where: { $0.hasPrefix(ShapeCatalog.projectFolder) }) { reloadShapeCatalog() }
+        if changed.contains(BlueprintStore.path) || changed.contains(RepoOverlayStore.dirName)
+            || changed.contains(where: { $0.hasPrefix(ShapeCatalog.projectFolder) }) {
+            loadBlueprintFromRepo(announce: true)   // a teammate's pull, an editor: adopted; our own write reads back equal
         }
         // Drop EVERYTHING under .verbinal-code/ — not just our two shard paths: an external writer's
         // merge artifact (overlay.json.orig) or editor temp would otherwise ride the code-file pipeline

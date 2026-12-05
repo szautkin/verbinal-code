@@ -244,6 +244,21 @@ means no tool does it, on purpose — the reason is given.
 | Function card ▸ open, callers, definition | `open_file`, `find_callers`, `find_definitions` | view; read |
 | Plate card ▸ focus, shape | `focus_plate`, `set_plate_shape` | view |
 
+### Blueprint (planning an architecture before its code)
+
+A blueprint is `.verbinal-code/architecture.json`, committed with the code it plans. Each planned part is shown as a
+slab of its own, with its role's silhouette standing on it as a ghost until code stands there. So a part moves, opens
+its card, is selected and framed with the island tools (`set_island`, `move_plate`, `open_ui`, `camera_frame`). The
+dock, the wiring by hand and the part's card come in a later phase; until then, an assistant authors and the person
+watches the board.
+
+| Interaction | Tool | Kind |
+|---|---|---|
+| The blueprint — its parts, wires, lint, build order, roles | `get_blueprint` | read |
+| Add a planned part (its ghost appears on its own slab, on its role's tier) | `add_blueprint_node` | change: Layout & islands |
+| Wire two parts (an arc, beads running the way the data goes, what travels named on it) | `connect_blueprint_nodes` | change: Layout & islands |
+| Build a whole chain in one change, one undo | `apply_changes` with the two tools above | change: Layout & islands |
+
 ### Right panel
 
 | Tab ▸ control | Tool | Kind |

@@ -406,6 +406,8 @@ enum BoardScene {
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
+        emitBlueprintShells(r.blueprintShells, plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
+                            hidden: r.hiddenIslands, addInstance: s.addInstance, addPick: s.addPick)
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
         for (dirPath, dirRect, dirDepth) in layout.dirRegions where layout.showSurface && dirDepth <= 2 && r.legend.promotedDirs.contains(dirPath) {
@@ -924,6 +926,28 @@ enum BoardScene {
         return focused ? lightened * 1.15 : lightened * (userColored ? 1.05 : 0.90)
     }
     static let platePad: Float = 0.7          // slab footprint padding beyond its packed files
+    /// Blueprint Mode (R2/R16): a planned part with no code yet stands on its slab as its role's silhouette, drawn as a
+    /// ghost (flags 0x400; 0x800 while an assistant builds it) — the hologram of what is meant to stand there. It picks
+    /// as its island, so a click opens the island's card and a drag carries it with the slab.
+    static let ghostBit: UInt32 = 0x400, buildingBit: UInt32 = 0x800
+    private static func emitBlueprintShells(_ shells: [String: BlueprintShell], plateBounds: [String: Rect],
+                                            moduleElevation: [String: Float], hidden: Set<String>,
+                                            addInstance: (ShapeClass, GPUInstance) -> Int,
+                                            addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
+        for (key, shell) in shells.sorted(by: { $0.key < $1.key }) where !hidden.contains(key) {
+            guard let b = plateBounds[key] else { continue }
+            let elev = moduleElevation[key] ?? 0
+            let w = max(min(b.w, b.d) * 0.62, 2)
+            let h = max(w * 1.15, 6)
+            let model = translationMatrix(SIMD3<Float>(b.centerX, elev, b.centerZ)) * scaleMatrix(SIMD3<Float>(w, h, w))
+            let inst = GPUInstance(model: model, color: SIMD4<Float>(shell.color, 1),
+                                   flags: ghostBit | (shell.building ? buildingBit : 0), roughness: 0.4)
+            let local = addInstance(shell.shape, inst)
+            addPick(shell.shape, local, SIMD3<Float>(b.centerX - w / 2, elev, b.centerZ - w / 2),
+                    SIMD3<Float>(b.centerX + w / 2, elev + h, b.centerZ + w / 2), .base(key), 1)
+        }
+    }
+
     static let plateThickness: Float = 0.32   // slab Y thickness (so it doesn't vanish edge-on when tumbling)
     /// A round (octagon/circle) plate's scale for a given disc radius — SHARED by `emitPlateSlabs` and the
     /// renderer's incremental `setPlateRadius`, so a live edge-drag can't drift from a full rebuild.

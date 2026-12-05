@@ -258,6 +258,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         picks = board.picks
         pickIsland = board.pickIsland
+        keepBits = [:]
+        for (gi, e) in board.picks.enumerated() {
+            if let insts = board.instancesByClass[e.shape], e.local < insts.count, insts[e.local].flags & ~UInt32(0x3FF) != 0 {
+                keepBits[gi] = insts[e.local].flags & ~UInt32(0x3FF)
+            }
+        }
         plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
         plateBoundsByModule = board.plateBounds   // …and over the SAME footprint, so underground packages + sky beacons ride along
         aabbs = picks.map { ($0.mn, $0.mx) }
@@ -334,6 +340,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
     static let foldBit: UInt32 = 0x200
+    /// Bits a pick's instances carry from the build and keep through every state write (a blueprint ghost: 0x400,
+    /// building: 0x800) — `writeFlag` rewrites the whole word, so without this a hover would turn a ghost solid.
+    private var keepBits: [Int: UInt32] = [:]
     private var folded: Set<Int> = []   // pick indices folded away under the spotlight (C3)
 
     private func applySpotlight() {
@@ -557,6 +566,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func writeFlag(_ state: UInt32, at gi: Int) {
         var value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
         if folded.contains(gi) { value |= Self.foldBit }                         // …and so does the fold (C3)
+        value |= keepBits[gi] ?? 0
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
         let bound = groups[e.shape]?.count ?? 0
@@ -1151,6 +1161,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// Headless render to `colorTexture` (the snapshot harness). Synchronous: commits + waits.
     /// `time` defaults past the reveal duration so snapshots capture the settled board.
+    /// The flags word of a pick's first instance, as the GPU reads it (tests: a state write keeps a ghost a ghost).
+    func flagsForTest(pick gi: Int) -> UInt32? {
+        guard picks.indices.contains(gi), let g = groups[picks[gi].shape], let buf = g.buffer, picks[gi].local < g.count else { return nil }
+        return buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * picks[gi].local + Self.flagsOffset).load(as: UInt32.self)
+    }
+
     func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize, time: Float = 10, peopleNow: CFTimeInterval = 0) {
         frameTime = time
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
