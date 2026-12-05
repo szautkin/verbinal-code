@@ -43,14 +43,27 @@ final class MCPSandboxTests: XCTestCase {
         XCTAssertLessThanOrEqual(MCPSidecar.suggestedSocketPath().utf8.count, 104)
     }
 
-    /// End-to-end on THIS machine: the app's `write()` and the bridge's default `read()` must resolve to
-    /// the same directory — otherwise the bridge can't find the running app's socket. Exercises the real
-    /// write/clear path (App Group container when entitled, else `~/Library/Application Support/VerbinalCode`).
-    func testSidecarWriteThenDefaultReadRoundTrips() {
+    /// The app's `write()` and the bridge's default `read()` must resolve to the same directories — otherwise the
+    /// bridge can't find the running app's socket. Checked without touching them: this test used to write the REAL
+    /// file and then delete it, so every test run cut the person's running app off from their assistants (QA pass 4).
+    func testTheBridgeLooksWhereTheAppWrites() {
+        let hosts = MCPSidecar.hostCandidates(), reads = MCPSidecar.candidateDirectories()
+        XCTAssertFalse(hosts.isEmpty)
+        XCTAssertEqual(Array(reads.prefix(hosts.count)), hosts, "the bridge probes every place the app may write, first")
+    }
+
+    /// The real write → read → clear round trip, in a folder of its own (the harness override), never the person's.
+    func testSidecarWriteThenDefaultReadRoundTrips() throws {
+        let dir = NSTemporaryDirectory() + "verbinal-sidecar-\(getpid())"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        setenv("VERBINAL_MCP_DIR", dir, 1)
+        defer { unsetenv("VERBINAL_MCP_DIR"); try? FileManager.default.removeItem(atPath: dir) }
+        XCTAssertEqual(MCPSidecar.candidateDirectories().map(\.path), [dir], "only its own folder")
         let path = "/tmp/verbinal-roundtrip-\(getpid()).sock"
         MCPSidecar.write(socketPath: path)
-        defer { MCPSidecar.clear() }
         XCTAssertEqual(MCPSidecar.read(), path)
+        MCPSidecar.clear()
+        XCTAssertNil(MCPSidecar.read())
     }
 
     /// App Group id is team-ID-prefixed (a macOS requirement) and matches the entitlements bundle id.
