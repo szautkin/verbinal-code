@@ -174,7 +174,83 @@ Folded into the items above:
 
 ---
 
-## 10. Status
+## 10. Status — complete (2026-12-04)
+
+Every item above is built, tested and committed on feat/scene-graph — **locally only**: nothing pushed (the GitHub
+Actions minutes are out). 11 commits for this plan, 7086bab … and this status (see `git log 3f9921b..`).
+
+**Final checks:**
+- Full suite: 1,283 tests, 0 failures (19 skips: the opt-in benchmarks and large-repository tests). One run in
+  between reported 2 accessibility failures while the person's own app quit beside it; the runs before and after
+  are clean.
+- The pre-push gate, run by hand: native tests, ParserKit tests, no tree-sitter in the binary, release perf budgets — all green.
+- The Xcode app scheme builds with all of it.
+- The on-screen pointer harness: **63 pass, 0 fail**, with this plan's checks: the Center & Fit button (`board.fit`),
+  `camera_reset` from far away putting the islands back in view, Go ▸ Center & Fit on ⌘0 (read from the running
+  app's menu), an island's card pinned and unpinned through `open_ui` / `close_ui "Island Card"`, and the
+  selection's list through `open_ui` / `close_ui "Selection"`.
+- `run_qa_scene.py --flow` on all four fixtures — every card in sight pinned, at the first and last step: **whole, on
+  screen and clear of the chrome**; every step sees all of its subject; Exit puts back the whole layout and now the
+  selection too:
+  - `clean-arch-3-tiers`: 26 / 0 (step 2: no island pill in sight from its camera — its islands under the tier above);
+  - `story-5w1h`: 48 / 0 (step 1 the same pose after step 6);
+  - `mvc-architecture-view`: 29 / 0 (19 cards);
+  - `layered-recipe-this-repo`: 30 / 0.
+  Captures: `qa_test/out/pass4-final-*`; before any fix: `qa_test/out/pass4-before-*`.
+
+### Before and after (the cards, on screen)
+
+| Fixture, step | Before (phase 0) | After |
+| :-- | :-- | :-- |
+| clean-arch, 1 | 4 cards, **all under the walk-through bar**, at one spot; up to 322 pt from their island | all 4 whole and clear; 0, 2, 20, 20 pt from their island's pill |
+| clean-arch, 2 | under the "Slabs only" pill | no pill in sight from this step's camera (its island under the tier above) — no card to pin |
+| story, 1 | 258 pt away | 4 pt |
+| story, 8 | UI Pointer's under the key and the pill; 338, 385 pt | all 7 clear; 0 ×4, 20, 20, and 423 pt (an island in focus that fills the view) |
+
+**Compared with the report's two captures:**
+
+| The report's capture showed | Now |
+| :-- | :-- |
+| `qa_pass4_island_card_cutoff.jpg`: Shell UI's card on a long leader line, cut off at the bottom of the window after its numbers | The card sits beside its island (most within 20 pt of its name pill), whole: never below the activity bar, never under the walk-through bar, the key or the status pills; in a board too short for it, its lower part scrolls |
+| `qa_pass4_clean_arch.png`: the key's three heights in one pale dot | Each height a stepped mark — top, middle, ground — and "top of 3" for VoiceOver and `get_current_view` |
+| (the report) after Exit, Step 1's "2 selected" still up | Nothing selected and no island in focus after Exit, as before the walk-through |
+| (the report) no way back to the whole world but the menu | A Center & Fit button at the board's bottom right: what is shown, framed clear of the pills, the key, the minimap and the bar |
+
+| Item | Commit | Evidence |
+| :-- | :-- | :-- |
+| 0 · cards measured | 7086bab | The island card is a presentation; `open_ui island.<key>` pins it; the harness measured every card in sight (table above). |
+| A1–A4 · QA4-04 | a9aa953 | Solver tests: below first, flip above, chrome never covered, near beats far, its own island avoided before others, the safe area hard on both axes, hysteresis. On screen: every card whole and clear. |
+| B1, B2 · QA4-05 | 8ee455d | The box lands inside the free part of the view (orthographic and perspective); Home, F (nothing selected), `camera_reset`, `navigate_to "home"` and the button give one pose; it follows the islands when they move. |
+| C1 · QA4-01 | 3ee9216 | Exit: nothing selected and no focus, as before; what the person had selected comes back; Keep keeps. |
+| C2 · QA4-02 | eeb9225 | `open_ui "Selection"` presses the pill and shows the list; `close_ui` closes it (a real window, in-process). |
+| C3 · QA4-03 | daca846 | Two heights, two marks; "top of 2", "2nd of 3 from the top"; the `tier` in `get_current_view`. |
+| D · X-1, harness isolation | 585f509 | A window capture waits for the cards to lie flat; a harness run's app and bridge use their own MCP folder. |
+| D · the suite's sidecar | 0d75703 | The whole suite leaves the person's MCP socket file as it was. |
+
+**Decisions, as taken:** §8's four defaults, as written.
+
+**Where the build differs from the plan, and why — every one:**
+- **A3:** "covering a little of another island beats crossing the board" took weights, not a rule: a point of distance
+  costs 25, a square point of another island 0.03, of its own 0.06. With its own island in focus and filling the view,
+  covering some of it is unavoidable, and a card may still sit 120–230 pt away; most sit within 20 pt of the pill.
+- **A2:** a pinned card is never taller than the free band between the board's top and bottom chrome (found in the
+  final run, in a shorter window: a card as tall as the board could only sit on the walk-through bar); its lower part
+  scrolls. The card is placed at its measured size with 6 % of room for its 3-D lean (it draws slightly beyond its
+  layout box). `ViewThatFits` was tried for the scrolling lower part and dropped: a scroll view takes all the room it
+  is offered, so every card became as tall as the board — the lower part is measured instead, and scrolls only when
+  it must.
+- **B1:** the board's room (its bounds and its controls' frames) became one function shared by the cards and the fit
+  (`AppModel.boardRoom`); `navigate_to "home"` joined the fit too (it mirrored the menu item). The menu item is now
+  "Center & Fit" (it was "Home").
+- **D, X-1:** fixed by flattening the cards for one redraw while `capture_view` draws (about 80 ms of flat cards on
+  screen during an assistant's capture), with an image tool that may wait (`VerbinalTool.liveRich`).
+- **Found and fixed along the way, not in the plan:**
+  - **The harness took over the person's assistants' MCP socket file** (one shared file): during a run their Claude
+    Desktop bridges could reach the throwaway app, and after it the file pointed at a dead socket. A run now keeps to
+    its own folder (`VERBINAL_MCP_DIR`, development builds only). The file on this machine was put back by hand.
+  - **The test suite deleted that file on every run** (a round-trip test wrote and cleared the real one), cutting a
+    running app off from its assistants — the pre-push gate included. It now uses its own folder.
+  - The key's tag and frame were its fold button's (X-2) — fixed in A1.
 
 ### Phase 0 — measured before any fix (2026-12-04)
 
