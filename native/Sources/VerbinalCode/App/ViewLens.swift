@@ -35,6 +35,8 @@ struct ViewLens: Equatable {
         let basesMode: Bool
         let gitGlow: GitGlowStyle
         let visibleTiers: Set<Tier>   // X-2: a view that hid the underground (set_tier_visibility) gives it back on Exit
+        let selection: Set<String>    // QA4-01: a step's highlights stayed selected after Exit…
+        let focus: String?            // …and a step's island stayed in focus, the others dimmed
     }
 }
 
@@ -51,7 +53,7 @@ extension AppModel {
         lens = ViewLens(title: title, startedAt: now, snapshot: .init(
             overlay: overlay, legend: legend, sprays: sprays, notes: notes, madeBy: madeBy, showLinks: showLinks,
             hiddenLinkKinds: hiddenLinkKinds, viewMode: viewMode, basesMode: basesMode, gitGlow: gitGlow,
-            visibleTiers: visibleTiers))
+            visibleTiers: visibleTiers, selection: selection, focus: activePlateModule))
         projectStore.holdingWrites = true
         return true
     }
@@ -74,6 +76,9 @@ extension AppModel {
             if basesMode != s.basesMode { setBasesMode(s.basesMode) }
             gitGlow = s.gitGlow
             if visibleTiers != s.visibleTiers { visibleTiers = s.visibleTiers }
+            // What was selected and in focus before the view (QA4-01); the file open in the Code tab stays (decision 2).
+            if selection != s.selection { selection = s.selection }
+            if activePlateModule != s.focus { activePlateModule = s.focus }
             boardHistory.truncate(to: historyLensDepth)   // Exit: the view's steps go with it, and Exit itself is none
             historyBaseline = authoredState
         }

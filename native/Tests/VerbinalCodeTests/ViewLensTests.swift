@@ -62,6 +62,31 @@ final class ViewLensTests: XCTestCase {
         XCTAssertFalse(m.visibleTiers.contains(.sky), "Exit restores the person's own choice, not 'everything on'")
     }
 
+    // QA4-01: Exit left a step's two highlights selected — and its island in focus, the others dimmed.
+    func testExitPutsBackWhatWasSelectedAndInFocus() {
+        let m = model()
+        m.setBasesMode(true)
+        let island = m.islandKeys.first!
+        m.selection = []; m.activePlateModule = nil
+        m.beginLens(title: "A walk-through")
+        m.selection = ["file:a/x.swift", "file:b/y.swift"]
+        m.activePlateModule = island
+        m.endLens(keep: false)
+        XCTAssertTrue(m.selection.isEmpty, "nothing selected, as before")
+        XCTAssertNil(m.activePlateModule, "no island in focus, nothing dimmed")
+        // …and what the person had selected before is theirs again.
+        m.selection = ["file:a/x.swift"]
+        m.beginLens(title: "Another")
+        m.selection = ["file:b/y.swift"]
+        m.endLens(keep: false)
+        XCTAssertEqual(m.selection, ["file:a/x.swift"])
+        // Keep keeps what is on the board.
+        m.beginLens(title: "Kept")
+        m.selection = ["file:b/y.swift"]
+        m.endLens(keep: true)
+        XCTAssertEqual(m.selection, ["file:b/y.swift"])
+    }
+
     func testKeepSavesWhatThePersonSees() {
         let m = model()
         m.beginLens(title: "Keep me")
