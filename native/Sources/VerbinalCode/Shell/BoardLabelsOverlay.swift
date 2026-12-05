@@ -18,6 +18,8 @@ struct BoardLabelsOverlay: View {
     var onPinIsland: (String) -> Void = { _ in }
     /// The pointer is over an island's pill (nil: it left): show its card, as hovering its plate does.
     var onHoverIsland: (String?) -> Void = { _ in }
+    /// A blueprint wire's midpoint pill was clicked: open the inline wire editor.
+    var onSelectBlueprintEdge: (String) -> Void = { _ in }
 
     var body: some View {
         let lit = Self.stepIslands(model)
@@ -42,7 +44,8 @@ struct BoardLabelsOverlay: View {
         }
     }
 
-    /// A name: read-only, never taking a click meant for the board — except an island's pill, which opens its card.
+    /// A name: read-only, never taking a click meant for the board — except an island's pill (opens its card) and a
+    /// blueprint wire's pill (opens the inline wire editor to rename, change kind, or disconnect).
     @ViewBuilder private func label(_ a: BoardLabelAnchor, faded: Bool) -> some View {
         if a.kind == .island {
             let key = Self.islandKey(a)
@@ -52,9 +55,20 @@ struct BoardLabelsOverlay: View {
                 .onHover { inside in onHoverIsland(inside ? key : nil) }
                 .help("\(a.text) — click for its card")
                 .pointable("island.\(key)", opens: "Island Card")   // open_ui pins its card, as the click does (QA4 phase 0)
+        } else if a.kind == .flow, let edgeID = Self.blueprintEdgeID(a) {
+            if model.blueprintEditingEdge != edgeID {
+                Button { onSelectBlueprintEdge(edgeID) } label: { Self.pill(a, interactiveWire: true) }
+                    .buttonStyle(.plain)
+                    .help("Edit wire — rename what travels, change kind, or disconnect")
+                    .pointable("blueprint.wire.\(edgeID)", opens: "Wire Editor")
+            }
         } else {
             Self.pill(a).allowsHitTesting(false)
         }
+    }
+
+    static func blueprintEdgeID(_ a: BoardLabelAnchor) -> String? {
+        a.id.hasPrefix("bpwire:") ? String(a.id.dropFirst(7)) : nil
     }
 
     /// Under a walk-through's spotlight, the step's own islands are named before the others (they win a contested spot).
@@ -98,10 +112,13 @@ struct BoardLabelsOverlay: View {
                                  })
     }
 
-    @ViewBuilder static func pill(_ a: BoardLabelAnchor) -> some View {
+    @ViewBuilder static func pill(_ a: BoardLabelAnchor, interactiveWire: Bool = false) -> some View {
+        let unnamedWire = interactiveWire && a.text == "name wire…"
+        let wireBg: Color = a.tint.map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? .accentColor
         HStack(spacing: 4) {
             switch a.kind {
-            case .flow: Image(systemName: "arrow.right.circle.fill").accessibilityHidden(true)
+            case .flow:
+                Image(systemName: unnamedWire ? "pencil.circle" : "arrow.right.circle.fill").accessibilityHidden(true)
             case .island:   // the island's own colour, and a red mark when it reaches where a rule forbids
                 Circle().fill(a.tint.map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? .gray)
                     .frame(width: 8, height: 8)
@@ -113,16 +130,28 @@ struct BoardLabelsOverlay: View {
             case .package: Image(systemName: "shippingbox").accessibilityHidden(true)
             case .file: EmptyView()
             }
-            Text(a.kind == .flow ? FlowText.styled(a.text) : AttributedString(a.text)).lineLimit(1)   // a hop's `name` as code
+            Text(a.kind == .flow && !unnamedWire ? FlowText.styled(a.text) : AttributedString(a.text))
+                .italic(unnamedWire)
+                .lineLimit(1)   // a hop's `name` as code
             if let d = a.detail {
                 Text("· " + d).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
             }
         }
         .font(.system(size: 11, weight: .semibold, design: .rounded))
-        .foregroundStyle(a.kind == .file ? Color.white : Color.white.opacity(0.9))
+        .foregroundStyle(unnamedWire ? Color.white.opacity(0.75) : (a.kind == .file ? Color.white : Color.white.opacity(0.92)))
         .padding(.horizontal, 7).frame(height: 19)
-        .background(a.kind == .flow ? AnyShapeStyle(Color.accentColor.opacity(0.85)) : AnyShapeStyle(.black.opacity(a.kind == .file ? 0.5 : 0.62)),
-                    in: Capsule())
+        .background(
+            interactiveWire
+                ? AnyShapeStyle(unnamedWire ? Color.black.opacity(0.55) : wireBg.opacity(0.84))
+                : (a.kind == .flow ? AnyShapeStyle(Color.accentColor.opacity(0.85)) : AnyShapeStyle(.black.opacity(a.kind == .file ? 0.5 : 0.62))),
+            in: Capsule()
+        )
+        .overlay {
+            if interactiveWire {
+                Capsule().strokeBorder(unnamedWire ? wireBg.opacity(0.65) : Color.white.opacity(0.28),
+                                       style: StrokeStyle(lineWidth: 1, dash: unnamedWire ? [3, 2] : []))
+            }
+        }
         .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken(a))
@@ -133,7 +162,11 @@ struct BoardLabelsOverlay: View {
         switch a.kind {
         case .channel: return "\(a.text) channel"
         case .package: return "\(a.text) package"
-        case .flow: return "\(FlowText.plain(a.text)) travels here"
+        case .flow:
+            if blueprintEdgeID(a) != nil {
+                return a.text == "name wire…" ? "Unnamed wire — click to edit" : "\(FlowText.plain(a.text)) wire — click to edit"
+            }
+            return "\(FlowText.plain(a.text)) travels here"
         case .file: return a.text
         case .island:
             var t = a.text

@@ -66,6 +66,19 @@ extension AppModel {
         }
     }
 
+    /// True when the repo holds at least one real file outside excluded dirs and root dotfiles (like `.gitignore`).
+    /// Fresh architecture projects created by `GitInit` have only `.gitignore`, `.verbinal-code/`, and `spec/` — so
+    /// defaulting to `.blueprint` keeps a stray `·root` slab from cluttering an empty architecture canvas.
+    static func hasUserCodeFiles(_ files: [FileEntry], excludedDirs: Set<String>) -> Bool {
+        files.contains { f in
+            let p = f.path
+            let parts = p.split(separator: "/")
+            if parts.contains(where: { $0.hasPrefix(".") }) { return false }
+            if excludedDirs.contains(where: { p == $0 || p.hasPrefix($0 + "/") }) { return false }
+            return true
+        }
+    }
+
     /// Reads `.verbinal-code/architecture.json` (on load, and when it changes on disk): its blueprint is adopted and
     /// projected; a broken file is reported and the blueprint on the board kept (Norman: visible, not silent).
     func loadBlueprintFromRepo(announce: Bool = false) {
@@ -75,12 +88,27 @@ extension AppModel {
         blueprintProblem = file.problem
         if let p = file.problem { flashInfo("The blueprint file can’t be read: \(p)"); return }
         let graph = file.graph?.canonical
-        guard graph != blueprint else { reprojectBlueprint(); return }   // a role's file changed: its colour, its caption
+        let pickDefaultLayer = {
+            guard !announce else { return }
+            if graph != nil, let files = self.repo?.files {
+                self.blueprintLayer = Self.hasUserCodeFiles(files, excludedDirs: self.overlay.excludedDirs) ? .both : .blueprint
+            } else {
+                self.blueprintLayer = .both
+            }
+        }
+        guard graph != blueprint else { pickDefaultLayer(); reprojectBlueprint(); return }   // a role's file changed: its colour, its caption
         let adopt = {
             self.blueprintLoading = true
             self.blueprint = graph
             self.blueprintLoading = false
+            if !announce {
+                self.blueprintWiringFrom = nil
+                self.blueprintLabelPrompt = nil
+                self.blueprintEditingEdge = nil
+                self.boardPointerPoint = nil
+            }
             if graph != nil, !self.basesMode { self.setBasesMode(true) }
+            pickDefaultLayer()
             self.reprojectBlueprint()
         }
         if announce {
@@ -90,15 +118,48 @@ extension AppModel {
         }
     }
 
-    /// The ghosts the board draws: one per planned part whose slab holds no code yet.
+    /// Each part's lifecycle, its code and its broken rules — the verifier over the live code (per board version).
+    var blueprintStates: [String: BlueprintVerifier.State] {
+        blueprintStatesMemo.value(at: sceneVersion) {
+            guard let g = blueprint else { return [:] }
+            let breaks = ruleBreaks().map { b in
+                BlueprintVerifier.Break(from: BlueprintProjection.nodeID(ofSlab: b.from) ?? islandDisplayName(b.from),
+                                        to: BlueprintProjection.nodeID(ofSlab: b.to) ?? islandDisplayName(b.to),
+                                        why: b.rule.flatMap(\.why) ?? "no rule allows it",
+                                        files: b.files.prefix(8).map { "\($0.from) → \($0.to)" })
+            }
+            let part = basesMode ? effectivePartition : nil
+            let tests = part.map { BlueprintVerifier.testCounts(keyByFile: $0.keyByFile, edges: directedFileEdges) } ?? [:]
+            return BlueprintVerifier.verify(g, fileCount: part?.slabFileCount ?? [:], testCount: tests, breaks: breaks,
+                                            lint: BlueprintLinter.lint(g, catalog: shapeCatalog))
+        }
+    }
+
+    /// Clears `building` on any part whose slab now holds code (Phase 6 / R3) — the ghost has landed.
+    /// Runs at the end of live analysis and file-watcher updates, never during History time-travel.
+    func clearLandedBlueprintBuilding() {
+        guard var g = blueprint, basesMode else { return }
+        let counts = effectivePartition.slabFileCount
+        var changed = false
+        for i in g.nodes.indices where g.nodes[i].building {
+            if (counts[BlueprintProjection.slabID(g.nodes[i].id)] ?? 0) > 0 {
+                g.nodes[i].building = false
+                changed = true
+            }
+        }
+        guard changed else { return }
+        blueprint = g.canonical
+    }
+
+    /// The ghosts the board draws: a part still planned, or being built (it breathes) — code that stands there is the solid.
     var blueprintShellsForBuild: [String: BlueprintShell] {
         guard let g = blueprint, basesMode, blueprintLayer != .code else { return [:] }
         let catalog = shapeCatalog
-        let counts = effectivePartition.slabFileCount
+        let states = blueprintStates
         var out: [String: BlueprintShell] = [:]
         for n in g.nodes {
             let key = BlueprintProjection.slabID(n.id)
-            guard (counts[key] ?? 0) == 0, let role = catalog[n.shapeID] else { continue }
+            guard let life = states[n.id]?.lifecycle, life == .planned || life == .building, let role = catalog[n.shapeID] else { continue }
             out[key] = BlueprintShell(shape: role.shapeClass ?? .prism,
                                       color: BoardLayout.parseHexColor(role.color) ?? SIMD3(0.8, 0.8, 0.8),
                                       building: n.building)
@@ -148,22 +209,84 @@ extension AppModel {
 extension AppModel {
     var blueprintActions: AppActions { AppActions(model: self) }
 
-    /// The dock: a new part of this role, named for it, its card opened so its intent is the next thing written.
-    @discardableResult
-    func addBlueprintPart(_ shapeID: String) -> String {
-        let role = shapeCatalog[shapeID]
-        let base = role?.displayName ?? shapeID
+    /// Next unused human name for a new part of role `shapeID` ("Entry", "Entry 2", …).
+    func nextBlueprintPartName(for shapeID: String) -> String {
+        let base = shapeCatalog[shapeID]?.displayName ?? shapeID
         let taken = Set(blueprint?.nodes.map(\.name) ?? [])
         var name = base, n = 2
         while taken.contains(name) { name = "\(base) \(n)"; n += 1 }
+        return name
+    }
+
+    /// The dock: a new part of this role, named for it, its card opened so its intent is the next thing written.
+    @discardableResult
+    func addBlueprintPart(_ shapeID: String) -> String {
+        let name = nextBlueprintPartName(for: shapeID)
         let before = Set(blueprint?.nodes.map(\.id) ?? [])
         let r = blueprintActions.addBlueprintNode(["shapeID": shapeID, "name": name])
         if let added = blueprint?.nodes.first(where: { !before.contains($0.id) }) { blueprintPinRequest = BlueprintProjection.slabID(added.id) }
         return r
     }
 
-    func startWiring(from nodeID: String) { blueprintWiringFrom = nodeID; blueprintLabelPrompt = nil }
+    /// 1-click chain building (from a part's `+` handle): add a new part of role `shapeID` directly to the right of
+    /// `sourceID` and wire `sourceID → newPart` in one undoable turn, then prompt for what travels on the wire.
+    @discardableResult
+    func addAndConnectBlueprintPart(from sourceID: String, shapeID: String) -> String {
+        guard blueprint?.node(sourceID) != nil else { return ToolOutcome.fail("no part “\(sourceID)”") }
+        let name = nextBlueprintPartName(for: shapeID)
+        let beforeNodes = Set(blueprint?.nodes.map(\.id) ?? [])
+        let addResult = blueprintActions.addBlueprintNode(["shapeID": shapeID, "name": name])
+        guard !ToolOutcome.isFailure(addResult),
+              let added = blueprint?.nodes.first(where: { !beforeNodes.contains($0.id) }) else {
+            if ToolOutcome.isFailure(addResult) { flashInfo(String(addResult.dropFirst(ToolOutcome.failureMark.count))) }
+            return addResult
+        }
+        // Position the newly chained part neatly to the right of its source (nudging into the next lane if occupied).
+        let srcSlabID = BlueprintProjection.slabID(sourceID)
+        let newSlabID = BlueprintProjection.slabID(added.id)
+        if let srcSlab = overlay.slabs.first(where: { $0.id == srcSlabID }),
+           let sx = srcSlab.centerX,
+           let idx = overlay.slabs.firstIndex(where: { $0.id == newSlabID }) {
+            let sz = srcSlab.centerZ ?? 0
+            var spot = SIMD2<Float>(sx + BlueprintProjection.spacing, sz)
+            let others = overlay.slabs.filter { $0.id != newSlabID && $0.centerX != nil }
+            while others.contains(where: { simd_distance(SIMD2($0.centerX!, $0.centerZ ?? 0), spot) < BlueprintProjection.spacing * 0.7 }) {
+                spot.y += BlueprintProjection.laneGap
+            }
+            overlay.slabs[idx].centerX = spot.x
+            overlay.slabs[idx].centerZ = spot.y
+            overlay.slabs[idx].placed = true
+            overlayChanged()
+        }
+        let wireResult = connectBlueprintPart(from: sourceID, to: added.id)
+        selectPicked(.base(newSlabID), additive: false)
+        return wireResult
+    }
+
+    func startWiring(from nodeID: String) {
+        blueprintWiringFrom = nodeID
+        blueprintLabelPrompt = nil
+        blueprintEditingEdge = nil
+    }
     func cancelWiring() { blueprintWiringFrom = nil }
+
+    /// Direct connection between two blueprint parts — shared by click-to-wire, drag-to-wire, and the `+` quick menu
+    /// (every path runs through `blueprintActions.connectBlueprintNodes`).
+    @discardableResult
+    func connectBlueprintPart(from: String, to: String, kind: BlueprintEdge.Kind? = nil) -> String {
+        blueprintWiringFrom = nil
+        blueprintEditingEdge = nil
+        let before = Set(blueprint?.edges.map(\.id) ?? [])
+        var args: [String: Any] = ["from": from, "to": to]
+        if let kind { args["kind"] = kind.rawValue }
+        let r = blueprintActions.connectBlueprintNodes(args)
+        if ToolOutcome.isFailure(r) {
+            flashInfo(String(r.dropFirst(ToolOutcome.failureMark.count)))
+        } else if let e = blueprint?.edges.first(where: { !before.contains($0.id) }) {
+            blueprintLabelPrompt = e.id
+        }
+        return r
+    }
 
     /// The second click of a wire: connect, then ask what travels on it. A click on anything but a part cancels.
     @discardableResult
@@ -171,17 +294,21 @@ extension AppModel {
         guard let from = blueprintWiringFrom else { return nil }
         blueprintWiringFrom = nil
         guard let key, let to = BlueprintProjection.nodeID(ofSlab: key) else { return nil }
-        let before = Set(blueprint?.edges.map(\.id) ?? [])
-        let r = blueprintActions.connectBlueprintNodes(["from": from, "to": to])
-        if ToolOutcome.isFailure(r) { flashInfo(String(r.dropFirst(ToolOutcome.failureMark.count))) }
-        else if let e = blueprint?.edges.first(where: { !before.contains($0.id) }) { blueprintLabelPrompt = e.id }
-        return r
+        return connectBlueprintPart(from: from, to: to)
     }
 
-    /// The part's state as the card and the list say it — until Phase 6's verifier: planned, being built, has code.
-    func blueprintStatus(_ nodeID: String) -> String {
-        guard let n = blueprint?.node(nodeID) else { return "" }
-        if n.building { return "BUILDING" }
-        return (effectivePartition.slabFileCount[BlueprintProjection.slabID(nodeID)] ?? 0) > 0 ? "HAS CODE" : "PLANNED"
+    /// The part's lifecycle as the card and the list say it.
+    func blueprintStatus(_ nodeID: String) -> String { blueprintStates[nodeID]?.lifecycle.label ?? "" }
+
+    /// "Play as walk-through" (spec page 06 §3.3): the first flow that passes through this part, else the whole chain.
+    func playBlueprintWalkThrough(through nodeID: String) -> String {
+        guard let g = blueprint else { return ToolOutcome.fail("there is no blueprint") }
+        let c = BlueprintCompileContext(g, catalog: shapeCatalog)
+        let slab = BlueprintProjection.slabID(nodeID)
+        let spec = FlowDeriver.flows(c).first { $0.spec.steps.contains { $0.focus == slab } }?.spec ?? FlowDeriver.wholeChain(c)
+        guard let data = try? JSONEncoder().encode(spec), let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return ToolOutcome.fail("the walk-through couldn't be made")
+        }
+        return blueprintActions.presentCodeFlow(dict)
     }
 }

@@ -117,19 +117,32 @@ extension AppModel {
 // MARK: - shown or hidden (C5)
 
 extension AppModel {
-    /// The islands off the board now: those hidden one by one, and — with "Show slabs only" — every island no slab
-    /// claims. Island mode only. Laid out still (BoardScene.hiding), so showing them again moves nothing.
-    var hiddenIslandsForBuild: Set<String> {
+    /// Islands the person explicitly hid (one by one, or via "Show slabs only") — the exact set `showAllIslands()`
+    /// restores, and what `HiddenIslandsPill` counts so the Blueprint layer toggle never triggers a broken "Show all" pill.
+    var userHiddenIslands: Set<String> {
         guard basesMode else { return [] }
         let onBoard = Set(effectivePartition.keyByFile.values)
         var hidden = overlay.hiddenIslands.intersection(onBoard.union(overlay.slabs.map(\.id)))
         if overlay.slabsOnly { hidden.formUnion(onBoard.filter { !$0.isSlabKey }) }
-        if blueprint != nil, blueprintLayer == .blueprint {   // the plan alone: every island that is not a part
-            hidden.formUnion(onBoard.union(overlay.slabs.map(\.id)).filter { BlueprintProjection.nodeID(ofSlab: $0) == nil })
-        }
         return hidden
     }
-    /// How many files are off the board with them — what the status pill and the Slabs panel say.
+    /// Non-blueprint islands intentionally filtered out by the dock's `Blueprint` layer toggle.
+    var blueprintLayerHiddenIslands: Set<String> {
+        guard basesMode, blueprint != nil, blueprintLayer == .blueprint else { return [] }
+        let onBoard = Set(effectivePartition.keyByFile.values)
+        return onBoard.union(overlay.slabs.map(\.id)).filter { BlueprintProjection.nodeID(ofSlab: $0) == nil }
+    }
+    /// All islands off the board now: user-hidden islands plus those stepped aside by the `Blueprint` layer.
+    var hiddenIslandsForBuild: Set<String> {
+        userHiddenIslands.union(blueprintLayerHiddenIslands)
+    }
+    /// How many files are off the board in user-hidden islands — what `HiddenIslandsPill` says.
+    var userHiddenFileCount: Int {
+        let hidden = userHiddenIslands
+        guard !hidden.isEmpty else { return 0 }
+        return effectivePartition.keyByFile.values.filter(hidden.contains).count
+    }
+    /// How many files are off the board in all hidden islands.
     var hiddenFileCount: Int {
         let hidden = hiddenIslandsForBuild
         guard !hidden.isEmpty else { return 0 }
@@ -244,10 +257,22 @@ extension AppModel {
         }
         let colors = slabColorsForBuild
         let breaking = Set(ruleBreaks().map(\.from))   // the island that reaches where it shouldn't
+        let bp = blueprint
+        let catalog = bp != nil ? shapeCatalog : nil
         var out: [String: BoardLabels.IslandInfo] = [:]
         for key in keys {
-            out[key] = .init(name: islandDisplayName(key), files: count[key] ?? 0, loc: loc[key] ?? 0,
-                             color: colors[key] ?? Glossary.districtColor(key), breaks: breaking.contains(key))
+            let files = count[key] ?? 0
+            if let nodeID = BlueprintProjection.nodeID(ofSlab: key), let n = bp?.node(nodeID) {
+                let glyph = catalog?[n.shapeID]?.glyph2D
+                let label = glyph.map { "\($0) \(n.name)" } ?? n.name
+                let status: String? = files == 0 ? (n.building ? "Building…" : "Planned") : nil
+                out[key] = .init(name: label, files: files, loc: loc[key] ?? 0,
+                                 color: colors[key] ?? Glossary.districtColor(key), breaks: breaking.contains(key),
+                                 statusDetail: status)
+            } else {
+                out[key] = .init(name: islandDisplayName(key), files: files, loc: loc[key] ?? 0,
+                                 color: colors[key] ?? Glossary.districtColor(key), breaks: breaking.contains(key))
+            }
         }
         return out
     }

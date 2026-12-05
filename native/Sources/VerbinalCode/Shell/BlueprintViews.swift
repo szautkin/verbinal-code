@@ -51,11 +51,12 @@ struct ShapeDock: View {
                 model.flashInfo(ToolOutcome.isFailure(r) ? String(r.dropFirst(ToolOutcome.failureMark.count)) : r.components(separatedBy: "\n").first ?? r)
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: errors > 0 ? "xmark.octagon" : (diags.isEmpty ? "checkmark.seal" : "exclamationmark.triangle"))
+                    Image(systemName: errors > 0 ? "xmark.octagon" : (diags.isEmpty ? "checkmark.seal" : "sparkles"))
+                        .foregroundStyle(errors > 0 ? Color.red : (diags.isEmpty ? Color.green : Color(red: 0.95, green: 0.78, blue: 0.40)))
                     Text("Compile")
-                    if !diags.isEmpty { Text("\(diags.count)").font(.system(size: 10, weight: .bold)).monospacedDigit() }
+                    if !diags.isEmpty { Text("\(diags.count)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(.secondary) }
                 }
-                .foregroundStyle(errors > 0 ? Color.red : (diags.isEmpty ? Color.green : Color.orange))
+                .foregroundStyle(errors > 0 ? Color.red : (diags.isEmpty ? Color.green : Color.white.opacity(0.9)))
             }
             .buttonStyle(.plain)
             .help(errors > 0 ? "Fix the errors first — the Blueprint pill lists them"
@@ -84,11 +85,14 @@ struct BlueprintPill: View {
     var body: some View {
         if let g = model.blueprint {
             let diags = model.blueprintDiagnostics
-            let withCode = g.nodes.filter { model.blueprintStatus($0.id) == "HAS CODE" }.count
-            let text = "Blueprint · \(g.nodes.count) part\(g.nodes.count == 1 ? "" : "s") · \(withCode) with code" + (diags.isEmpty ? " · ✓" : " · ⚠ \(diags.count)")
+            let states = model.blueprintStates
+            let built = states.values.filter { $0.lifecycle == .implemented || $0.lifecycle == .verified }.count
+            let breaks = states.values.reduce(0) { $0 + $1.breaks.count }
+            let text = "Blueprint · \(g.nodes.count) part\(g.nodes.count == 1 ? "" : "s") · \(built) built"
+                + (breaks > 0 ? " · ⛔︎ \(breaks) broken rule\(breaks == 1 ? "" : "s")" : "") + (diags.isEmpty ? " · ✓" : " · ⚠ \(diags.count)")
             Button { open.toggle() } label: {
                 BoardStatusPills.pill(text, icon: "square.on.square.dashed",
-                                      tint: diags.contains { $0.severity == .error } ? .red : (diags.isEmpty ? Color(red: 0.55, green: 0.85, blue: 1.0) : .orange), opens: true)
+                                      tint: diags.contains { $0.severity == .error } || breaks > 0 ? .red : Color(red: 0.55, green: 0.85, blue: 1.0), opens: true)
             }
             .buttonStyle(.plain)
             .help("The blueprint — its gaps and its parts")
@@ -176,19 +180,25 @@ struct BlueprintWiringBanner: View {
 struct BlueprintLabelPrompt: View {
     @ObservedObject var model: AppModel
     @State private var label = ""
+    @FocusState private var focused: Bool
     var body: some View {
         if let id = model.blueprintLabelPrompt, let e = model.blueprint?.edge(id) {
+            let fromName = model.blueprint?.node(e.from)?.name ?? e.from
+            let toName = model.blueprint?.node(e.to)?.name ?? e.to
             HStack(spacing: 8) {
-                Text("What travels from \(e.from) to \(e.to)?").font(.system(size: 12, weight: .semibold))
+                Text("What travels from \(fromName) → \(toName)?").font(.system(size: 12, weight: .semibold))
                 TextField("e.g. SignupRequest", text: $label).textFieldStyle(.roundedBorder).frame(width: 180)
+                    .focused($focused)
                     .onSubmit(save)
                     .pointable("blueprint.wireLabel")
                 Button("Done", action: save).keyboardShortcut(.defaultAction)
                 Button("Later") { model.blueprintLabelPrompt = nil }
             }
             .padding(10)
-            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
-            .onChange(of: id) { _, _ in label = "" }
+            .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.16)))
+            .onAppear { label = e.label; focused = true }
+            .onChange(of: id) { _, _ in label = model.blueprint?.edge(id)?.label ?? ""; focused = true }
         }
     }
     private func save() {
@@ -262,6 +272,16 @@ enum BlueprintCardText {
     static func lines(_ text: String) -> [String] {
         text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
+    /// Comma- or newline-separated repo-relative folders/files for `boundPaths`.
+    static func paths(from text: String) -> [String] {
+        text.split { $0 == "," || $0.isNewline }
+            .map { var p = $0.trimmingCharacters(in: .whitespaces)
+                while p.hasPrefix("./") { p.removeFirst(2) }
+                while p.hasSuffix("/") { p.removeLast() }
+                return p
+            }
+            .filter { !$0.isEmpty }
+    }
 }
 
 /// One planned part (spec page 06 §3.3): what it is, what to build (always open), its contracts, its role's discipline,
@@ -276,42 +296,50 @@ struct BlueprintCard: View {
         if let n = model.blueprint?.node(nodeID) {
             let role = model.shapeCatalog[n.shapeID]
             let tint = Color(hex: role?.color ?? "")
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 9) {
-                    header(n, role, tint)
-                    section("What to build") {
-                        CommitText(text: n.intent, placeholder: "In a sentence: what this part must do", editable: pinned, lines: 3) {
-                            update(["intent": $0])
-                        }
-                    }
-                    if pinned {
-                        DisclosureGroup("Contracts") { contracts(n) }.font(.caption.weight(.semibold))
-                        DisclosureGroup("Role discipline") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(role?.systemPrompt ?? "").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                                Text("For this part only").font(.caption2.weight(.semibold))
-                                CommitText(text: n.customSystemPrompt ?? "", placeholder: "Instructions added to the role's, for this part", editable: true, lines: 2) {
-                                    update(["customSystemPrompt": $0])
-                                }
+            let scrollMax = max(180, (roomHeight ?? 560) - (pinned ? 82 : 40))
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        header(n, role, tint)
+                        code(n)
+                        section("What to build") {
+                            CommitText(text: n.intent, placeholder: "In a sentence: what this part must do", editable: pinned, lines: 3) {
+                                update(["intent": $0])
                             }
-                        }.font(.caption.weight(.semibold))
-                        DisclosureGroup("PSL") {
-                            Text(PSLCompiler.module(n, BlueprintCompileContext(model.blueprint!, catalog: model.shapeCatalog)))
-                                .font(.system(size: 9.5, design: .monospaced)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }.font(.caption.weight(.semibold))
+                        }
+                        if pinned {
+                            DisclosureGroup("Contracts") { contracts(n) }.font(.caption.weight(.semibold))
+                            DisclosureGroup("Role discipline") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(role?.systemPrompt ?? "").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                    Text("For this part only").font(.caption2.weight(.semibold))
+                                    CommitText(text: n.customSystemPrompt ?? "", placeholder: "Instructions added to the role's, for this part", editable: true, lines: 2) {
+                                        update(["customSystemPrompt": $0])
+                                    }
+                                }
+                            }.font(.caption.weight(.semibold))
+                            DisclosureGroup("PSL") {
+                                Text(PSLCompiler.module(n, BlueprintCompileContext(model.blueprint!, catalog: model.shapeCatalog)))
+                                    .font(.system(size: 9.5, design: .monospaced)).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }.font(.caption.weight(.semibold))
+                        }
+                        gaps(n)
                     }
-                    gaps(n)
-                    if pinned { footer(n) }
+                    .padding(12)
                 }
-                .padding(12)
+                .frame(maxHeight: scrollMax)
+                .fixedSize(horizontal: false, vertical: true)
+                if pinned {
+                    Divider().overlay(Color.white.opacity(0.10))
+                    footer(n)
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                }
             }
             .frame(width: 330)
-            .frame(maxHeight: max(220, (roomHeight ?? 560) - 40))
-            .fixedSize(horizontal: false, vertical: true)
-            .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(0.6)))
+            .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(0.65)))
         }
     }
 
@@ -333,6 +361,33 @@ struct BlueprintCard: View {
                     Text(c).font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                }
+            }
+        }
+    }
+
+    /// Its code on the board, its bound folder(s), and any rule that code breaks — said where the eye already is.
+    @ViewBuilder private func code(_ n: BlueprintNode) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let st = model.blueprintStates[n.id] {
+                let testText = st.tests > 0 ? " · \(st.tests) test\(st.tests == 1 ? "" : "s")" : " · no tests yet"
+                let folder = n.boundPaths.isEmpty ? "" : " in \(n.boundPaths.joined(separator: ", "))"
+                Text(st.files == 0 ? (n.boundPaths.isEmpty ? "No code yet — set a folder below so code lands here" : "No code yet\(folder)")
+                     : "\(st.files) file\(st.files == 1 ? "" : "s")\(testText)\(folder)")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(st.breaks.enumerated()), id: \.offset) { _, b in
+                    Text("⛔︎ \(b.from) → \(b.to): \(b.why)" + (b.files.first.map { " — \($0)" } ?? ""))
+                        .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if pinned {
+                HStack(spacing: 6) {
+                    Text("Folder").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    CommitText(text: n.boundPaths.joined(separator: ", "),
+                               placeholder: "e.g. src/\(n.id)", editable: true, lines: 1, font: .caption) {
+                        update(["boundPaths": BlueprintCardText.paths(from: $0)])
+                    }
+                    .pointable("blueprintCard.boundPaths")
                 }
             }
         }
@@ -385,8 +440,14 @@ struct BlueprintCard: View {
         if !mine.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(mine.enumerated()), id: \.offset) { _, d in
-                    Text("\(d.severity == .error ? "⛔︎" : "⚠︎") \(d.message) — \(d.suggestion)").font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 4) {
+                        Text(d.severity == .error ? "⛔︎" : "⚠︎")
+                            .foregroundStyle(d.severity == .error ? Color.red : Color(red: 0.95, green: 0.75, blue: 0.35))
+                        Text("\(d.message) — \(d.suggestion)")
+                            .foregroundStyle(d.severity == .error ? Color.red : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.caption)
                 }
             }
         }
@@ -396,6 +457,10 @@ struct BlueprintCard: View {
         HStack(spacing: 8) {
             Button("Connect →") { model.startWiring(from: n.id) }.pointable("blueprintCard.connect")
                 .help("Wire this part to the one it hands on to: click it next")
+            Button("Play") {
+                let r = model.playBlueprintWalkThrough(through: n.id)
+                if ToolOutcome.isFailure(r) { model.flashInfo(String(r.dropFirst(ToolOutcome.failureMark.count))) }
+            }.pointable("blueprintCard.play").help("Play the walk-through this part is in")
             Button("Open .psl") {
                 if let root = model.repo?.root, FileManager.default.fileExists(atPath: root + "/spec/modules/\(n.id).psl") {
                     _ = model.blueprintActions.openFile("spec/modules/\(n.id).psl")

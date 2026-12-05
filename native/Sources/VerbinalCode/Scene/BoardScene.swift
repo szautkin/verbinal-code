@@ -403,6 +403,7 @@ enum BoardScene {
                            hubBases: r.hubBases, dimmedBases: r.dimmedBases,
                            waterNames: r.waterNames,
                            tilted: Set(r.rotations.filter { $0.value.act(SIMD3<Float>(0, 1, 0)).y < 0.999 }.keys),
+                           ghostSlabs: Set(r.blueprintShells.keys),
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
@@ -964,6 +965,7 @@ enum BoardScene {
                                        plateSubcaptions: [String: String],
                                        hubBases: Set<String> = [], dimmedBases: Set<String> = [],
                                        waterNames: Bool = true, tilted: Set<String> = [],
+                                       ghostSlabs: Set<String> = [],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow], packageLabels: inout [PackageLabel]) {
@@ -974,6 +976,16 @@ enum BoardScene {
             let pad: Float = Self.platePad
             let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
             let focused = focusedModule == mod
+            // Planned/building blueprint parts with no code yet stand as clean ghost silhouettes on a thin base ring
+            // (no heavy octagon stone slab until real files land in their folder). Keep a tight contact shadow so they
+            // feel anchored on their elevation tier; bounds, picks, focus, drag and pills all continue to work via the ghost.
+            if ghostSlabs.contains(mod) {
+                let elev = moduleElevation[mod] ?? 0
+                let gc = slabColor(mod) * (focused ? 0.28 : 0.16)
+                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(rect.centerX, elev - 0.14, rect.centerZ, min(rect.w, rect.d) * 0.34),
+                                            color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
+                continue
+            }
             // A clean, LIGHT slab (not a dark plate that swallows the view from a distance): the district hue
             // lifted toward a soft light grey, so plates read as bright surfaces. Selected pops brighter.
             // A USER-coloured slab keeps its colour VIVID (barely lifted) so it stands out from the muted

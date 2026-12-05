@@ -38,10 +38,7 @@ extension AppModel {
             if byHeight.count > 1 {
                 let tiers = byHeight.sorted(by: { $0.key > $1.key })
                 for (i, (y, keys)) in tiers.enumerated() {
-                    let shared = keys.map { Set(islandTags($0)) }.reduce(Set(islandTags(keys[0]))) { $0.intersection($1) }
-                    let names = keys.map(islandDisplayName).sorted()
-                    let what = !shared.isEmpty ? shared.sorted().joined(separator: ", ")
-                        : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : "")
+                    let what = heightTierDescription(for: keys)
                     out.append(.init(id: "height:\(y)", mark: .tier(level: i, of: tiers.count), color: SIMD3(0.75, 0.8, 1.0),
                                      label: "height \(y == y.rounded() ? String(Int(y)) : String(y))", means: what))
                 }
@@ -84,6 +81,35 @@ extension AppModel {
             out.append(.init(id: "collision", mark: .ring, color: SIMD3(1.0, 0.62, 0.12), label: "amber ring", means: "placed islands that collide"))
         }
         return out
+    }
+
+    /// Human-readable label for a height tier in `KEY`: hides internal blueprint projection tags (`blueprint`, `bp-*`,
+    /// raw node IDs) and summarizes blueprint-only tiers by their role display names (e.g. `Entry`, `Process, Decision`).
+    private func heightTierDescription(for keys: [String]) -> String {
+        func publicTags(_ key: String) -> Set<String> {
+            let bpNode = BlueprintProjection.nodeID(ofSlab: key)
+            return Set(islandTags(key).filter { tag in
+                tag != BlueprintProjection.tag && !tag.hasPrefix("bp-") && tag != bpNode
+            })
+        }
+        if let bp = blueprint, keys.allSatisfy({ BlueprintProjection.nodeID(ofSlab: $0) != nil }) {
+            let sharedCustom = keys.map(publicTags).reduce(publicTags(keys[0])) { $0.intersection($1) }
+            if !sharedCustom.isEmpty { return sharedCustom.sorted().joined(separator: ", ") }
+            let catalog = shapeCatalog
+            var seen = Set<String>(), roles: [String] = []
+            for key in keys.sorted() {
+                guard let nodeID = BlueprintProjection.nodeID(ofSlab: key), let n = bp.node(nodeID) else { continue }
+                let roleName = catalog[n.shapeID]?.displayName ?? n.shapeID.capitalized
+                if seen.insert(roleName).inserted { roles.append(roleName) }
+            }
+            if !roles.isEmpty {
+                return roles.prefix(3).joined(separator: ", ") + (roles.count > 3 ? " +\(roles.count - 3)" : "")
+            }
+        }
+        let shared = keys.map(publicTags).reduce(publicTags(keys[0])) { $0.intersection($1) }
+        if !shared.isEmpty { return shared.sorted().joined(separator: ", ") }
+        let names = keys.map(islandDisplayName).sorted()
+        return names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : "")
     }
 }
 

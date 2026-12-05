@@ -234,11 +234,16 @@ final class AppModel: ObservableObject {
     @Published var blueprintWiringFrom: String?
     /// The wire just drawn, waiting for what travels on it.
     @Published var blueprintLabelPrompt: String?
+    /// The blueprint wire currently open in the inline edge popover on the board.
+    @Published var blueprintEditingEdge: String?
+    /// Live pointer position in board-view points (used to draw a live rubber-band curve while wiring).
+    @Published var boardPointerPoint: CGPoint?
     /// Which layer the board shows: the planned parts, the code, or both together.
     @Published var blueprintLayer: BlueprintLayer = .both { didSet { if blueprintLayer != oldValue { sceneVersion += 1 } } }
     /// A part whose card should open (the dock just added it; the list was clicked) — the board pins it.
     @Published var blueprintPinRequest: String?
     @Published var blueprintDockFrame: CGRect?
+    var blueprintStatesMemo = Memoized<[String: BlueprintVerifier.State]>()   // per board version: the card and the pill ask often
 
     // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
     // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.
@@ -3353,6 +3358,7 @@ final class AppModel: ObservableObject {
                         self.externalRefs = snap.externalRefs
                         if let links { self.seedFederationLinks(links, resolvedFor: linkKey) }
                         self.sceneVersion += 1
+                        if live { self.clearLandedBlueprintBuilding() }
                         self.buildProgress = nil   // board composes immediately from the cache
                     }
                 })
@@ -3373,6 +3379,7 @@ final class AppModel: ObservableObject {
                     if let links { self.seedFederationLinks(links, resolvedFor: linkKey) }
                     self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)   // memory-capped watcher cache
                     self.sceneVersion += 1
+                    if live { self.clearLandedBlueprintBuilding() }
                     self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
                 }
             }
@@ -3505,6 +3512,7 @@ final class AppModel: ObservableObject {
                 self.lastChangedFiles = Array(touched)   // little devs visit the changed files
                 self.animateNextReveal = false
                 self.sceneVersion += 1
+                self.clearLandedBlueprintBuilding()
                 return true
             }
             // Keep the persisted snapshot in step with the live model so the next reopen stays warm —

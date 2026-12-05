@@ -58,20 +58,30 @@ enum FlowDeriver {
     static func slug(_ f: BlueprintFlow) -> String { "blueprint-" + f.id.replacingOccurrences(of: "_", with: "-") }
 
     static func flows(_ c: BlueprintCompileContext) -> [(slug: String, spec: CodeFlowSpec)] {
-        c.g.flows.map { f in
-            let steps = c.g.steps(of: f)
-            let specSteps = steps.compactMap { id -> CodeFlowSpec.Step? in
-                guard let n = c.byID[id] else { return nil }
-                let hops = c.outs(id).filter { steps.contains($0.to) }.map { e in
-                    CodeFlowSpec.Hop(from: BlueprintProjection.slabID(e.from), to: BlueprintProjection.slabID(e.to),
-                                     label: BlueprintNames.record(e), color: c.role(n)?.color)
-                }
-                let intent = n.intent.isEmpty ? "" : " — " + PSLCompiler.oneLine(n.intent)
-                return CodeFlowSpec.Step(title: n.name, caption: "\(c.glyph(n))\(intent)", focus: BlueprintProjection.slabID(id),
-                                         highlight: nil, openCode: nil, flow: hops.isEmpty ? nil : hops, changes: nil, camera: nil)
+        c.g.flows.map { f in (slug(f), steps(c.g.steps(of: f), title: f.name.isEmpty ? f.id : f.name, c)) }
+    }
+
+    static let lens = CodeFlowSpec.Lens(viewMode: nil, links: "flowOnly", slabs: nil, gitGlow: nil, spotlight: nil, slabsOnly: nil, changes: nil)
+
+    /// Every part in flow order — the walk-through of a blueprint with no named flow.
+    static func wholeChain(_ c: BlueprintCompileContext) -> CodeFlowSpec {
+        let f = BlueprintFlow(id: "whole_chain", name: c.g.project.name.isEmpty ? "The blueprint" : c.g.project.name, trigger: "", entry: "")
+        var spec = steps(c.flowOrder, title: f.name, c)
+        spec.title = f.name
+        return spec
+    }
+
+    private static func steps(_ ids: [String], title: String, _ c: BlueprintCompileContext) -> CodeFlowSpec {
+        let specSteps = ids.compactMap { id -> CodeFlowSpec.Step? in
+            guard let n = c.byID[id] else { return nil }
+            let hops = c.outs(id).filter { ids.contains($0.to) }.map { e in
+                CodeFlowSpec.Hop(from: BlueprintProjection.slabID(e.from), to: BlueprintProjection.slabID(e.to),
+                                 label: BlueprintNames.record(e), color: c.role(n)?.color)
             }
-            let lens = CodeFlowSpec.Lens(viewMode: nil, links: "flowOnly", slabs: nil, gitGlow: nil, spotlight: nil, slabsOnly: nil, changes: nil)
-            return (slug(f), CodeFlowSpec(title: f.name.isEmpty ? f.id : f.name, lens: lens, steps: specSteps))
+            let intent = n.intent.isEmpty ? "" : " — " + PSLCompiler.oneLine(n.intent)
+            return CodeFlowSpec.Step(title: n.name, caption: "\(c.glyph(n))\(intent)", focus: BlueprintProjection.slabID(id),
+                                     highlight: nil, openCode: nil, flow: hops.isEmpty ? nil : hops, changes: nil, camera: nil)
         }
+        return CodeFlowSpec(title: title, lens: lens, steps: specSteps)
     }
 }

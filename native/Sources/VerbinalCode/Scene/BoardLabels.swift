@@ -53,6 +53,7 @@ enum BoardLabels {
         var loc: Int
         var color: SIMD3<Float>
         var breaks = false
+        var statusDetail: String? = nil   // overrides "0 files · 0 LOC" on planned/building blueprint ghosts
     }
 
     /// One pill per island on the board, at its plate's front rim at the island's OWN height (B1, QA3-02: a name printed
@@ -64,7 +65,7 @@ enum BoardLabels {
             let top = c.y - 1.5   // plateCenters sit 1.5 above the plate's top
             return BoardLabelAnchor(id: "island:" + key, text: i.name, kind: .island,
                                     point: SIMD3(c.x, top + 0.3, c.z), size: max(r.w, r.d), weight: Float(i.files),
-                                    tint: i.color, detail: numbers(files: i.files, loc: i.loc), alert: i.breaks,
+                                    tint: i.color, detail: i.statusDetail ?? numbers(files: i.files, loc: i.loc), alert: i.breaks,
                                     rim: max(r.w, r.d) / 2)
         }
     }

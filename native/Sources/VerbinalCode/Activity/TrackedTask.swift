@@ -68,7 +68,9 @@ struct TrackedTask: Identifiable, Equatable, Sendable {
 
     var isFinished: Bool { progress != .running && progress != .paused }
     var isPaused: Bool { progress == .paused }
-    var wentWrong: Bool { progress == .failed || progress == .cancelled }
+    /// Only an actual failure counts toward the red `N failed` status-bar badge; superseded/cancelled loads
+    /// (e.g. switching projects mid-load) stay visible in the expanded list without crying wolf.
+    var wentWrong: Bool { progress == .failed }
 
     /// "120 of 288", or "120" while the total is not known; nil when it
     /// does not count.

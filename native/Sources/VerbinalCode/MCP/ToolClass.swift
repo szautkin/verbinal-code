@@ -172,7 +172,7 @@ enum ToolClass: Equatable, Sendable {
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",
             "list_paradigms", "list_projects", "get_current_project", "list_groups", "list_slabs", "list_bases",
             "list_skipped", "list_commits", "get_commit", "list_islands", "list_dependency_rules", "check_dependencies", "architecture_recipes",
-            "get_blueprint", "list_shape_catalog", "get_build_plan", "get_build_packet",
+            "get_blueprint", "list_shape_catalog", "get_build_plan", "get_build_packet", "verify_blueprint",
         ])
         set(.view, [
             "withdraw_proposal",

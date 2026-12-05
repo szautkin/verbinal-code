@@ -275,6 +275,8 @@ selected and framed with the island tools (`set_island`, `move_plate`, `camera_f
 | The Blueprint pill (`board.blueprint`) — its gaps and its parts; a row opens that part | `get_blueprint`; `open_ui` "board.blueprint" | read; view |
 | An empty blueprint's cue — Load the sign-up example (`blueprint.example`) | `init_architecture_project(starter: signup)`, or `apply_changes` | change |
 | What to build, in what order; one part's build packet | `get_build_plan`, `get_build_packet` | read |
+| Each part's lifecycle on the board (ghost · breathing ghost · its code), its card's file and test counts and broken rules, the pill's “built” and “broken rules” | `verify_blueprint` | read |
+| The part's card — Play (the walk-through it is in) | `play_code_flow` (a compiled flow), `present_code_flow` | view |
 
 ### Right panel
 

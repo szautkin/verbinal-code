@@ -56,8 +56,24 @@ struct DependencyRulesSection: View {
         }
     }
 
-    private func label(_ s: String) -> String {
-        if s.hasPrefix("tag:") { return "#" + s.dropFirst(4) }
+    private func label(_ s: String) -> String { Self.displayLabel(s, model: model) }
+
+    /// Human-friendly endpoint label: resolves blueprint projection tags (`tag:bp-entry` → `△ Entry`,
+    /// `tag:account_store` → `⌭ Account Store`, `tag:blueprint` → `any blueprint part`) while keeping custom `#tags`.
+    static func displayLabel(_ s: String, model: AppModel) -> String {
+        if s.hasPrefix("tag:") {
+            let tag = String(s.dropFirst(4))
+            if tag == BlueprintProjection.tag { return "any blueprint part" }
+            if tag.hasPrefix("bp-") {
+                let roleID = String(tag.dropFirst(3))
+                if let role = model.shapeCatalog[roleID] { return "\(role.glyph2D) \(role.displayName)" }
+            }
+            if let node = model.blueprint?.node(tag) {
+                let glyph = model.shapeCatalog[node.shapeID]?.glyph2D
+                return glyph.map { "\($0) \(node.name)" } ?? node.name
+            }
+            return "#" + tag
+        }
         if s.hasPrefix("slab:") || s.hasPrefix("base:") { return model.islandDisplayName(s) }
         return s
     }

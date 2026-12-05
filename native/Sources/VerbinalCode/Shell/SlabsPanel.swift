@@ -9,12 +9,16 @@ import AppKit
 /// resolved in `AppModel.effectivePartition`.
 struct SlabsPanel: View {
     @ObservedObject var model: AppModel
+    @State private var showBlueprintParts = false
 
-    private var slabs: [Slab] { model.slabsOrdered }
-    /// Auto-bases that still hold files after slabs claim theirs (so the list matches the visible islands).
+    private var customSlabs: [Slab] { model.slabsOrdered.filter { $0.blueprintNode == nil } }
+    private var blueprintSlabs: [Slab] { model.slabsOrdered.filter { $0.blueprintNode != nil } }
+    /// Auto-bases that still hold files after slabs claim theirs — excluding bases intentionally stepped aside by the
+    /// `Blueprint` layer toggle so fresh architecture projects don't list a stray `.gitignore` `·root` island.
     private func liveBases(_ counts: [String: Int]) -> [Base] {
-        model.basePartition.bases
-            .filter { (counts[$0.id] ?? 0) > 0 }
+        let layerHidden = model.blueprintLayerHiddenIslands
+        return model.basePartition.bases
+            .filter { (counts[$0.id] ?? 0) > 0 && !layerHidden.contains($0.id) }
             .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.id < $1.id }
     }
     /// Effective file count per island key (slab claims moved off their auto-base).
@@ -44,6 +48,14 @@ struct SlabsPanel: View {
         // ScrollViewReader: a board click focuses an island (rightTab flips here) → bring ITS row into view.
         return ScrollViewReader { proxy in
             List {
+                if !blueprintSlabs.isEmpty {
+                    Section {
+                        DisclosureGroup("Blueprint parts (\(blueprintSlabs.count))", isExpanded: $showBlueprintParts) {
+                            blueprintRows(counts)
+                        }
+                        .font(.panelRowSubtitle)
+                    }
+                }
                 Section("Custom slabs") { customRows(counts) }
                 Section("Dependency rules") { DependencyRulesSection(model: model) }   // C7: your architecture's rules
                 Section("Default islands") { defaultRows(counts) }
@@ -85,16 +97,45 @@ struct SlabsPanel: View {
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(active ? 0.45 : 0), lineWidth: 1))
     }
 
+    @ViewBuilder private func blueprintRows(_ counts: [String: Int]) -> some View {
+        let bp = model.blueprint
+        let catalog = model.shapeCatalog
+        ForEach(blueprintSlabs, id: \.id) { slab in
+            let nodeID = slab.blueprintNode ?? ""
+            let node = bp?.node(nodeID)
+            let role = node.flatMap { catalog[$0.shapeID] }
+            let files = counts[slab.id] ?? 0
+            let active = model.activePlateModule == slab.id
+            Button { model.blueprintPinRequest = slab.id } label: {
+                HStack(spacing: 7) {
+                    Text(role?.glyph2D ?? "◆")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: role?.color ?? slab.colorHex ?? ""))
+                        .frame(width: 16)
+                    Text(node?.name ?? slab.name).font(.panelRowSubtitle).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(files > 0 ? "\(files)f" : (node?.building == true ? "Building…" : "Planned"))
+                        .font(.cadCaption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 3).padding(.horizontal, 4)
+                .background(SlabsPanel.rowHighlight(active))
+            }
+            .buttonStyle(.plain)
+            .id(slab.id)
+        }
+    }
+
     @ViewBuilder private func customRows(_ counts: [String: Int]) -> some View {
-        if slabs.isEmpty {
+        if customSlabs.isEmpty {
             Text("No custom slabs yet. Tap Add (top-right) to make one, give it a filter (e.g. contains “.test.”), or use “Make slab” on a default island below.")
                 .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
         } else {
             let zones = model.slabZonesForBuild
-            ForEach(Array(slabs.enumerated()), id: \.element.id) { i, slab in
+            ForEach(Array(customSlabs.enumerated()), id: \.element.id) { i, slab in
                 SlabRow(model: model, slab: slab, fileCount: counts[slab.id] ?? 0,
                         zoneRadius: zones[slab.id]?.radius ?? AppModel.defaultSlabRadius,
-                        canMoveUp: i > 0, canMoveDown: i < slabs.count - 1,
+                        canMoveUp: i > 0, canMoveDown: i < customSlabs.count - 1,
                         onMoveUp: { swapOrder(i, i - 1) }, onMoveDown: { swapOrder(i, i + 1) })
             }
         }
@@ -103,7 +144,10 @@ struct SlabsPanel: View {
     @ViewBuilder private func defaultRows(_ counts: [String: Int]) -> some View {
         let bases = liveBases(counts)
         if bases.isEmpty {
-            Text("Open a repo to cluster it into islands.").font(.panelCaption).foregroundStyle(.secondary)
+            Text(model.blueprintLayerHiddenIslands.isEmpty
+                 ? "Open a repo to cluster it into islands."
+                 : "Hidden by the Blueprint layer — switch to Both or Code in the dock to see code islands.")
+                .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             ForEach(bases, id: \.id) { base in
                 DefaultIslandRow(model: model, base: base, fileCount: counts[base.id] ?? 0)
@@ -154,13 +198,13 @@ struct SlabsPanel: View {
                 Toggle("", isOn: Binding(get: { model.basesMode }, set: { model.setBasesMode($0) }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.small)
                     .help("Render the repo as an archipelago of islands (required for slabs)")
-                Button { _ = model.createSlab(name: "Slab \(slabs.count + 1)") } label: {
+                Button { _ = model.createSlab(name: "Slab \(customSlabs.count + 1)") } label: {
                     Label("Add", systemImage: "plus")
                 }.controlSize(.small).help("Add a custom slab, then give it a filter (e.g. contains “.test.”)")
             }
             Text("Custom slabs claim matching files first (top→down); everything else stays on its default island. Type a filter and press ↵.")
                 .font(.panelCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !slabs.isEmpty {
+            if !customSlabs.isEmpty {
                 // C5: an architecture view without the scatter of bare default islands — and it says what it hides.
                 Toggle(isOn: Binding(get: { model.overlay.slabsOnly }, set: { model.setSlabsOnly($0) })) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -196,8 +240,8 @@ struct SlabsPanel: View {
     }
 
     private func swapOrder(_ a: Int, _ b: Int) {
-        guard slabs.indices.contains(a), slabs.indices.contains(b) else { return }
-        let sa = slabs[a], sb = slabs[b]
+        guard customSlabs.indices.contains(a), customSlabs.indices.contains(b) else { return }
+        let sa = customSlabs[a], sb = customSlabs[b]
         model.setSlabOrder(sa.id, sb.order); model.setSlabOrder(sb.id, sa.order)
     }
 }

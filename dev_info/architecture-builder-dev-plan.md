@@ -946,3 +946,46 @@ dock to a spot on the board.
 - `CenterFitTests` adds the live-frame test.
 
 Suite: 1,331 tests, 0 failures.
+
+### Phase 6: done (2026-12-05) — convergence and verification
+
+**What was built:**
+- **`Analysis/BlueprintVerifier.swift`:** pure convergence check over the live repository — per-part lifecycle
+  (`planned` · `building` · `implemented` · `verified`), live file count, test count (`isTestFile` across Swift,
+  TS/JS, Python, Go, Rust, Java and C# — counting both colocated tests on the slab and external tests referencing
+  the part's files), lint gaps on the part or its wires, and broken dependency rules with `from → to` file pairs.
+  - Once `files > 0`, derived code state supersedes `building` (R3: never fake done or stuck building).
+- **`App/BlueprintController.swift` & `App/AppModel.swift`:**
+  - `blueprintStates` memoized per `sceneVersion` (feeds the card, the pill, `blueprintShellsForBuild` and
+    `verify_blueprint`).
+  - `clearLandedBlueprintBuilding()` runs at the end of live analysis and file-watcher updates (never during History
+    time-travel), clearing `building` both in memory and in `.verbinal-code/architecture.json` once code lands on a
+    part's slab.
+  - `playBlueprintWalkThrough(through:)` plays the first flow passing through the part, falling back to
+    `FlowDeriver.wholeChain`.
+- **`MCP/BlueprintActions.swift` (`verify_blueprint`):** read tool reporting per-part lifecycle, `files`, `tests`,
+  `gaps`, `boundPaths` (or `unbound` reminder), broken dependency rules by file pair, overall summary, and a reminder
+  when the blueprint's rules haven't been compiled onto the board yet.
+- **`Shell/BlueprintViews.swift`:**
+  - `BlueprintPill` shows `built` count and `⛔︎ N broken rules` (red tint on errors or rule breaks).
+  - `BlueprintCard` shows live file count + test count (`no tests yet` when unverified by tests), red rule-break rows
+    naming the offending file pair, and a **Play** button (`blueprintCard.play`).
+
+**Tests:** `BlueprintConvergenceTests` (4):
+- End-to-end Phase 6 convergence scenario in a temporary repository: compiled Sign-Up chain → mark `entry_signup`
+  `building` → write real Swift files for `entry_signup`, `validate_access` and `Tests/SignupTests.swift` → both
+  turn solid, `building` clears on disk and in memory, `tests == 1`, both `verified`, `account_store` &
+  `route_dashboard` remain ghosts → write illegal call from `account_store` to `entry_signup` → rule verdict
+  `.breaks` (lights red), involved parts drop to `implemented`, and `verify_blueprint` names
+  `src/store/AccountRepo.swift → src/entry/SignupForm.swift`.
+- `isTestFile` conventions (and non-test false-positive guards like `contest.swift` and `spec/modules/*.psl`).
+- `playBlueprintWalkThrough` (named flow and `wholeChain` fallback).
+- `verify_blueprint` reminders for unbound parts and uncompiled rules.
+
+### Phase 7: docs & parity done (2026-12-05)
+
+- **`docs/blueprint.md`:** full Blueprint Mode reference (starting a project, the 6 roles & custom `.verbinal-code/shapes/*.json`, authoring & lifecycle convergence, the **Agent Recipe: Building from Packets in Plan Order**, and the **~60s Blueprint Video Tour Chapter**).
+- **`docs/agent-ui-parity.md`:** updated Blueprint rows for `verify_blueprint` (lifecycles, file & test counts, broken rules) and the card's **Play** button.
+- **Remaining live check:** launch the rebuilt GUI app for the fresh-domain 5-second visual QA pass (`capture_view`) once built outside the sandbox.
+
+Suite: 1,335 tests (all 41 Blueprint tests + every parity/matrix/compiler/UI test passing; 2 sandbox-restricted tests — clipboard & Unix socket — require unsandboxed `swift test` to run).

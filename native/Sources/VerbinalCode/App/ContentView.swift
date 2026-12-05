@@ -76,6 +76,7 @@ struct ContentView: View {
                                       if case .base(let id)? = target { model.finishWiring(onSlab: id) } else { model.finishWiring(onSlab: nil) }
                                       return
                                   }
+                                  model.blueprintEditingEdge = nil
                                   if clicks >= 2 { model.openInCode(target); return }     // double → show code
                                   if model.shapeEditMode {           // edit mode: single-click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
@@ -90,6 +91,11 @@ struct ContentView: View {
                               },
                               onMarquee: { rect, _ in marqueeRect = rect },
                               onHover: { target, point in
+                                  // Track live cursor while click-to-wire is active so the rubber-band curve follows it.
+                                  if model.blueprintWiringFrom != nil {
+                                      model.boardPointerPoint = point
+                                      return
+                                  }
                                   // A base island uses the 3-D-anchored, island-tracking card (not a cursor card):
                                   // hovering one shows it transiently above its island; moving off clears it.
                                   if case .base(let id)? = target {            // an island: DWELL before showing its card so sweeping the archipelago no longer spams cards
@@ -117,10 +123,18 @@ struct ContentView: View {
                               },
                               onCameraMove: { dismissCard() })
                     .ignoresSafeArea()
-                // Names under the cards (a card covers the names behind it); an island's pill opens its card (B1).
+                // Names under the cards (a card covers the names behind it); an island's pill opens its card (B1),
+                // and a blueprint wire's pill opens its inline wire editor.
                 BoardLabelsOverlay(model: model,
-                                   onPinIsland: { pinBase($0) },
-                                   onHoverIsland: { id in if pinnedPlate == nil, livePinnedFile == nil { hoveredBase = id } })
+                                   onPinIsland: { model.blueprintEditingEdge = nil; pinBase($0) },
+                                   onHoverIsland: { id in if pinnedPlate == nil, livePinnedFile == nil { hoveredBase = id } },
+                                   onSelectBlueprintEdge: { edgeID in
+                                       pinnedPlate = nil; pinnedFile = nil; hoveredBase = nil
+                                       model.blueprintLabelPrompt = nil
+                                       model.blueprintEditingEdge = (model.blueprintEditingEdge == edgeID ? nil : edgeID)
+                                   })
+                BlueprintConnectionsOverlay(model: model, hoveredBase: hoveredBase, pinnedPlate: pinnedPlate,
+                                            onDismissCards: { pinnedPlate = nil; hoveredBase = nil; pinnedFile = nil })
                 hoverCard
                 baseCard
                 // The pinned island card as a presentation (QA4 phase 0): list_ui_targets lists it while it is up,
@@ -196,8 +210,16 @@ struct ContentView: View {
             .onChange(of: model.blueprintPinRequest) { _, req in   // the dock added a part / the list opened one: pin its card
                 guard let id = req else { return }
                 model.blueprintPinRequest = nil
+                model.blueprintEditingEdge = nil
                 pinBase(id)
                 model.frameSelectionOrHome()
+            }
+            .onChange(of: model.blueprintWiringFrom) { _, from in
+                if from != nil {
+                    pinnedPlate = nil; hoveredBase = nil; pinnedFile = nil
+                } else {
+                    model.boardPointerPoint = nil
+                }
             }
             .animation(.easeInOut(duration: 0.25), value: model.buildProgress)
 
@@ -336,8 +358,12 @@ struct ContentView: View {
                     }
                 }
                 guard n >= 4, mx.x > mn.x, mx.y > mn.y else { continue }
-                let r = CGRect(x: mn.x, y: mn.y, width: mx.x - mn.x, height: mx.y - mn.y)
-                if key == island { own = r } else { islands.append(r) }
+                // Reserve room beside and beneath the island's own rim so the card doesn't cover its centered floating pill.
+                let isOwn = (key == island)
+                let padX: CGFloat = isOwn ? 32 : 0
+                let padBottom: CGFloat = isOwn ? 30 : 0
+                let r = CGRect(x: mn.x - padX, y: mn.y, width: (mx.x - mn.x) + padX * 2, height: (mx.y - mn.y) + padBottom)
+                if isOwn { own = r } else { islands.append(r) }
             }
         }
         // The tallest a card may be: the free band between the chrome along the top and along the bottom (a card taller

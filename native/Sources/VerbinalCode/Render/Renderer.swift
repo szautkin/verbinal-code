@@ -1265,7 +1265,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let stride = MemoryLayout<GPUInstance>.stride
         var found = false
         for p in picks {
-            guard case .base(let bid) = p.target, bid == module,
+            guard p.backdrop, case .base(let bid) = p.target, bid == module,
                   let buf = groups[p.shape]?.buffer, p.local < (groups[p.shape]?.count ?? 0) else { continue }
             var inst = buf.contents().advanced(by: stride * p.local).load(as: GPUInstance.self)
             inst.color = c
@@ -1286,7 +1286,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let stride = MemoryLayout<GPUInstance>.stride
         var found = false
         for p in picks {
-            guard case .base(let bid) = p.target, bid == module,
+            guard p.backdrop, case .base(let bid) = p.target, bid == module,
                   let buf = groups[p.shape]?.buffer, p.local < (groups[p.shape]?.count ?? 0) else { continue }
             var inst = buf.contents().advanced(by: stride * p.local).load(as: GPUInstance.self)
             let t = inst.model.columns.3

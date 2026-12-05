@@ -461,21 +461,29 @@ struct BoardViewport: NSViewRepresentable {
                                      color: BoardLayout.groupColor(hop.color, hop.from + "→" + hop.to), label: hop.label))
         }
         // The blueprint's wires (R1): the beads run the way the data goes. A call in its source's colour, a flow paler
-        // (a result handed on, not a dependency), a feedback wire broken (a meant loop).
+        // (a result handed on, not a dependency), a feedback wire broken (a meant loop). Every wire gets a clickable
+        // midpoint pill (`bpwire:<id>`) so the person can rename, change kind, or disconnect right on the board.
         for w in wires {
             guard let r = coord.renderer,
                   let a = r.focusPoint(forID: BlueprintProjection.slabID(w.edge.from)),
                   let b = r.focusPoint(forID: BlueprintProjection.slabID(w.edge.to)) else { continue }
             let c = BoardLayout.parseHexColor(w.color) ?? SIMD3(0.8, 0.8, 0.8)
+            let wireLabel = w.edge.label.isEmpty ? "→ wire" : "→ " + w.edge.label
             paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b),
                                      color: w.kind == .call ? c : simd_mix(c, SIMD3(repeating: 1), SIMD3(repeating: 0.45)),
-                                     label: w.edge.label.isEmpty ? nil : "→ " + w.edge.label, dashed: w.kind == .feedback))
+                                     label: wireLabel, dashed: w.kind == .feedback, edgeID: w.edge.id))
         }
         coord.flowPaths = paths
         coord.flowTrack?.setSegments(paths.flatMap(FlowPaths.track), device: dev)
         if paths.isEmpty { coord.flowBeads?.setSegments([], device: dev) }
         let anchors = paths.enumerated().compactMap { i, p -> BoardLabelAnchor? in
             guard let label = p.label, let top = p.points.max(by: { $0.y < $1.y }) else { return nil }
+            if let edgeID = p.edgeID {
+                let unnamed = (label == "→ wire")
+                return BoardLabelAnchor(id: "bpwire:\(edgeID)", text: unnamed ? "name wire…" : label,
+                                        kind: .flow, point: top, size: 1, weight: 1,
+                                        tint: p.color, detail: unnamed ? nil : nil)
+            }
             return BoardLabelAnchor(id: "flow:\(i)", text: label, kind: .flow, point: top, size: 1, weight: 1)
         }
         if m.flowLabelAnchors != anchors { DispatchQueue.main.async { m.flowLabelAnchors = anchors } }
@@ -541,11 +549,14 @@ struct BoardViewport: NSViewRepresentable {
         return LinkDensity.attenuate(LinkKind.allCases.filter { !hidden.contains($0) }.flatMap { coord.segmentsByKind[$0] ?? [] })
     }
 
-    /// A tinted footprint outline per group, around the bounding box of its members' pick AABBs (which the
-    /// renderer already holds). Rebuilt when the groups or the scene (`version`) change.
+    /// A tinted footprint outline per group (single-board mode), or a clean architectural base halo ring under each
+    /// planned blueprint ghost (islands mode, replacing the heavy octagon slab until real code lands).
     private func rebuildGroupOutlines(_ coord: Coordinator) {
+        let m = AppModel.shared
+        let shells = m.blueprintShellsForBuild
+        let shellSig = shells.sorted(by: { $0.key < $1.key }).map { "\($0.key):\($0.value.building)" }.joined(separator: ",")
         let sig = groups.map { "\($0.id):\($0.color):\($0.memberIDs.sorted().joined(separator: ","))" }
-            .joined(separator: ";") + "#\(version)"
+            .joined(separator: ";") + "#\(version)#\(shellSig)"
         if coord.appliedGroupsSig == sig { return }
         coord.appliedGroupsSig = sig
         var segs: [LineSeg] = []
@@ -553,10 +564,19 @@ struct BoardViewport: NSViewRepresentable {
         // galaxy/bases) they'd strand as giant rects across the water — a group's members usually span
         // islands, so its bbox covers the sea (the "dashed rectangles" artifact). Selection glow is the
         // group's rendering there; keep the outlines for the single board only.
-        if !(AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode) {
+        if !(m.platesEnabled || m.galaxyMode || m.basesMode) {
             for g in groups {
                 guard let box = coord.renderer?.boundingBox(ofIDs: g.memberIDs) else { continue }
                 segs += Self.rectOutline(box, y: 0.08, color: g.color)
+            }
+        } else if m.basesMode, !shells.isEmpty {
+            let hidden = m.hiddenIslandsForBuild
+            let geo = m.islandGeometry()
+            for (key, shell) in shells.sorted(by: { $0.key < $1.key }) where !hidden.contains(key) {
+                guard let g = geo[key] else { continue }
+                let radius = max(min(g.maxX - g.minX, g.maxZ - g.minZ) * 0.36, 2.4)
+                let col = shell.color * (shell.building ? 1.25 : 0.85)
+                segs += Self.ring(center: SIMD3(g.center.x, g.center.y + 0.04, g.center.z), radius: radius, color: col)
             }
         }
         if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
@@ -627,6 +647,8 @@ struct BoardViewport: NSViewRepresentable {
             let centers = mods.map { renderer.plateCenter(of: $0) ?? pivot }
             renderer.endPlatePreview(); coord.platePreviewActive = false
             coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil; coord.previewBaseSelLinks = nil
+            // Clear alignment & vertical elevation riser guides immediately on release so no white stem strands beneath the shape.
+            if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }
             // Discard any board built DURING the drag: it was held back by `!platePreviewActive`, carries the
             // OLD position, and would be applied on the next updateNSView (before the move's own debounced
             // renderTick supersedes it) — THE 1-2s "snap back". The commit's rebuild below is the only one wanted.

@@ -471,3 +471,39 @@ extension AppActions {
         }
     }
 }
+
+// MARK: - Phase 6: the blueprint against the live code
+
+extension AppActions {
+    /// `verify_blueprint`: each part's lifecycle from the repository — its code, its gaps, the dependency rules its code
+    /// breaks (with the file pairs) — and what is left to build.
+    func verifyBlueprint() -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard let g = m.blueprint else { return fail("there is no blueprint") }
+        let states = m.blueprintStates
+        let c = BlueprintCompileContext(g, catalog: m.shapeCatalog)
+        var counts: [String: Int] = [:]
+        let parts = c.buildOrder.compactMap { id -> [String: Any]? in
+            guard let n = g.node(id), let s = states[id] else { return nil }
+            counts[s.lifecycle.rawValue, default: 0] += 1
+            var d: [String: Any] = ["id": id, "name": n.name, "lifecycle": s.lifecycle.rawValue, "files": s.files, "tests": s.tests, "gaps": s.gaps]
+            if !n.boundPaths.isEmpty { d["boundPaths"] = n.boundPaths } else { d["unbound"] = "no boundPaths — its code has nowhere to land (update_blueprint_node)" }
+            if !s.breaks.isEmpty {
+                d["breaks"] = s.breaks.map { ["from": $0.from, "to": $0.to, "rule": $0.why, "files": $0.files] as [String: Any] }
+            }
+            return d
+        }
+        let breaks = states.values.flatMap(\.breaks)
+        var out: [String: Any] = ["parts": parts, "lifecycles": counts,
+                                  "summary": "\(counts["verified"] ?? 0) verified · \(counts["implemented"] ?? 0) implemented · \(counts["building"] ?? 0) building · \(counts["planned"] ?? 0) planned of \(g.nodes.count)"]
+        if m.overlay.dependencyRules.rules.contains(where: { ($0.why ?? "").hasPrefix(RuleDeriver.mark) }) == false {
+            out["rules"] = "the blueprint's rules aren't on the board — compile_blueprint puts them there, then breaks are checked"
+        }
+        if !breaks.isEmpty {
+            var seen = Set<String>()
+            out["breaks"] = breaks.filter { seen.insert("\($0.from)>\($0.to)").inserted }
+                .map { ["from": $0.from, "to": $0.to, "rule": $0.why, "files": $0.files] as [String: Any] }
+        }
+        return json(out)
+    }
+}

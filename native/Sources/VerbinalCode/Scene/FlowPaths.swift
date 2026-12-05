@@ -14,6 +14,7 @@ struct FlowHopPath: Equatable {
     let color: SIMD3<Float>
     let label: String?
     var dashed = false           // a blueprint's feedback wire: a meant loop, drawn broken
+    var edgeID: String? = nil    // set on blueprint wires so their midpoint pill opens the wire editor
 }
 
 enum FlowPaths {

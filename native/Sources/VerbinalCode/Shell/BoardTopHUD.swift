@@ -120,12 +120,12 @@ struct HiddenIslandsPill: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        let n = model.hiddenIslandsForBuild.count
+        let n = model.userHiddenIslands.count
         if n > 0 {
             Button { model.showAllIslands() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "eye.slash")
-                    Text(Self.text(count: n, slabsOnly: model.overlay.slabsOnly, files: model.hiddenFileCount,
+                    Text(Self.text(count: n, slabsOnly: model.overlay.slabsOnly, files: model.userHiddenFileCount,
                                    shown: model.overlay.slabsOnly ? model.shownSlabCounts : nil))
                     Text("Show all").foregroundStyle(.secondary)
                 }
