@@ -319,11 +319,11 @@ def exercise_pass4(r):
         ok2, card, _ = ids_with(r, "board.islandCard")
         r.check("close_ui “Island Card” unpins it", ok and "board.islandCard" not in card, txt)
     r.call("select_file", {"path": "Sources/main.swift"})
-    time.sleep(1)
-    ok, txt = r.call("open_ui", {"target": "Selection"})
-    r.check("open_ui “Selection” opens the selection's list", ok and "presented:Selection" in txt, txt)
+    time.sleep(2.5)   # the island card's camera glide and the selection pill settle first
+    ok, txt = r.call("open_ui", {"target": "board.selection"})
+    r.check("open_ui on the “N selected” pill opens the selection's list", ok and "presented:Selection" in txt, txt)
     ok, txt = r.call("close_ui", {"target": "Selection"})
-    r.check("close_ui “Selection” closes it", ok, txt)
+    r.check("close_ui “Selection” closes it", ok and "Selection" in txt, txt)
     r.call("clear_selection")
     r.call("clear_ui_hints")
 
