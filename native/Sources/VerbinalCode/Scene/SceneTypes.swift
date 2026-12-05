@@ -96,6 +96,9 @@ struct SlabZone: Equatable {
     var center: SIMD2<Float>
     var radius: Float
     var square: Bool = false   // a rect plate: its corners reach √2 × radius (IslandSeparation measures by them)
+    /// The island's own height. A plate takes its height from its files; an EMPTY slab — a planned part of a new
+    /// architecture, no code yet — has none, and stood on the water whatever height it was set to.
+    var lift: Float = 0
 }
 
 // The full input to `BoardScene.build` — the 18 knobs that drive scene assembly, collapsed into one

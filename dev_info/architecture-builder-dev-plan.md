@@ -568,4 +568,55 @@ Each spike either ships a fix or writes a finding into §7.
 
 ## 7. Status
 
-Not started. Each phase's commits, measurements and deviations are recorded here as they land.
+Each phase's commits, measurements and deviations are recorded here as they land.
+
+### Phase 0: done (2026-12-05)
+
+**0.1 Git writes in the sandbox: they work.**
+- **The probe:** a throwaway app, ad-hoc signed with `app-sandbox` and `user-selected.read-write` and confirmed
+  sandboxed (its home was its container). It ran the installed git, found the same way `SystemGitRunner` finds it.
+- **What worked:** `init -b main`, writing a file, `add` and `commit`, both in its container's `tmp` and in a folder
+  granted by Launch Services (`open -a Probe.app <folder>`, the same kind of grant the Open panel gives).
+- **Identity:** inside the sandbox, `git config user.email` is unset, because HOME is the container, and passing the
+  real HOME did not change that.
+  - **Git then invents an identity.** The commit still succeeded, authored `Serhii Zautkin <szautkin@<host>.local>`:
+    git guessed a name and address from the system.
+  - (This Mac has no global git config, so reading a real `~/.gitconfig` from the sandbox stays untested.)
+- **D7, refined:**
+  - `GitInit` commits with `-c user.useConfigOnly=true`, so git never invents an identity.
+  - When that fails for want of one, the files stay staged and the answer says "staged — commit when ready".
+- **Leftover:** the probe left an empty container (`~/Library/Containers/dev.local.verbinal-gitprobe`, which
+  containermanagerd protects). It is harmless and can be deleted in Finder.
+
+**0.2 The empty board: it works, with one bug fixed.**
+- **What works:** a repository with zero files and four slabs, set up as one `apply_changes` batch.
+  - It lays the four out as four islands and nothing else.
+  - They stand at heights 20 / 10 / 0 / 10, and none collide.
+  - Each has a plate footprint and draws its plate.
+  - `EmptyProjectBoardTests`.
+- **Bug found:** an **empty slab stood on the water whatever height it was set to.**
+  - **Cause:** `BoardScene` takes a plate's height from its files (`memberFileElevations` only lifts files), and an
+    empty slab has none. `islandGeometry` reported the height while the render ignored it.
+  - **Fix:** `SlabZone.lift` (the slab's own height). `BoardScene` uses it when no file gives one.
+  - **Not in this spike:** the live first-run text on a real empty folder. That is checked in Phase 2's capture.
+
+**0.3 The ghost look: done.**
+- **Flag `0x400` (ghost)** in the scene shader:
+  - a 4×4 Bayer screen-door on the faces, solid at the silhouette;
+  - the role's colour, glowing at the rim;
+  - dropped from the shadow and SSAO depth passes, so a planned part casts no shadow and darkens nothing.
+- **Flag `0x800` (building)** adds a slow breath.
+- **What did not change:** the instance stride (112), the pipelines, picking.
+- **The render:** `RenderSnapshotTests.testBlueprintGhostsOffscreen` renders the sign-up chain as ghosts and as solids:
+  - `/tmp/verbinal-blueprint-ghosts.png`;
+  - `/tmp/verbinal-blueprint-ghosts-solid.png`;
+  - 12,458 pixels differ.
+- **The judgement:** the four silhouettes read clearly against the sky at overview distance, each on its tier.
+
+**0.4 A node as a slab: it works.**
+- **Files arrive:** files that appear later under a slab's folder land on that slab, and a file outside every part
+  stays off.
+- **Walk-throughs:** one focuses empty slabs by `slab:<name>`, with a hop between two of them.
+- R2 holds without any new scene path.
+
+**Suite:** 1,287 tests, 0 failures.

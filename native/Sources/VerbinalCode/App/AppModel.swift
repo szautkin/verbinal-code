@@ -903,7 +903,7 @@ final class AppModel: ObservableObject {
             let radius: Float
             if let live = liveSlabRadius, live.id == s.id { radius = live.radius }
             else { radius = s.radius ?? Self.autoFitRadius(forFileCount: counts[s.id] ?? 0) }
-            z[s.id] = SlabZone(center: center, radius: radius, square: plateShape(for: s.id) == .rect)
+            z[s.id] = SlabZone(center: center, radius: radius, square: plateShape(for: s.id) == .rect, lift: islandLift(s.id))
         }
         return settledSlabZones(z)
     }

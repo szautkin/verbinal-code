@@ -58,6 +58,18 @@ static inline float3 folded(float3 p, uint flags, constant Uniforms& u) {
     return float3(0.0, 0.5, 0.0) + (p - float3(0.0, 0.5, 0.0)) * s;
 }
 
+// Blueprint ghosts (flags bit 0x400): a planned part with no code yet, drawn as a hologram — a screen-door of its
+// faces, solid at its silhouette, glowing in its role's colour. Bit 0x800: an assistant is building it (it breathes).
+// A ghost is not there yet, so it casts no shadow and darkens nothing (no SSAO): its depth-only passes drop it.
+static inline bool isGhost(uint flags) { return (flags & 0x400u) != 0u; }
+static inline float4 offClip() { return float4(0.0, 0.0, -2.0, 1.0); }   // outside the clip volume: nothing drawn
+// Ordered 4×4 Bayer threshold in [0, 1) for the pixel — the screen-door pattern, stable as the camera moves.
+static inline float bayer4(float2 px) {
+    const float m[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    uint2 p = uint2(px) % 4u;
+    return (m[p.y * 4u + p.x] + 0.5) / 16.0;
+}
+
 vertex VOut vmain(uint vid [[vertex_id]],
                   uint iid [[instance_id]],
                   device const VertexIn* verts   [[buffer(0)]],
@@ -98,6 +110,7 @@ vertex float4 shadow_vertex(uint vid [[vertex_id]],
                             device const Instance* insts [[buffer(1)]],
                             constant Uniforms& u         [[buffer(2)]])
 {
+    if (isGhost(insts[iid].flags)) return offClip();
     float4 worldPos = insts[iid].model * float4(folded(verts[vid].position, insts[iid].flags, u), 1.0);
     return u.lightViewProj * worldPos;
 }
@@ -109,6 +122,7 @@ vertex float4 prepass_vertex(uint vid [[vertex_id]],
                              device const Instance* insts [[buffer(1)]],
                              constant Uniforms& u         [[buffer(2)]])
 {
+    if (isGhost(insts[iid].flags)) return offClip();
     float4 worldPos = insts[iid].model * float4(folded(verts[vid].position, insts[iid].flags, u), 1.0);
     return u.viewProj * worldPos;
 }
@@ -161,6 +175,9 @@ fragment float4 fmain(VOut in [[stage_in]],
     float ndv = max(dot(N, V), 1e-4);
     float ndh = max(dot(N, H), 0.0);
     float vdh = max(dot(V, H), 0.0);
+    bool ghost = isGhost(in.flags);
+    float ghostRim = pow(1.0 - abs(dot(N, V)), 1.5);
+    if (ghost && bayer4(in.position.xy) >= 0.30 + ghostRim * 0.95) discard_fragment();   // faces a screen, edges solid
 
     float3 F0 = mix(float3(0.04), albedo, metalness);
 
@@ -276,6 +293,14 @@ fragment float4 fmain(VOut in [[stage_in]],
         float k = (1.0 - t) * (1.0 - t) * (0.72 + 0.28 * cos(t * 12.566));
         float3 c = float3(0.2, 1.0, 0.45);
         rgb = mix(rgb, c, 0.4 * k); rgb += c * 0.35 * k;
+    }
+    if (ghost) {
+        // The hologram: the role's colour, faint across the faces and bright at the silhouette (the rim blooms), over
+        // a little of the lit surface so it still reads its form. Building: a slow breath, so "someone is on it" shows.
+        float3 c = pow(max(in.color.rgb, 0.0), 2.2);
+        float breath = (in.flags & 0x800u) != 0u ? 0.7 + 0.3 * sin(u.params0.x * 2.4) : 1.0;
+        rgb = rgb * 0.25 + c * (0.35 + ghostRim * 2.2) * breath;
+        if (state == 1u) rgb += float3(0.25, 1.0, 0.85) * (0.15 + ghostRim * 0.6);   // selected: the cyan rim still shows
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
     rgb = mix(u.skyGround.rgb, rgb, in.reveal);   // fade in toward the sky bottom (uniform is linear)

@@ -1297,6 +1297,66 @@ final class RenderSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(light, 0)
     }
 
+    /// Blueprint Mode spike 0.3: four planned parts of the sign-up chain — empty slabs on three tiers, each with its
+    /// role's silhouette standing on it as a GHOST (flags 0x400: dithered faces, solid glowing rim, no shadow, no AO).
+    /// Writes /tmp/verbinal-blueprint-ghosts.png (and -solid.png, the same shells as solids) for judging the look.
+    @MainActor
+    func testBlueprintGhostsOffscreen() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let m = AppModel(defaults: UserDefaults(suiteName: "VerbinalTest.ghosts")!, autoLoadOnInit: false, liveWatcher: false)
+        m.repo = RepoModel(root: "/r", files: [])
+        m.functionsByFile = [:]; m.importsByFile = [:]; m.callEdges = []; m.externalRefs = []
+        m.setBasesMode(true)
+        let parts: [(String, String, Float, Float, ShapeClass)] = [
+            ("Sign-Up Entry", "#F59E0B", -45, 20, .cone), ("Validate Access", "#3B82F6", -15, 10, .prism),
+            ("Account Store", "#10B981", 15, 0, .cylinder), ("Route Dashboard", "#06B6D4", 45, 10, .octahedron)]
+        var steps: [[String: Any]] = parts.map { ["tool": "create_slab", "args": ["name": $0.0, "under": "x/\($0.0)", "color": $0.1]] }
+        steps += parts.map { ["tool": "set_island", "args": ["id": $0.0, "x": Double($0.2), "z": 0.0, "y": Double($0.3)]] }
+        let r = VerbinalTools.all(model: m).first { $0.name == "apply_changes" }!.invoke(["steps": steps])
+        XCTAssertTrue(r.hasPrefix("applied"), r)
+        let request = try XCTUnwrap(m.geometryBuildRequest())
+        let base = BoardScene.build(request)
+        func withShells(ghost: Bool) -> BuiltBoard {
+            var board = base
+            for (i, p) in parts.enumerated() {
+                let key = m.overlay.slabs.first { $0.name == p.0 }!.id
+                guard let b = board.plateBounds[key], let c = board.plateCenters[key] else { XCTFail("no plate for \(p.0)"); continue }
+                XCTAssertEqual(c.y - 1.5, p.3, accuracy: 0.01, "\(p.0) stands at its own height though it has no files")
+                let w = b.w * 0.62, h: Float = 9
+                let model = translationMatrix(SIMD3<Float>(c.x, c.y - 1.5 + 1.2, c.z)) * scaleMatrix(SIMD3<Float>(w, h, w))
+                let rgb = BoardLayout.parseHexColor(p.1) ?? SIMD3(1, 1, 1)
+                let flags: UInt32 = ghost ? (0x400 | (i == 1 ? 0x800 : 0)) : 0
+                board.instancesByClass[p.4, default: []].append(GPUInstance(model: model, color: SIMD4(rgb, 1), flags: flags, roughness: 0.4))
+            }
+            return board
+        }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        camera.isOrthographic = false
+        let renderer = try Renderer(context: ctx, camera: camera)
+        let plateGlow = try PlateGlowPass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        plateGlow.setGlows(base.plateGlows, device: device)
+        renderer.setOverlays([plateGlow])
+        camera.target = SIMD3<Float>(0, 9, 0); camera.distance = 78; camera.elevation = 0.32; camera.azimuth = 0.5
+        let w = 1400, h = 800
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        func shot(_ ghost: Bool, _ path: String) -> [UInt8] {
+            renderer.setScene(withShells(ghost: ghost), animate: false)
+            renderer.renderFrameForTest(into: tex, size: CGSize(width: w, height: h))
+            _ = savePNG(tex, to: path)
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            return bytes
+        }
+        let ghosts = shot(true, "/tmp/verbinal-blueprint-ghosts.png")
+        let solids = shot(false, "/tmp/verbinal-blueprint-ghosts-solid.png")
+        let differ = stride(from: 0, to: ghosts.count, by: 4).filter { i in (0..<3).contains { abs(Int(ghosts[i + $0]) - Int(solids[i + $0])) > 24 } }.count
+        print("[snapshot] wrote /tmp/verbinal-blueprint-ghosts.png  pixels that differ from solid: \(differ)")
+        XCTAssertGreaterThan(differ, w * h / 400, "a ghost reads differently from a solid")
+    }
+
     /// Read a bgra8 texture → PNG; returns the count of non-background (lit) pixels sampled.
     private func savePNG(_ tex: MTLTexture, to path: String) -> Int {
         let w = tex.width, h = tex.height, rowBytes = w * 4

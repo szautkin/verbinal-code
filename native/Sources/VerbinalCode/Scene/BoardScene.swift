@@ -175,7 +175,8 @@ enum BoardScene {
                 let R = Self.slabPlateRadius(files, zone: zone.radius, unitArea: unit)
                 plan.plateBounds[key] = Rect(x: zone.center.x - R, z: zone.center.y - R, w: 2 * R, d: 2 * R)
                 plan.plateRadius[key] = round ? R : nil
-                let elev = plan.moduleElevation[key] ?? 0
+                let elev = plan.moduleElevation[key] ?? zone.lift   // an empty slab stands at its own height
+                plan.moduleElevation[key] = elev
                 plan.plateCenters[key] = SIMD3<Float>(zone.center.x, elev + 1.5, zone.center.y)
                 if round {
                     for (p, rr) in Self.discPack(files, center: zone.center,
