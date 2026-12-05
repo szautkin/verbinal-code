@@ -78,6 +78,7 @@ struct BoardHistory: Equatable {
 
     /// A name for what changed between two states, for a change nobody named — read from the difference itself.
     static func describe(before b: AuthoredState, after a: AuthoredState, islandName: (String) -> String) -> String {
+        if b.blueprint != a.blueprint { return BlueprintGraph.describe(before: b.blueprint, after: a.blueprint) }   // its slabs move with it
         let bo = b.overlay, ao = a.overlay
         let bSlabs = Dictionary(bo.slabs.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
         let aSlabs = Dictionary(ao.slabs.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })

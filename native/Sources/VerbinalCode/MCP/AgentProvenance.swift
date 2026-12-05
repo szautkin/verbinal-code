@@ -20,6 +20,7 @@ struct AuthoredState: Equatable {
     var legend: BoardLegend
     var notes: NoteBook
     var sprays: [String: SprayTag]
+    var blueprint: BlueprintGraph? = nil
 
     /// Every entity in it, by the key the made-by record uses: note:…, group:…, slab:…, spray:<path>,
     /// override:<id>, style:<category>.
@@ -30,6 +31,7 @@ struct AuthoredState: Equatable {
         keys.formUnion(sprays.keys.map { "spray:\($0)" })
         keys.formUnion(legend.instanceOverrides.keys.map { "override:\($0)" })
         keys.formUnion(legend.categories.keys.map { "style:\($0.rawValue)" })
+        keys.formUnion((blueprint?.nodes ?? []).map { "bp:\($0.id)" })
         return keys
     }
 
@@ -40,6 +42,7 @@ struct AuthoredState: Equatable {
         if a.notes != b.notes { areas.append("notes") }
         if a.sprays != b.sprays { areas.append("marks") }
         if a.legend != b.legend { areas.append("the legend") }
+        if a.blueprint != b.blueprint { areas.append("the blueprint") }
         func list(_ keys: Set<String>) -> String {
             let sorted = keys.sorted()
             return sorted.prefix(3).joined(separator: ", ") + (sorted.count > 3 ? " (+\(sorted.count - 3) more)" : "")
@@ -74,9 +77,10 @@ protocol AuthoredWork: AnyObject {
 }
 
 extension AppModel: AuthoredWork {
-    var authoredState: AuthoredState { AuthoredState(overlay: overlay, legend: legend, notes: notes, sprays: sprays) }
+    var authoredState: AuthoredState { AuthoredState(overlay: overlay, legend: legend, notes: notes, sprays: sprays, blueprint: blueprint) }
     var authoredChanged: AnyPublisher<Void, Never> {
-        Publishers.Merge4($overlay.map { _ in () }, $legend.map { _ in () }, $notes.map { _ in () }, $sprays.map { _ in () })
+        Publishers.Merge5($overlay.map { _ in () }, $legend.map { _ in () }, $notes.map { _ in () }, $sprays.map { _ in () },
+                          $blueprint.map { _ in () })
             .eraseToAnyPublisher()
     }
     var authoredProject: String? { repo?.root }

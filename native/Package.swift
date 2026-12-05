@@ -37,7 +37,8 @@ let package = Package(
         .testTarget(
             name: "VerbinalCodeTests",
             dependencies: ["VerbinalCode", "TestSupport"],
-            path: "Tests/VerbinalCodeTests"
+            path: "Tests/VerbinalCodeTests",
+            exclude: ["Fixtures"]   // read by path from the source tree (golden files), never bundled
         ),
     ]
 )

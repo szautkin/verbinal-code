@@ -19,8 +19,9 @@ enum MenuTargets {
         let enabled: Bool
     }
 
-    @MainActor static func list(_ mainMenu: NSMenu? = NSApp?.mainMenu, contains: String? = nil) -> [Item] {
-        guard let mainMenu else { return [] }
+    /// `menu` nil: the app's own menu bar (read here, on the main actor — a default argument is not).
+    @MainActor static func list(_ menu: NSMenu? = nil, contains: String? = nil) -> [Item] {
+        guard let mainMenu = menu ?? NSApp?.mainMenu else { return [] }
         var out: [Item] = []
         for top in mainMenu.items {
             guard let menu = top.submenu, !menu.title.isEmpty else { continue }

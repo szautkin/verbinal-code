@@ -620,3 +620,54 @@ Each phase's commits, measurements and deviations are recorded here as they land
 - R2 holds without any new scene path.
 
 **Suite:** 1,287 tests, 0 failures.
+
+### Phase 1: done (2026-12-05)
+
+**What was built** (headless; nothing on screen yet):
+- **`Core/BlueprintModel.swift`:** the graph of §3, with a part's `building` flag, a wire's `kind`, a flow's `entry`
+  and a part's `exports`.
+  - **Tolerant decode:** only a part's `id`, `shapeID` and `name` are required, and a wire's `from` and `to`.
+  - **Compact encode:** a key is written only when it says something.
+  - **Checking a file:** `problems(in:)` reports a misspelt key (it names the valid ones) and an unknown `kind`.
+  - **Order and flows:** `topologicalOrder()` is Kahn's algorithm with ties broken by id. It names the loop when
+    there is one, and leaves feedback wires out. `steps(of:)` gives a flow's parts in that order.
+  - **Records:** `recordFields(of:)` is R8's rule for the fields a wire's record has.
+  - **Undo names:** `describe(before:after:)` names a change for Undo: Add Part, Connect a → b, Edit “…”.
+- **`Core/ShapeCatalog.swift`:** the six built-in roles, written in Swift with the spec's prompts verbatim.
+  - **What each role carries:** tiers 20 / 10 / 0 / 10 / 20 / 20, ports, a lint policy and `neverDependsOn`. The
+    last is drawn from each prompt's MUST NOT lines; for example, a store never depends on an entry or a view.
+  - **Loading:** from the app's support folder, then from `.verbinal-code/shapes/`. A later file replaces an earlier
+    one with the same id.
+  - **Broken files** stay listed with their problem and are never used.
+  - **Geometry names** map onto the renderer's meshes.
+  - **`kind(of:in:)`** decides a wire's default kind from the tiers (R1).
+- **`MetaRepo/BlueprintStore.swift`:** the `CodeFlowStore` pattern. It writes byte-deterministically (no write when
+  the bytes are already there), and a broken file loads as `Entry(problem:)`.
+- **`Analysis/BlueprintLinter.swift`:** errors BP-E01–E04 and warnings BP-W01–W09.
+  - BP-W08 is a record with no fields (R8).
+  - BP-W09 is a call that its source's role forbids (R1).
+  - Every finding carries a suggestion.
+  - Parts and wires are indexed once per lint.
+- **`AppModel.blueprint`** is part of `AuthoredState`, so undo, redo, history names, an assistant's take-back,
+  provenance (`bp:<id>`) and a batch's rollback all cover it.
+- **The fixture:** `Tests/VerbinalCodeTests/Fixtures/blueprint/signup.json`, the corrected sign-up chain.
+  - **R7:** the decision's three `states` count as its outcomes, and no part has a position.
+  - **R8:** `validate_access` and `account_store` declare their `outputs`.
+  - The test target excludes `Fixtures`, which is read by path from the source tree.
+
+**Measurements:** linting 200 parts takes 1.38 ms in a debug build, down from 17 ms before the parts and wires were
+indexed.
+
+**Side fix:** `MenuTargets.list` read `NSApp.mainMenu` in a default argument, which is evaluated off the main actor.
+That gave four warnings whenever the file recompiled. It now reads the menu inside the function.
+
+**Tests:** `BlueprintModelTests` (11).
+- The fixture is clean and round-trips.
+- Order, kinds, flows and records.
+- Each lint rule fires where it should.
+- The catalog's precedence and its broken files.
+- The store's determinism and its problems.
+- Ids made from names.
+- Undo and history names.
+
+Suite: 1,298 tests, 0 failures.

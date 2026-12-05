@@ -222,6 +222,10 @@ final class AppModel: ObservableObject {
     // per repo like the legend. Mutating it bumps sceneVersion.
     @Published var overlay: SceneOverlay = .default
 
+    // Blueprint Mode: the architecture planned for this repository (`.verbinal-code/architecture.json`); nil when it has
+    // none. Part of the authored work, so undo, an assistant's take-back and a batch's all-or-nothing all cover it.
+    @Published var blueprint: BlueprintGraph?
+
     // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
     // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.
     @Published var notes: NoteBook = .default
@@ -3050,6 +3054,7 @@ final class AppModel: ObservableObject {
         if legend != s.legend { legend = s.legend; legendChanged() }
         if notes != s.notes { notes = s.notes; notesChanged() }
         if sprays != s.sprays { sprays = s.sprays; projectStore.saveSprays(sprays); scheduleRepoMarksSave() }
+        if blueprint != s.blueprint { blueprint = s.blueprint }
     }
 
     // MARK: cycle diagnostic overlay
