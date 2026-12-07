@@ -171,40 +171,43 @@ struct GitChangesList: View {
 // MARK: - E4 · the board's key
 
 /// The board's key (spec D): only what is on now — heights, link colours, a walk-through's marks, collision rings.
-/// Folds to a "Key" chip, and the app remembers which (NN/g #3: the person decides what stays on screen).
+/// Folds to a "Key" chip on user toggle OR automatically on compact viewports so it never clips off the right edge.
 struct BoardKeyView: View {
     @ObservedObject var model: AppModel
+    var compact: Bool = false
+    var maxCardWidth: CGFloat = 340
+    @State private var compactPopoverOpen = false
 
     var body: some View {
         let entries = model.boardKeyEntries()
         if !entries.isEmpty {
             Group {
-                if model.boardKeyOpen {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("KEY").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.secondary)
-                            Spacer(minLength: 12)
-                            Button { model.boardKeyOpen = false } label: { Image(systemName: "chevron.up") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
-                                .help("Fold the key").accessibilityLabel("Fold the key")
-                        }
-                        ForEach(entries) { e in
-                            HStack(spacing: 7) {
-                                Self.mark(e).frame(width: 18, height: 12)
-                                Text(e.label).fontWeight(.semibold)
-                                Text(e.means).foregroundStyle(.white.opacity(0.7))
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel([e.label, e.tierWords, e.means].compactMap { $0 }.joined(separator: ", "))
-                        }
+                if compact {
+                    Button { compactPopoverOpen.toggle() } label: {
+                        Label("Key", systemImage: "list.bullet.rectangle")
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.black.opacity(0.60), in: Capsule())
+                            .overlay(Capsule().strokeBorder(compactPopoverOpen ? Color.cyan.opacity(0.55) : Color.white.opacity(0.14)))
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    .fixedSize()   // as wide as its lines, never the board's width
-                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                    .buttonStyle(.plain)
+                    .help("What the board's colours and marks mean now")
+                    .popover(isPresented: $compactPopoverOpen, arrowEdge: .bottom) {
+                        keyLines(entries, showFold: false)
+                            .padding(12)
+                            .frame(maxWidth: 340)
+                    }
+                } else if model.boardKeyOpen {
+                    keyLines(entries, showFold: true)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .frame(maxWidth: maxCardWidth, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12)))
                 } else {
                     Button { model.boardKeyOpen = true } label: {
                         Label("Key", systemImage: "list.bullet.rectangle").padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.black.opacity(0.55), in: Capsule())
+                            .background(.black.opacity(0.58), in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
                     .help("What the board's colours and marks mean now")
@@ -212,12 +215,34 @@ struct BoardKeyView: View {
             }
             .font(.system(size: 11, design: .rounded))
             .foregroundStyle(.white.opacity(0.92))
-            // One container, so the tag and the frame are the key's, not its first child's (X-2: 21 × 13, its button).
-            .fixedSize()
             .background(Color.clear)
             .pointableArea("board.key", label: "Key")
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.boardKeyFrame = $0 }
             .onDisappear { model.boardKeyFrame = nil }
+        }
+    }
+
+    @ViewBuilder
+    private func keyLines(_ entries: [BoardKeyEntry], showFold: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("KEY").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                if showFold {
+                    Button { model.boardKeyOpen = false } label: { Image(systemName: "chevron.up") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Fold the key").accessibilityLabel("Fold the key")
+                }
+            }
+            ForEach(entries) { e in
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Self.mark(e).frame(width: 18, height: 12)
+                    Text(e.label).fontWeight(.semibold).fixedSize(horizontal: true, vertical: false)
+                    Text(e.means).foregroundStyle(.white.opacity(0.7)).lineLimit(2).truncationMode(.tail)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel([e.label, e.tierWords, e.means].compactMap { $0 }.joined(separator: ", "))
+            }
         }
     }
 
@@ -240,16 +265,221 @@ struct BoardKeyView: View {
     }
 }
 
+// MARK: - Shared Board Floating Toolbar Chrome + Bottom-Right Viewport Controls
+
+/// Shared dark-glass floating toolbar surface reused across bottom-center (`ShapeDock`) and bottom-right
+/// (`BoardViewportToolbar`) chrome so every floating board bar speaks one cohesive visual language (DRY).
+struct BoardFloatingToolbar<Content: View>: View {
+    var horizontalPadding: CGFloat = 9
+    var verticalPadding: CGFloat = 6
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.15)))
+            .shadow(color: .black.opacity(0.28), radius: 8, y: 2)
+    }
+}
+
+/// Tactile square icon button inside `BoardViewportToolbar` with clear Norman hover/active signifiers.
+private struct ViewportStripButton<LabelContent: View>: View {
+    var height: CGFloat = CenterFitButton.size
+    var active: Bool = false
+    var action: () -> Void
+    @ViewBuilder var label: () -> LabelContent
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .frame(width: CenterFitButton.size, height: height)
+                .background(
+                    active ? Color.cyan.opacity(0.20) : (hovered ? Color.white.opacity(0.12) : Color.clear),
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(active ? Color.cyan.opacity(0.45) : Color.clear, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+/// Bottom-right grouped viewport control panel — reuses `BoardFloatingToolbar` to stack the Projection Globe
+/// (Top 2D · 3D Ortho · 3D Perspective · Front Elevation + lens toggle), quick Zoom `+`/`−`, and Center & Fit
+/// in one clean vertical pill opposite the minimap.
+struct BoardViewportToolbar: View {
+    @ObservedObject var model: AppModel
+    @State private var projectionPopoverOpen = false
+
+    static let width: CGFloat = CenterFitButton.size + 8
+    /// Horizontal width reserved at the bottom-right for this grouped panel (panel width + gap).
+    static let reserve: CGFloat = width + 12
+
+    var body: some View {
+        BoardFloatingToolbar(horizontalPadding: 4, verticalPadding: 4) {
+            VStack(spacing: 3) {
+                // 1. Projection Globe — switches between Top (2D), 3D Ortho, 3D Perspective, Front Elevation + Lens
+                let preset = model.cameraProjection
+                let nonDefault = preset != .perspective
+                ViewportStripButton(height: 36, active: projectionPopoverOpen || nonDefault) {
+                    projectionPopoverOpen.toggle()
+                } label: {
+                    VStack(spacing: 1) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(projectionPopoverOpen || nonDefault ? Color.cyan : .white.opacity(0.9))
+                        Text(preset.shortBadge)
+                            .font(.system(size: 7.5, weight: .bold, design: .rounded))
+                            .tracking(0.3)
+                            .foregroundStyle(projectionPopoverOpen || nonDefault ? Color.cyan.opacity(0.95) : .white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                }
+                .help("Camera Projection: \(preset.displayName) — click for Top (2D), 3D Ortho, 3D Perspective, Front")
+                .accessibilityLabel("Camera Projection, \(preset.displayName)")
+                .pointable("board.projection", opens: "Projection")
+                .uiPresented("Projection", .popover, isPresented: $projectionPopoverOpen)
+                .popover(isPresented: $projectionPopoverOpen, arrowEdge: .leading) {
+                    ProjectionMenuPopover(model: model, isPresented: $projectionPopoverOpen)
+                }
+
+                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
+
+                // 2. Quick Zoom In / Zoom Out — crisp dolly companion for trackpads & mice
+                VStack(spacing: 1) {
+                    ViewportStripButton(height: 26) { model.zoomCamera(stepIn: true) } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+                    .help("Zoom in (+)")
+                    .accessibilityLabel("Zoom In")
+                    .pointable("board.zoomIn")
+
+                    ViewportStripButton(height: 26) { model.zoomCamera(stepIn: false) } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+                    .help("Zoom out (−)")
+                    .accessibilityLabel("Zoom Out")
+                    .pointable("board.zoomOut")
+                }
+
+                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
+
+                // 3. Center & Fit (QA4-05) — emergency exit framing everything from the active projection angle
+                ViewportStripButton(height: CenterFitButton.size) { model.fitWhatIsShown() } label: {
+                    Image(systemName: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+                .help("Center & Fit — F, ⌘0")
+                .accessibilityLabel("Center & Fit")
+                .pointable("board.fit")
+            }
+        }
+        .pointableArea("board.viewportControls", label: "Viewport controls")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.fitButtonFrame = $0 }
+        .onDisappear { model.fitButtonFrame = nil }
+    }
+}
+
+/// Interactive camera projection picker opened from the bottom-right Globe button.
+private struct ProjectionMenuPopover: View {
+    @ObservedObject var model: AppModel
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Projection & View", systemImage: "globe")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text(model.cameraProjection.isOrthographic ? "Ortho" : "Persp")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.cyan.opacity(0.16), in: Capsule())
+            }
+
+            VStack(spacing: 4) {
+                ForEach(AppModel.CameraProjectionPreset.allCases) { preset in
+                    let selected = model.cameraProjection == preset
+                    Button {
+                        model.applyCameraProjection(preset)
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: preset.icon)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(selected ? Color.cyan : Color.secondary)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(preset.displayName)
+                                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(.primary)
+                                Text(preset.subtitle)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(.cyan)
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .background(selected ? Color.cyan.opacity(0.14) : Color.primary.opacity(0.04),
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(selected ? Color.cyan.opacity(0.40) : Color.clear, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    .pointable("board.projection.\(preset.rawValue)")
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text("Lens")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Picker("", selection: Binding<Bool>(
+                    get: { model.cameraProjection.isOrthographic },
+                    set: { model.setCameraOrthographic($0) }
+                )) {
+                    Text("Orthographic").tag(true)
+                    Text("Perspective").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("Toggle Orthographic vs. Perspective lens at the current orbit angle (P)")
+            }
+        }
+        .padding(12)
+        .frame(width: 248)
+    }
+}
+
 // MARK: - QA4-05 · Center & Fit
 
-/// The board's way back to "I can see everything" (QA4-05): bottom right, opposite the minimap. It frames what is shown
-/// clear of the board's controls, from the board's home angle — the same as Go ▸ Center & Fit (⌘0) and F with nothing
-/// selected (Norman: a signifier for a hidden key; NN/g #3: an emergency exit from any camera).
+/// The board's way back to "I can see everything" (QA4-05) — sizing token shared with `BoardViewportToolbar` and `MinimapView`.
 struct CenterFitButton: View {
     @ObservedObject var model: AppModel
     static let size: CGFloat = 34
-    /// What the walk-through bar leaves free at its right for this button.
-    static let reserve: CGFloat = size + 12
+    /// What bottom-centre chrome leaves free at its right for the bottom-right viewport control strip.
+    static let reserve: CGFloat = BoardViewportToolbar.reserve
 
     var body: some View {
         Button { model.fitWhatIsShown() } label: {

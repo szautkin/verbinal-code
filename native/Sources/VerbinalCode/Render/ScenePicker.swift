@@ -67,6 +67,47 @@ struct ScenePicker {
         return picks[gi].target
     }
 
+    /// Unified RTS interactive pick (DRY SSOT shared by hover, grab-cursor, and drag-arm):
+    /// 1. Exact non-backdrop surface element (blueprint node, file, function, collapsed monolith body) ALWAYS wins.
+    /// 2. Forgiving near-miss on non-backdrop blueprint ghost nodes (`blueprintInflate` world units) so tiny
+    ///    wireframes at wide architectural zoom grab reliably instead of falling through to the container floor.
+    /// 3. Backdrop plate / expanded container floor (empty floor inside a container grabs the whole district).
+    func pickInteractiveIndex(origin: SIMD3<Float>, dir: SIMD3<Float>, blueprintInflate: Float = 1.6) -> Int? {
+        var bestT = Float.greatestFiniteMagnitude, best: Int?
+        var backT = Float.greatestFiniteMagnitude, back: Int?
+        for i in 0..<aabbs.count where !hidden.contains(i) {
+            let t: Float?
+            if i < picks.count, let obb = picks[i].obb {
+                let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
+                t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn, mx: obb.mx)
+            } else {
+                t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
+            }
+            guard let t else { continue }
+            if i < picks.count, picks[i].backdrop {
+                if t < backT { backT = t; back = i }
+            } else if t < bestT { bestT = t; best = i }
+        }
+        if let best { return best }
+        if blueprintInflate > 0 {
+            let grow = SIMD3<Float>(repeating: blueprintInflate)
+            var nearT = Float.greatestFiniteMagnitude, near: Int?
+            for i in 0..<picks.count where !picks[i].backdrop && !hidden.contains(i) {
+                guard case .base(let id) = picks[i].target, BlueprintProjection.nodeID(ofSlab: id) != nil else { continue }
+                if let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0 - grow, mx: aabbs[i].1 + grow), t < nearT {
+                    nearT = t; near = i
+                }
+            }
+            if let near { return near }
+        }
+        return back
+    }
+
+    func pickInteractive(origin: SIMD3<Float>, dir: SIMD3<Float>, blueprintInflate: Float = 1.6) -> HoverTarget? {
+        guard let gi = pickInteractiveIndex(origin: origin, dir: dir, blueprintInflate: blueprintInflate) else { return nil }
+        return picks[gi].target
+    }
+
     /// EVERY target under a ray, front-to-back — the click-through stack for dense clusters where a tall
     /// tower occludes the small glyphs behind it. Surface elements first (sorted by hit distance, deduped
     /// by target), then the backdrop plate LAST — so cycling a spot walks tower ▸ box behind ▸ … ▸ island.
@@ -190,7 +231,7 @@ struct ScenePicker {
     /// camera's current view-projection.
     func hoverInfo(origin: SIMD3<Float>, dir: SIMD3<Float>, viewProjection vp: simd_float4x4,
                    viewSize: CGSize) -> (target: HoverTarget, point: CGPoint)? {
-        guard let i = pickIndex(origin: origin, dir: dir) else { return nil }
+        guard let i = pickInteractiveIndex(origin: origin, dir: dir) else { return nil }
         let e = picks[i]
         // Anchor the card over the shape's TRUE centre (OBB-exact on a rotated plate, where the loose AABB
         // centre is displaced off-shape) at the loose AABB's top — `e.mx.y` is the highest visible point, so

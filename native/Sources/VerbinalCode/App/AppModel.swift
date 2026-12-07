@@ -229,6 +229,9 @@ final class AppModel: ObservableObject {
     @Published var blueprintProblem: String?
     /// Set while the blueprint is adopted from its file — a load never writes the file back.
     var blueprintLoading = false
+    /// Once true (after disk load with placed slabs, any manual move/drag, Arrange, or UI blueprint edit),
+    /// incremental adds/wires NEVER reset existing slab or foundation positions unless the user explicitly runs Arrange.
+    var blueprintLayoutLocked = false
     var shapeCatalogCache: (root: String?, catalog: ShapeCatalog)?
     /// Wiring by hand (spec 06 §3.2): the part a wire is being drawn from — the next part clicked is its end.
     @Published var blueprintWiringFrom: String?
@@ -236,14 +239,51 @@ final class AppModel: ObservableObject {
     @Published var blueprintLabelPrompt: String?
     /// The blueprint wire currently open in the inline edge popover on the board.
     @Published var blueprintEditingEdge: String?
+    /// Active right-click customization popover target for a Blueprint foundation container or architecture piece.
+    @Published var blueprintCustomizeTarget: BlueprintCustomizeTarget?
+    /// Monotonic tick bumped by `clearAllInteraction()` / right-click cancel so overlays wipe local gesture state.
+    @Published var interactionResetTick: Int = 0
     /// Live pointer position in board-view points (used to draw a live rubber-band curve while wiring).
     @Published var boardPointerPoint: CGPoint?
-    /// Which layer the board shows: the planned parts, the code, or both together.
-    @Published var blueprintLayer: BlueprintLayer = .both { didSet { if blueprintLayer != oldValue { sceneVersion += 1 } } }
+    /// Which layer the board shows: pure Architecture (`blueprint`, default — zero code clutter),
+    /// pure `code` (zero blueprint contamination), or explicit opt-in convergence (`both`).
+    @Published var blueprintLayer: BlueprintLayer = .blueprint {
+        didSet {
+            if blueprintLayer != oldValue {
+                sceneVersion += 1
+                pendingBlueprintAutoFit = true
+            }
+        }
+    }
     /// A part whose card should open (the dock just added it; the list was clicked) — the board pins it.
     @Published var blueprintPinRequest: String?
+    /// Armed when a blueprint first populates (0 → N), adds a batch, or re-arranges: `applyBuiltBoard` frames it once.
+    var pendingBlueprintAutoFit = false
+    /// Armed on every incremental blueprint addition/change: if any part or container extends outside the safe screen
+    /// viewport, `applyBuiltBoard` smoothly eases the camera so the full picture always stays in view.
+    var pendingBlueprintEnsureVisible = false
+    /// Three independent Blueprint label switches (High-level ON by default; Parts & Wires show on hover/select when OFF):
+    @Published var showBlueprintContainerLabels = true
+    @Published var showBlueprintComponentLabels = false
+    @Published var showBlueprintWireLabels = false
+
+    /// Pure Architecture mode: renders only C4 containers, architectural archetypes (solid if built, ghost if planned),
+    /// and blueprint wires — zero raw code files, functions, packages, sky channels, or code import webs.
+    var isPureBlueprintMode: Bool { blueprint != nil && blueprintLayer == .blueprint }
+    /// Pure Code mode: hides all blueprint containers, wires, ghosts, and blueprint slabs so the real repository
+    /// renders completely uncontaminated.
+    var isPureCodeMode: Bool { blueprint != nil && blueprintLayer == .code }
     @Published var blueprintDockFrame: CGRect?
-    var blueprintStatesMemo = Memoized<[String: BlueprintVerifier.State]>()   // per board version: the card and the pill ask often
+    var blueprintStatesMemo = KeyedMemo<BlueprintStatesKey, [String: BlueprintVerifier.State]>()
+    var blueprintTestCountsMemo = KeyedMemo<PartitionKey, [String: Int]>()
+    var ruleBreaksMemo = KeyedMemo<RuleBreaksKey, [RuleBreak]>()
+    /// Lightweight observable clock ticked ONLY while the 3D camera pose is moving, so overlays (`BoardLabelsOverlay`,
+    /// `BlueprintConnectionsOverlay`) track orbit/zoom smoothly at 30 Hz and drop to 0 Hz when idle without re-rendering `AppModel`.
+    final class CameraOverlayClock: ObservableObject {
+        @Published var tick: Int = 0
+        func bump() { tick &+= 1 }
+    }
+    let cameraClock = CameraOverlayClock()
 
     // Note-comments attached to code nodes (canonical NodeIDs), persisted in the project's MetaRepo. Purely
     // annotative — they don't change the scene geometry, so mutating them does NOT bump sceneVersion.
@@ -271,13 +311,121 @@ final class AppModel: ObservableObject {
         sceneVersion += 1
     }
 
+    /// Camera projection & viewing angle presets (Single Source of Truth shared by the bottom-right Projection Globe,
+    /// View Options 3D toggle, keyboard `P`, Center & Fit, and MCP `camera_set_projection`).
+    enum CameraProjectionPreset: String, CaseIterable, Identifiable {
+        case topDown      // 2D Top-Down Plan (orthographic straight overhead)
+        case isometric    // 3D Orthographic (CAD / architectural 3/4 drafting view)
+        case perspective  // 3D Perspective (natural depth 3/4 view)
+        case front        // Front Elevation (orthographic low side-on view of vertical tiers)
+
+        var id: String { rawValue }
+        var displayName: String {
+            switch self {
+            case .topDown:     return "Top (2D)"
+            case .isometric:   return "3D Ortho"
+            case .perspective: return "3D Perspective"
+            case .front:       return "Front Elevation"
+            }
+        }
+        var shortBadge: String {
+            switch self {
+            case .topDown:     return "TOP"
+            case .isometric:   return "ISO"
+            case .perspective: return "3D"
+            case .front:       return "FRT"
+            }
+        }
+        var subtitle: String {
+            switch self {
+            case .topDown:     return "Overhead orthographic plan"
+            case .isometric:   return "Parallel CAD drafting angle"
+            case .perspective: return "Natural 3D depth view"
+            case .front:       return "Side-on vertical tier heights"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .topDown:     return "square.grid.2x2"
+            case .isometric:   return "cube"
+            case .perspective: return "globe"
+            case .front:       return "rectangle.split.1x2"
+            }
+        }
+        var isOrthographic: Bool { self != .perspective }
+        var isThreeD: Bool { self != .topDown }
+
+        static func parse(_ raw: String) -> CameraProjectionPreset? {
+            switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "top", "topdown", "top_down", "2d", "plan": return .topDown
+            case "iso", "isometric", "ortho", "orthographic", "3d_ortho": return .isometric
+            case "persp", "perspective", "3d", "3d_perspective": return .perspective
+            case "front", "elevation", "side": return .front
+            default: return nil
+            }
+        }
+    }
+
+    @Published var cameraProjection: CameraProjectionPreset = .perspective
+    private var syncingProjection = false
+
+    /// Apply a camera projection preset (lens + viewing angle) and smoothly fit what is shown.
+    func applyCameraProjection(_ preset: CameraProjectionPreset, fit: Bool = true) {
+        cameraProjection = preset
+        syncingProjection = true
+        if is3D != preset.isThreeD { is3D = preset.isThreeD }
+        syncingProjection = false
+        guard let cam = boardCamera else { return }
+        cam.isOrthographic = preset.isOrthographic
+        if fit, boardRoom() != nil, shownBox() != nil {
+            fitWhatIsShown()
+        } else {
+            let dir = fitDirection
+            cam.flyTo(azimuth: dir.azimuth, elevation: dir.elevation, duration: 0.42, now: CACurrentMediaTime())
+        }
+    }
+
+    /// Toggle only the projection lens (Orthographic ↔ Perspective) at the current camera angle.
+    func setCameraOrthographic(_ ortho: Bool) {
+        boardCamera?.isOrthographic = ortho
+        if ortho {
+            if cameraProjection == .perspective { cameraProjection = .isometric }
+        } else {
+            cameraProjection = .perspective
+            syncingProjection = true
+            if !is3D { is3D = true }
+            syncingProjection = false
+        }
+    }
+
+    /// Keeps `cameraProjection` synced when the user toggles projection directly on `Camera` (e.g. keyboard `P`).
+    func syncCameraProjectionFromCamera() {
+        guard let cam = boardCamera else { return }
+        if cam.isOrthographic, cameraProjection == .perspective {
+            cameraProjection = .isometric
+        } else if !cam.isOrthographic, cameraProjection != .perspective {
+            cameraProjection = .perspective
+        }
+    }
+
+    /// Eased keyboard/button zoom step matching `=`/`-` on `BoardMTKView`.
+    func zoomCamera(stepIn: Bool) {
+        boardCamera?.zoom(stepIn ? 25 : -25)
+    }
+
     // 3D ⇄ top-down (flat) view — snaps the camera straight down when off, back to the angled view when on.
-    // onSet reapplies the camera elevation/projection (3D ⇒ perspective, top-down ⇒ ortho — with the ortho
-    // RESET so toggling to top-down then back doesn't leave the camera stuck ortho).
+    // Kept in lockstep with `cameraProjection` so top View Options menu, bottom-right Projection Globe, and MCP agree.
     @Persisted("Verbinal3D", onSet: { m in
+        guard !m.syncingProjection else { return }
+        let target: CameraProjectionPreset = m.is3D ? (m.cameraProjection == .isometric ? .isometric : .perspective) : .topDown
+        m.cameraProjection = target
         guard let cam = m.boardCamera else { return }
-        cam.elevation = m.is3D ? 0.5 : (.pi / 2 - 0.05)
-        cam.isOrthographic = !m.is3D
+        cam.isOrthographic = target.isOrthographic
+        if m.boardRoom() != nil, m.shownBox() != nil {
+            m.fitWhatIsShown()
+        } else {
+            cam.elevation = m.is3D ? 0.5 : (.pi / 2 - 0.05)
+        }
     }) var is3D: Bool = true   // explicit type: the onSet reads `m.is3D`, so inferring Value from this decl would be circular
     func setThreeD(_ on: Bool) { is3D = on }
 
@@ -372,6 +520,12 @@ final class AppModel: ObservableObject {
         activePlateModule = nil
         moveMode = false; rotateMode = false; resizeMode = false
         fileDragActive = false   // Esc mid-drag → drop the "Moving N files" pill too
+        blueprintWiringFrom = nil
+        boardPointerPoint = nil
+        blueprintEditingEdge = nil
+        blueprintCustomizeTarget = nil
+        blueprintLabelPrompt = nil
+        interactionResetTick += 1
     }
     /// One-shot: an EXPLICIT focus asked the next rebuild to re-centre the camera. A plain selection never
     /// sets this; neither does a watcher rebuild while a plate stays selected — so the camera isn't yanked.
@@ -404,10 +558,10 @@ final class AppModel: ObservableObject {
     enum RightTab: String { case files, code, search, legend, selection, history, bases, slabs, flows }
     @Published var rightTab: RightTab = .files
     weak var boardCamera: Camera? {        // set by BoardViewport; MCP camera tools drive it
-        didSet {   // on (re)attach, apply the persisted 3D/top-down mode so `is3D` survives relaunch
+        didSet {   // on (re)attach, apply the persisted 3D/top-down projection mode so it survives relaunch
             guard let cam = boardCamera, cam !== oldValue else { return }
             cam.elevation = is3D ? 0.5 : (.pi / 2 - 0.05)
-            cam.isOrthographic = !is3D
+            cam.isOrthographic = cameraProjection.isOrthographic
         }
     }
     weak var boardRenderProxy: BoardRenderProxy?   // set by BoardViewport; capture + camera_frame go through it
@@ -637,44 +791,142 @@ final class AppModel: ObservableObject {
         var slabColors: [String: SIMD3<Float>]
         var slabFileCount: [String: Int]
     }
-    private var effectiveMemo = Memoized<EffectivePartition>()
-    var effectivePartition: EffectivePartition {
-        effectiveMemo.value(at: sceneVersion) {
-            let base = basePartition
-            let slabs = overlay.slabs.filter { $0.enabled }.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
-            let pins = overlay.basePins
-            guard !slabs.isEmpty || !pins.isEmpty else {
-                return EffectivePartition(keyByFile: base.baseByFile, links: base.links, slabColors: [:], slabFileCount: [:])
+    /// Key capturing ONLY inputs that actually affect file→island partitioning (never slab positions, colors, shapes,
+    /// container collapse state, or blueprint wires — so spatial/style edits hit the cache in O(1)).
+    struct PartitionSlabKey: Equatable {
+        var id: String
+        var order: Int
+        var enabled: Bool
+        var rule: GroupRule?
+        var members: Set<String>
+        var excluded: Set<String>
+        var isBlueprint: Bool
+    }
+    struct PartitionKey: Equatable {
+        var analysisVersion: Int
+        var openedFoldersVersion: Int
+        var includeBlueprintSlabs: Bool
+        var slabs: [PartitionSlabKey]
+        var basePins: [String: String]
+    }
+    struct RuleBreaksKey: Equatable {
+        var basesMode: Bool
+        var partition: PartitionKey
+        var rules: DependencyRuleSet
+        var islandTags: [String: [String]]
+        var baseNames: [String: String]
+        var slabNames: [String: String]
+    }
+    struct BlueprintStatesKey: Equatable {
+        var blueprint: BlueprintGraph?
+        var basesMode: Bool
+        var partition: PartitionKey
+        var ruleBreaks: RuleBreaksKey
+        var analysisVersion: Int
+    }
+
+    func partitionKey(includeBlueprintSlabs: Bool) -> PartitionKey {
+        PartitionKey(
+            analysisVersion: analysisVersion,
+            openedFoldersVersion: openedFoldersVersion,
+            includeBlueprintSlabs: includeBlueprintSlabs,
+            slabs: overlay.slabs.compactMap { s in
+                guard s.enabled && (includeBlueprintSlabs || s.blueprintNode == nil) else { return nil }
+                return PartitionSlabKey(id: s.id, order: s.order, enabled: s.enabled, rule: s.rule,
+                                        members: s.members, excluded: s.excluded, isBlueprint: s.blueprintNode != nil)
+            },
+            basePins: overlay.basePins
+        )
+    }
+
+    func ruleBreaksKey() -> RuleBreaksKey {
+        var names: [String: String] = [:]
+        for s in overlay.slabs where s.enabled { names[s.id] = s.name }
+        return RuleBreaksKey(
+            basesMode: basesMode,
+            partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
+            rules: overlay.dependencyRules,
+            islandTags: overlay.islandTags,
+            baseNames: overlay.baseNames,
+            slabNames: names
+        )
+    }
+
+    private var effectiveMemo = KeyedMemo<PartitionKey, EffectivePartition>()
+    private var blueprintPartitionMemo = KeyedMemo<PartitionKey, EffectivePartition>()
+
+    private func computePartition(includeBlueprintSlabs: Bool) -> EffectivePartition {
+        let base = basePartition
+        let slabs = overlay.slabs
+            .filter { $0.enabled && (includeBlueprintSlabs || $0.blueprintNode == nil) }
+            .sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+        let pins = overlay.basePins
+        guard !slabs.isEmpty || !pins.isEmpty else {
+            return EffectivePartition(keyByFile: base.baseByFile, links: base.links, slabColors: [:], slabFileCount: [:])
+        }
+        var keyByFile = base.baseByFile
+        var counts: [String: Int] = [:]
+        var claimed = Set<String>()
+        func claim(_ f: String, _ id: String, countsAsSlab: Bool) {
+            guard keyByFile[f] != nil, !claimed.contains(f) else { return }
+            claimed.insert(f); keyByFile[f] = id
+            if countsAsSlab { counts[id, default: 0] += 1 }
+        }
+        for s in slabs {
+            for m in s.members where m.hasPrefix("file:") && !s.excluded.contains(m) {
+                claim(String(m.dropFirst("file:".count)), s.id, countsAsSlab: true)
             }
-            let g = codeGraph
-            var keyByFile = base.baseByFile
-            var counts: [String: Int] = [:]
-            var claimed = Set<String>()
-            // `countsAsSlab`: only a SLAB target counts toward its zone's file-count (auto-fit radius); a base
-            // pin re-homes a file onto an existing island, so it must not inflate any slab's size.
-            func claim(_ f: String, _ id: String, countsAsSlab: Bool) {
-                guard keyByFile[f] != nil, !claimed.contains(f) else { return }   // only re-place files on the board
-                claimed.insert(f); keyByFile[f] = id
-                if countsAsSlab { counts[id, default: 0] += 1 }
-            }
-            for s in slabs {                                   // pass 1 — manual members win, by order
-                for m in s.members where m.hasPrefix("file:") && !s.excluded.contains(m) {
-                    claim(String(m.dropFirst("file:".count)), s.id, countsAsSlab: true)
+        }
+        if !pins.isEmpty {
+            let liveBases = Set(base.baseByFile.values)
+            for (f, b) in pins where liveBases.contains(b) { claim(f, b, countsAsSlab: false) }
+        }
+        // Fast path: folder-only rules (100% of blueprint slabs!) match directly over `base.baseByFile.keys` without
+        // forcing a full `CodeGraph.build` over 6,000+ files/functions/packages on the main thread.
+        let allFilePaths = Array(base.baseByFile.keys)
+        var cachedGraph: CodeGraph?
+        for s in slabs {
+            guard let rule = s.rule, !rule.isEmpty else { continue }
+            let isFolderOnly = rule.kind == nil && rule.query == nil && rule.importsModule == nil && !rule.folders.isEmpty
+            if isFolderOnly {
+                let folders = rule.folders
+                for p in allFilePaths {
+                    guard !claimed.contains(p), !s.excluded.contains("file:" + p) else { continue }
+                    if folders.contains(where: { p.hasPrefix($0) }) {
+                        claim(p, s.id, countsAsSlab: true)
+                    }
                 }
-            }
-            if !pins.isEmpty {                                 // pass 1.5 — explicit drag-to-base pins (over slab RULES)
-                let liveBases = Set(base.baseByFile.values)    // a pin to a base that no longer clusters is inert
-                for (f, b) in pins where liveBases.contains(b) { claim(f, b, countsAsSlab: false) }
-            }
-            for s in slabs where !(s.rule?.isEmpty ?? true) {  // pass 2 — rule matches for the rest, by order
+            } else {
+                let g = cachedGraph ?? codeGraph
+                cachedGraph = g
                 for f in overlay.slabFiles(of: s, in: g) { claim(f, s.id, countsAsSlab: true) }
             }
-            let directed = directedFileEdges   // analysis-only, cached on analysisVersion (not recomputed per overlay edit)
-            var colors: [String: SIMD3<Float>] = [:]
-            for s in slabs { colors[s.id] = BoardLayout.groupColor(s.colorHex, s.id) }
-            return EffectivePartition(keyByFile: keyByFile,
-                                      links: BaseClustering.bundleLinks(directed, assignment: keyByFile),
-                                      slabColors: colors, slabFileCount: counts)
+        }
+        let directed = directedFileEdges
+        var colors: [String: SIMD3<Float>] = [:]
+        for s in slabs { colors[s.id] = BoardLayout.groupColor(s.colorHex, s.id) }
+        return EffectivePartition(keyByFile: keyByFile,
+                                  links: BaseClustering.bundleLinks(directed, assignment: keyByFile),
+                                  slabColors: colors, slabFileCount: counts)
+    }
+
+    /// Live board partition: excludes blueprint slabs in pure `Code` mode so real files return cleanly to their
+    /// natural code islands with zero blueprint contamination. Shares one cached computation with
+    /// `blueprintFilePartition` whenever `!isPureCodeMode` (Blueprint & Both modes).
+    var effectivePartition: EffectivePartition {
+        if !isPureCodeMode { return blueprintFilePartition }
+        let key = partitionKey(includeBlueprintSlabs: false)
+        return effectiveMemo.value(for: key) {
+            computePartition(includeBlueprintSlabs: false)
+        }
+    }
+
+    /// Blueprint-aware partition used by Blueprint/Both modes and `blueprintStates` / `verify_blueprint`.
+    /// Keyed on `PartitionKey` so moving pieces, styling shapes, adding wires, or toggling Overview/Detailed is O(1).
+    var blueprintFilePartition: EffectivePartition {
+        let key = partitionKey(includeBlueprintSlabs: true)
+        return blueprintPartitionMemo.value(for: key) {
+            computePartition(includeBlueprintSlabs: true)
         }
     }
 
@@ -820,7 +1072,11 @@ final class AppModel: ObservableObject {
     /// island the user recoloured (`overlay.baseColors`). Everything else falls back to the hashed district colour.
     var slabColorsForBuild: [String: SIMD3<Float>] {
         guard basesMode else { return [:] }
-        var m = effectivePartition.slabColors
+        let includeBP = !isPureCodeMode
+        var m: [String: SIMD3<Float>] = [:]
+        for s in overlay.slabs where s.enabled && (includeBP || s.blueprintNode == nil) {
+            m[s.id] = BoardLayout.groupColor(s.colorHex, s.id)
+        }
         for (key, hex) in overlay.baseColors { m[key] = BoardLayout.groupColor(hex, key) }
         return m
     }
@@ -912,8 +1168,12 @@ final class AppModel: ObservableObject {
     var slabZonesForBuild: [String: SlabZone] {
         guard basesMode, overlay.slabs.contains(where: \.enabled) else { return [:] }   // no slabs → no zones (and no partition work to find that out)
         var z: [String: SlabZone] = [:]
-        let counts = effectivePartition.slabFileCount
+        let pureBP = isPureBlueprintMode
+        let pureCode = isPureCodeMode
+        let counts = pureBP ? [:] : effectivePartition.slabFileCount
         for (i, s) in slabsOrdered.enumerated() where s.enabled {
+            if pureCode, s.blueprintNode != nil { continue }
+            if pureBP, s.blueprintNode == nil { continue }
             let center: SIMD2<Float>
             if let cx = s.centerX, let cz = s.centerZ { center = SIMD2<Float>(cx, cz) }
             else {
@@ -921,14 +1181,14 @@ final class AppModel: ObservableObject {
                 let rad = Glossary.boardSize * 0.85
                 center = SIMD2<Float>(cos(ang) * rad, sin(ang) * rad)
             }
-            // Live edge-drag wins; else explicit radius (the user resized it); else auto-fit to the file count
-            // so a fresh filter-slab isn't cramped (empty → the default size).
+            // In pure Blueprint mode every part renders at clean architectural archetype scale (never inflated by raw code LOC).
             let radius: Float
-            if let live = liveSlabRadius, live.id == s.id { radius = live.radius }
+            if pureBP { radius = s.radius ?? BlueprintProjection.partRadius }
+            else if let live = liveSlabRadius, live.id == s.id { radius = live.radius }
             else { radius = s.radius ?? Self.autoFitRadius(forFileCount: counts[s.id] ?? 0) }
             z[s.id] = SlabZone(center: center, radius: radius, square: plateShape(for: s.id) == .rect, lift: islandLift(s.id))
         }
-        return settledSlabZones(z)
+        return pureBP ? z : settledSlabZones(z)
     }
 
     /// Slabs never overlap each other (QA-03): in CREATION order each keeps its centre unless it overlaps one before
@@ -975,8 +1235,10 @@ final class AppModel: ObservableObject {
     /// Placed slabs that collide at their drawn size and height (C2) — allowed, but never silent: tool answers name
     /// them and the board rings them.
     func placedCollisions() -> [IslandSeparation.Collision] {
+        if isPureBlueprintMode { return [] }   // pure architecture mode positions archetypes cleanly on C4 platforms
         let zones = slabZonesForBuild
-        let placed = overlay.slabs.filter { $0.placed && zones[$0.id] != nil }
+        let hidden = hiddenIslandsForBuild
+        let placed = overlay.slabs.filter { $0.placed && !hidden.contains($0.id) && zones[$0.id] != nil }
         guard placed.count > 1, let repo = displayRepo else { return [] }
         let unit = BoardScene.unitArea(totalLoc: repo.files.reduce(0) { $0 + $1.loc })
         let keyByFile = effectivePartition.keyByFile
@@ -1178,15 +1440,45 @@ final class AppModel: ObservableObject {
     /// is now — its centre for a slab, its nudge for anything else — or nil when `module` names no island here.
     @discardableResult
     func movePlate(_ module: String, dx: Float, dy: Float, dz: Float) -> SIMD3<Float>? {
+        if let cid = BlueprintProjection.containerID(ofKey: module),
+           let container = blueprint?.container(cid) {
+            blueprintLayoutLocked = true
+            overlay.plateOffsets[module, default: .zero] += SIMD3<Float>(dx, dy, dz)
+            // When expanded (or when carrying child parts), move every member slab atomically with its container
+            // so the entire district structure relocates as one undoable step.
+            for n in (blueprint?.nodes ?? []) where n.container == cid {
+                let sid = BlueprintProjection.slabID(n.id)
+                if let i = overlay.slabs.firstIndex(where: { $0.id == sid }) {
+                    let cur = slabZonesForBuild[sid]?.center ?? SIMD2<Float>(overlay.slabs[i].centerX ?? 0, overlay.slabs[i].centerZ ?? 0)
+                    overlay.slabs[i].centerX = cur.x + dx
+                    overlay.slabs[i].centerZ = cur.y + dz
+                    overlay.slabs[i].placed = true
+                    if dy != 0 { overlay.plateOffsets[sid, default: .zero].y += dy }
+                }
+            }
+            overlayChanged()
+            let off = overlay.plateOffsets[module] ?? .zero
+            return SIMD3<Float>(off.x, container.elevation + off.y, off.z)
+        }
         if module.isSlabKey {
             guard let i = overlay.slabs.firstIndex(where: { $0.id == module }) else { return nil }
             let cur = slabZonesForBuild[module]?.center ?? SIMD2<Float>(overlay.slabs[i].centerX ?? 0, overlay.slabs[i].centerZ ?? 0)
-            overlay.slabs[i].centerX = cur.x + dx
-            overlay.slabs[i].centerZ = cur.y + dz
+            let newX = cur.x + dx, newZ = cur.y + dz
+            let prePlatforms = BlueprintProjection.nodeID(ofSlab: module) != nil ? blueprintPlatformsForBuild : []
+            if BlueprintProjection.nodeID(ofSlab: module) != nil { blueprintLayoutLocked = true }
+            overlay.slabs[i].centerX = newX
+            overlay.slabs[i].centerZ = newZ
             overlay.slabs[i].placed = true
             if dy != 0 { overlay.plateOffsets[module, default: .zero].y += dy }
-            overlayChanged()
-            return SIMD3<Float>(cur.x + dx, overlay.plateOffsets[module]?.y ?? 0, cur.y + dz)
+            if let nid = BlueprintProjection.nodeID(ofSlab: module),
+               let node = blueprint?.node(nid),
+               let hit = Self.dropTargetContainer(at: SIMD2<Float>(newX, newZ), currentContainer: node.container, platforms: prePlatforms) {
+                assignBlueprintNode(nid, toContainer: hit.id, moveIntoContainer: false)
+                flashInfo("\(node.container == nil ? "Attached" : "Moved") “\(node.name)” → \(hit.name)")
+            } else {
+                overlayChanged()
+            }
+            return SIMD3<Float>(newX, overlay.plateOffsets[module]?.y ?? 0, newZ)
         }
         guard isIslandKey(module) else { return nil }
         overlay.plateOffsets[module, default: .zero] += SIMD3<Float>(dx, dy, dz)
@@ -1194,8 +1486,9 @@ final class AppModel: ObservableObject {
         return overlay.plateOffsets[module]
     }
 
-    /// Whether `key` names an island on this board: a slab, a base in island mode, a top-level folder otherwise.
+    /// Whether `key` names an island on this board: a slab, a blueprint container, a base in island mode, or a top-level folder.
     func isIslandKey(_ key: String) -> Bool {
+        if let cid = BlueprintProjection.containerID(ofKey: key) { return blueprint?.container(cid) != nil }
         if key.isSlabKey { return overlay.slabs.contains { $0.id == key } }
         if basesMode, key.hasPrefix("base:") { return effectivePartition.keyByFile.values.contains(key) || basePartition.bases.contains { $0.id == key } }
         return (displayRepo ?? repo)?.files.contains { ParadigmClassifier.module(of: $0.path) == key } ?? false
@@ -1639,6 +1932,7 @@ final class AppModel: ObservableObject {
          autoLoadOnInit: Bool = !AppModel.isRunningTests,
          liveWatcher: Bool = !AppModel.isRunningTests) {
         self.defaults = defaults
+        self.cameraProjection = defaults.object(forKey: "Verbinal3D") as? Bool == false ? .topDown : .perspective
         self.gitGlow = GitGlowStyle.load(defaults)   // the person's glow settings (didSet doesn't run in init)
         self.projectStore = projectStore ?? .makeDefault()
         self.now = now
@@ -2516,7 +2810,7 @@ final class AppModel: ObservableObject {
         releaseRepoScope()   // stop accessing the security-scoped folder — an explicit close must not leak the grant
         history.cleanupHistoryTemp(); contentRoot = nil; viewingCommit = nil
         repo = nil
-        blueprintLoading = true; blueprint = nil; blueprintLoading = false; blueprintProblem = nil; shapeCatalogCache = nil
+        blueprintLoading = true; blueprint = nil; blueprintLoading = false; blueprintLayoutLocked = false; blueprintProblem = nil; shapeCatalogCache = nil
         tree = []
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
@@ -2678,7 +2972,10 @@ final class AppModel: ObservableObject {
     func setSlabOrder(_ id: String, _ order: Int) { mutateSlab(id) { $0.order = order } }
     /// Free-zone geometry (RTS): the slab's own footprint, independent of its content.
     func setSlabRadius(_ id: String, _ radius: Float) { mutateSlab(id) { $0.radius = max(1.0, radius) } }
-    func setSlabCenter(_ id: String, x: Float, z: Float) { mutateSlab(id) { $0.centerX = x; $0.centerZ = z; $0.placed = true } }
+    func setSlabCenter(_ id: String, x: Float, z: Float) {
+        if BlueprintProjection.nodeID(ofSlab: id) != nil { blueprintLayoutLocked = true }
+        mutateSlab(id) { $0.centerX = x; $0.centerZ = z; $0.placed = true }
+    }
     /// Place files onto a slab by hand — also drops them from every OTHER slab's manual members so a file is
     /// on exactly one slab. Manual placement wins over rules (see `effectivePartition` pass 1).
     func assignToSlab(_ id: String, _ fileIDs: Set<String>) {
@@ -2726,6 +3023,7 @@ final class AppModel: ObservableObject {
     /// Display name for an island key — a user slab's name, a base's (user-renamed, else directory) name,
     /// or the key as a last resort.
     func islandDisplayName(_ key: String) -> String {
+        if let cid = BlueprintProjection.containerID(ofKey: key), let c = blueprint?.container(cid) { return c.name }
         if key.isSlabKey { return overlay.slabs.first(where: { $0.id == key })?.name ?? key }
         if let renamed = overlay.baseNames[key], !renamed.isEmpty { return renamed }
         return basePartition.bases.first(where: { $0.id == key })?.name ?? key
@@ -2771,6 +3069,7 @@ final class AppModel: ObservableObject {
     /// plate; distinct from dragging a file GLYPH (which moves files between islands).
     func islandPlateUnder(_ target: HoverTarget?) -> String? {
         guard basesMode, let target, case .base(let id) = target else { return nil }
+        if let cid = BlueprintProjection.containerID(ofKey: id), blueprint?.container(cid) != nil { return id }
         if id.isSlabKey { return overlay.slabs.contains(where: { $0.id == id }) ? id : nil }   // a user slab
         return basePartition.bases.contains(where: { $0.id == id }) ? id : nil                 // an auto-base island
     }

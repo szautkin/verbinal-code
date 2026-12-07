@@ -139,6 +139,7 @@ struct BoardBuildRequest {
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var waterNames: Bool = true                          // letter island names on the water — only where there IS water under them (B2)
     var blueprintShells: [String: BlueprintShell] = [:]  // slab key → the planned part's ghost standing on it (Blueprint Mode, R2)
+    var blueprintPlatforms: [BlueprintPlatform] = []     // high-level container districts (Frontend, Backend, Data…) rendered as 3D architectural platforms
     var mode: ViewMode
     var globalTreemap: GlobalTreemap? = nil               // the repo-wide treemap, precomputed once per file list;
                                                          // used only if it `matches` `repo`, else computed here
@@ -149,6 +150,39 @@ struct BoardBuildRequest {
 /// A soft additive light-pool hugging a floating plate's base — anchors it in the void (the "grounded"
 /// cue) without a real ground plane. `posRadius` = world centre (xyz) + radius (w); `color` = rgb glow.
 struct PlateGlow { var posRadius: SIMD4<Float>; var color: SIMD4<Float> }
+
+/// A high-level Blueprint Container rendered in 3D: either an expanded architectural floor platform enclosing its
+/// child components (C4 Level 2) or a sculpted district monolith representing the collapsed subsystem (C4 Level 1).
+struct BlueprintPlatform: Equatable {
+    var id: String
+    var name: String
+    var subtitle: String
+    var color: SIMD3<Float>
+    var minX: Float
+    var maxX: Float
+    var minZ: Float
+    var maxZ: Float
+    var y: Float
+    var collapsed: Bool
+    var childCount: Int
+    var shape: PlateShape = .rect
+    var scale: Float = 1.0
+    var centerX: Float { (minX + maxX) * 0.5 }
+    var centerZ: Float { (minZ + maxZ) * 0.5 }
+    var width: Float { maxX - minX }
+    var depth: Float { maxZ - minZ }
+
+    /// Shared XZ mesh/trim footprint scale for each `PlateShape` (DRY between `BoardScene.emitBlueprintPlatforms` and
+    /// `BoardViewport.rebuildGroupOutlines`): octagon expands by `1.10×` (apothem `cos(π/8)` aligns flat walls with
+    /// the bounding rect) and circle expands by `1.16×` so member nodes stay cleanly enclosed inside rounded rims.
+    var footprintScaleXZ: (x: Float, z: Float) {
+        switch shape {
+        case .rect:    return (width, depth)
+        case .octagon: return (width * 1.10, depth * 1.10)
+        case .circle:  return (width * 1.16, depth * 1.16)
+        }
+    }
+}
 
 struct BuiltBoard {
     var instancesByClass: [ShapeClass: [GPUInstance]]

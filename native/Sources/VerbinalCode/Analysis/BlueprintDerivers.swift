@@ -35,6 +35,13 @@ enum RuleDeriver {
             case .feedback: continue
             }
             if seen.insert("\(rule.from)>\(rule.to)").inserted { out.append(rule) }
+            // Express/Fastify/Koa idiom: route endpoint modules import middleware functions directly even though
+            // requests flow middleware → endpoint at runtime. Allow the reverse import when wired middleware → endpoint.
+            if c.kind(e) == .call, c.byID[e.from]?.shapeID == "middleware", c.byID[e.to]?.shapeID == "endpoint" {
+                let rev = DependencyRule(from: "tag:\(e.to)", to: "tag:\(e.from)", allow: true,
+                                         why: "\(mark) \(e.to) attaches middleware \(e.from)\(what)")
+                if seen.insert("\(rev.from)>\(rev.to)").inserted { out.append(rev) }
+            }
         }
         if !c.g.nodes.isEmpty {
             out.append(DependencyRule(from: "tag:" + BlueprintProjection.tag, to: "tag:" + BlueprintProjection.tag, allow: false,

@@ -73,6 +73,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Per-frame upkeep that depends on the CAMERA but lives outside the renderer (the atlas-label flip
     /// in BoardViewport). Called once per draw AND per offscreen snapshot, after animations advance.
     var onFrameTick: (() -> Void)?
+    /// Fired (throttled to ~30 Hz with a trailing edge) ONLY when the camera pose or viewport size changes,
+    /// allowing SwiftUI overlays to drop to 0 Hz when idle instead of polling via `TimelineView`.
+    var onCameraPoseChanged: (() -> Void)?
 
     // HDR pipeline: offscreen targets + the tonemap/composite pass (A2) + SSAO (A4).
     let targets: RenderTargets
@@ -89,7 +92,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var peopleEnabled = true                    // mirrors AppModel.showPeople (set by BoardViewport)
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
     private var keepWalkersUntil: CFTimeInterval = 0    // an MCP read keeps walkers around briefly
-    private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement (az/el/dist)
+    private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement (az/el/dist/ortho)
+    private var lastOverlayPoseNotify: Double = 0
+    private var pendingOverlayPoseNotify = false
     private var lastCamTarget = SIMD3<Float>(repeating: .greatestFiniteMagnitude)  // target tracked componentwise — summing x+y+z let a compensating pan alias to "unchanged" (stale SSAO/reflection)
     private var lastDrawTime: Double?   // per-frame dt for framerate-independent eases (clamped in draw)
     private var auxDirty = true                  // shadow/SSAO/reflection need a re-render (scene/drag/resize changed geometry)
@@ -495,6 +500,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// separately by `setSelection`, off the selection set — so click, marquee, and MCP all share it.
     func pick(origin: SIMD3<Float>, dir: SIMD3<Float>) -> HoverTarget? {
         picker.pick(origin: origin, dir: dir)
+    }
+    /// Unified RTS interactive pick (exact surface → forgiving blueprint node → backdrop container/plate).
+    func pickInteractive(origin: SIMD3<Float>, dir: SIMD3<Float>) -> HoverTarget? {
+        picker.pickInteractive(origin: origin, dir: dir)
     }
     /// Front-to-back target stack under a ray (backdrop plate last) — the click-through cycle source.
     func pickAll(origin: SIMD3<Float>, dir: SIMD3<Float>) -> [HoverTarget] {
@@ -948,10 +957,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         writeMirrorUniforms(into: mirrorUniformBuffers[frameIndex])
         // Idle wandering: when the camera + scene have been still ~4s, a handful of chunky minifigs
         // stroll the board; camera movement resets the clock. An MCP read keeps walkers around (keepWalkersUntil).
-        let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance, 0)
+        let pose = SIMD4<Float>(camera.azimuth, camera.elevation, camera.distance, camera.isOrthographic ? 1 : 0)
         let poseChanged = pose != lastCamPose || camera.target != lastCamTarget
+        let sizeChanged = size != lastDrawSize
         if poseChanged { lastCamPose = pose; lastCamTarget = camera.target; lastActivity = now }
-        if size != lastDrawSize { lastDrawSize = size; auxDirty = true }   // resize reallocated the aux targets
+        if sizeChanged { lastDrawSize = size; auxDirty = true }   // resize reallocated the aux targets
+        if poseChanged || sizeChanged {
+            if now - lastOverlayPoseNotify >= (1.0 / 30.0) {
+                lastOverlayPoseNotify = now; pendingOverlayPoseNotify = false
+                onCameraPoseChanged?()
+            } else {
+                pendingOverlayPoseNotify = true
+            }
+        } else if pendingOverlayPoseNotify, now - lastOverlayPoseNotify >= (1.0 / 30.0) {
+            lastOverlayPoseNotify = now; pendingOverlayPoseNotify = false
+            onCameraPoseChanged?()
+        }
         let idle = now - lastActivity > 4.0
         people.setWanderers((peopleEnabled && (idle || now < keepWalkersUntil)) ? PeopleSystem.idleWandererCount : 0, now: now)
         people.update(now: now)

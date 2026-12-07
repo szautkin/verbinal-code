@@ -144,15 +144,16 @@ struct SceneOverlay: Codable, Equatable {
     /// The FILE paths a slab claims right now: its manually-added `members` ∪ its rule's matched files, minus
     /// `excluded`. Only `file:` nodes count (a slab is a placement of files). Returns repo-relative paths.
     func slabFiles(of slab: Slab, in graph: CodeGraph) -> Set<String> {
-        var ids = slab.members
-        if let rule = slab.rule, !rule.isEmpty {
-            let (matches, _) = graph.find(kind: rule.kind, query: rule.query, folders: rule.folders,
-                                          importsModule: rule.importsModule, limit: 1_000_000)
-            ids.formUnion(matches.map { $0.id })
+        var paths = Set<String>()
+        for m in slab.members where m.hasPrefix("file:") && !slab.excluded.contains(m) {
+            paths.insert(String(m.dropFirst("file:".count)))
         }
-        ids.subtract(slab.excluded)
-        // keep only file nodes → their repo-relative paths
-        return Set(ids.filter { $0.hasPrefix("file:") }.map { String($0.dropFirst("file:".count)) })
+        if let rule = slab.rule, !rule.isEmpty, rule.kind == nil || rule.kind == .file {
+            for p in graph.findFilePaths(query: rule.query, folders: rule.folders, importsModule: rule.importsModule) {
+                if !slab.excluded.contains("file:" + p) { paths.insert(p) }
+            }
+        }
+        return paths
     }
 }
 

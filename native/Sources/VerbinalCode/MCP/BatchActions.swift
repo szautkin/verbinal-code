@@ -55,6 +55,17 @@ extension AppActions {
             }
             done.append("\(i + 1). \(s.tool.name): \(r.prefix(160))")
         }
+        // If this batch populated a fresh blueprint (or added multiple connected blueprint parts without manual
+        // `set_island` placement), run the spatial composition pass once over the full graph so parallel lanes and
+        // columns land cleanly instead of a 1D rail — and auto-frame the camera.
+        let addedBP = steps.filter { $0.tool.name == "add_blueprint_node" }.count
+        let wiredBP = steps.filter { $0.tool.name == "connect_blueprint_nodes" }.count
+        let manualMove = steps.contains { $0.tool.name == "set_island" }
+        if (before.blueprint?.nodes.isEmpty ?? true), addedBP >= 2, wiredBP >= 1, !manualMove {
+            m.arrangeBlueprint()
+        } else if addedBP >= 2 || ((before.blueprint?.nodes.isEmpty ?? true) && addedBP >= 1) {
+            m.pendingBlueprintAutoFit = true
+        }
         return "applied \(steps.count) step\(steps.count == 1 ? "" : "s") as one change (one undo):\n" + done.joined(separator: "\n")
     }
 }

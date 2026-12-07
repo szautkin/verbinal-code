@@ -67,11 +67,12 @@ final class BlueprintUXTests: XCTestCase {
         m.showAllIslands()
         XCTAssertTrue(m.userHiddenIslands.isEmpty)
 
-        // When a repo already contains real code files, loading opens in .both so code & blueprint appear together.
+        // Even when a repo already contains real code files, opening a blueprint defaults to pure .blueprint
+        // (Both is opt-in so raw code files never contaminate the architecture canvas).
         let withCode = model("bpux-code", at: dir, files: files + [FileEntry(path: "src/Main.swift", loc: 12, bytes: 180)])
         withCode.overlay.excludedDirs.insert("spec")
         withCode.loadBlueprintFromRepo()
-        XCTAssertEqual(withCode.blueprintLayer, .both)
+        XCTAssertEqual(withCode.blueprintLayer, .blueprint)
     }
 
     func testGhostPartsOmitHeavyOctagonPlateUntilCodeLands() throws {
@@ -94,7 +95,9 @@ final class BlueprintUXTests: XCTestCase {
                       "ghost silhouette itself remains directly pickable")
         XCTAssertNotNil(board1.plateBounds[entrySlab], "bounds remain intact for framing, pills and drag")
 
-        // Once code lands under app/signup, entry_signup turns solid and gets its slab plate; account_store stays a ghost.
+        // Once code lands under app/signup and the user switches to Both (code + blueprint convergence),
+        // entry_signup turns solid and gets its slab plate; account_store stays a ghost.
+        m.blueprintLayer = .both
         m.repo = RepoModel(root: dir, files: [FileEntry(path: "app/signup/Form.swift", loc: 40, bytes: 420)])
         m.requestBoardRebuild()
         var req2 = try XCTUnwrap(m.geometryBuildRequest())
@@ -138,9 +141,13 @@ final class BlueprintUXTests: XCTestCase {
         XCTAssertEqual(heights.first(where: { $0.label == "height 20" })?.means, "Entry")
         XCTAssertEqual(heights.first(where: { $0.label == "height 0" })?.means, "Store")
 
-        // After code lands, the pill switches to real file & LOC counts.
+        // After code lands: pure Blueprint mode shows compact "Built" badge; Both mode shows real file & LOC counts.
         m.repo = RepoModel(root: dir, files: [FileEntry(path: "app/signup/Form.swift", loc: 80, bytes: 800)])
         m.requestBoardRebuild()
+        let pureInfo = m.islandPillInfo()
+        XCTAssertEqual(pureInfo[entrySlab]?.statusDetail, "Built")
+
+        m.blueprintLayer = .both
         let afterInfo = m.islandPillInfo()
         XCTAssertNil(afterInfo[entrySlab]?.statusDetail)
         let boardAfter = BoardScene.build(try XCTUnwrap(m.geometryBuildRequest()))
@@ -186,7 +193,8 @@ final class BlueprintUXTests: XCTestCase {
         XCTAssertNil(BlueprintConnectionsOverlay.nearestTarget(to: CGPoint(x: 320, y: 200), from: "a", positions: positions), "outside snap radius")
 
         XCTAssertEqual(BlueprintConnectionsOverlay.handlePosition(center: CGPoint(x: 100, y: 100), rightEdge: CGPoint(x: 110, y: 100)).x, 134)
-        XCTAssertEqual(BlueprintConnectionsOverlay.handlePosition(center: CGPoint(x: 100, y: 100), rightEdge: CGPoint(x: 200, y: 100)).x, 186)
+        XCTAssertEqual(BlueprintConnectionsOverlay.handlePosition(center: CGPoint(x: 100, y: 100), rightEdge: CGPoint(x: 200, y: 100)).x, 200)
+        XCTAssertEqual(BlueprintConnectionsOverlay.handlePosition(center: CGPoint(x: 100, y: 100), rightEdge: CGPoint(x: 200, y: 100), viewportWidth: 210).x, 190)
 
         // QA-BP-03: hide handle while its own BlueprintCard is pinned so it never bleeds through the card.
         XCTAssertFalse(BlueprintConnectionsOverlay.shouldShowHandle(
@@ -246,5 +254,23 @@ final class BlueprintUXTests: XCTestCase {
         XCTAssertEqual(registry.task(broken.id)?.wentWrong, true)
         XCTAssertEqual(registry.failedCount, 1)
         XCTAssertEqual(ActivitySummary.failures(registry.tasks), "1 failed")
+    }
+
+    func testEscapeClearsWiringAndBlueprintOverlays() {
+        let m = model("bpux-esc", at: root + "/esc")
+        m.blueprintWiringFrom = "entry"
+        m.boardPointerPoint = CGPoint(x: 120, y: 240)
+        m.blueprintEditingEdge = "e_a_b"
+        m.blueprintCustomizeTarget = .node("entry")
+        m.blueprintLabelPrompt = "e_a_b"
+        let beforeTick = m.interactionResetTick
+
+        m.clearAllInteraction()
+        XCTAssertNil(m.blueprintWiringFrom)
+        XCTAssertNil(m.boardPointerPoint)
+        XCTAssertNil(m.blueprintEditingEdge)
+        XCTAssertNil(m.blueprintCustomizeTarget)
+        XCTAssertNil(m.blueprintLabelPrompt)
+        XCTAssertGreaterThan(m.interactionResetTick, beforeTick)
     }
 }

@@ -19,9 +19,11 @@ struct DependencyRulesSection: View {
 
     var body: some View {
         ForEach(Array(set.rules.enumerated()), id: \.offset) { i, r in
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: r.allow ? "checkmark.circle" : "nosign").foregroundStyle(r.allow ? .teal : .red)
-                Text("\(label(r.from)) → \(label(r.to))").font(.panelBody).lineLimit(1).truncationMode(.middle)
+                Text(label(r.from)).font(.panelBody).lineLimit(1).truncationMode(.tail)
+                Text("→").font(.panelBody).foregroundStyle(.secondary).fixedSize()
+                Text(label(r.to)).font(.panelBody).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 Button { remove(i) } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless).help("Remove this rule").accessibilityLabel("Remove rule \(i + 1)")

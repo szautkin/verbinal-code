@@ -22,14 +22,18 @@ final class Camera {
         lookAtRH(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
     }
 
-    var sceneRadius: Float = 60   // set by the renderer per scene — sizes the clip range (below)
+    var sceneRadius: Float = 60   // set by the renderer per scene — sizes the clip range and dynamic zoom-out bound
+
+    /// Scene-aware upper zoom-out distance: always scales cleanly beyond `sceneRadius` so wide multi-container
+    /// blueprints and large archipelagos can be zoomed out past their full extent with comfortable breathing room.
+    var effectiveMaxDistance: Float {
+        max(Self.maxDistance, sceneRadius * 4.0)
+    }
 
     func projection(aspect: Float) -> simd_float4x4 {
         // Near/far track the eye distance AND the scene extent, so geometry off to the side never crosses a
-        // clip plane as the camera orbits (a fixed range clipped wide-spread plates — "edges vanish on
-        // rotation"). depthHalf ≥ sceneRadius guarantees every point within sceneRadius of the orbit target
-        // stays in [near, far] at any angle. (Ortho allows a negative near, which fixes the cut-off there.)
-        let depthHalf: Float = max(60, sceneRadius + 25)
+        // clip plane as the camera orbits or pans across a wide blueprint.
+        let depthHalf: Float = max(60, sceneRadius * 1.5 + 40)
         let far = distance + depthHalf
         if isOrthographic {
             let h = distance * 0.5          // tie ortho size to distance for parity on toggle
@@ -255,7 +259,7 @@ final class Camera {
     /// from the cursor as you dove and the zoom could bottom out before ever reaching it.)
     func zoom(_ delta: Float, towardCursor c: SIMD3<Float>? = nil) {
         let cur = targetDistance
-        let next = min(max(cur * (1 - delta * 0.01), 1.5), Camera.maxDistance)
+        let next = min(max(cur * (1 - delta * 0.01), 1.5), effectiveMaxDistance)
         if let c {
             cancelGlide()        // only zoom-TOWARD-cursor shifts the target → cancel a glide so it doesn't fight
             panCoastVel = .zero  // …and a pan coast (both write `target`)
@@ -363,7 +367,7 @@ final class Camera {
                 }
             }
         }
-        return min(Self.maxDistance, max(floor, d))
+        return min(effectiveMaxDistance, max(floor, d))
     }
 
     /// The full framing POSE: the corner-exact distance PLUS an orbit target shifted along camera-up so
@@ -431,7 +435,7 @@ final class Camera {
         let vw = Float(max(viewport.width, 1)), vh = Float(max(viewport.height, 1))
         let fit = looking(azimuth: azimuth, elevation: elevation)
             .fitPose(boxMin: boxMin, boxMax: boxMax, around: (boxMin + boxMax) * 0.5, aspect: sw / sh, margin: margin, floor: 6)
-        let d = min(fit.distance * vh / sh, Self.maxDistance)   // the box fills the safe part's height, not the view's
+        let d = min(fit.distance * vh / sh, effectiveMaxDistance)   // the box fills the safe part's height, not the view's
         let perPoint = (isOrthographic ? d : 2 * d * tan(fov / 2)) / vh   // world units per point at the target
         let back = StepView.back(.init(azimuth: azimuth, elevation: elevation))
         let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), back)), up = simd_cross(back, right)

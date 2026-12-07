@@ -32,7 +32,7 @@ struct BlueprintConnectionsOverlay: View {
         if let g = model.blueprint, !g.nodes.isEmpty, model.blueprintLayer != .code,
            model.codeFlow == nil, model.livePlateDragCenter == nil, let cam = model.boardCamera {
             GeometryReader { geo in
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                CameraTickHost(clock: model.cameraClock) {
                     overlayContent(graph: g, camera: cam, size: geo.size)
                 }
             }
@@ -44,6 +44,19 @@ struct BlueprintConnectionsOverlay: View {
             .onChange(of: model.blueprintEditingEdge) { _, edge in
                 if edge != nil { quickMenuSourceID = nil }
             }
+            .onChange(of: model.interactionResetTick) { _, _ in
+                dragSourceID = nil
+                dragCursor = nil
+                quickMenuSourceID = nil
+                hoveredWireTargetID = nil
+                hoveredHandleNodeID = nil
+            }
+            .onDisappear {
+                dragSourceID = nil
+                dragCursor = nil
+                quickMenuSourceID = nil
+                hoveredWireTargetID = nil
+            }
         }
     }
 
@@ -52,6 +65,7 @@ struct BlueprintConnectionsOverlay: View {
         let positions = Self.projectedNodes(graph: g, model: model, camera: camera, size: size)
         let activeSource = dragSourceID ?? model.blueprintWiringFrom
         let outgoing = Dictionary(grouping: g.edges, by: \.from).mapValues(\.count)
+        let incoming = Dictionary(grouping: g.edges, by: \.to).mapValues(\.count)
         let liveCursor: CGPoint? = dragCursor ?? hoveredWireTargetID.flatMap { positions[$0]?.center } ?? model.boardPointerPoint
         let snappedTarget: String? = {
             if let src = dragSourceID, let cursor = dragCursor {
@@ -88,19 +102,25 @@ struct BlueprintConnectionsOverlay: View {
                             .position(pos.center)
                     }
                 }
-            } else {
-                // 3. Normal mode: compact `+` / `→` quick-connect handles on hovered, selected, or unconnected parts.
-                ForEach(g.nodes, id: \.id) { node in
-                    let slabID = BlueprintProjection.slabID(node.id)
-                    if let pos = positions[node.id],
-                       Self.shouldShowHandle(for: node.id, slabID: slabID, hoveredBase: hoveredBase,
-                                             pinnedPlate: pinnedPlate, activePlate: model.activePlateModule,
-                                             quickMenuSourceID: quickMenuSourceID,
-                                             outgoingCount: outgoing[node.id] ?? 0, totalNodes: g.nodes.count) {
-                        let roleColor = Color(hex: model.shapeCatalog[node.shapeID]?.color ?? "")
-                        connectorHandle(node: node, tint: roleColor, positions: positions.mapValues(\.center))
-                            .position(pos.handle)
-                    }
+            }
+
+            // 3. Quick-connect `+` / `→` handles: kept mounted for `dragSourceID` while its DragGesture is active
+            //    so SwiftUI never destroys the gesture host mid-drag (which prevented `onEnded` and left the arrow stuck!).
+            ForEach(g.nodes, id: \.id) { node in
+                let slabID = BlueprintProjection.slabID(node.id)
+                let isActiveDragHost = (dragSourceID == node.id)
+                let visibleNormally = (activeSource == nil) && Self.shouldShowHandle(
+                    for: node.id, slabID: slabID, hoveredBase: hoveredBase,
+                    pinnedPlate: pinnedPlate, activePlate: model.activePlateModule,
+                    quickMenuSourceID: quickMenuSourceID,
+                    outgoingCount: outgoing[node.id] ?? 0,
+                    incomingCount: incoming[node.id] ?? 0,
+                    totalNodes: g.nodes.count)
+                if let pos = positions[node.id], isActiveDragHost || visibleNormally {
+                    let roleColor = Color(hex: model.shapeCatalog[node.shapeID]?.color ?? "")
+                    connectorHandle(node: node, tint: roleColor, positions: positions.mapValues(\.center))
+                        .opacity(isActiveDragHost ? 0.01 : 1.0)
+                        .position(pos.handle)
                 }
             }
 
@@ -233,16 +253,19 @@ struct BlueprintConnectionsOverlay: View {
             guard center.x > -40, center.x < size.width + 40, center.y > -40, center.y < size.height + 40 else { continue }
             let halfW = geo[slab].map { max(($0.maxX - $0.minX) * 0.36, 4.5) } ?? 4.8
             let rim = projectWorldToScreen(world + right * (halfW + 2.4), viewProjection: vp, screenSize: size)
-            out[n.id] = NodeScreenPos(center: center, handle: handlePosition(center: center, rightEdge: rim))
+            out[n.id] = NodeScreenPos(center: center, handle: handlePosition(center: center, rightEdge: rim, viewportWidth: size.width))
         }
         return out
     }
 
-    /// Places the connector handle neatly outside the right edge of a shape, even at close zoom.
-    static func handlePosition(center: CGPoint, rightEdge: CGPoint?) -> CGPoint {
+    /// Places the connector handle neatly outside the upper-right shoulder of a shape at any zoom, clamped only to
+    /// the viewport so it never collides with component pills tucked beneath the silhouette.
+    static func handlePosition(center: CGPoint, rightEdge: CGPoint?, viewportWidth: CGFloat? = nil) -> CGPoint {
         let rawDx = rightEdge.map { $0.x - center.x } ?? 40
-        let dx = min(max(rawDx, 34), 86)
-        return CGPoint(x: center.x + dx, y: center.y)
+        let dx = max(rawDx, 34)
+        var x = center.x + dx
+        if let vw = viewportWidth { x = min(max(x, 20), max(vw - 20, 20)) }
+        return CGPoint(x: x, y: center.y - 6)
     }
 
     /// Nearest blueprint part (`!= sourceID`) within `radius` screen points of `point`, or nil.
@@ -256,14 +279,16 @@ struct BlueprintConnectionsOverlay: View {
         return best?.id
     }
 
-    /// Show the `+` / `→` handle on hovered, selected, active, or still-unconnected parts (kept tidy on huge graphs),
-    /// hiding it on a part whose `BlueprintCard` is pinned so the handle never bleeds through the card.
+    /// Show the `+` / `→` handle on hovered, selected, active, or truly unwired orphan parts (never stamping `+`
+    /// permanently onto connected terminal Stores/Externals where it would clutter or collide with labels), hiding it
+    /// while the part's own `BlueprintCard` is pinned so it never bleeds through the card.
     static func shouldShowHandle(for nodeID: String, slabID: String, hoveredBase: String?, pinnedPlate: String?,
-                                 activePlate: String?, quickMenuSourceID: String?, outgoingCount: Int, totalNodes: Int) -> Bool {
+                                 activePlate: String?, quickMenuSourceID: String?, outgoingCount: Int,
+                                 incomingCount: Int = 0, totalNodes: Int) -> Bool {
         if quickMenuSourceID == nodeID { return true }
         if pinnedPlate == slabID { return false }
         if hoveredBase == slabID || activePlate == slabID { return true }
-        return outgoingCount == 0 && totalNodes <= 16
+        return outgoingCount == 0 && incomingCount == 0 && totalNodes <= 16
     }
 
     @MainActor

@@ -172,7 +172,7 @@ enum ToolClass: Equatable, Sendable {
             "find_callers", "list_diagnostics", "capture_scene", "list_notes", "find_cycles", "classify_node",
             "list_paradigms", "list_projects", "get_current_project", "list_groups", "list_slabs", "list_bases",
             "list_skipped", "list_commits", "get_commit", "list_islands", "list_dependency_rules", "check_dependencies", "architecture_recipes",
-            "get_blueprint", "list_shape_catalog", "get_build_plan", "get_build_packet", "verify_blueprint",
+            "get_blueprint", "list_shape_catalog", "get_build_plan", "get_build_packet", "verify_blueprint", "audit_blueprint_composition",
         ])
         set(.view, [
             "withdraw_proposal",
@@ -185,14 +185,15 @@ enum ToolClass: Equatable, Sendable {
             "set_noise_display", "set_background", "set_material", "set_lighting", "set_light_param", "reset_lights",
             "set_plate_shape", "focus_plate", "select_group", "set_base_collapsed", "collapse_all_bases", "focus_base",
             "highlight_commit", "clear_commit_highlight", "view_repo_at_commit", "return_to_live", "set_bases",
-            "cluster_into_bases", "reanalyze", "set_view_3d",
+            "cluster_into_bases", "reanalyze", "set_view_3d", "set_blueprint_detail",
         ])
         set(.change(.layout), [
             "move_plate", "rotate_plate", "promote_directory", "create_group", "create_group_from_selection",
             "move_group", "apply_onion_layout", "scatter_group", "add_to_group", "remove_from_group", "rename_group",
             "create_slab", "update_slab", "set_slab_color", "set_slab_order", "set_slab_geometry", "assign_to_slab",
             "unassign_from_slab", "move_to_island", "send_to_auto_base", "set_island_style", "set_island", "set_slabs_only", "set_dependency_rules",
-            "add_blueprint_node", "connect_blueprint_nodes", "update_blueprint_node", "update_blueprint_edge", "update_blueprint",   // the blueprint file is committed work, like the layout
+            "add_blueprint_node", "connect_blueprint_nodes", "update_blueprint_node", "update_blueprint_edge", "update_blueprint", "arrange_blueprint",
+            "add_blueprint_container", "update_blueprint_container",   // the blueprint file is committed work, like the layout
             "apply_changes",   // resolved per call: the batch waits unless the person allows EVERY kind in it
         ])
         set(.change(.notesMarks), [
@@ -205,8 +206,8 @@ enum ToolClass: Equatable, Sendable {
         set(.change(.settings), ["set_watch", "set_autosave", "set_dir_excluded", "layout_storage", "set_folder_map"])
         set(.change(.stopWork), ["close_repository"])
         set(.change(.removeNotesMarks), ["delete_note", "delete_group", "delete_slab", "clear_spray", "clear_override",
-                                         "clear_category_style", "remove_blueprint_node", "remove_blueprint_edge"])   // resolved per call: an assistant's own → removeAssistantMade
-        set(.change(.newFiles), ["register_shape_type", "compile_blueprint"])   // resolved per call: an existing project shape overwrites; global is the person's setting
+                                         "clear_category_style", "remove_blueprint_node", "remove_blueprint_edge", "remove_blueprint_container"])   // resolved per call: an assistant's own → removeAssistantMade
+        set(.change(.newFiles), ["register_shape_type", "register_shape_pack", "compile_blueprint"])   // resolved per call: an existing project shape overwrites; global is the person's setting
         set(.change(.everythingAtOnce), ["reset_layout", "reset_plates", "reset_legend"])
         set(.change(.removeAssistantMade), ["undo_last_change"])   // takes back the assistant's own last change
         set(.read, ["explain_log_entry", "list_ui_targets", "list_events"])

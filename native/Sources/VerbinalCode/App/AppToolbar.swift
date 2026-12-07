@@ -163,6 +163,10 @@ private struct ProjectSwitcher: View {
             }
             if !recents.isEmpty { Divider() }
             Button("Open Folder…") { model.promptAndLoad() }
+            if model.repo != nil {
+                Divider()
+                Button("Close Project") { model.closeRepository() }
+            }
         } label: {
             // A menu is read by its label's icon: the icon carries the name (else it read as "move").
             Label { Text(projectName) } icon: { Image(systemName: "folder").accessibilityLabel(Text(projectName)) }
@@ -277,6 +281,18 @@ private struct ArrangeMenu: View {
                 .disabled(model.activeGroupID == nil)
             Button("Onion Layout (All Groups)") { model.applyOnionLayout() }
                 .disabled(model.overlay.groups.isEmpty)
+            if model.blueprint != nil {
+                Menu("Arrange Blueprint") {
+                    Button("Active Pattern (\(model.blueprint?.project.pattern?.displayName ?? BlueprintPattern.pipeline.displayName))") {
+                        model.arrangeBlueprint()
+                    }
+                    Divider()
+                    ForEach(BlueprintPattern.allCases, id: \.self) { pat in
+                        Button(pat.displayName) { model.arrangeBlueprint(pattern: pat) }
+                    }
+                }
+                .disabled(model.blueprint?.nodes.isEmpty ?? true)
+            }
             Divider()
             Button("Reset Layout") { model.resetLayout() }
             Button("Reset Plates") { model.resetPlateOffsets() }

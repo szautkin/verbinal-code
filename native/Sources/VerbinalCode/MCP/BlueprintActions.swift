@@ -4,7 +4,9 @@
 //
 // Copyright (C) 2025-2026 Serhii Zautkin
 
+import CoreGraphics
 import Foundation
+import simd
 
 /// Blueprint Mode's tools (dev_info/architecture-builder-dev-plan.md): an assistant plans an architecture as parts and
 /// wires — the same edits the person makes on the board — each checked first (crash early), each answering with the
@@ -67,11 +69,32 @@ extension AppActions {
         if let ex = a["exports"] as? [String: Any] {
             node.exports = BlueprintExports(interface: ex["interface"] as? String, operation: ex["operation"] as? String)
         }
+        if let lane = a["lane"] as? String {
+            let trimmed = lane.trimmingCharacters(in: .whitespacesAndNewlines)
+            node.lane = trimmed.isEmpty ? nil : trimmed
+        }
+        if let cid = a["container"] as? String {
+            let trimmed = cid.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                guard g.container(trimmed) != nil else {
+                    let avail = g.containers.map(\.id).joined(separator: ", ")
+                    return fail("nothing added — no container “\(trimmed)”" + (avail.isEmpty ? " (add_blueprint_container creates one)" : "; containers: \(avail)"))
+                }
+                node.container = trimmed
+            }
+        }
         g.nodes.append(node)
         m.applyBlueprint(g)
         let slab = BlueprintProjection.slabID(id)
+        if let rawX = a["x"] as? NSNumber, let rawZ = a["z"] as? NSNumber {
+            _ = m.setIslandPosition(slab, x: rawX.floatValue, y: Float(role.defaultElevation), z: rawZ.floatValue)
+        } else if (a["autoArrange"] as? Bool) == true {
+            m.arrangeBlueprint()
+        }
         let at = m.overlay.slabs.first { $0.id == slab }
-        let place = at.map { "at x \(Int($0.centerX ?? 0)), z \(Int($0.centerZ ?? 0)), height \(Int(role.defaultElevation))" } ?? ""
+        let actualY = m.overlay.plateOffsets[slab]?.y ?? Float(role.defaultElevation)
+        let yText = actualY.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(actualY))" : String(format: "%.1f", actualY)
+        let place = at.map { "at x \(Int($0.centerX ?? 0)), z \(Int($0.centerZ ?? 0)), height \(yText)" } ?? ""
         return "added part \(id) — “\(name)”, \(role.glyph2D) \(role.displayName.lowercased()); its slab \(slab) stands \(place). "
             + lintLine(g) + ". Next: connect_blueprint_nodes to wire it."
     }
@@ -92,9 +115,17 @@ extension AppActions {
             }
             kind = parsed
         }
+        var payloadFields: [BlueprintField] = []
+        if let rawFields = a["payloadFields"] {
+            switch Self.decodeFields(rawFields) {
+            case .success(let f): payloadFields = f
+            case .failure(let why): return fail("nothing wired — " + why.description)
+            }
+        }
         let fromPort = a["fromPort"] as? String
         let edge = BlueprintEdge(id: a["id"] as? String, from: from, to: to, fromPort: fromPort, toPort: a["toPort"] as? String,
                                  label: a["label"] as? String ?? "", payloadType: a["payloadType"] as? String,
+                                 payloadFields: payloadFields,
                                  errorPolicy: a["errorPolicy"] as? String, cancelPolicy: a["cancelPolicy"] as? String, kind: kind)
         if g.edges.contains(where: { $0.from == from && $0.to == to && $0.fromPort == fromPort }) {
             return fail("nothing wired — \(from) → \(to)\(fromPort.map { " (\($0))" } ?? "") is already wired")
@@ -106,6 +137,9 @@ extension AppActions {
         }
         g.edges.append(edge)
         m.applyBlueprint(g)
+        if !m.blueprintLayoutLocked && !g.containers.isEmpty {
+            m.reprojectBlueprint(resetPositions: true)
+        }
         let k = m.shapeCatalog.kind(of: edge, in: g)
         let meaning: String
         switch k {
@@ -137,6 +171,19 @@ extension AppActions {
             return .success(try JSONDecoder().decode(BlueprintContracts.self, from: JSONSerialization.data(withJSONObject: dict)))
         } catch {
             return .failure(BlueprintArgError("contracts can't be read: \(error.localizedDescription)"))
+        }
+    }
+
+    /// A wire's optional narrow `payloadFields` list (`[{name, type, constraints?}]`).
+    static func decodeFields(_ raw: Any) -> Result<[BlueprintField], BlueprintArgError> {
+        guard let arr = raw as? [Any] else { return .failure(BlueprintArgError("payloadFields is a list of {name, type, constraints?}")) }
+        let probe: [String: Any] = ["edges": [["from": "x", "to": "x", "payloadFields": arr]]]
+        let problems = BlueprintGraph.problems(in: probe).map { $0.replacingOccurrences(of: "edges[0].", with: "") }
+        guard problems.isEmpty else { return .failure(BlueprintArgError(problems.joined(separator: "; "))) }
+        do {
+            return .success(try JSONDecoder().decode([BlueprintField].self, from: JSONSerialization.data(withJSONObject: arr)))
+        } catch {
+            return .failure(BlueprintArgError("payloadFields can't be read: \(error.localizedDescription)"))
         }
     }
 
@@ -212,7 +259,43 @@ extension AppActions {
             if ex is NSNull { n.exports = nil }
             else if let d = ex as? [String: Any] { n.exports = BlueprintExports(interface: d["interface"] as? String, operation: d["operation"] as? String) }
         }
+        if let lane = a["lane"] as? String {
+            let trimmed = lane.trimmingCharacters(in: .whitespacesAndNewlines)
+            n.lane = trimmed.isEmpty ? nil : trimmed
+        }
+        if let cid = a["container"] as? String {
+            let trimmed = cid.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { n.container = nil }
+            else {
+                guard g.container(trimmed) != nil else {
+                    return fail("nothing changed — no container “\(trimmed)” (containers: \(g.containers.map(\.id).joined(separator: ", ")))")
+                }
+                n.container = trimmed
+            }
+        }
         if let b = a["building"] as? Bool { n.building = b }
+        if let cs = a["customShape"] as? String {
+            if cs.isEmpty { n.customShape = nil }
+            else {
+                let key = cs.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard let parsed = ShapeCatalog.geometries[key]
+                        ?? ShapeClass.allCases.first(where: { $0.label.caseInsensitiveCompare(key) == .orderedSame }) else {
+                    return fail("nothing changed — customShape “\(cs)”: use \(ShapeClass.allCases.map(\.label).joined(separator: ", ")), or \"\" to reset")
+                }
+                n.customShape = parsed
+            }
+        }
+        if let cc = a["customColor"] as? String {
+            if cc.isEmpty { n.customColor = nil }
+            else {
+                guard CodeFlowSpec.isHex(cc) else { return fail("nothing changed — customColor “\(cc)”: use #RRGGBB or \"\" to reset") }
+                n.customColor = cc
+            }
+        }
+        if let sc = a["customScale"] as? NSNumber {
+            let v = min(max(sc.floatValue, 0.5), 2.5)
+            n.customScale = abs(v - 1.0) < 0.005 ? nil : v
+        }
         if let status = a["status"] as? String {
             switch status {
             case "planned": n.building = false
@@ -258,6 +341,12 @@ extension AppActions {
         func text(_ key: String) -> String?? { a[key].map { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } } }
         if let l = a["label"] as? String { e.label = l }
         if let v = text("payloadType") { e.payloadType = v }
+        if let rawFields = a["payloadFields"] {
+            switch Self.decodeFields(rawFields) {
+            case .success(let f): e.payloadFields = f
+            case .failure(let why): return fail("nothing changed — " + why.description)
+            }
+        }
         if let v = text("errorPolicy") { e.errorPolicy = v }
         if let v = text("cancelPolicy") { e.cancelPolicy = v }
         if let v = text("fromPort") { e.fromPort = v }
@@ -302,6 +391,15 @@ extension AppActions {
         if let v = a["summary"] as? String { g.project.summary = v }
         if let v = a["globalInvariants"] as? [String] { g.project.globalInvariants = v }
         if let v = a["targetNotes"] as? String { g.project.targetNotes = v.isEmpty ? nil : v }
+        if let p = a["pattern"] as? String {
+            if p.isEmpty { g.project.pattern = nil }
+            else {
+                guard let parsed = BlueprintPattern(rawValue: p) else {
+                    return fail("nothing changed — pattern “\(p)”: use \(BlueprintPattern.allCases.map(\.rawValue).joined(separator: ", ")), or \"\" to clear")
+                }
+                g.project.pattern = parsed
+            }
+        }
         if let raw = a["flows"] {
             guard let list = raw as? [[String: Any]] else { return fail("nothing changed — flows is a list of {id, name, trigger, entry}") }
             var flows: [BlueprintFlow] = []
@@ -505,5 +603,384 @@ extension AppActions {
                 .map { ["from": $0.from, "to": $0.to, "rule": $0.why, "files": $0.files] as [String: Any] }
         }
         return json(out)
+    }
+
+    /// `arrange_blueprint`: re-compose all blueprint parts using an architectural pattern (`pipeline`, `vertical_slices`,
+    /// `layered`, `hexagonal`, `hub_and_spoke`) and frame them in the gallery hero view.
+    func arrangeBlueprint(_ a: [String: Any] = [:]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard let g = m.blueprint, (!g.nodes.isEmpty || !g.containers.isEmpty) else { return fail("nothing to arrange — the blueprint has no parts yet") }
+        var pattern: BlueprintPattern? = nil
+        if let p = a["pattern"] as? String, !p.isEmpty {
+            guard let parsed = BlueprintPattern(rawValue: p) else {
+                return fail("nothing arranged — pattern “\(p)”: use \(BlueprintPattern.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+            pattern = parsed
+        }
+        let active = pattern ?? g.project.pattern ?? .pipeline
+        let layout = BlueprintLayout.compose(g, catalog: m.shapeCatalog, pattern: active)
+        let cols = max((layout.values.map(\.column).max() ?? 0) + 1, g.containers.count)
+        m.arrangeBlueprint(pattern: pattern)
+        return "arranged \(g.nodes.count) blueprint part\(g.nodes.count == 1 ? "" : "s") with \(active.displayName) (\(active.rawValue)) across \(cols) column\(cols == 1 ? "" : "s") and framed the board."
+    }
+
+    // MARK: - Hierarchical Containers (C4 Level 1 ↔ Level 2) & Architectural Shape Packs
+
+    /// `add_blueprint_container`: adds a high-level architectural district (e.g. Frontend, Backend, Data & Security)
+    /// rendered as a 3D platform enclosing its member parts (or a sleek Level-1 monolith when collapsed/empty).
+    func addBlueprintContainer(_ a: [String: Any]) -> String {
+        guard let repo = m.repo else { return fail("no repo loaded") }
+        let name = (a["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return fail("nothing added — a container needs a name") }
+        var g = m.blueprint ?? BlueprintGraph(project: BlueprintProjectMeta(name: (repo.root as NSString).lastPathComponent))
+        let id: String
+        if let given = a["id"] as? String, !given.isEmpty {
+            guard BlueprintGraph.isSlug(given) else { return fail("nothing added — id “\(given)”: lowercase letters, digits and _, starting with a letter") }
+            guard g.container(given) == nil else { return fail("nothing added — container “\(given)” already exists (update_blueprint_container changes it)") }
+            id = given
+        } else {
+            let base = BlueprintGraph.slug(name)
+            var candidate = base, idx = 2
+            while g.container(candidate) != nil { candidate = "\(base)_\(idx)"; idx += 1 }
+            id = candidate
+        }
+        let color = a["color"] as? String ?? "#3B82F6"
+        guard CodeFlowSpec.isHex(color) else { return fail("nothing added — color “\(color)”: use #RRGGBB") }
+        let order = (a["order"] as? NSNumber)?.intValue ?? ((g.containers.map(\.order).max() ?? -1) + 1)
+        let elevation = (a["elevation"] as? NSNumber)?.floatValue ?? 0
+        let collapsed = (a["collapsed"] as? Bool) ?? false
+        let container = BlueprintContainer(id: id, name: name, subtitle: a["subtitle"] as? String ?? "",
+                                           color: color, elevation: elevation, order: order, collapsed: collapsed)
+        g.containers.append(container)
+        m.applyBlueprint(g)
+        m.pendingBlueprintAutoFit = true
+        return "added container \(id) — “\(name)”\(container.subtitle.isEmpty ? "" : " (\(container.subtitle))") at order \(order), elevation \(Int(elevation)). Next: add_blueprint_node(..., container: \"\(id)\")."
+    }
+
+    /// `update_blueprint_container`: update a container's name, subtitle, color, elevation, order, or collapsed state.
+    func updateBlueprintContainer(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard var g = m.blueprint else { return fail("nothing changed — there is no blueprint yet") }
+        let id = a["id"] as? String ?? ""
+        guard let idx = g.containers.firstIndex(where: { $0.id == id }) else {
+            return fail("nothing changed — no container “\(id)” (containers: \(g.containers.map(\.id).joined(separator: ", ")))")
+        }
+        var c = g.containers[idx]
+        if let name = a["name"] as? String {
+            guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return fail("nothing changed — a container needs a name") }
+            c.name = name
+        }
+        if let sub = a["subtitle"] as? String { c.subtitle = sub }
+        if let col = a["color"] as? String {
+            guard CodeFlowSpec.isHex(col) else { return fail("nothing changed — color “\(col)”: use #RRGGBB") }
+            c.color = col
+        }
+        if let el = a["elevation"] as? NSNumber { c.elevation = el.floatValue }
+        if let ord = a["order"] as? NSNumber { c.order = ord.intValue }
+        if let col = a["collapsed"] as? Bool { c.collapsed = col }
+        if let sh = a["shape"] as? String {
+            guard let parsed = PlateShape(rawValue: sh.lowercased()) else {
+                return fail("nothing changed — shape “\(sh)”: use rect, octagon, or circle")
+            }
+            c.shape = parsed
+        }
+        if let sc = a["scale"] as? NSNumber { c.scale = min(max(sc.floatValue, 0.65), 2.0) }
+        guard c != g.containers[idx] else { return "nothing to change — container \(id) already matches." }
+        let oldElevation = g.containers[idx].elevation
+        let collapsedChanged = (c.collapsed != g.containers[idx].collapsed)
+        g.containers[idx] = c
+        if abs(c.elevation - oldElevation) > 1e-4 {
+            let dy = c.elevation - oldElevation
+            for sid in m.blueprintContainerMemberSlabs(c.id) {
+                m.overlay.plateOffsets[sid, default: .zero].y += dy
+            }
+        }
+        m.applyBlueprint(g)
+        if collapsedChanged { m.pendingBlueprintAutoFit = true }
+        return "updated container \(c.id) (“\(c.name)” — \(c.shape.rawValue), \(String(format: "%.2f×", c.scale)), \(c.collapsed ? "overview/collapsed" : "detailed/expanded"))."
+    }
+
+    /// `remove_blueprint_container`: removes a container boundary while keeping its member parts intact (unassigned).
+    func removeBlueprintContainer(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard var g = m.blueprint else { return fail("nothing removed — there is no blueprint") }
+        let id = a["id"] as? String ?? ""
+        guard let idx = g.containers.firstIndex(where: { $0.id == id }) else {
+            return fail("nothing removed — no container “\(id)”")
+        }
+        let removed = g.containers.remove(at: idx)
+        var unassigned = 0
+        for i in g.nodes.indices where g.nodes[i].container == id {
+            g.nodes[i].container = nil
+            unassigned += 1
+        }
+        m.applyBlueprint(g)
+        return "removed container \(removed.id) (“\(removed.name)”)\(unassigned > 0 ? " and unassigned \(unassigned) part(s)" : "")."
+    }
+
+    /// `set_blueprint_detail`: switches C4 progressive detail level (`overview` collapses all containers to monoliths;
+    /// `detailed` expands all containers; or targets one `container`), toggles the 3 independent label switches
+    /// (`showContainerLabels`, `showComponentLabels`, `showWireLabels`, or `showAllLabels`), and optionally switches
+    /// the active `layer` (`blueprint` | `both` | `code`).
+    func setBlueprintDetail(_ a: [String: Any]) -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        var notes: [String] = []
+        if let all = a["showAllLabels"] as? Bool {
+            m.showBlueprintContainerLabels = all
+            m.showBlueprintComponentLabels = all
+            m.showBlueprintWireLabels = all
+            notes.append("all labels \(all ? "on" : "off")")
+        }
+        if let showContainers = a["showContainerLabels"] as? Bool {
+            m.showBlueprintContainerLabels = showContainers
+            notes.append("high-level labels \(showContainers ? "on" : "off")")
+        }
+        if let showComponents = a["showComponentLabels"] as? Bool {
+            m.showBlueprintComponentLabels = showComponents
+            notes.append("component labels \(showComponents ? "on" : "hover/select only")")
+        }
+        if let showWires = a["showWireLabels"] as? Bool {
+            m.showBlueprintWireLabels = showWires
+            notes.append("wire labels \(showWires ? "on" : "hover/select only")")
+        }
+        if let layer = a["layer"] as? String, !layer.isEmpty {
+            switch layer.lowercased() {
+            case "blueprint", "architecture":
+                m.blueprintLayer = .blueprint; notes.append("layer=blueprint")
+            case "both":
+                m.blueprintLayer = .both; notes.append("layer=both")
+            case "code":
+                m.blueprintLayer = .code; notes.append("layer=code")
+            default:
+                return fail("layer “\(layer)”: use blueprint, both, or code")
+            }
+        }
+        if let cid = a["container"] as? String, !cid.isEmpty {
+            guard let c = m.blueprint?.container(cid) else {
+                return fail("no container “\(cid)”")
+            }
+            let collapsed = (a["collapsed"] as? Bool) ?? !c.collapsed
+            m.setBlueprintContainerCollapsed(cid, collapsed)
+            notes.append("\(cid) \(collapsed ? "collapsed (overview)" : "expanded (detailed)")")
+        } else if let level = a["level"] as? String, !level.isEmpty {
+            switch level.lowercased() {
+            case "overview", "l1", "containers", "collapsed":
+                m.setBlueprintContainersCollapsed(true)
+                notes.append("C4 Level 1 overview (all containers collapsed)")
+            case "detailed", "l2", "components", "expanded":
+                m.setBlueprintContainersCollapsed(false)
+                notes.append("C4 Level 2 detailed (all containers expanded)")
+            default:
+                return fail("level “\(level)”: use overview or detailed")
+            }
+        }
+        return notes.isEmpty ? "specify level (overview | detailed), container, layer, or label switches" : "set blueprint view: " + notes.joined(separator: "; ")
+    }
+
+    /// `register_shape_pack`: writes an architectural shape pack (e.g. `web_fullstack` → `route`, `client_state`,
+    /// `middleware`, `endpoint`) into `.verbinal-code/shapes/` and reloads the project's shape catalog.
+    func registerShapePack(_ a: [String: Any]) -> String {
+        guard let root = m.repo?.root else { return fail("no repo loaded — a project shape pack lives in the repository") }
+        let packName = (a["pack"] as? String ?? "web_fullstack").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let shapes = ShapeCatalog.shapePack(named: packName) else {
+            let valid = ShapeCatalog.availableShapePacks.map(\.id).joined(separator: ", ")
+            return fail("no shape pack “\(packName)” — available: \(valid)")
+        }
+        var written: [String] = []
+        for s in shapes {
+            do {
+                let data = try ShapeCatalog.encode(s)
+                try RepoPaths.write(data, to: "\(ShapeCatalog.projectFolder)/\(s.id).json", root: root)
+                written.append("\(s.glyph2D) \(s.id)")
+            } catch {
+                return fail("couldn't write shape \(s.id): \(error.localizedDescription)")
+            }
+        }
+        m.reloadShapeCatalog()
+        m.reprojectBlueprint()
+        return "registered shape pack “\(packName)” into \(ShapeCatalog.projectFolder)/: \(written.joined(separator: ", ")). Ready for add_blueprint_node."
+    }
+
+    /// `audit_blueprint_composition`: evaluates the live spatial composition against art & legibility rules — checking
+    /// label coverage, screen-space shape occlusion, world XZ clearance, off-screen clipping, and forward wire crossings
+    /// so an assistant building step by step can verify and refine composition at every stage.
+    func auditBlueprintComposition() -> String {
+        guard m.repo != nil else { return fail("no repo loaded") }
+        guard let g = m.blueprint, (!g.nodes.isEmpty || !g.containers.isEmpty) else { return fail("nothing to audit — the blueprint has no parts yet") }
+        let catalog = m.shapeCatalog
+        let activePattern = g.project.pattern ?? .pipeline
+
+        // Resolve visible parts (excluding children inside collapsed containers) & live container platforms.
+        let collapsedContainers = Set(g.containers.filter(\.collapsed).map(\.id))
+        let visibleNodes = g.nodes.filter { n in !(n.container.map { collapsedContainers.contains($0) } ?? false) }
+        let composed = BlueprintLayout.compose(g, catalog: catalog, pattern: activePattern)
+        let platforms = m.blueprintPlatformsForBuild
+
+        var pos3D: [String: SIMD3<Float>] = [:]
+        for n in visibleNodes {
+            let slabID = BlueprintProjection.slabID(n.id)
+            if let s = m.overlay.slabs.first(where: { $0.id == slabID }), let cx = s.centerX {
+                let lift = m.overlay.plateOffsets[slabID]?.y ?? Float(catalog[n.shapeID]?.defaultElevation ?? 0)
+                pos3D[n.id] = SIMD3<Float>(cx, lift, s.centerZ ?? 0)
+            } else if let c = composed[n.id] {
+                pos3D[n.id] = SIMD3<Float>(c.x, c.y, c.z)
+            }
+        }
+
+        // 1. World XZ collisions (< minClearance for flat graphs; < 34 inside containers) & forward wire crossings.
+        let minDist: Float = g.containers.isEmpty ? BlueprintLayout.minClearance : 34
+        let ordered = visibleNodes.map(\.id).sorted()
+        var worldCollisions: [[String: Any]] = []
+        for i in 0..<ordered.count {
+            for j in (i + 1)..<ordered.count {
+                let a = ordered[i], b = ordered[j]
+                guard let pa = pos3D[a], let pb = pos3D[b] else { continue }
+                let d = hypot(pb.x - pa.x, pb.z - pa.z)
+                if d < minDist - 0.5 {
+                    worldCollisions.append(["a": a, "b": b, "distXZ": Double(round(d * 10) / 10)])
+                }
+            }
+        }
+        let pos2D = pos3D.mapValues { SIMD2<Float>($0.x, $0.z) }
+        let crossings = BlueprintLayout.forwardWireCrossings(edges: g.edges, positions: pos2D)
+
+        // 2. Live (or synthetic gallery hero) camera projection: off-screen check, shape occlusion & label coverage.
+        let viewport: CGSize = {
+            if let s = m.boardView?.bounds.size, s.width > 100, s.height > 100 { return s }
+            return CGSize(width: 1100, height: 760)
+        }()
+        let cam: Camera = {
+            if let live = m.boardCamera { return live }
+            let c = Camera()
+            var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+            for p in pos3D.values {
+                lo = simd_min(lo, p - SIMD3<Float>(7, 0, 7))
+                hi = simd_max(hi, p + SIMD3<Float>(7, 10, 7))
+            }
+            for p in platforms {
+                lo = simd_min(lo, SIMD3<Float>(p.minX, p.y - 1, p.minZ))
+                hi = simd_max(hi, SIMD3<Float>(p.maxX, p.y + (p.collapsed ? 10 : 2), p.maxZ))
+            }
+            let safe = CGRect(x: 28, y: 100, width: viewport.width - 56, height: max(160, viewport.height - 296))
+            let pose = c.fitPose(boxMin: lo, boxMax: hi, inside: safe, viewport: viewport,
+                                 azimuth: BlueprintLayout.heroDirection.azimuth,
+                                 elevation: BlueprintLayout.heroDirection.elevation)
+            c.target = pose.target; c.distance = pose.distance
+            c.azimuth = BlueprintLayout.heroDirection.azimuth; c.elevation = BlueprintLayout.heroDirection.elevation
+            return c
+        }()
+        let vp = cam.viewProjection(aspect: Float(viewport.width / viewport.height))
+        func project(_ p: SIMD3<Float>) -> CGPoint? {
+            let c = vp * SIMD4<Float>(p.x, p.y, p.z, 1)
+            guard c.w > 0.01 else { return nil }
+            return CGPoint(x: CGFloat(c.x / c.w * 0.5 + 0.5) * viewport.width,
+                           y: CGFloat(0.5 - c.y / c.w * 0.5) * viewport.height)
+        }
+        let viewBounds = CGRect(origin: .zero, size: viewport).insetBy(dx: 8, dy: 8)
+        var screenPts: [String: CGPoint] = [:]
+        var offScreenParts: [String] = []
+        for (id, p) in pos3D {
+            if let pt = project(p + SIMD3<Float>(0, 3, 0)) {
+                screenPts[id] = pt
+                if !viewBounds.contains(pt) { offScreenParts.append(id) }
+            } else {
+                offScreenParts.append(id)
+            }
+        }
+        offScreenParts.sort()
+        var occludedPairs: [[String: Any]] = []
+        for i in 0..<ordered.count {
+            for j in (i + 1)..<ordered.count {
+                let a = ordered[i], b = ordered[j]
+                guard let pa = screenPts[a], let pb = screenPts[b] else { continue }
+                let d = hypot(pb.x - pa.x, pb.y - pa.y)
+                if d < 40 {
+                    occludedPairs.append(["a": a, "b": b, "screenDistPt": Double(round(d * 10) / 10)])
+                }
+            }
+        }
+
+        // 3. Evaluate container header & component label legibility using BoardLabels.place.
+        let containerAnchors = m.blueprintContainerLabelAnchors
+        let islandAnchors: [BoardLabelAnchor] = visibleNodes.sorted { $0.id < $1.id }.compactMap { n in
+            guard let p = pos3D[n.id] else { return nil }
+            let role = catalog[n.shapeID]
+            let glyph = role?.glyph2D ?? ""
+            let title = glyph.isEmpty ? n.name : "\(glyph) \(n.name)"
+            return BoardLabelAnchor(id: "island:\(BlueprintProjection.slabID(n.id))", text: title, kind: .island,
+                                    point: SIMD3<Float>(p.x, p.y + 0.3, p.z), size: 14, weight: 1,
+                                    rim: BlueprintProjection.partRadius, allowStagger: true)
+        }
+        let wireAnchors: [BoardLabelAnchor] = m.showBlueprintWireLabels ? g.edges.compactMap { e in
+            guard let a = pos3D[e.from], let b = pos3D[e.to] else { return nil }
+            let kind = catalog.kind(of: e, in: g)
+            guard let top = FlowPaths.arc(from: a + SIMD3<Float>(0, 3, 0), to: b + SIMD3<Float>(0, 3, 0),
+                                          elevated: kind == .feedback).max(by: { $0.y < $1.y }) else { return nil }
+            return BoardLabelAnchor(id: "bpwire:\(e.id)", text: e.label.isEmpty ? "name wire…" : "→ \(e.label)",
+                                    kind: .flow, point: top, size: 1, weight: 1, allowStagger: true)
+        } : []
+        let orderedAnchors = BoardLabelsOverlay.orderedAnchors(flow: wireAnchors, names: containerAnchors + islandAnchors, isCodeFlow: false)
+        let placed = BoardLabelsOverlay.placed(orderedAnchors, plates: [], camera: cam, viewport: viewport)
+        let placedIDs = Set(placed.map(\.anchor.id))
+        let hiddenComponents = visibleNodes.map(\.id).sorted().filter { !placedIDs.contains("island:\(BlueprintProjection.slabID($0))") }
+        let hiddenContainers = g.containers.map(\.id).sorted().filter { !placedIDs.contains(BlueprintProjection.containerKey($0)) }
+        let visibleWires = wireAnchors.filter { placedIDs.contains($0.id) }.count
+
+        var issues: [String] = []
+        var suggestions: [String] = []
+        if !offScreenParts.isEmpty {
+            issues.append("\(offScreenParts.count) part(s) lie outside the screen viewport: \(offScreenParts.joined(separator: ", "))")
+            suggestions.append("Run camera_reset or arrange_blueprint to bring the full architecture inside the viewport.")
+        }
+        if !hiddenContainers.isEmpty {
+            issues.append("\(hiddenContainers.count) container header(s) culled: \(hiddenContainers.joined(separator: ", "))")
+            suggestions.append("Run arrange_blueprint to give container headers room.")
+        }
+        if !hiddenComponents.isEmpty {
+            issues.append("\(hiddenComponents.count) component label(s) culled: \(hiddenComponents.joined(separator: ", "))")
+            suggestions.append("Run arrange_blueprint or spread overlapping parts with set_island.")
+        }
+        if !occludedPairs.isEmpty {
+            issues.append("\(occludedPairs.count) pair(s) of shapes project within 40pt on screen (sightline occlusion)")
+            suggestions.append("Run arrange_blueprint to separate colliding sightlines, or nudge the back shape with set_island.")
+        }
+        if !worldCollisions.isEmpty {
+            issues.append("\(worldCollisions.count) pair(s) of parts stand closer than \(Int(minDist)) units in XZ")
+            suggestions.append("Run arrange_blueprint to restore generous spacing.")
+        }
+        if crossings > 0 {
+            issues.append("\(crossings) forward wire crossing(s) in XZ")
+            suggestions.append("Reorder parts or assign explicit `lane` / `container` groups and run arrange_blueprint.")
+        }
+        let verdict = issues.isEmpty ? "clean" : "needs_attention"
+        return json([
+            "verdict": verdict,
+            "layer": m.blueprintLayer.rawValue,
+            "labelSwitches": [
+                "highLevel": m.showBlueprintContainerLabels,
+                "components": m.showBlueprintComponentLabels,
+                "connections": m.showBlueprintWireLabels,
+            ],
+            "pattern": activePattern.rawValue,
+            "patternName": activePattern.displayName,
+            "availablePatterns": BlueprintPattern.allCases.map { ["id": $0.rawValue, "name": $0.displayName, "summary": $0.summary] },
+            "containers": g.containers.count,
+            "visibleContainerHeaders": g.containers.count - hiddenContainers.count,
+            "parts": visibleNodes.count,
+            "totalParts": g.nodes.count,
+            "wires": g.edges.count,
+            "wireLabelsMode": m.showBlueprintWireLabels ? "all" : "quiet_hover_only",
+            "visibleComponentLabels": visibleNodes.count - hiddenComponents.count,
+            "totalComponentLabels": visibleNodes.count,
+            "hiddenComponents": hiddenComponents,
+            "offScreenParts": offScreenParts,
+            "visibleWireLabels": visibleWires,
+            "totalWireLabels": wireAnchors.count,
+            "occludedPairs": occludedPairs,
+            "worldCollisions": worldCollisions,
+            "forwardWireCrossings": crossings,
+            "issues": issues,
+            "suggestions": suggestions,
+        ])
     }
 }

@@ -70,6 +70,7 @@ struct BoardViewport: NSViewRepresentable {
             let ctx = try MetalContext(device: device, colorPixelFormat: hdr, depthPixelFormat: depth)
             let renderer = try Renderer(context: ctx, camera: camera)
             AppModel.shared.boardRenderProxy = renderer   // MCP capture_scene/camera_frame + File ▸ Export
+            renderer.onCameraPoseChanged = { AppModel.shared.cameraClock.bump() }
             // Atlas-label flip: cartographic island names reorient 180° when the camera crosses to the far
             // side of the world, so they never read upside-down (user captions + sprays are PAINT and stay
             // put). Hysteresis (±0.05 on the side-on cosine) so orbiting along the boundary can't flap; a
@@ -127,8 +128,12 @@ struct BoardViewport: NSViewRepresentable {
                 // the SAME spot cycles to the shape BEHIND (…down to the island plate); a near-miss that
                 // would fall through to the plate still grabs the closest small glyph (pick assist).
                 var stack = renderer.pickAll(origin: origin, dir: dir)
-                if stack.allSatisfy({ if case .base = $0 { return true } else { return false } }),
-                   let near = renderer.pickNear(origin: origin, dir: dir, inflate: 0.3) {
+                if let interactive = renderer.pickInteractive(origin: origin, dir: dir),
+                   stack.first.map({ NodeID.of($0) != NodeID.of(interactive) }) ?? true {
+                    stack.removeAll { NodeID.of($0) == NodeID.of(interactive) }
+                    stack.insert(interactive, at: 0)
+                } else if stack.allSatisfy({ if case .base = $0 { return true } else { return false } }),
+                          let near = renderer.pickNear(origin: origin, dir: dir, inflate: 0.3) {
                     stack.insert(near, at: 0)
                 }
                 let idx = coord.pickCycler.index(origin: origin, dir: dir, clicks: clicks, count: stack.count)
@@ -169,7 +174,10 @@ struct BoardViewport: NSViewRepresentable {
             }
             view.onHoverExit = { [weak renderer] in renderer?.setHover(id: nil); hover(nil, .zero) }
             let cameraMove = onCameraMove
-            view.onCameraMove = { cameraMove() }
+            view.onCameraMove = {
+                AppModel.shared.syncCameraProjectionFromCamera()
+                cameraMove()
+            }
 
             // File-drag (RTS "move to plate"): grab the SELECTED glyphs and drop them on an island. While
             // dragging they lift + glide in-buffer (no rebuild); the drop re-homes the files (slab member or
@@ -203,13 +211,14 @@ struct BoardViewport: NSViewRepresentable {
                 renderer.endGlyphDrag(restore: moved == 0)   // committed → rebuild snaps them onto the island; else snap back
                 AppModel.shared.fileDragActive = false   // drag over → drop the HUD pill
             }
-            // Island-move: a plain drag starting on ANY island's plate (base OR slab) relocates it (no Move toggle).
-            view.islandPlateUnder = { [weak renderer] o, d in AppModel.shared.islandPlateUnder(renderer?.pick(origin: o, dir: d)) }
+            // Island-move: a plain drag starting on ANY blueprint node, container floor, or island plate relocates it.
+            // Uses pickInteractive (same SSOT as hover & cursorHint) so what glows under the cursor is ALWAYS what moves.
+            view.islandPlateUnder = { [weak renderer] o, d in AppModel.shared.islandPlateUnder(renderer?.pickInteractive(origin: o, dir: d)) }
             // ⌃-drag inspect-orbit: the pivot is the 3-D centre of the island under the press — its plate or
             // any glyph riding it — so the camera circles THAT island. nil (open water / no island) → the
             // grabbed-point orbit fallback.
             view.islandCenterUnder = { [weak renderer] o, d in
-                guard let key = AppModel.shared.islandKey(forPick: renderer?.pick(origin: o, dir: d)) else { return nil }
+                guard let key = AppModel.shared.islandKey(forPick: renderer?.pickInteractive(origin: o, dir: d)) else { return nil }
                 return renderer?.plateCenter(of: key)
             }
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
@@ -220,6 +229,13 @@ struct BoardViewport: NSViewRepresentable {
             // right-clicking the island they're already on, open water, or with nothing selected → false → menu.
             view.onMoveCommand = { [weak renderer] o, d in
                 let m = AppModel.shared
+                // Right-click while wiring immediately cancels wiring mode (StarCraft/CAD cancel convention).
+                if m.blueprintWiringFrom != nil {
+                    m.blueprintWiringFrom = nil
+                    m.boardPointerPoint = nil
+                    m.interactionResetTick += 1
+                    return true
+                }
                 guard m.basesMode, !m.selection.isEmpty,
                       let key = m.islandKey(forPick: renderer?.pick(origin: o, dir: d)) else { return false }
                 let moved = m.moveSelectionToIsland(key)
@@ -239,7 +255,7 @@ struct BoardViewport: NSViewRepresentable {
             // selected FILE; by default it's an island PLATE. (So the cursor always tells the truth about the
             // current mode — no false "grabbable" over a file you can't drag, or a slab you can't drag in file mode.)
             view.cursorHint = { [weak renderer] o, d in
-                guard let t = renderer?.pick(origin: o, dir: d) else { return false }
+                guard let t = renderer?.pickInteractive(origin: o, dir: d) else { return false }
                 let m = AppModel.shared
                 return m.moveFilesMode ? m.pickArmsFileDrag(t) : (m.islandPlateUnder(t) != nil)
             }
@@ -287,7 +303,7 @@ struct BoardViewport: NSViewRepresentable {
             // Right-click contextual menu: actions for the plate/element under the cursor (select, move/
             // rotate, foundation shape) + selection (group) + layout — the RTS "right-click to command" feel.
             view.buildContextMenu = { [weak renderer] origin, dir in
-                Self.contextMenu(target: renderer?.pick(origin: origin, dir: dir))
+                Self.contextMenu(target: renderer?.pickInteractive(origin: origin, dir: dir))
             }
             // Resize-drag: a slab's zone radius follows the cursor (live rebuild, no persist; commit on release).
             view.onResizeDrag = { radius, committed in
@@ -439,18 +455,24 @@ struct BoardViewport: NSViewRepresentable {
             }
             if let dev = coord.device { coord.cycleHighlight?.setSegments(segs, device: dev) }
         }
-        rebuildGroupOutlines(coord)
-        rebuildVisibleLinks(coord)
-        rebuildDecals(coord)
-        rebuildFlow(coord)
+        // Only rebuild outlines/links/decals/flow when the 3D Metal board matches `version`, so outlines and wires
+        // never jump ahead of the rendered meshes during an async Code/Both rebuild (zero stale-frame tear).
+        if coord.appliedVersion == version {
+            rebuildGroupOutlines(coord)
+            rebuildVisibleLinks(coord)
+            rebuildDecals(coord)
+            rebuildFlow(coord)
+        }
     }
 
     /// The shown code-flow step's hops (CF-02): an arc per hop from node to node, its beads, and what travels named
     /// at the arc's top. Rebuilt when the step changes or the board does (the nodes may have moved).
     private func rebuildFlow(_ coord: Coordinator) {
+        guard !coord.platePreviewActive else { return }   // live slab drag owns flowTrack / flowPaths until release
         let m = AppModel.shared
         let wires = m.blueprintWires
-        let sig = (m.codeFlow.map { "\($0.spec.title)#\($0.index)" } ?? "") + "#\(version)#"
+        let containerStateSig = (m.blueprint?.containers ?? []).map { "\($0.id):\($0.collapsed)" }.joined(separator: ",")
+        let sig = (m.codeFlow.map { "\($0.spec.title)#\($0.index)" } ?? "") + "#\(version)#\(containerStateSig)#"
             + wires.map { "\($0.edge.id):\($0.edge.from)>\($0.edge.to):\($0.edge.label):\($0.kind.rawValue)" }.joined(separator: ",")
         guard coord.appliedFlowSig != sig, let dev = coord.device else { return }
         coord.appliedFlowSig = sig
@@ -460,18 +482,66 @@ struct BoardViewport: NSViewRepresentable {
             paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b),
                                      color: BoardLayout.groupColor(hop.color, hop.from + "→" + hop.to), label: hop.label))
         }
-        // The blueprint's wires (R1): the beads run the way the data goes. A call in its source's colour, a flow paler
-        // (a result handed on, not a dependency), a feedback wire broken (a meant loop). Every wire gets a clickable
-        // midpoint pill (`bpwire:<id>`) so the person can rename, change kind, or disconnect right on the board.
+        // The blueprint's wires (R1): when containers are collapsed (C4 Level 1), hide internal wires and aggregate
+        // cross-container wires into clean summary boundary arcs (`bpcontainerwire:...`); inside an expanded container,
+        // use calm low-profile curves so intra-district links stay sleek and architectural.
+        let platforms = m.blueprintPlatformsForBuild
+        let platformByID = Dictionary(uniqueKeysWithValues: platforms.map { ($0.id, $0) })
+        let graph = m.blueprint
+        struct BoundaryBucketKey: Hashable { let fromKey: String; let toKey: String; let feedback: Bool }
+        var boundaryBuckets: [BoundaryBucketKey: (a: SIMD3<Float>, b: SIMD3<Float>, color: SIMD3<Float>, labels: [String], dashed: Bool)] = [:]
+
         for w in wires {
+            let fromNode = graph?.node(w.edge.from)
+            let toNode = graph?.node(w.edge.to)
+            let fromC = fromNode?.container.flatMap { platformByID[$0] }
+            let toC = toNode?.container.flatMap { platformByID[$0] }
+            let fromCollapsed = fromC?.collapsed == true
+            let toCollapsed = toC?.collapsed == true
+
+            // Both endpoints inside the SAME collapsed container → hidden at Level 1.
+            if fromCollapsed, toCollapsed, fromC?.id == toC?.id { continue }
+
+            let c = BoardLayout.parseHexColor(w.color) ?? SIMD3(0.8, 0.8, 0.8)
+            let wireColor = w.kind == .call ? c : simd_mix(c, SIMD3(repeating: 1), SIMD3(repeating: 0.45))
+
+            if fromCollapsed || toCollapsed {
+                // Aggregate cross-boundary wire onto the container monolith's top crown.
+                let fromKey = fromCollapsed ? BlueprintProjection.containerKey(fromC!.id) : BlueprintProjection.slabID(w.edge.from)
+                let toKey = toCollapsed ? BlueprintProjection.containerKey(toC!.id) : BlueprintProjection.slabID(w.edge.to)
+                let ptA: SIMD3<Float>? = fromCollapsed
+                    ? SIMD3<Float>(fromC!.centerX, fromC!.y + 9.6, fromC!.centerZ)
+                    : coord.renderer?.focusPoint(forID: fromKey)
+                let ptB: SIMD3<Float>? = toCollapsed
+                    ? SIMD3<Float>(toC!.centerX, toC!.y + 9.6, toC!.centerZ)
+                    : coord.renderer?.focusPoint(forID: toKey)
+                guard let a = ptA, let b = ptB else { continue }
+                let bKey = BoundaryBucketKey(fromKey: fromKey, toKey: toKey, feedback: w.kind == .feedback)
+                let lbl = w.edge.label.isEmpty ? "calls" : w.edge.label
+                if var existing = boundaryBuckets[bKey] {
+                    if !existing.labels.contains(lbl) { existing.labels.append(lbl) }
+                    boundaryBuckets[bKey] = existing
+                } else {
+                    let bColor = fromCollapsed ? fromC!.color : wireColor
+                    boundaryBuckets[bKey] = (a, b, bColor, [lbl], w.kind == .feedback)
+                }
+                continue
+            }
+
             guard let r = coord.renderer,
                   let a = r.focusPoint(forID: BlueprintProjection.slabID(w.edge.from)),
                   let b = r.focusPoint(forID: BlueprintProjection.slabID(w.edge.to)) else { continue }
-            let c = BoardLayout.parseHexColor(w.color) ?? SIMD3(0.8, 0.8, 0.8)
+            let sameContainer = (fromC != nil && fromC?.id == toC?.id)
             let wireLabel = w.edge.label.isEmpty ? "→ wire" : "→ " + w.edge.label
-            paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b),
-                                     color: w.kind == .call ? c : simd_mix(c, SIMD3(repeating: 1), SIMD3(repeating: 0.45)),
-                                     label: wireLabel, dashed: w.kind == .feedback, edgeID: w.edge.id))
+            paths.append(FlowHopPath(points: FlowPaths.arc(from: a, to: b, elevated: w.kind == .feedback, lowProfile: sameContainer),
+                                     color: wireColor, label: wireLabel, dashed: w.kind == .feedback, edgeID: w.edge.id))
+        }
+        // Emit one sleek aggregated boundary arc per (from, to) container pair at Level 1.
+        for (bKey, b) in boundaryBuckets.sorted(by: { ($0.key.fromKey, $0.key.toKey) < ($1.key.fromKey, $1.key.toKey) }) {
+            let summary = b.labels.count <= 2 ? b.labels.joined(separator: " · ") : "\(b.labels[0]) +\(b.labels.count - 1)"
+            let id = "container:\(bKey.fromKey)>\(bKey.toKey)\(bKey.feedback ? ":fb" : "")"
+            paths.append(FlowHopPath(points: FlowPaths.arc(from: b.a, to: b.b, elevated: b.dashed),
+                                     color: b.color, label: "→ " + summary, dashed: b.dashed, edgeID: id))
         }
         coord.flowPaths = paths
         coord.flowTrack?.setSegments(paths.flatMap(FlowPaths.track), device: dev)
@@ -479,10 +549,14 @@ struct BoardViewport: NSViewRepresentable {
         let anchors = paths.enumerated().compactMap { i, p -> BoardLabelAnchor? in
             guard let label = p.label, let top = p.points.max(by: { $0.y < $1.y }) else { return nil }
             if let edgeID = p.edgeID {
+                if edgeID.hasPrefix("container:") {
+                    return BoardLabelAnchor(id: "bpcontainerwire:\(edgeID)", text: label, kind: .flow,
+                                            point: top, size: 1, weight: 2, tint: p.color, detail: nil, allowStagger: true)
+                }
                 let unnamed = (label == "→ wire")
                 return BoardLabelAnchor(id: "bpwire:\(edgeID)", text: unnamed ? "name wire…" : label,
                                         kind: .flow, point: top, size: 1, weight: 1,
-                                        tint: p.color, detail: unnamed ? nil : nil)
+                                        tint: p.color, detail: unnamed ? nil : nil, allowStagger: true)
             }
             return BoardLabelAnchor(id: "flow:\(i)", text: label, kind: .flow, point: top, size: 1, weight: 1)
         }
@@ -549,17 +623,85 @@ struct BoardViewport: NSViewRepresentable {
         return LinkDensity.attenuate(LinkKind.allCases.filter { !hidden.contains($0) }.flatMap { coord.segmentsByKind[$0] ?? [] })
     }
 
+    /// Shared snapshot of all active blueprint wires (both Level-2 slab-to-slab wires and Level-1 aggregated
+    /// container-boundary wires) so `rebuildFlow` and `liveIslandDrag` use one exact geometry model.
+    @MainActor static func blueprintWireSpecs(_ m: AppModel, renderer: Renderer) -> [FlowPaths.WireDragSpec] {
+        let wires = m.blueprintWires
+        guard !wires.isEmpty else { return [] }
+        let platforms = m.blueprintPlatformsForBuild
+        let platformByID = Dictionary(uniqueKeysWithValues: platforms.map { ($0.id, $0) })
+        let graph = m.blueprint
+        struct BoundaryBucketKey: Hashable { let fromKey: String; let toKey: String; let feedback: Bool }
+        var boundaryBuckets: [BoundaryBucketKey: (a: SIMD3<Float>, b: SIMD3<Float>, color: SIMD3<Float>, labels: [String], dashed: Bool)] = [:]
+        var specs: [FlowPaths.WireDragSpec] = []
+
+        for w in wires {
+            let fromNode = graph?.node(w.edge.from)
+            let toNode = graph?.node(w.edge.to)
+            let fromC = fromNode?.container.flatMap { platformByID[$0] }
+            let toC = toNode?.container.flatMap { platformByID[$0] }
+            let fromCollapsed = fromC?.collapsed == true
+            let toCollapsed = toC?.collapsed == true
+            if fromCollapsed, toCollapsed, fromC?.id == toC?.id { continue }
+
+            let c = BoardLayout.parseHexColor(w.color) ?? SIMD3(0.8, 0.8, 0.8)
+            let wireColor = w.kind == .call ? c : simd_mix(c, SIMD3(repeating: 1), SIMD3(repeating: 0.45))
+
+            if fromCollapsed || toCollapsed {
+                let fromKey = fromCollapsed ? BlueprintProjection.containerKey(fromC!.id) : BlueprintProjection.slabID(w.edge.from)
+                let toKey = toCollapsed ? BlueprintProjection.containerKey(toC!.id) : BlueprintProjection.slabID(w.edge.to)
+                let ptA: SIMD3<Float>? = fromCollapsed
+                    ? SIMD3<Float>(fromC!.centerX, fromC!.y + 9.6, fromC!.centerZ)
+                    : renderer.focusPoint(forID: fromKey)
+                let ptB: SIMD3<Float>? = toCollapsed
+                    ? SIMD3<Float>(toC!.centerX, toC!.y + 9.6, toC!.centerZ)
+                    : renderer.focusPoint(forID: toKey)
+                guard let a = ptA, let b = ptB else { continue }
+                let bKey = BoundaryBucketKey(fromKey: fromKey, toKey: toKey, feedback: w.kind == .feedback)
+                let lbl = w.edge.label.isEmpty ? "calls" : w.edge.label
+                if var existing = boundaryBuckets[bKey] {
+                    if !existing.labels.contains(lbl) { existing.labels.append(lbl) }
+                    boundaryBuckets[bKey] = existing
+                } else {
+                    let bColor = fromCollapsed ? fromC!.color : wireColor
+                    boundaryBuckets[bKey] = (a, b, bColor, [lbl], w.kind == .feedback)
+                }
+                continue
+            }
+
+            let fromSlab = BlueprintProjection.slabID(w.edge.from)
+            let toSlab = BlueprintProjection.slabID(w.edge.to)
+            guard let a = renderer.focusPoint(forID: fromSlab),
+                  let b = renderer.focusPoint(forID: toSlab) else { continue }
+            let sameContainer = (fromC != nil && fromC?.id == toC?.id)
+            let wireLabel = w.edge.label.isEmpty ? "→ wire" : "→ " + w.edge.label
+            specs.append(FlowPaths.WireDragSpec(fromSlab: fromSlab, toSlab: toSlab, baseFrom: a, baseTo: b,
+                                                color: wireColor, label: wireLabel, dashed: w.kind == .feedback,
+                                                elevated: w.kind == .feedback, lowProfile: sameContainer, edgeID: w.edge.id))
+        }
+        for (bKey, b) in boundaryBuckets.sorted(by: { ($0.key.fromKey, $0.key.toKey) < ($1.key.fromKey, $1.key.toKey) }) {
+            let summary = b.labels.count <= 2 ? b.labels.joined(separator: " · ") : "\(b.labels[0]) +\(b.labels.count - 1)"
+            let id = "container:\(bKey.fromKey)>\(bKey.toKey)\(bKey.feedback ? ":fb" : "")"
+            specs.append(FlowPaths.WireDragSpec(fromSlab: bKey.fromKey, toSlab: bKey.toKey, baseFrom: b.a, baseTo: b.b,
+                                                color: b.color, label: "→ " + summary, dashed: b.dashed,
+                                                elevated: b.dashed, lowProfile: false, edgeID: id))
+        }
+        return specs
+    }
+
     /// A tinted footprint outline per group (single-board mode), or a clean architectural base halo ring under each
     /// planned blueprint ghost (islands mode, replacing the heavy octagon slab until real code lands).
     private func rebuildGroupOutlines(_ coord: Coordinator) {
         let m = AppModel.shared
         let shells = m.blueprintShellsForBuild
-        let shellSig = shells.sorted(by: { $0.key < $1.key }).map { "\($0.key):\($0.value.building)" }.joined(separator: ",")
+        let platforms = m.blueprintPlatformsForBuild
+        let shellSig = shells.sorted(by: { $0.key < $1.key }).map { "\($0.key):\($0.value.building):\($0.value.shape.rawValue):\(Int($0.value.scale * 100)):\(Int($0.value.color.x * 255)),\(Int($0.value.color.y * 255)),\(Int($0.value.color.z * 255))" }.joined(separator: ",")
+        let platSig = platforms.map { "\($0.id):\($0.collapsed):\($0.shape.rawValue):\(Int($0.scale * 100)):\(Int($0.color.x * 255)),\(Int($0.color.y * 255)),\(Int($0.color.z * 255)):\(Int($0.minX)):\(Int($0.maxX)):\(Int($0.minZ)):\(Int($0.maxZ))" }.joined(separator: ",")
         let sig = groups.map { "\($0.id):\($0.color):\($0.memberIDs.sorted().joined(separator: ","))" }
-            .joined(separator: ";") + "#\(version)#\(shellSig)"
+            .joined(separator: ";") + "#\(version)#\(shellSig)#\(platSig)"
         if coord.appliedGroupsSig == sig { return }
         coord.appliedGroupsSig = sig
-        var segs: [LineSeg] = []
+        var owned: [(owner: String, seg: LineSeg)] = []
         // Group footprints are flat ground outlines (single-board concept); in ANY island layout (plates/
         // galaxy/bases) they'd strand as giant rects across the water — a group's members usually span
         // islands, so its bbox covers the sea (the "dashed rectangles" artifact). Selection glow is the
@@ -567,19 +709,36 @@ struct BoardViewport: NSViewRepresentable {
         if !(m.platesEnabled || m.galaxyMode || m.basesMode) {
             for g in groups {
                 guard let box = coord.renderer?.boundingBox(ofIDs: g.memberIDs) else { continue }
-                segs += Self.rectOutline(box, y: 0.08, color: g.color)
+                owned += Self.rectOutline(box, y: 0.08, color: g.color).map { (g.id, $0) }
             }
-        } else if m.basesMode, !shells.isEmpty {
-            let hidden = m.hiddenIslandsForBuild
-            let geo = m.islandGeometry()
-            for (key, shell) in shells.sorted(by: { $0.key < $1.key }) where !hidden.contains(key) {
-                guard let g = geo[key] else { continue }
-                let radius = max(min(g.maxX - g.minX, g.maxZ - g.minZ) * 0.36, 2.4)
-                let col = shell.color * (shell.building ? 1.25 : 0.85)
-                segs += Self.ring(center: SIMD3(g.center.x, g.center.y + 0.04, g.center.z), radius: radius, color: col)
+        } else if m.basesMode {
+            // Crisp architectural perimeter trim frames around every Blueprint Container platform (rect / octagon / circle).
+            for p in platforms {
+                let cKey = BlueprintProjection.containerKey(p.id)
+                let foot = p.footprintScaleXZ
+                owned += Self.platformOutline(shape: p.shape, centerX: p.centerX, centerZ: p.centerZ,
+                                              sizeX: foot.x, sizeZ: foot.z, y: p.y + 0.08,
+                                              color: p.color * 1.15).map { (cKey, $0) }
+                if !p.collapsed {
+                    owned += Self.platformOutline(shape: p.shape, centerX: p.centerX, centerZ: p.centerZ,
+                                                  sizeX: max(foot.x - 2.8, 4), sizeZ: max(foot.z - 2.8, 4),
+                                                  y: p.y + 0.08, color: p.color * 0.45).map { (cKey, $0) }
+                }
+            }
+            if !shells.isEmpty {
+                let hidden = m.hiddenIslandsForBuild
+                let geo = m.islandGeometry()
+                for (key, shell) in shells.sorted(by: { $0.key < $1.key }) where !hidden.contains(key) {
+                    guard let g = geo[key] else { continue }
+                    let s = min(max(shell.scale, 0.5), 2.5)
+                    let radius = max(min(g.maxX - g.minX, g.maxZ - g.minZ) * 0.36, 2.4) * s
+                    let col = shell.color * (shell.building ? 1.25 : 0.85)
+                    owned += Self.ring(center: SIMD3(g.center.x, g.center.y + 0.04, g.center.z), radius: radius, color: col).map { (key, $0) }
+                }
             }
         }
-        if let dev = coord.device { coord.groupEdges?.setSegments(segs, device: dev) }
+        coord.currentGroupEdges = owned
+        if let dev = coord.device { coord.groupEdges?.setSegments(owned.map(\.seg), device: dev) }
     }
 
     /// The active slab's zone centre, for the edge-resize gesture (cursor distance from it = the new radius).
@@ -647,6 +806,8 @@ struct BoardViewport: NSViewRepresentable {
             let centers = mods.map { renderer.plateCenter(of: $0) ?? pivot }
             renderer.endPlatePreview(); coord.platePreviewActive = false
             coord.previewBaseLinks = nil; coord.previewBaseDecals = nil; coord.previewBaseGlows = nil; coord.previewBaseSelLinks = nil
+            coord.previewBaseGroupEdges = nil
+            coord.previewFlowSpecs = nil; coord.previewBaseBoardAnchors = nil; coord.previewBaseFlowAnchors = nil
             // Clear alignment & vertical elevation riser guides immediately on release so no white stem strands beneath the shape.
             if let dev = coord.device { coord.selectionOutline?.setSegments([], device: dev) }
             // Discard any board built DURING the drag: it was held back by `!platePreviewActive`, carries the
@@ -655,6 +816,12 @@ struct BoardViewport: NSViewRepresentable {
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1
             m.livePlateDragCenter = at   // card stays ON the island; cleared by applyBuiltBoard when focusPoint catches up
             m.liveDragReadout = nil
+            // If dragging a Blueprint Container platform (expanded or collapsed), commit as ONE atomic container move
+            // (moving its offset + all member slabs together in a single undo step without double-translating members).
+            if let active = m.activePlateModule, BlueprintProjection.containerID(ofKey: active) != nil, m.selectedIslands.isEmpty {
+                if simd_length(delta) > 1e-4 { m.movePlate(active, dx: delta.x, dy: delta.y, dz: delta.z) }
+                return true
+            }
             // Turning them together about the structure's centre = each moves round it and turns the same (IslandHands).
             let moves = IslandHands.structureMoves(centers: centers, pivot: pivot, rotation: rotation, translation: delta)
             for (mod, mv) in zip(mods, moves) {
@@ -672,6 +839,10 @@ struct BoardViewport: NSViewRepresentable {
             coord.previewBaseDecals = coord.currentDecals
             coord.previewBaseGlows = coord.plateGlow?.glows
             coord.previewBaseSelLinks = Self.selectionLinks(coord, coord.appliedSelectionID, flowOnly: coord.appliedFlowOnly)
+            coord.previewBaseGroupEdges = coord.currentGroupEdges
+            coord.previewBaseBoardAnchors = m.boardLabelAnchors
+            coord.previewBaseFlowAnchors = m.flowLabelAnchors
+            coord.previewFlowSpecs = Self.blueprintWireSpecs(m, renderer: renderer)
             if let dev = coord.device {
                 coord.selectionOutline?.setSegments([], device: dev)   // drop the cages — the rebuild re-applies
                 coord.cycleHighlight?.setSegments([], device: dev)     // magenta (diagnostics) cages likewise
@@ -679,9 +850,15 @@ struct BoardViewport: NSViewRepresentable {
         }
         renderer.updatePlatePreview(delta: delta, rotation: rotation)
         m.livePlateDragCenter = at   // card + tether track the island LIVE
-        m.liveDragReadout = String(format: "x %.1f · y %.1f · z %.1f", at.x, at.y, at.z)
+        let dragSubject: String = {
+            if let active = m.activePlateModule, BlueprintProjection.containerID(ofKey: active) != nil {
+                return "\(m.islandDisplayName(active)) · "
+            }
+            return ""
+        }()
+        m.liveDragReadout = dragSubject + String(format: "x %.1f · y %.1f · z %.1f", at.x, at.y, at.z)
             + (alignedNames.isEmpty ? "" : " · lined up with " + alignedNames.map { "“\($0)”" }.joined(separator: ", "))
-            + (mods.count > 1 ? " · \(mods.count) islands" : "")
+            + (dragSubject.isEmpty && mods.count > 1 ? " · \(mods.count) islands" : "")
         if let dev = coord.device { coord.selectionOutline?.setSegments(guides, device: dev) }
         guard let b = renderer.previewBounds else { return true }
         let xf = plateTransform(delta: delta, rotation: rotation, center: renderer.previewCenter)
@@ -695,6 +872,13 @@ struct BoardViewport: NSViewRepresentable {
         }
         if let base = coord.previewBaseSelLinks, let dev = coord.device {   // the selected node's bright beams ride the plate too
             coord.selectionEdges?.setSegments(base.map { PlateRide.segment($0, in: foot, by: xf) }, device: dev)
+        }
+        let movingSet = Set(mods)
+        if let base = coord.previewBaseGroupEdges, let dev = coord.device {   // explicit-ownership riding: rectangular container trim corners + child halo rings move 100% cleanly
+            coord.groupEdges?.setSegments(base.map { entry in
+                guard movingSet.contains(entry.owner) else { return entry.seg }
+                return LineSeg(a: plateRidePoint(xf, entry.seg.a), b: plateRidePoint(xf, entry.seg.b), color: entry.seg.color)
+            }, device: dev)
         }
         if let base = coord.previewBaseDecals {
             coord.decalPass?.setDecals(base.map { d in
@@ -718,6 +902,37 @@ struct BoardViewport: NSViewRepresentable {
             coord.plateGlow?.setGlows(ridden, device: dev)
             coord.contactShadow?.setShadows(ridden, device: dev)
         }
+        // Live rubber-band of blueprint wires (flowTrack + beads) and component/container/wire pills so dragging a
+        // blueprint part or an entire container district never detaches or breaks its connecting curves.
+        if let specs = coord.previewFlowSpecs, !specs.isEmpty, let dev = coord.device {
+            let paths = FlowPaths.rubberBanded(specs, moving: movingSet, by: xf)
+            coord.flowPaths = paths
+            coord.flowTrack?.setSegments(paths.flatMap(FlowPaths.track), device: dev)
+            let wireAnchors = paths.compactMap { p -> BoardLabelAnchor? in
+                guard let label = p.label, let edgeID = p.edgeID, let top = p.points.max(by: { $0.y < $1.y }) else { return nil }
+                if edgeID.hasPrefix("container:") {
+                    return BoardLabelAnchor(id: "bpcontainerwire:\(edgeID)", text: label, kind: .flow,
+                                            point: top, size: 1, weight: 2, tint: p.color, detail: nil, allowStagger: true)
+                }
+                let unnamed = (label == "→ wire")
+                return BoardLabelAnchor(id: "bpwire:\(edgeID)", text: unnamed ? "name wire…" : label,
+                                        kind: .flow, point: top, size: 1, weight: 1, tint: p.color, detail: nil, allowStagger: true)
+            }
+            if m.flowLabelAnchors != wireAnchors { m.flowLabelAnchors = wireAnchors }
+        }
+        if let baseAnchors = coord.previewBaseBoardAnchors {
+            let movedAnchors = baseAnchors.map { a -> BoardLabelAnchor in
+                let rides: Bool
+                if a.kind == .island { rides = movingSet.contains(BoardLabelsOverlay.islandKey(a)) }
+                else if a.kind == .container { rides = movingSet.contains(a.id) }
+                else { rides = false }
+                guard rides else { return a }
+                let v = xf * SIMD4<Float>(a.point.x, a.point.y, a.point.z, 1)
+                return BoardLabelAnchor(id: a.id, text: a.text, kind: a.kind, point: SIMD3<Float>(v.x, v.y, v.z),
+                                        size: a.size, weight: a.weight, tint: a.tint, detail: a.detail, alert: a.alert, rim: a.rim, allowStagger: a.allowStagger)
+            }
+            if m.boardLabelAnchors != movedAnchors { m.boardLabelAnchors = movedAnchors }
+        }
         return true
     }
 
@@ -738,8 +953,165 @@ struct BoardViewport: NSViewRepresentable {
             case .channel:               break
             }
         }
-        if let mod = module {
-            let header = menu.addItem(withTitle: "Plate “\(mod)”", action: nil, keyEquivalent: "")
+        if let mod = module, let cid = BlueprintProjection.containerID(ofKey: mod), let c = m.blueprint?.container(cid) {
+            let header = menu.addItem(withTitle: "Foundation “\(c.name)”", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(ClosureMenuItem(c.collapsed ? "Expand “\(c.name)” (C4 Detailed)" : "Collapse “\(c.name)” (C4 Overview)") {
+                m.toggleBlueprintContainer(cid)
+            })
+            menu.addItem(ClosureMenuItem("Customize Foundation…") {
+                m.blueprintCustomizeTarget = .container(cid)
+            })
+            let addHereMenu = NSMenu()
+            for r in m.shapeCatalog.ordered {
+                addHereMenu.addItem(ClosureMenuItem("\(r.glyph2D) \(r.displayName)") {
+                    _ = m.addBlueprintPart(r.id, intoContainer: cid)
+                })
+            }
+            let addHereItem = NSMenuItem(title: "Add Piece Here", action: nil, keyEquivalent: "")
+            addHereItem.submenu = addHereMenu
+            menu.addItem(addHereItem)
+            let shapeMenu = NSMenu()
+            for s in PlateShape.allCases {
+                shapeMenu.addItem(ClosureMenuItem(s.rawValue.capitalized, checked: c.shape == s) {
+                    m.updateBlueprintContainerStyle(cid, shape: s)
+                })
+            }
+            shapeMenu.addItem(.separator())
+            shapeMenu.addItem(ClosureMenuItem("Apply “\(c.shape.rawValue.capitalized)” to All Foundations") {
+                m.updateBlueprintContainerStyle(cid, shape: c.shape, applyShapeToAll: true)
+            })
+            let shapeItem = NSMenuItem(title: "Foundation Shape", action: nil, keyEquivalent: "")
+            shapeItem.submenu = shapeMenu
+            menu.addItem(shapeItem)
+
+            let colorMenu = NSMenu()
+            for sw in BlueprintColorSwatch.all {
+                colorMenu.addItem(ClosureMenuItem(sw.name, checked: c.color.caseInsensitiveCompare(sw.hex) == .orderedSame) {
+                    m.updateBlueprintContainerStyle(cid, color: sw.hex)
+                })
+            }
+            colorMenu.addItem(.separator())
+            colorMenu.addItem(ClosureMenuItem("Custom Color…") { m.blueprintCustomizeTarget = .container(cid) })
+            let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+            colorItem.submenu = colorMenu
+            menu.addItem(colorItem)
+
+            let sizeMenu = NSMenu()
+            for (label, val) in [("Compact (0.8×)", Float(0.8)), ("Standard (1.0×)", 1.0),
+                                 ("Roomy (1.25×)", 1.25), ("Grand (1.5×)", 1.5)] {
+                sizeMenu.addItem(ClosureMenuItem(label, checked: abs(c.scale - val) < 0.04) {
+                    m.updateBlueprintContainerStyle(cid, scale: val)
+                })
+            }
+            sizeMenu.addItem(.separator())
+            sizeMenu.addItem(ClosureMenuItem("Custom Size…") { m.blueprintCustomizeTarget = .container(cid) })
+            let sizeItem = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
+            sizeItem.submenu = sizeMenu
+            menu.addItem(sizeItem)
+
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Focus “\(c.name)”") { m.focusPlate(mod, fit: true) })
+            menu.addItem(ClosureMenuItem("Arrange All Containers") { m.arrangeBlueprint() })
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Remove Foundation (Keep Pieces)") { m.removeBlueprintContainer(cid) })
+            if !m.isPureBlueprintMode { menu.addItem(.separator()) }
+        } else if let mod = module, let nid = BlueprintProjection.nodeID(ofSlab: mod), let n = m.blueprint?.node(nid) {
+            let role = m.shapeCatalog[n.shapeID]
+            let effShape = n.customShape ?? role?.shapeClass ?? .prism
+            let effColor = n.customColor ?? role?.color ?? "#94A3B8"
+            let effScale = n.customScale ?? 1.0
+            let header = menu.addItem(withTitle: "Part “\(n.name)” · \(role?.displayName ?? n.shapeID)", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(ClosureMenuItem("Customize Piece…") { m.blueprintCustomizeTarget = .node(nid) })
+            menu.addItem(ClosureMenuItem("Inspect Card") { m.blueprintPinRequest = mod })
+            menu.addItem(ClosureMenuItem("Wire from “\(n.name)”…") { m.blueprintWiringFrom = nid })
+
+            let shapeMenu = NSMenu()
+            shapeMenu.addItem(ClosureMenuItem("Default (\(role?.shapeClass?.label ?? "Prism"))", checked: n.customShape == nil) {
+                m.updateBlueprintNodeStyle(nid, customShape: .some(nil))
+            })
+            shapeMenu.addItem(.separator())
+            for sc in ShapeClass.allCases {
+                shapeMenu.addItem(ClosureMenuItem(sc.label, checked: n.customShape == sc) {
+                    m.updateBlueprintNodeStyle(nid, customShape: .some(sc))
+                })
+            }
+            shapeMenu.addItem(.separator())
+            shapeMenu.addItem(ClosureMenuItem("Apply “\(effShape.label)” to All \(role?.displayName ?? n.shapeID)") {
+                m.updateBlueprintNodeStyle(nid, customShape: .some(effShape), applyToRole: true)
+            })
+            let shapeItem = NSMenuItem(title: "Shape", action: nil, keyEquivalent: "")
+            shapeItem.submenu = shapeMenu
+            menu.addItem(shapeItem)
+
+            let sizeMenu = NSMenu()
+            for (label, val) in [("Compact (0.75×)", Float(0.75)), ("Standard (1.0×)", 1.0),
+                                 ("Large (1.35×)", 1.35), ("Hero (1.75×)", 1.75)] {
+                sizeMenu.addItem(ClosureMenuItem(label, checked: abs(effScale - val) < 0.04) {
+                    m.updateBlueprintNodeStyle(nid, customScale: .some(val))
+                })
+            }
+            sizeMenu.addItem(.separator())
+            sizeMenu.addItem(ClosureMenuItem("Custom Size…") { m.blueprintCustomizeTarget = .node(nid) })
+            let sizeItem = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
+            sizeItem.submenu = sizeMenu
+            menu.addItem(sizeItem)
+
+            let colorMenu = NSMenu()
+            colorMenu.addItem(ClosureMenuItem("Default (\(role?.displayName ?? "Role"))", checked: n.customColor == nil) {
+                m.updateBlueprintNodeStyle(nid, customColor: .some(nil))
+            })
+            colorMenu.addItem(.separator())
+            for sw in BlueprintColorSwatch.all {
+                colorMenu.addItem(ClosureMenuItem(sw.name, checked: effColor.caseInsensitiveCompare(sw.hex) == .orderedSame) {
+                    m.updateBlueprintNodeStyle(nid, customColor: .some(sw.hex))
+                })
+            }
+            colorMenu.addItem(.separator())
+            colorMenu.addItem(ClosureMenuItem("Custom Color…") { m.blueprintCustomizeTarget = .node(nid) })
+            let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+            colorItem.submenu = colorMenu
+            menu.addItem(colorItem)
+
+            let roleMenu = NSMenu()
+            for r in m.shapeCatalog.ordered {
+                roleMenu.addItem(ClosureMenuItem("\(r.glyph2D) \(r.displayName)", checked: n.shapeID == r.id) {
+                    m.updateBlueprintNodeStyle(nid, shapeID: r.id)
+                })
+            }
+            let roleItem = NSMenuItem(title: "Architectural Role", action: nil, keyEquivalent: "")
+            roleItem.submenu = roleMenu
+            menu.addItem(roleItem)
+
+            let foundMenu = NSMenu()
+            for c in (m.blueprint?.containers ?? []).sorted(by: { ($0.order, $0.id) < ($1.order, $1.id) }) {
+                foundMenu.addItem(ClosureMenuItem(c.name, checked: n.container == c.id) {
+                    m.assignBlueprintNode(nid, toContainer: c.id)
+                })
+            }
+            if !(m.blueprint?.containers.isEmpty ?? true) { foundMenu.addItem(.separator()) }
+            foundMenu.addItem(ClosureMenuItem("Free-floating (No Foundation)", checked: n.container == nil) {
+                m.assignBlueprintNode(nid, toContainer: nil)
+            })
+            foundMenu.addItem(ClosureMenuItem("New Foundation Around Piece…") {
+                _ = m.createBlueprintContainer(aroundNode: nid)
+            })
+            let foundItem = NSMenuItem(title: "Foundation Group", action: nil, keyEquivalent: "")
+            foundItem.submenu = foundMenu
+            menu.addItem(foundItem)
+
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Focus “\(n.name)”") { m.focusPlate(mod, fit: true) })
+            menu.addItem(ClosureMenuItem("Move Piece") { m.activePlateModule = mod; m.moveMode = true })
+            if n.customShape != nil || n.customColor != nil || n.customScale != nil {
+                menu.addItem(ClosureMenuItem("Reset Piece Style") {
+                    m.updateBlueprintNodeStyle(nid, customShape: .some(nil), customColor: .some(nil), customScale: .some(nil))
+                })
+            }
+            if !m.isPureBlueprintMode { menu.addItem(.separator()) }
+        } else if let mod = module {
+            let header = menu.addItem(withTitle: "Plate “\(m.islandDisplayName(mod))”", action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.focusPlate(mod) })
             menu.addItem(ClosureMenuItem("Move / rotate (drag moves · ⌥-drag spins)") { m.activePlateModule = mod; m.moveMode = true })
@@ -785,12 +1157,31 @@ struct BoardViewport: NSViewRepresentable {
             menu.addItem(.separator())
         }
 
-        // Plate moves reset + layout toggles.
-        if platesActive, !(m.overlay.plateOffsets.isEmpty && m.overlay.plateRotations.isEmpty) {
-            menu.addItem(ClosureMenuItem("Reset plate moves + spins") { m.resetPlateOffsets() })
+        // Empty-canvas right-click in pure Blueprint mode: quick create foundation or add piece.
+        if m.isPureBlueprintMode && module == nil {
+            let addMenu = NSMenu()
+            for r in m.shapeCatalog.ordered {
+                addMenu.addItem(ClosureMenuItem("\(r.glyph2D) \(r.displayName)") {
+                    _ = m.addBlueprintPart(r.id, inheritActiveContainer: false)
+                })
+            }
+            let addItem = NSMenuItem(title: "Add Architecture Piece", action: nil, keyEquivalent: "")
+            addItem.submenu = addMenu
+            menu.addItem(addItem)
+            menu.addItem(ClosureMenuItem("New Foundation Group…") { _ = m.createBlueprintContainer() })
+            if !(m.blueprint?.containers.isEmpty ?? true) {
+                menu.addItem(.separator())
+                menu.addItem(ClosureMenuItem("Arrange Blueprint") { m.arrangeBlueprint() })
+            }
         }
-        menu.addItem(BoardToggle.plates.menuItem(m, short: true))
-        menu.addItem(BoardToggle.galaxy.menuItem(m, short: true))
+        // Plate moves reset + layout toggles (hidden on pure Blueprint targets to avoid code-only clutter).
+        if !m.isPureBlueprintMode {
+            if platesActive, !(m.overlay.plateOffsets.isEmpty && m.overlay.plateRotations.isEmpty) {
+                menu.addItem(ClosureMenuItem("Reset plate moves + spins") { m.resetPlateOffsets() })
+            }
+            menu.addItem(BoardToggle.plates.menuItem(m, short: true))
+            menu.addItem(BoardToggle.galaxy.menuItem(m, short: true))
+        }
         return menu.items.isEmpty ? nil : menu
     }
 
@@ -812,6 +1203,36 @@ struct BoardViewport: NSViewRepresentable {
         let c2 = SIMD3<Float>(mx.x, y, mx.z), c3 = SIMD3<Float>(mn.x, y, mx.z)
         return [LineSeg(a: c0, b: c1, color: color), LineSeg(a: c1, b: c2, color: color),
                 LineSeg(a: c2, b: c3, color: color), LineSeg(a: c3, b: c0, color: color)]
+    }
+
+    /// Shape-matched perimeter outline for a Blueprint Container foundation (`rect`, `octagon` with `π/8` flat-edge
+    /// alignment matching `ShapeMesh.octagon()`, or `circle` 32-segment ellipse).
+    private static func platformOutline(shape: PlateShape, centerX: Float, centerZ: Float,
+                                        sizeX: Float, sizeZ: Float, y: Float, color: SIMD3<Float>) -> [LineSeg] {
+        let rx = sizeX * 0.5, rz = sizeZ * 0.5
+        switch shape {
+        case .rect:
+            return rectOutline((min: SIMD3<Float>(centerX - rx, y, centerZ - rz),
+                                max: SIMD3<Float>(centerX + rx, y, centerZ + rz)), y: y, color: color)
+        case .octagon:
+            return polygonOutline(centerX: centerX, centerZ: centerZ, rx: rx, rz: rz, y: y,
+                                  segments: 8, startAngle: Float.pi / 8, color: color)
+        case .circle:
+            return polygonOutline(centerX: centerX, centerZ: centerZ, rx: rx, rz: rz, y: y,
+                                  segments: 32, startAngle: 0, color: color)
+        }
+    }
+
+    private static func polygonOutline(centerX: Float, centerZ: Float, rx: Float, rz: Float, y: Float,
+                                       segments: Int, startAngle: Float, color: SIMD3<Float>) -> [LineSeg] {
+        let step = Float.pi * 2 / Float(segments)
+        return (0..<segments).map { i in
+            let a0 = startAngle + Float(i) * step
+            let a1 = startAngle + Float(i + 1) * step
+            return LineSeg(a: SIMD3<Float>(centerX + cos(a0) * rx, y, centerZ + sin(a0) * rz),
+                           b: SIMD3<Float>(centerX + cos(a1) * rx, y, centerZ + sin(a1) * rz),
+                           color: color)
+        }
     }
 
     /// The half-extent (max |x|,|z| over the scene's pick AABBs) the ground must cover so a spread-out
@@ -930,25 +1351,47 @@ struct BoardViewport: NSViewRepresentable {
         // never FREEZES the UI. The result is stored + applied next runloop via boardReadyTick. (Colour/resize
         // already update in-buffer with no build; this covers the rebuilds.) NOTE: capture_scene now reflects an
         // edit only after the board settles (~the build time) rather than synchronously.
+        let m = AppModel.shared
+        let pureBP = m.isPureBlueprintMode
+        // In pure Architecture (`Blueprint`) mode, isolate the board completely from raw code files, functions,
+        // underground package resistors, sky beacons, and code-dependency webs so only C4 containers, architectural
+        // archetypes (solid if built, ghost if planned), and blueprint wires render.
+        let buildRepo = pureBP ? RepoModel(root: repo.root, files: []) : repo
         var request = BoardBuildRequest(
-            repo: repo, functionsByFile: functionsByFile, importsByFile: importsByFile, callEdges: callEdges,
-            externalRefs: externalRefs, legend: legend, offsets: offsets, visibleTiers: visibleTiers,
+            repo: buildRepo,
+            functionsByFile: pureBP ? [:] : functionsByFile,
+            importsByFile: pureBP ? [:] : importsByFile,
+            callEdges: pureBP ? [] : callEdges,
+            externalRefs: pureBP ? [] : externalRefs,
+            legend: legend, offsets: pureBP ? [:] : offsets, visibleTiers: visibleTiers,
             paradigmHue: paradigmHue, platesActive: platesOn,
-            elevations: AppModel.shared.memberFileElevations(),
-            plateShape: AppModel.shared.plateShape, plateShapes: AppModel.shared.plateShapes,
-            plateColors: AppModel.shared.slabColorsForBuild, plateCaptions: AppModel.shared.plateCaptionsForBuild,
-            plateAutoCaptions: AppModel.shared.plateAutoCaptionsForBuild,
-            plateSubcaptions: AppModel.shared.plateSubcaptionsForBuild,
-            slabZones: AppModel.shared.slabZonesForBuild, baseOf: AppModel.shared.baseKeyByFile,
-            baseLinks: AppModel.shared.baseLinksForBuild, linkVerdicts: AppModel.shared.islandLinkVerdicts(),
-            hiddenIslands: AppModel.shared.hiddenIslandsForBuild,
-            collapsedBases: AppModel.shared.collapsedBasesForBuild,
-            hubBases: AppModel.shared.hubBasesForBuild, dimmedBases: AppModel.shared.dimmedBasesForBuild,
-            focusedModule: platesOn ? AppModel.shared.activePlateModule : nil,
-            rotations: AppModel.shared.plateRotations, mode: viewMode,
-            globalTreemap: AppModel.shared.globalTreemap)   // the same once-per-file-list treemap the offsets used
+            elevations: pureBP ? [:] : m.memberFileElevations(),
+            plateShape: m.plateShape, plateShapes: m.plateShapes,
+            plateColors: m.slabColorsForBuild, plateCaptions: m.plateCaptionsForBuild,
+            plateAutoCaptions: m.plateAutoCaptionsForBuild,
+            plateSubcaptions: m.plateSubcaptionsForBuild,
+            slabZones: m.slabZonesForBuild, baseOf: pureBP ? [:] : m.baseKeyByFile,
+            baseLinks: pureBP ? [] : m.baseLinksForBuild,
+            linkVerdicts: pureBP ? [:] : m.islandLinkVerdicts(),
+            hiddenIslands: m.hiddenIslandsForBuild,
+            collapsedBases: pureBP ? [] : m.collapsedBasesForBuild,
+            hubBases: pureBP ? [] : m.hubBasesForBuild, dimmedBases: pureBP ? [] : m.dimmedBasesForBuild,
+            focusedModule: platesOn ? m.activePlateModule : nil,
+            rotations: m.plateRotations, mode: viewMode,
+            globalTreemap: pureBP ? nil : m.globalTreemap)   // the same once-per-file-list treemap the offsets used
         request.waterNames = AppModel.shared.waterNames   // names pills by default; lettering on the water when asked (B2)
         request.blueprintShells = AppModel.shared.blueprintShellsForBuild   // planned parts with no code yet: ghosts (R2)
+        request.blueprintPlatforms = AppModel.shared.blueprintPlatformsForBuild   // high-level architectural districts (C4 L1/L2)
+        if pureBP {
+            // Pure Blueprint mode builds only architectural shells + C4 platforms (0 raw code files → <1 ms).
+            // Running synchronously eliminates async round-trip latency and guarantees outlines/wires/handles
+            // never tear ahead of the 3D Metal meshes on Overview ↔ Detailed or piece edits.
+            coord.buildingVersion = -1
+            coord.pendingBoard = nil; coord.pendingBoardVersion = -1
+            coord.appliedVersion = v
+            applyBuiltBoard(BoardScene.build(request), to: coord)
+            return
+        }
         coord.buildingVersion = v
         Self.buildQueue.async {
             let board = BoardScene.build(request)
@@ -1000,6 +1443,16 @@ struct BoardViewport: NSViewRepresentable {
         // slab commit, or a layout toggle never hard-cuts); the fresh-load reveal keeps its assemble-in rise.
         coord.renderer?.setScene(board, animate: animate, morph: !animate)
         if animate { AppModel.shared.animateNextReveal = false }
+        // Auto-frame a blueprint when it first populates (0 → N), re-arranges, or toggles C4 detail; and on every
+        // incremental addition, smoothly ease out if any part/container stepped outside the screen viewport.
+        if AppModel.shared.pendingBlueprintAutoFit, !board.picks.isEmpty {
+            AppModel.shared.pendingBlueprintAutoFit = false
+            AppModel.shared.pendingBlueprintEnsureVisible = false
+            AppModel.shared.fitWhatIsShown()
+        } else if AppModel.shared.pendingBlueprintEnsureVisible, !board.picks.isEmpty {
+            AppModel.shared.pendingBlueprintEnsureVisible = false
+            AppModel.shared.fitIfBlueprintClipped()
+        }
         // Plate focus: the selected plate's footprint feeds the shader dim (the OTHER plates fade out
         // smoothly via focusDim — no baked muting). Recomputed against the rebuilt picks. (`platesOn`
         // computed above for the build request — same value, AppModel flags don't change mid-build.)
@@ -1016,8 +1469,10 @@ struct BoardViewport: NSViewRepresentable {
         // Feed the minimap the rebuilt geography (guarded — most rebuilds don't move islands).
         let isles = board.plateBounds.map { MinimapIsland(key: $0.key, rect: $0.value) }.sorted { $0.key < $1.key }
         if AppModel.shared.minimapIslands != isles { AppModel.shared.minimapIslands = isles }
-        // What the board names without hovering (QA-06), each island first, by a pill at its own height (B1).
-        let names = BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo()) + BoardLabels.anchors(from: board)
+        // What the board names without hovering (QA-06): container headers first, then each island, then code landmarks.
+        let names = AppModel.shared.blueprintContainerLabelAnchors
+            + BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo())
+            + BoardLabels.anchors(from: board)
         if AppModel.shared.boardLabelAnchors != names { AppModel.shared.boardLabelAnchors = names }
         let plates = BoardLabels.plates(from: board)
         if AppModel.shared.boardLabelPlates != plates { AppModel.shared.boardLabelPlates = plates }
@@ -1121,6 +1576,12 @@ struct BoardViewport: NSViewRepresentable {
                 renderer.endPlatePreview()
                 platePreviewActive = false
                 previewBaseLinks = nil; previewBaseDecals = nil; previewBaseGlows = nil; previewBaseSelLinks = nil
+                previewBaseGroupEdges = nil
+                previewFlowSpecs = nil
+                if let a = previewBaseBoardAnchors { AppModel.shared.boardLabelAnchors = a }
+                if let a = previewBaseFlowAnchors { AppModel.shared.flowLabelAnchors = a }
+                previewBaseBoardAnchors = nil; previewBaseFlowAnchors = nil
+                appliedFlowSig = ""
                 pendingBoard = nil; pendingBoardVersion = -1
                 AppModel.shared.requestBoardRebuild()   // rebuild from committed state → instances + overlays restore
             }
@@ -1129,8 +1590,13 @@ struct BoardViewport: NSViewRepresentable {
         }
         var previewBaseLinks: [LineSeg]?  // links captured at drag-start, rubber-banded to the plate each frame
         var previewBaseSelLinks: [LineSeg]?  // the SELECTED node's bright links (its beams to heaven) — rubber-banded too, else they freeze mid-drag and snap on release
+        var previewBaseGroupEdges: [(owner: String, seg: LineSeg)]? // container perimeter trim & ghost halos captured with explicit owner at drag-start
+        var currentGroupEdges: [(owner: String, seg: LineSeg)] = [] // last pushed groupEdges segments with explicit owner (for drag capture)
         var previewBaseDecals: [DecalPass.Decal]?  // package captions / sprays captured at drag-start, rubber-banded
         var previewBaseGlows: [PlateGlow]?  // plate light-pools captured at drag-start, rubber-banded to the plate
+        var previewFlowSpecs: [FlowPaths.WireDragSpec]?  // blueprint wires captured at drag-start, re-arched live per frame
+        var previewBaseBoardAnchors: [BoardLabelAnchor]? // island name pills captured at drag-start, shifted live per frame
+        var previewBaseFlowAnchors: [BoardLabelAnchor]?  // wire pills captured at drag-start, restored on cancel
         var currentDecals: [DecalPass.Decal] = []  // the decal set last pushed to decalPass (for the drag snapshot)
         var regionPass: RegionLinePass?
         var edgePass: EdgePass?

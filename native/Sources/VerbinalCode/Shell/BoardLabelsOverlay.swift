@@ -12,22 +12,50 @@ import simd
 /// board's own chrome (the status column, the minimap) kept clear. Real text, so it is crisp at any zoom and an
 /// assistant reads it through the accessibility tree like the person reads it on screen. Read-only: it never takes
 /// a click meant for the board.
+/// Shared lightweight host observing ONLY `AppModel.CameraOverlayClock` so camera-projected overlays re-layout at
+/// ~30 Hz during active orbit/zoom/flight and drop to 0 Hz (0% CPU) when the camera rests.
+struct CameraTickHost<Content: View>: View {
+    @ObservedObject var clock: AppModel.CameraOverlayClock
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let _ = clock.tick
+        content()
+    }
+}
+
 struct BoardLabelsOverlay: View {
     @ObservedObject var model: AppModel
+    var hoveredBase: String? = nil
+    var pinnedPlate: String? = nil
     /// An island's pill was clicked: pin its card, as a click on its plate does.
     var onPinIsland: (String) -> Void = { _ in }
     /// The pointer is over an island's pill (nil: it left): show its card, as hovering its plate does.
     var onHoverIsland: (String?) -> Void = { _ in }
     /// A blueprint wire's midpoint pill was clicked: open the inline wire editor.
     var onSelectBlueprintEdge: (String) -> Void = { _ in }
+    /// A container district header badge was clicked: toggle C4 Level 1 (collapsed) ↔ Level 2 (expanded).
+    var onToggleContainer: (String) -> Void = { _ in }
 
     var body: some View {
         let lit = Self.stepIslands(model)
-        let names = model.showBoardNames ? Self.stepFirst(BoardLabels.spotlit(model.boardLabelAnchors, files: model.codeFlow?.spotlight), lit) : []
-        let anchors = model.flowLabelAnchors + names   // a flow's hops first
+        let focusedSlab = hoveredBase ?? pinnedPlate ?? model.activePlateModule
+        let rawNames = model.showBoardNames ? Self.stepFirst(BoardLabels.spotlit(model.boardLabelAnchors, files: model.codeFlow?.spotlight), lit) : []
+        let names = Self.visibleNameAnchors(rawNames,
+                                            isBlueprintActive: model.isBlueprintVisible,
+                                            isCodeFlow: model.codeFlow != nil,
+                                            showContainers: model.showBlueprintContainerLabels,
+                                            showComponents: model.showBlueprintComponentLabels,
+                                            focusedSlab: focusedSlab)
+        let flow = Self.visibleFlowAnchors(model.flowLabelAnchors, graph: model.blueprint,
+                                           isCodeFlow: model.codeFlow != nil,
+                                           showAllWireLabels: model.showBlueprintWireLabels,
+                                           focusedSlab: focusedSlab,
+                                           editingEdgeID: model.blueprintEditingEdge)
+        let anchors = Self.orderedAnchors(flow: flow, names: names, isCodeFlow: model.codeFlow != nil)
         if !anchors.isEmpty, let camera = model.boardCamera {
             GeometryReader { geo in
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                CameraTickHost(clock: model.cameraClock) {
                     let origin = geo.frame(in: .global).origin
                     let bar = [model.walkThroughBarFrame, model.boardKeyFrame].compactMap { $0 }   // the bar and the key: names keep clear
                         .map { $0.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -8, dy: -8) }
@@ -47,13 +75,26 @@ struct BoardLabelsOverlay: View {
     /// A name: read-only, never taking a click meant for the board — except an island's pill (opens its card) and a
     /// blueprint wire's pill (opens the inline wire editor to rename, change kind, or disconnect).
     @ViewBuilder private func label(_ a: BoardLabelAnchor, faded: Bool) -> some View {
-        if a.kind == .island {
+        if a.kind == .container, let cid = BlueprintProjection.containerID(ofKey: a.id) {
+            Button { onToggleContainer(cid) } label: { Self.containerBadge(a) }
+                .buttonStyle(.plain)
+                .contextMenu { containerContextMenu(cid) }
+                .help(a.alert
+                      ? "Expand \(a.text) to inspect its internal architecture (right-click for Foundation options)"
+                      : "Collapse \(a.text) to high-level system overview (right-click for Foundation options)")
+                .pointable("blueprint.container.\(cid)")
+        } else if a.kind == .island {
             let key = Self.islandKey(a)
             Button { onPinIsland(key) } label: { Self.pill(a) }
                 .buttonStyle(.plain)
                 .opacity(faded ? 0.45 : 1)   // under a walk-through's spotlight, the islands it isn't about recede
                 .onHover { inside in onHoverIsland(inside ? key : nil) }
-                .help("\(a.text) — click for its card")
+                .contextMenu {
+                    if let nid = BlueprintProjection.nodeID(ofSlab: key) {
+                        blueprintNodeContextMenu(nid, slabKey: key)
+                    }
+                }
+                .help("\(a.text) — click for its card · right-click for Foundation & Style")
                 .pointable("island.\(key)", opens: "Island Card")   // open_ui pins its card, as the click does (QA4 phase 0)
         } else if a.kind == .flow, let edgeID = Self.blueprintEdgeID(a) {
             if model.blueprintEditingEdge != edgeID {
@@ -67,8 +108,115 @@ struct BoardLabelsOverlay: View {
         }
     }
 
+    @ViewBuilder private func containerContextMenu(_ cid: String) -> some View {
+        if let c = model.blueprint?.container(cid) {
+            Button(c.collapsed ? "Expand “\(c.name)” (Detailed)" : "Collapse “\(c.name)” (Overview)") {
+                model.toggleBlueprintContainer(cid)
+            }
+            Button("Customize Foundation…") {
+                model.blueprintCustomizeTarget = .container(cid)
+            }
+            Menu("Add Piece Here") {
+                ForEach(model.shapeCatalog.ordered, id: \.id) { r in
+                    Button("\(r.glyph2D) \(r.displayName)") {
+                        _ = model.addBlueprintPart(r.id, intoContainer: cid)
+                    }
+                }
+            }
+            Divider()
+            Button("Focus “\(c.name)”") {
+                model.focusPlate(BlueprintProjection.containerKey(cid), fit: true)
+            }
+            Divider()
+            Button("Remove Foundation (Keep Pieces)", role: .destructive) {
+                model.removeBlueprintContainer(cid)
+            }
+        }
+    }
+
+    @ViewBuilder private func blueprintNodeContextMenu(_ nid: String, slabKey: String) -> some View {
+        if let n = model.blueprint?.node(nid) {
+            let containers = (model.blueprint?.containers ?? []).sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+            Menu("Foundation Group") {
+                ForEach(containers, id: \.id) { c in
+                    Button {
+                        model.assignBlueprintNode(nid, toContainer: c.id)
+                    } label: {
+                        Label(c.name, systemImage: n.container == c.id ? "checkmark" : "square.stack.3d.up")
+                    }
+                }
+                if !containers.isEmpty { Divider() }
+                Button {
+                    model.assignBlueprintNode(nid, toContainer: nil)
+                } label: {
+                    Label("Free-floating (No Foundation)", systemImage: n.container == nil ? "checkmark" : "circle.dashed")
+                }
+                Button {
+                    _ = model.createBlueprintContainer(aroundNode: nid)
+                } label: {
+                    Label("New Foundation Around Piece…", systemImage: "plus.rectangle.on.rectangle")
+                }
+            }
+            Button("Customize Piece…") {
+                model.blueprintCustomizeTarget = .node(nid)
+            }
+            Button("Inspect Card") {
+                model.blueprintPinRequest = slabKey
+            }
+            Button("Wire from “\(n.name)”…") {
+                model.blueprintWiringFrom = nid
+            }
+            Divider()
+            Button("Focus “\(n.name)”") {
+                model.focusPlate(slabKey, fit: true)
+            }
+        }
+    }
+
     static func blueprintEdgeID(_ a: BoardLabelAnchor) -> String? {
         a.id.hasPrefix("bpwire:") ? String(a.id.dropFirst(7)) : nil
+    }
+
+    /// Filters board name anchors (C4 container headers & blueprint component pills) strictly by the user's independent
+    /// High-Level (`showContainers`) and Components (`showComponents`) switches — OFF always means OFF.
+    static func visibleNameAnchors(_ names: [BoardLabelAnchor], isBlueprintActive: Bool, isCodeFlow: Bool,
+                                   showContainers: Bool, showComponents: Bool, focusedSlab: String? = nil) -> [BoardLabelAnchor] {
+        _ = focusedSlab
+        guard isBlueprintActive, !isCodeFlow else { return names }
+        return names.filter { a in
+            if a.kind == .container { return showContainers }
+            if a.kind == .island {
+                let key = islandKey(a)
+                if BlueprintProjection.nodeID(ofSlab: key) != nil {
+                    return showComponents
+                }
+            }
+            return true
+        }
+    }
+
+    /// Filters blueprint wire pills strictly by the Connections (`showAllWireLabels`) switch — OFF always means OFF
+    /// (except while actively editing a specific wire's inline editor, or during a CodeFlow walkthrough).
+    static func visibleFlowAnchors(_ flow: [BoardLabelAnchor], graph: BlueprintGraph?, isCodeFlow: Bool,
+                                   showAllWireLabels: Bool, focusedSlab: String? = nil, editingEdgeID: String?) -> [BoardLabelAnchor] {
+        _ = graph; _ = focusedSlab
+        if isCodeFlow || showAllWireLabels { return flow }
+        return flow.filter { a in
+            if a.id.hasPrefix("bpcontainerwire:") { return false }
+            guard let edgeID = blueprintEdgeID(a) else { return true }
+            return edgeID == editingEdgeID
+        }
+    }
+
+    /// Precedence order for board labels: container headers ALWAYS lead; during a CodeFlow walkthrough, hop labels
+    /// follow; in Blueprint overview, component names (nouns) outrank wire labels (verbs).
+    static func orderedAnchors(flow: [BoardLabelAnchor], names: [BoardLabelAnchor], isCodeFlow: Bool) -> [BoardLabelAnchor] {
+        let containers = names.filter { $0.kind == .container }
+        let rest = names.filter { $0.kind != .container }
+        if isCodeFlow { return containers + flow + rest }
+        let islands = rest.filter { $0.kind == .island }
+        let other = rest.filter { $0.kind != .island }
+        return containers + islands + flow + other
     }
 
     /// Under a walk-through's spotlight, the step's own islands are named before the others (they win a contested spot).
@@ -88,9 +236,14 @@ struct BoardLabelsOverlay: View {
     }
 
     /// The board's chrome a name must not cover: the status column at the top and the minimap at the bottom left.
-    static func chrome(in viewport: CGSize) -> [CGRect] {
-        [CGRect(x: viewport.width / 2 - 220, y: 0, width: 440, height: 56),
-         CGRect(x: 0, y: viewport.height - 236, width: 248, height: 236)]
+    static func chrome(in viewport: CGSize, minimapSide: CGFloat? = nil) -> [CGRect] {
+        let mapBox = minimapSide.map { $0 > 0 ? $0 + 28 : 0 }
+            ?? (viewport.width < BoardChromeLayout.compactMinimapThreshold ? 60 : (viewport.width < BoardChromeLayout.fullMinimapThreshold ? 140 : 184))
+        var rects = [CGRect(x: viewport.width / 2 - 220, y: 0, width: 440, height: 56)]
+        if mapBox > 0 {
+            rects.append(CGRect(x: 0, y: viewport.height - mapBox - 16, width: mapBox, height: mapBox + 16))
+        }
+        return rects
     }
 
     static func placed(_ anchors: [BoardLabelAnchor], plates: [BoardLabels.Plate], camera: Camera,
@@ -112,11 +265,47 @@ struct BoardLabelsOverlay: View {
                                  })
     }
 
+    /// Architectural district header badge for a `BlueprintContainer` (e.g. `FRONTEND · React + TypeScript SPA`).
+    /// Includes a subtle move-grip signifier + clear collapse/expand affordance chevron.
+    @ViewBuilder static func containerBadge(_ a: BoardLabelAnchor) -> some View {
+        let accent: Color = a.tint.map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? .accentColor
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.36))
+                .accessibilityHidden(true)
+            Capsule().fill(accent).frame(width: 3, height: 12).accessibilityHidden(true)
+            Text(a.text)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .tracking(0.8)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if let d = a.detail, !d.isEmpty {
+                Text("· " + d)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            Image(systemName: a.alert ? "chevron.down.circle.fill" : "chevron.up.circle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(accent.opacity(0.95))
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 10).frame(height: 24)
+        .background(Color(red: 0.08, green: 0.10, blue: 0.14).opacity(0.90), in: Capsule())
+        .overlay(Capsule().strokeBorder(accent.opacity(0.65), lineWidth: 1))
+        .shadow(color: .black.opacity(0.34), radius: 5, y: 2)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spoken(a))
+    }
+
     @ViewBuilder static func pill(_ a: BoardLabelAnchor, interactiveWire: Bool = false) -> some View {
         let unnamedWire = interactiveWire && a.text == "name wire…"
         let wireBg: Color = a.tint.map { Color(red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? .accentColor
         HStack(spacing: 4) {
             switch a.kind {
+            case .container: EmptyView()
             case .flow:
                 Image(systemName: unnamedWire ? "pencil.circle" : "arrow.right.circle.fill").accessibilityHidden(true)
             case .island:   // the island's own colour, and a red mark when it reaches where a rule forbids
@@ -133,7 +322,7 @@ struct BoardLabelsOverlay: View {
             Text(a.kind == .flow && !unnamedWire ? FlowText.styled(a.text) : AttributedString(a.text))
                 .italic(unnamedWire)
                 .lineLimit(1)   // a hop's `name` as code
-            if let d = a.detail {
+            if let d = a.detail, !d.isEmpty {
                 Text("· " + d).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
             }
         }
@@ -160,6 +349,11 @@ struct BoardLabelsOverlay: View {
     /// What a pill says aloud — an island's numbers and its rule break too (its dots are colour alone).
     static func spoken(_ a: BoardLabelAnchor) -> String {
         switch a.kind {
+        case .container:
+            var t = "\(a.text) container"
+            if let d = a.detail { t += ", " + d }
+            t += a.alert ? ", collapsed" : ", expanded"
+            return t
         case .channel: return "\(a.text) channel"
         case .package: return "\(a.text) package"
         case .flow:

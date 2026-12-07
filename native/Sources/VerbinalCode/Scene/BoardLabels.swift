@@ -12,8 +12,9 @@ import simd
 /// built board, placement from a projection the caller supplies, so both are tested without a window.
 struct BoardLabelAnchor: Equatable {
     enum Kind: Int, Comparable {
-        case flow = -2                    // what travels along a code-flow hop: always named first
-        case island = -1                  // an island's name pill (B1, QA3-02): what the board is made of, named next
+        case container = -3               // high-level architectural district header (Frontend, Backend, Data): always named first
+        case flow = -2                    // what travels along a code-flow hop: named next during walkthroughs
+        case island = -1                  // an island's name pill (B1, QA3-02): what the board is made of
         case channel = 0, package, file   // also the order of precedence when two labels would overlap
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
@@ -28,6 +29,7 @@ struct BoardLabelAnchor: Equatable {
     var alert = false               // the island breaks a dependency rule: a red dot
     var rim: Float? = nil           // an island: `point` is its plate's top centre, and the pill hangs this far out from it,
                                     // on the side nearest the viewer — under the island as the person sees it, at any angle
+    var allowStagger = false        // blueprint pills try local vertical/horizontal fallback slots before culling so 100% stay legible
 }
 
 enum BoardLabels {
@@ -37,12 +39,12 @@ enum BoardLabels {
     /// Island pills stay: they orient the person (the overlay draws those outside the step fainter).
     static func spotlit(_ anchors: [BoardLabelAnchor], files: Set<String>?) -> [BoardLabelAnchor] {
         guard let files else { return anchors }
-        return anchors.filter { $0.kind == .flow || $0.kind == .island || ($0.kind == .file && files.contains(String($0.id.dropFirst(5)))) }
+        return anchors.filter { $0.kind == .container || $0.kind == .flow || $0.kind == .island || ($0.kind == .file && files.contains(String($0.id.dropFirst(5)))) }
     }
 
     /// How big an object must look (points) before its name is worth the room.
     static func minScreenSize(_ kind: BoardLabelAnchor.Kind) -> CGFloat {
-        switch kind { case .flow: 0; case .island: 30; case .channel: 14; case .package: 22; case .file: 46 }
+        switch kind { case .container: 0; case .flow: 0; case .island: 30; case .channel: 14; case .package: 22; case .file: 46 }
     }
 
     /// What an island's pill says, from the model (its name as the person sees it, its numbers, its colour, whether
@@ -63,10 +65,12 @@ enum BoardLabels {
         board.plateBounds.keys.sorted { (-(info[$0]?.files ?? 0), $0) < (-(info[$1]?.files ?? 0), $1) }.compactMap { key in   // bigger first
             guard let r = board.plateBounds[key], let c = board.plateCenters[key], let i = info[key] else { return nil }
             let top = c.y - 1.5   // plateCenters sit 1.5 above the plate's top
+            let detail: String? = i.statusDetail.map { $0.isEmpty ? nil : $0 } ?? numbers(files: i.files, loc: i.loc)
+            let isBlueprint = key.hasPrefix(Slab.keyPrefix + "bp-")
             return BoardLabelAnchor(id: "island:" + key, text: i.name, kind: .island,
                                     point: SIMD3(c.x, top + 0.3, c.z), size: max(r.w, r.d), weight: Float(i.files),
-                                    tint: i.color, detail: i.statusDetail ?? numbers(files: i.files, loc: i.loc), alert: i.breaks,
-                                    rim: max(r.w, r.d) / 2)
+                                    tint: i.color, detail: detail, alert: i.breaks,
+                                    rim: max(r.w, r.d) / 2, allowStagger: isBlueprint)
         }
     }
 
@@ -158,18 +162,62 @@ enum BoardLabels {
                 at = seen
             }
             guard out.count < maxLabels, let p = project(at) else { continue }
-            guard CGFloat(a.size) * pointsPerUnit(at) >= minScreenSize(a.kind) else { continue }
+            // Blueprint parts in the back row of a 3/4 architectural overview project slightly smaller (~24–28 pt)
+            // than front-row parts (~35 pt), so use a lower threshold when `allowStagger` is set so back-row
+            // components never lose their name despite wide-open space.
+            let minSize: CGFloat = (a.allowStagger && a.kind == .island) ? 12 : minScreenSize(a.kind)
+            guard CGFloat(a.size) * pointsPerUnit(at) >= minSize else { continue }
             // Never name what the person can't see: a package hanging under an island, seen from above it.
             if a.kind == .package, let eye, hidden(a.point, from: eye, by: plates) { continue }
             let size = labelSize(a.text, kind: a.kind, detail: a.detail)
-            var rect = CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height)
-            // An island on screen keeps its name on screen: its pill slides in from the edge instead of being dropped
-            // (the capture: a raised island half off the left edge had no name at all).
-            if a.kind == .island, bounds.contains(p), !bounds.contains(rect) {
-                rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
-                rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
+            // Blueprint pills try a small ordered fan of clean local slots (below rim first so wire arcs stay open
+            // above the silhouette) before ever culling — keeping every component legible while preserving strict
+            // zero-overlap guarantees. Regular code-island pills keep their single classic above-rim slot.
+            let candidates: [CGRect]
+            if a.kind == .container {
+                candidates = [
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 8, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y + 8, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 34, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y + 34, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 60, width: size.width, height: size.height),
+                ]
+            } else if a.allowStagger, a.kind == .island {
+                candidates = [
+                    CGRect(x: p.x - size.width / 2, y: p.y + 8, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 6, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y + 30, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width * 0.72, y: p.y + 8, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width * 0.28, y: p.y + 8, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 28, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width * 0.20, y: p.y - size.height - 6, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width * 0.80, y: p.y - size.height - 6, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width * 0.15, y: p.y - size.height - 28, width: size.width, height: size.height),
+                ]
+            } else if a.allowStagger, a.kind == .flow {
+                candidates = [
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y - size.height - 24, width: size.width, height: size.height),
+                    CGRect(x: p.x - size.width / 2, y: p.y + 6, width: size.width, height: size.height),
+                ]
+            } else {
+                candidates = [CGRect(x: p.x - size.width / 2, y: p.y - size.height - 4, width: size.width, height: size.height)]
             }
-            guard bounds.contains(rect), !taken.contains(where: { $0.intersects(rect.insetBy(dx: -3, dy: -2)) }) else { continue }
+            var chosen: CGRect?
+            for raw in candidates {
+                var rect = raw
+                // An island on screen keeps its name on screen: its pill slides in from the edge instead of being dropped
+                // (the capture: a raised island half off the left edge had no name at all).
+                if (a.kind == .island || a.kind == .container), bounds.contains(p), !bounds.contains(rect) {
+                    rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
+                    rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
+                }
+                if bounds.contains(rect), !taken.contains(where: { $0.intersects(rect.insetBy(dx: -3, dy: -2)) }) {
+                    chosen = rect
+                    break
+                }
+            }
+            guard let rect = chosen else { continue }
             taken.append(rect)
             out.append(Placed(anchor: a, rect: rect))
         }
@@ -201,6 +249,10 @@ enum BoardLabels {
     /// The pill's size for `text` (11 pt rounded semibold; an icon for channels and packages, a dot and the numbers
     /// for an island).
     static func labelSize(_ text: String, kind: BoardLabelAnchor.Kind, detail: String? = nil) -> CGSize {
+        if kind == .container {
+            let more = detail.map { CGFloat($0.count + 3) * 6.0 } ?? 0
+            return CGSize(width: CGFloat(text.count) * 7.4 + 44 + more, height: 24)
+        }
         let icon: CGFloat = kind == .file ? 0 : 14   // flow, channel and package pills carry an icon; an island its dot
         let more = detail.map { CGFloat($0.count + 3) * 6.2 } ?? 0
         return CGSize(width: CGFloat(text.count) * 6.6 + 16 + icon + more, height: 19)

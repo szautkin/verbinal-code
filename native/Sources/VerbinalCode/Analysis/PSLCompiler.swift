@@ -28,7 +28,8 @@ enum BlueprintNames {
     }
     /// The noun each role's interface ends in.
     static let nouns: [String: String] = ["entry": "Intake", "process": "Service", "store": "Repository", "decision": "Router",
-                                          "view": "View", "external": "Gateway"]
+                                          "view": "View", "external": "Gateway",
+                                          "route": "Route", "client_state": "ClientState", "middleware": "Middleware", "endpoint": "Endpoint"]
     static func interface(_ n: BlueprintNode) -> String {
         if let i = n.exports?.interface, !i.isEmpty { return i }
         return subject(n.id) + (nouns[n.shapeID] ?? "Port")

@@ -59,6 +59,84 @@ extension AppModel {
         return lo.x <= hi.x ? (lo, hi) : nil
     }
 
+    /// Gallery framing rect for Blueprint Mode: keeps clear of centered top HUD and bottom dock without letting
+    /// narrow corner chrome (top-right KEY, bottom-left minimap, bottom-right viewport toolbar) crush the canvas vertically.
+    static func blueprintFramingRect(_ room: (size: CGSize, bounds: CGRect, chrome: [CGRect])) -> CGRect {
+        let h = room.size.height, w = room.size.width
+        let topWide = room.chrome.filter { r in
+            r.minY < h * 0.3 && !(r.minX > w * 0.55 && r.width < w * 0.42)
+        }.map(\.maxY).max() ?? room.bounds.minY
+        let bottom = room.chrome.filter { r in
+            r.maxY > h * 0.7
+                && !(r.minX > w * 0.78 && r.width < 96)
+                && !(r.maxX < w * 0.24 && r.width < 220)
+        }.map(\.minY).min() ?? (room.bounds.maxY - 84)
+        let minY = max(room.bounds.minY + 12, min(topWide + 8, h * 0.20))
+        let maxY = min(room.bounds.maxY - 12, max(bottom - 10, minY + 120))
+        guard maxY - minY > 100 else { return framingRect(room) }
+        return CGRect(x: room.bounds.minX + 18, y: minY, width: max(120, room.bounds.width - 36), height: maxY - minY)
+    }
+
+    /// Screen-aware fit margin for Blueprint Mode: calibrated to the reference 1920×1080 framing (`~0.79`, matching the
+    /// exact ~942 zoom level with balanced gallery margins for pills and docks) and smoothly extrapolated across compact
+    /// laptops (1280×800), 1440p, 4K (3840×2160), and 8K (7680×4320) displays so composition stays consistent everywhere.
+    static func blueprintFitMargin(for viewport: CGSize) -> Float {
+        let h = max(Float(viewport.height), 600)
+        let scaled = 0.79 * pow(1000.0 / h, 0.16)
+        return min(max(scaled, 0.64), 0.86)
+    }
+
+    /// True when a non-empty blueprint (parts or high-level containers) is visible on the board.
+    var isBlueprintVisible: Bool {
+        if let g = blueprint, (!g.nodes.isEmpty || !g.containers.isEmpty), blueprintLayer != .code { return true }
+        return false
+    }
+
+    /// Camera direction for Center & Fit: respects the active projection preset (Top-Down stays straight overhead,
+    /// Front stays side-on elevation, 3D uses Blueprint Mode's gallery 3/4 angle or the code repo's home angle).
+    var fitDirection: (azimuth: Float, elevation: Float) {
+        switch cameraProjection {
+        case .topDown:
+            return (0, .pi / 2 - 0.05)
+        case .front:
+            return (0, 0.14)
+        case .isometric, .perspective:
+            if isBlueprintVisible { return BlueprintLayout.heroDirection }
+            return boardCamera?.homeDirection ?? (0.7, 0.5)
+        }
+    }
+
+    /// Always-in-viewport guard for step-by-step blueprint authoring: projects the 8 corners of `shownBox()` through
+    /// the live camera and eases out to `fitWhatIsShown()` whenever any corner falls outside the safe viewport band
+    /// (so newly added parts or containers never spawn off-screen). Pure check helper exposed for unit testing.
+    static func isBoxClipped(boxMin lo: SIMD3<Float>, boxMax hi: SIMD3<Float>, camera: Camera,
+                             viewport: CGSize, safe: CGRect) -> Bool {
+        guard viewport.width > 1, viewport.height > 1 else { return false }
+        let vp = camera.viewProjection(aspect: Float(viewport.width / viewport.height))
+        let xs = [lo.x, hi.x], ys = [lo.y, hi.y], zs = [lo.z, hi.z]
+        let tol = safe.insetBy(dx: -8, dy: -8)
+        for x in xs {
+            for y in ys {
+                for z in zs {
+                    let c = vp * SIMD4<Float>(x, y, z, 1)
+                    guard c.w > 0.01 else { return true }
+                    let sx = CGFloat(c.x / c.w * 0.5 + 0.5) * viewport.width
+                    let sy = CGFloat(0.5 - c.y / c.w * 0.5) * viewport.height
+                    if !tol.contains(CGPoint(x: sx, y: sy)) { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    func fitIfBlueprintClipped() {
+        guard isBlueprintVisible, let cam = boardCamera, let room = boardRoom(), let box = shownBox() else { return }
+        let safe = Self.blueprintFramingRect(room)
+        if Self.isBoxClipped(boxMin: box.min, boxMax: box.max, camera: cam, viewport: room.size, safe: safe) {
+            fitWhatIsShown()
+        }
+    }
+
     /// Center & Fit (QA4-05): what is shown, framed in the part of the board its controls leave free, from the board's
     /// home angle — from wherever the camera is. Go ▸ Center & Fit (⌘0), F with nothing selected, `camera_reset` and
     /// the board's button all come here. Without a board to measure, the home framing.
@@ -66,9 +144,12 @@ extension AppModel {
         guard let cam = boardCamera else { return }
         let now = CACurrentMediaTime()
         guard let room = boardRoom(), let box = shownBox() else { cam.goHome(now: now); return }
-        let a = cam.homeDirection
-        let pose = cam.fitPose(boxMin: box.min, boxMax: box.max, inside: Self.framingRect(room), viewport: room.size,
-                               azimuth: a.azimuth, elevation: a.elevation)
+        cam.sceneRadius = max(cam.sceneRadius, simd_length(box.max - box.min) + 20)
+        let a = fitDirection
+        let targetRect = isBlueprintVisible ? Self.blueprintFramingRect(room) : Self.framingRect(room)
+        let fitMargin: Float = isBlueprintVisible ? Self.blueprintFitMargin(for: room.size) : 0.9
+        let pose = cam.fitPose(boxMin: box.min, boxMax: box.max, inside: targetRect, viewport: room.size,
+                               azimuth: a.azimuth, elevation: a.elevation, margin: fitMargin)
         cam.flyTo(target: pose.target, distance: pose.distance, azimuth: a.azimuth, elevation: a.elevation, duration: 0.5, now: now)
     }
 }

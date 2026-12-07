@@ -129,4 +129,94 @@ final class CenterFitTests: XCTestCase {
         m.fitWhatIsShown()
         XCTAssertEqual(landed().target.x - before.target.x, 200, accuracy: 0.01, "the islands moved: the fit follows them")
     }
+
+    func testProjectionPresetsTopDownOrthoPerspectiveFrontAndZoom() {
+        let m = model()
+        // 1. Default 3D Perspective
+        XCTAssertEqual(m.cameraProjection, .perspective)
+        XCTAssertFalse(camera.isOrthographic)
+        XCTAssertTrue(m.is3D)
+
+        // 2. Top (2D Plan): switches to overhead orthographic and keeps Top-Down on Center & Fit.
+        m.applyCameraProjection(.topDown)
+        let top = landed()
+        XCTAssertEqual(m.cameraProjection, .topDown)
+        XCTAssertTrue(camera.isOrthographic)
+        XCTAssertFalse(m.is3D)
+        XCTAssertEqual(top.azimuth, 0, accuracy: 1e-4)
+        XCTAssertEqual(top.elevation, .pi / 2 - 0.05, accuracy: 1e-4)
+        // Center & Fit while in Top-Down preserves the overhead angle.
+        camera.azimuth = 1.2
+        m.fitWhatIsShown()
+        XCTAssertEqual(landed().elevation, .pi / 2 - 0.05, accuracy: 1e-4, "Center & Fit respects Top-Down projection")
+
+        // 3. 3D Isometric (Orthographic 3/4 view)
+        m.applyCameraProjection(.isometric)
+        let iso = landed()
+        XCTAssertEqual(m.cameraProjection, .isometric)
+        XCTAssertTrue(camera.isOrthographic)
+        XCTAssertTrue(m.is3D)
+        XCTAssertEqual(iso.elevation, camera.homeDirection.elevation, accuracy: 1e-4)
+
+        // 4. Front Elevation (Orthographic side-on vertical tiers)
+        m.applyCameraProjection(.front)
+        let front = landed()
+        XCTAssertEqual(m.cameraProjection, .front)
+        XCTAssertTrue(camera.isOrthographic)
+        XCTAssertEqual(front.azimuth, 0, accuracy: 1e-4)
+        XCTAssertEqual(front.elevation, 0.14, accuracy: 1e-4)
+
+        // 5. Lens flip in place & MCP `camera_set_projection` preset parity
+        m.setCameraOrthographic(false)
+        XCTAssertEqual(m.cameraProjection, .perspective)
+        XCTAssertFalse(camera.isOrthographic)
+        let r = AppActions(model: m).setProjection(nil, preset: "top")
+        XCTAssertFalse(ToolOutcome.isFailure(r), r)
+        XCTAssertEqual(m.cameraProjection, .topDown)
+
+        // 6. Quick Zoom In / Zoom Out buttons drive the eased targetDistance cleanly
+        let d0 = camera.targetDistance
+        m.zoomCamera(stepIn: true)
+        XCTAssertLessThan(camera.targetDistance, d0)
+        m.zoomCamera(stepIn: false)
+        XCTAssertGreaterThan(camera.targetDistance, d0 * 0.8)
+    }
+
+    func testBlueprintFitZoomCalibratedFor1080pAndExtrapolatedTo4KAnd8K() {
+        // Reference 1920×1080 board geometry (998pt tall board, matching live 1080p capture).
+        let vp1080 = CGSize(width: 1920, height: 998)
+        let room1080 = (
+            size: vp1080,
+            bounds: CGRect(origin: .zero, size: vp1080).insetBy(dx: 10, dy: 10),
+            chrome: [
+                CGRect(x: 787, y: 2, width: 345, height: 72),      // top status HUD
+                CGRect(x: 1562, y: 2, width: 352, height: 175),    // narrow top-right KEY
+                CGRect(x: 6, y: 812, width: 168, height: 168),     // narrow bottom-left minimap (must not crush center band!)
+                CGRect(x: 1858, y: 823, width: 54, height: 157),   // narrow bottom-right viewport toolbar
+                CGRect(x: 178, y: 916, width: 1680, height: 64),   // centered bottom dock
+            ]
+        )
+        let safe1080 = AppModel.blueprintFramingRect(room1080)
+        XCTAssertGreaterThan(safe1080.maxY, 880, "narrow bottom-left minimap must not push the safe band up")
+        let margin1080 = AppModel.blueprintFitMargin(for: vp1080)
+        XCTAssertEqual(margin1080, 0.79, accuracy: 0.01)
+
+        // Exact glaciarius 1080p Top-Down fit distance matches the calibrated ~942 reference closely.
+        let lo = SIMD3<Float>(-441, 0.8, -371), hi = SIMD3<Float>(366, 28.5, 241)
+        let cam = Camera(); cam.isOrthographic = true
+        cam.sceneRadius = simd_length(hi - lo) + 20
+        let pose1080 = cam.fitPose(boxMin: lo, boxMax: hi,
+                                   inside: safe1080, viewport: vp1080, azimuth: 0, elevation: .pi / 2 - 0.05,
+                                   margin: margin1080)
+        XCTAssertEqual(pose1080.distance, 942, accuracy: 20, "1080p fit distance stays calibrated near the 942 reference")
+
+        // Smooth monotonic extrapolation to 4K (3840×2160) and 8K (7680×4320): breathing room grows cleanly on huge displays.
+        let marginLaptop = AppModel.blueprintFitMargin(for: CGSize(width: 1280, height: 720))
+        let margin4K = AppModel.blueprintFitMargin(for: CGSize(width: 3840, height: 2080))
+        let margin8K = AppModel.blueprintFitMargin(for: CGSize(width: 7680, height: 4200))
+        XCTAssertGreaterThan(marginLaptop, margin1080)
+        XCTAssertLessThan(margin4K, margin1080)
+        XCTAssertLessThanOrEqual(margin8K, margin4K)
+        XCTAssertGreaterThanOrEqual(margin8K, 0.64)
+    }
 }

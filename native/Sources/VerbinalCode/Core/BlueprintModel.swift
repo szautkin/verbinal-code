@@ -16,18 +16,21 @@ import Foundation
 struct BlueprintGraph: Codable, Equatable, Sendable {
     var schemaVersion = 1
     var project: BlueprintProjectMeta
+    var containers: [BlueprintContainer] = []   // high-level architectural boundaries (Frontend, Backend, Data…)
     var nodes: [BlueprintNode] = []
     var edges: [BlueprintEdge] = []
     var flows: [BlueprintFlow] = []
 
-    init(project: BlueprintProjectMeta, nodes: [BlueprintNode] = [], edges: [BlueprintEdge] = [], flows: [BlueprintFlow] = []) {
-        self.project = project; self.nodes = nodes; self.edges = edges; self.flows = flows
+    init(project: BlueprintProjectMeta, containers: [BlueprintContainer] = [], nodes: [BlueprintNode] = [],
+         edges: [BlueprintEdge] = [], flows: [BlueprintFlow] = []) {
+        self.project = project; self.containers = containers; self.nodes = nodes; self.edges = edges; self.flows = flows
     }
-    enum CodingKeys: String, CodingKey { case schemaVersion, project, nodes, edges, flows }
+    enum CodingKeys: String, CodingKey { case schemaVersion, project, containers, nodes, edges, flows }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         project = try c.decodeIfPresent(BlueprintProjectMeta.self, forKey: .project) ?? BlueprintProjectMeta(name: "")
+        containers = try c.decodeIfPresent([BlueprintContainer].self, forKey: .containers) ?? []
         nodes = try c.decodeIfPresent([BlueprintNode].self, forKey: .nodes) ?? []
         edges = try c.decodeIfPresent([BlueprintEdge].self, forKey: .edges) ?? []
         flows = try c.decodeIfPresent([BlueprintFlow].self, forKey: .flows) ?? []
@@ -36,6 +39,7 @@ struct BlueprintGraph: Codable, Equatable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(schemaVersion, forKey: .schemaVersion)
         try c.encode(project, forKey: .project)
+        try c.encodeUnlessEmpty(containers, forKey: .containers)
         try c.encode(nodes, forKey: .nodes)
         try c.encode(edges, forKey: .edges)
         try c.encodeUnlessEmpty(flows, forKey: .flows)
@@ -46,14 +50,94 @@ struct BlueprintGraph: Codable, Equatable, Sendable {
     /// order is worked out from the wires, never from where an entry sits in the file.
     var canonical: BlueprintGraph {
         var g = self
+        g.containers.sort { ($0.order, $0.id) < ($1.order, $1.id) }
         g.nodes.sort { $0.id < $1.id }; g.edges.sort { $0.id < $1.id }; g.flows.sort { $0.id < $1.id }
         return g
     }
 
+    func container(_ id: String) -> BlueprintContainer? { containers.first { $0.id == id } }
     func node(_ id: String) -> BlueprintNode? { nodes.first { $0.id == id } }
     func edge(_ id: String) -> BlueprintEdge? { edges.first { $0.id == id } }
     func outgoing(_ id: String) -> [BlueprintEdge] { edges.filter { $0.from == id } }
     func incoming(_ id: String) -> [BlueprintEdge] { edges.filter { $0.to == id } }
+}
+
+/// A high-level architectural boundary / subsystem (C4 Level 1 Container: e.g. Frontend React SPA, Backend ASP.NET Core,
+/// Data & Security). Renders as a sculptural 3D district platform enclosing its member parts, and collapses cleanly to
+/// a single Level-1 architectural monolith with aggregated cross-container boundary arrows.
+struct BlueprintContainer: Codable, Equatable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var subtitle: String = ""
+    var color: String = "#3B82F6"
+    var elevation: Float = 0
+    var order: Int = 0
+    var collapsed: Bool = false
+    var shape: PlateShape = .rect
+    var scale: Float = 1.0
+
+    init(id: String, name: String, subtitle: String = "", color: String = "#3B82F6",
+         elevation: Float = 0, order: Int = 0, collapsed: Bool = false,
+         shape: PlateShape = .rect, scale: Float = 1.0) {
+        self.id = id; self.name = name; self.subtitle = subtitle; self.color = color
+        self.elevation = elevation; self.order = order; self.collapsed = collapsed
+        self.shape = shape; self.scale = scale
+    }
+    enum CodingKeys: String, CodingKey { case id, name, subtitle, color, elevation, order, collapsed, shape, scale }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#3B82F6"
+        elevation = try c.decodeIfPresent(Float.self, forKey: .elevation) ?? 0
+        order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
+        collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
+        shape = try c.decodeIfPresent(PlateShape.self, forKey: .shape) ?? .rect
+        scale = try c.decodeIfPresent(Float.self, forKey: .scale) ?? 1.0
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        if !subtitle.isEmpty { try c.encode(subtitle, forKey: .subtitle) }
+        try c.encode(color, forKey: .color)
+        if elevation != 0 { try c.encode(elevation, forKey: .elevation) }
+        if order != 0 { try c.encode(order, forKey: .order) }
+        if collapsed { try c.encode(true, forKey: .collapsed) }
+        if shape != .rect { try c.encode(shape, forKey: .shape) }
+        if abs(scale - 1.0) > 0.001 { try c.encode(scale, forKey: .scale) }
+    }
+}
+
+/// Architectural composition patterns baked into Blueprint Mode: each governs how `BlueprintLayout` arranges parts
+/// spatially so a blueprint reads immediately as an intentional software architecture diagram.
+enum BlueprintPattern: String, Codable, CaseIterable, Sendable {
+    case pipeline
+    case verticalSlices = "vertical_slices"
+    case layered
+    case hexagonal
+    case hubAndSpoke = "hub_and_spoke"
+
+    var displayName: String {
+        switch self {
+        case .pipeline:       return "Pipeline / Flow"
+        case .verticalSlices: return "Vertical Slices / CQRS"
+        case .layered:        return "Layered / N-Tier"
+        case .hexagonal:      return "Hexagonal / Ports & Adapters"
+        case .hubAndSpoke:    return "Hub & Spoke / Gateway"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .pipeline:       return "Left→right topological flow with crossing-minimized parallel lanes."
+        case .verticalSlices: return "Dedicated horizontal swimlanes per feature slice (Read / Write / Auth) progressing left→right."
+        case .layered:        return "Strict architectural strata left→right by role (View → Entry → Decision → Process → Store/External)."
+        case .hexagonal:      return "Domain/application core at center, driving adapters (Views/Entries) on the west arc, driven adapters (Stores/Externals) on the east arc."
+        case .hubAndSpoke:    return "Central coordinator/gateway at focal center with callers on the left arc and downstream services/stores radiating right."
+        }
+    }
 }
 
 struct BlueprintProjectMeta: Codable, Equatable, Sendable {
@@ -61,17 +145,20 @@ struct BlueprintProjectMeta: Codable, Equatable, Sendable {
     var summary = ""
     var globalInvariants: [String] = []   // system-wide PSL INVARIANTs
     var targetNotes: String?              // non-binding notes on the stack ("stack-agnostic")
+    var pattern: BlueprintPattern?        // spatial architecture pattern (pipeline, vertical_slices, layered, hexagonal, hub_and_spoke)
 
-    init(name: String, summary: String = "", globalInvariants: [String] = [], targetNotes: String? = nil) {
-        self.name = name; self.summary = summary; self.globalInvariants = globalInvariants; self.targetNotes = targetNotes
+    init(name: String, summary: String = "", globalInvariants: [String] = [], targetNotes: String? = nil, pattern: BlueprintPattern? = nil) {
+        self.name = name; self.summary = summary; self.globalInvariants = globalInvariants
+        self.targetNotes = targetNotes; self.pattern = pattern
     }
-    enum CodingKeys: String, CodingKey { case name, summary, globalInvariants, targetNotes }
+    enum CodingKeys: String, CodingKey { case name, summary, globalInvariants, targetNotes, pattern }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         globalInvariants = try c.decodeIfPresent([String].self, forKey: .globalInvariants) ?? []
         targetNotes = try c.decodeIfPresent(String.self, forKey: .targetNotes)
+        pattern = (try c.decodeIfPresent(String.self, forKey: .pattern)).flatMap(BlueprintPattern.init(rawValue:))
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -79,6 +166,7 @@ struct BlueprintProjectMeta: Codable, Equatable, Sendable {
         try c.encode(summary, forKey: .summary)
         try c.encodeUnlessEmpty(globalInvariants, forKey: .globalInvariants)
         try c.encodeIfPresent(targetNotes, forKey: .targetNotes)
+        try c.encodeIfPresent(pattern, forKey: .pattern)
     }
 }
 
@@ -95,14 +183,25 @@ struct BlueprintNode: Codable, Equatable, Sendable, Identifiable {
     var boundPaths: [String] = []         // repo-relative folders/files its code lives in (its slab claims them)
     var building = false
     var exports: BlueprintExports?        // the interface it offers its callers (R8); defaulted from its id and role
+    var lane: String?                     // optional architectural slice/zone (e.g. "read", "write", "auth", "core", "hub")
+    var container: String?                // optional parent BlueprintContainer.id (e.g. "frontend", "backend", "data")
+    var customShape: ShapeClass? = nil    // optional per-piece 3D shape override (else role archetype's shape)
+    var customColor: String? = nil        // optional per-piece #RRGGBB color override (else role archetype's color)
+    var customScale: Float? = nil         // optional per-piece size scale override (0.6...2.2; nil = 1.0)
 
     init(id: String, shapeID: String, name: String, intent: String = "", customSystemPrompt: String? = nil,
-         contracts: BlueprintContracts = .init(), boundPaths: [String] = [], building: Bool = false, exports: BlueprintExports? = nil) {
+         contracts: BlueprintContracts = .init(), boundPaths: [String] = [], building: Bool = false,
+         exports: BlueprintExports? = nil, lane: String? = nil, container: String? = nil,
+         customShape: ShapeClass? = nil, customColor: String? = nil, customScale: Float? = nil) {
         self.id = id; self.shapeID = shapeID; self.name = name; self.intent = intent
         self.customSystemPrompt = customSystemPrompt; self.contracts = contracts; self.boundPaths = boundPaths
-        self.building = building; self.exports = exports
+        self.building = building; self.exports = exports; self.lane = lane; self.container = container
+        self.customShape = customShape; self.customColor = customColor; self.customScale = customScale
     }
-    enum CodingKeys: String, CodingKey { case id, shapeID, name, intent, customSystemPrompt, contracts, boundPaths, building, exports }
+    enum CodingKeys: String, CodingKey {
+        case id, shapeID, name, intent, customSystemPrompt, contracts, boundPaths, building, exports, lane, container
+        case customShape, customColor, customScale
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -114,6 +213,11 @@ struct BlueprintNode: Codable, Equatable, Sendable, Identifiable {
         boundPaths = try c.decodeIfPresent([String].self, forKey: .boundPaths) ?? []
         building = try c.decodeIfPresent(Bool.self, forKey: .building) ?? false
         exports = try c.decodeIfPresent(BlueprintExports.self, forKey: .exports)
+        lane = try c.decodeIfPresent(String.self, forKey: .lane)
+        container = try c.decodeIfPresent(String.self, forKey: .container)
+        customShape = try c.decodeIfPresent(ShapeClass.self, forKey: .customShape)
+        customColor = try c.decodeIfPresent(String.self, forKey: .customColor)
+        customScale = try c.decodeIfPresent(Float.self, forKey: .customScale)
     }
     /// A key is written only when it says something, so a file stays short and its diffs say what changed.
     func encode(to encoder: Encoder) throws {
@@ -127,6 +231,11 @@ struct BlueprintNode: Codable, Equatable, Sendable, Identifiable {
         try c.encodeUnlessEmpty(boundPaths, forKey: .boundPaths)
         if building { try c.encode(true, forKey: .building) }
         try c.encodeIfPresent(exports, forKey: .exports)
+        try c.encodeIfPresent(lane, forKey: .lane)
+        try c.encodeIfPresent(container, forKey: .container)
+        try c.encodeIfPresent(customShape, forKey: .customShape)
+        try c.encodeIfPresent(customColor, forKey: .customColor)
+        if let s = customScale, abs(s - 1.0) > 0.001 { try c.encode(s, forKey: .customScale) }
     }
 }
 
@@ -220,21 +329,22 @@ struct BlueprintEdge: Codable, Equatable, Sendable, Identifiable {
     var toPort: String?
     var label = ""                        // what travels ("SignupRequest")
     var payloadType: String?              // the RECORD it travels as
+    var payloadFields: [BlueprintField] = []   // optional narrow per-wire RECORD fields (overrides source's outputs on fan-out)
     var errorPolicy: String?              // what happens if this hop fails
     var cancelPolicy: String?             // PSL `CANCEL AT`
     var kind: Kind?
 
     init(id: String? = nil, from: String, to: String, fromPort: String? = nil, toPort: String? = nil, label: String = "",
-         payloadType: String? = nil, errorPolicy: String? = nil, cancelPolicy: String? = nil, kind: Kind? = nil) {
+         payloadType: String? = nil, payloadFields: [BlueprintField] = [], errorPolicy: String? = nil, cancelPolicy: String? = nil, kind: Kind? = nil) {
         self.id = id ?? Self.defaultID(from: from, to: to, port: fromPort)
         self.from = from; self.to = to; self.fromPort = fromPort; self.toPort = toPort; self.label = label
-        self.payloadType = payloadType; self.errorPolicy = errorPolicy; self.cancelPolicy = cancelPolicy; self.kind = kind
+        self.payloadType = payloadType; self.payloadFields = payloadFields; self.errorPolicy = errorPolicy; self.cancelPolicy = cancelPolicy; self.kind = kind
     }
     /// `e_<from>_<to>` (and the branch, when a decision has several wires to one part).
     static func defaultID(from: String, to: String, port: String?) -> String {
         "e_\(from)_\(to)" + (port.map { "_\($0)" } ?? "")
     }
-    enum CodingKeys: String, CodingKey { case id, from, to, fromPort, toPort, label, payloadType, errorPolicy, cancelPolicy, kind }
+    enum CodingKeys: String, CodingKey { case id, from, to, fromPort, toPort, label, payloadType, payloadFields, errorPolicy, cancelPolicy, kind }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         from = try c.decode(String.self, forKey: .from)
@@ -244,6 +354,7 @@ struct BlueprintEdge: Codable, Equatable, Sendable, Identifiable {
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? Self.defaultID(from: from, to: to, port: fromPort)
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
         payloadType = try c.decodeIfPresent(String.self, forKey: .payloadType)
+        payloadFields = try c.decodeIfPresent([BlueprintField].self, forKey: .payloadFields) ?? []
         errorPolicy = try c.decodeIfPresent(String.self, forKey: .errorPolicy)
         cancelPolicy = try c.decodeIfPresent(String.self, forKey: .cancelPolicy)
         // An unknown kind is reported by `BlueprintGraph.problems(in:)`; here it reads as "from the tiers".
@@ -258,6 +369,7 @@ struct BlueprintEdge: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(toPort, forKey: .toPort)
         try c.encode(label, forKey: .label)
         try c.encodeIfPresent(payloadType, forKey: .payloadType)
+        try c.encodeUnlessEmpty(payloadFields, forKey: .payloadFields)
         try c.encodeIfPresent(errorPolicy, forKey: .errorPolicy)
         try c.encodeIfPresent(cancelPolicy, forKey: .cancelPolicy)
         try c.encodeIfPresent(kind, forKey: .kind)
@@ -353,10 +465,11 @@ extension BlueprintGraph {
         return order.filter(reach.contains) + reach.subtracting(order).sorted()
     }
 
-    /// The fields of the RECORD a wire carries (R8): its source's `outputs` — or, when its one output IS that record
-    /// (an entry normalising what came in), the source's `inputs`. Empty means the record has no fields yet.
+    /// The fields of the RECORD a wire carries (R8): the wire's own `payloadFields` if given (narrow fan-out schema),
+    /// else its source's `outputs` — or, when its one output IS that record, the source's `inputs`.
     func recordFields(of edge: BlueprintEdge) -> [BlueprintField] { Self.recordFields(of: edge, source: node(edge.from)) }
     static func recordFields(of edge: BlueprintEdge, source: BlueprintNode?) -> [BlueprintField] {
+        if !edge.payloadFields.isEmpty { return edge.payloadFields }
         guard let src = source else { return [] }
         let type = edge.payloadType ?? edge.label
         let outs = src.contracts.outputs
@@ -370,7 +483,8 @@ extension BlueprintGraph {
 extension BlueprintGraph {
     /// Every field set — the source of the keys a file may use (the `CodeFlowSpec.fullSample` pattern).
     static let fullSample = BlueprintGraph(
-        project: BlueprintProjectMeta(name: "n", summary: "s", globalInvariants: ["i"], targetNotes: "t"),
+        project: BlueprintProjectMeta(name: "n", summary: "s", globalInvariants: ["i"], targetNotes: "t", pattern: .pipeline),
+        containers: [BlueprintContainer(id: "c", name: "n", subtitle: "s", color: "#3B82F6", elevation: 1, order: 1, collapsed: true, shape: .octagon, scale: 1.2)],
         nodes: [BlueprintNode(id: "a", shapeID: "s", name: "n", intent: "i", customSystemPrompt: "p",
                               contracts: BlueprintContracts(inputs: [BlueprintField(name: "f", type: "t", constraints: ["c"])],
                                                             outputs: [BlueprintField(name: "f", type: "t", constraints: ["c"])],
@@ -378,8 +492,10 @@ extension BlueprintGraph {
                                                             throwsErrors: [BlueprintErrorSpec(name: "n", when: "w", handling: "h")],
                                                             entityFields: [BlueprintField(name: "f", type: "t", constraints: ["c"])],
                                                             states: ["s"]),
-                              boundPaths: ["p"], building: true, exports: BlueprintExports(interface: "i", operation: "o"))],
+                              boundPaths: ["p"], building: true, exports: BlueprintExports(interface: "i", operation: "o"),
+                              lane: "l", container: "c", customShape: .torus, customColor: "#3B82F6", customScale: 1.2)],
         edges: [BlueprintEdge(id: "e", from: "a", to: "a", fromPort: "p", toPort: "p", label: "l", payloadType: "t",
+                              payloadFields: [BlueprintField(name: "f", type: "t", constraints: ["c"])],
                               errorPolicy: "e", cancelPolicy: "c", kind: .call)],
         flows: [BlueprintFlow(id: "f", name: "n", trigger: "t", entry: "a")])
 
@@ -398,6 +514,9 @@ extension BlueprintGraph {
         var out: [String] = []
         let known = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(fullSample))) as? [String: Any] ?? [:]
         unknownKeys(json, known: known, at: "", into: &out)
+        if let proj = json["project"] as? [String: Any], let p = proj["pattern"] as? String, BlueprintPattern(rawValue: p) == nil {
+            out.append("project.pattern is “\(p)” — use \(BlueprintPattern.allCases.map(\.rawValue).joined(separator: ", ")), or leave it out")
+        }
         for (i, e) in ((json["edges"] as? [[String: Any]]) ?? []).enumerated() {
             if let k = e["kind"] as? String, BlueprintEdge.Kind(rawValue: k) == nil {
                 out.append("edges[\(i)].kind is “\(k)” — use \(BlueprintEdge.Kind.allCases.map(\.rawValue).joined(separator: ", ")), or leave it out")

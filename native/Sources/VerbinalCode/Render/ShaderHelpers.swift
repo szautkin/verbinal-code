@@ -92,9 +92,12 @@ static inline float3 ggxSpec(float3 F0, float roughness, float ndl, float ndv, f
     return (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
 }
 
-// Unit-quad corner decode for a 4-vertex triangle strip — the billboard passes' vertex_id → (±1, ±1).
+// Unit-quad corner decode for a 4-vertex `.triangleStrip` — Z-order (±1, ±1):
+//   0:(-1,-1), 1:(+1,-1), 2:(-1,+1), 3:(+1,+1)
+// Emits two disjoint triangles sharing the diagonal (v1, v2) and covering [-1, +1]² with zero overlap
+// (perimeter order 0→1→2→3 would fold into a bowtie/double-pyramid in a triangle strip!).
 static inline float2 quadCorner(uint vid) {
-    return float2((vid == 1 || vid == 2) ? 1.0 : -1.0, (vid >= 2) ? 1.0 : -1.0);
+    return float2((vid & 1u) != 0u ? 1.0 : -1.0, (vid >= 2u) ? 1.0 : -1.0);
 }
 
 // Camera-facing billboard basis: the screen-aligned right/up for a quad anchored at `center`, returned via

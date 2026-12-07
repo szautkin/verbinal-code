@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var pinnedFile: String?             // a clicked FILE: its card pins over the box (mark/spray one click away)
     @State private var hoveredBase: String?            // a hovered base island: transient tracked card (no cursor card)
     @State private var islandShowWork: DispatchWorkItem?  // dwell timer for the island card (so sweeping islands doesn't spam cards)
+    @State private var minimapFolded = false           // user manually collapsed the docked minimap into its corner icon
     private static let cardShowDelay: Double = 0.9        // ONE dwell for EVERY popover (island + file) — deliberate, not on a hair-trigger
 
     struct EditTarget: Identifiable, Equatable {
@@ -77,6 +78,18 @@ struct ContentView: View {
                                       return
                                   }
                                   model.blueprintEditingEdge = nil
+                                  // Blueprint Container platforms: drag moves the whole district; double-click toggles
+                                  // collapse/expand; single-click focuses it (never accidentally collapsing on click).
+                                  // The District Header badge's chevron always toggles collapse/expand in one click.
+                                  if case .base(let id)? = target, let cid = BlueprintProjection.containerID(ofKey: id) {
+                                      pinnedPlate = nil; pinnedFile = nil; hoveredBase = nil
+                                      if clicks >= 2 {
+                                          model.toggleBlueprintContainer(cid)
+                                      } else {
+                                          model.selectPicked(target, additive: additive)
+                                      }
+                                      return
+                                  }
                                   if clicks >= 2 { model.openInCode(target); return }     // double → show code
                                   if model.shapeEditMode {           // edit mode: single-click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
@@ -122,16 +135,22 @@ struct ContentView: View {
                                   }
                               },
                               onCameraMove: { dismissCard() })
-                    .ignoresSafeArea()
+                    .ignoresSafeArea(edges: [.leading, .trailing, .bottom])
                 // Names under the cards (a card covers the names behind it); an island's pill opens its card (B1),
                 // and a blueprint wire's pill opens its inline wire editor.
                 BoardLabelsOverlay(model: model,
+                                   hoveredBase: hoveredBase,
+                                   pinnedPlate: pinnedPlate,
                                    onPinIsland: { model.blueprintEditingEdge = nil; pinBase($0) },
                                    onHoverIsland: { id in if pinnedPlate == nil, livePinnedFile == nil { hoveredBase = id } },
                                    onSelectBlueprintEdge: { edgeID in
                                        pinnedPlate = nil; pinnedFile = nil; hoveredBase = nil
                                        model.blueprintLabelPrompt = nil
                                        model.blueprintEditingEdge = (model.blueprintEditingEdge == edgeID ? nil : edgeID)
+                                   },
+                                   onToggleContainer: { cid in
+                                       pinnedPlate = nil; pinnedFile = nil; hoveredBase = nil
+                                       model.toggleBlueprintContainer(cid)
                                    })
                 BlueprintConnectionsOverlay(model: model, hoveredBase: hoveredBase, pinnedPlate: pinnedPlate,
                                             onDismissCards: { pinnedPlate = nil; hoveredBase = nil; pinnedFile = nil })
@@ -153,39 +172,72 @@ struct ContentView: View {
                 if model.repo == nil { emptyState }
                 buildProgressBar
                 BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
-                BoardKeyView(model: model)   // E4: what the board's marks mean now — top right, clear of the column and the bar
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(.top, BoardTopHUD.topInset).padding(.trailing, 12)
-                MinimapView(onScrub: { dismissCard() }, model: model)   // RTS minimap — click/drag to move (dismisses cards like a viewport drag)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.minimapFrame = $0 }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, Self.boardBottomInset)
-                CodeFlowPlayer(model: model)   // the walk-through bar (CF-03): bottom-centre, clear of the minimap and the fit button
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.leading, 256).padding(.trailing, 16 + CenterFitButton.reserve).padding(.bottom, Self.boardBottomInset)
-                    .animation(.easeOut(duration: 0.2), value: model.lensActive)
-                if model.repo != nil {
-                    CenterFitButton(model: model)   // QA4-05: bottom right, opposite the minimap — minimap · bar · fit
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .padding(.trailing, 14).padding(.bottom, Self.boardBottomInset)
+                GeometryReader { chromeGeo in
+                    let boardW = max(chromeGeo.size.width, 480)
+                    let mapMode = BoardChromeLayout.minimapMode(boardWidth: boardW,
+                                                                islandCount: model.minimapIslands.count,
+                                                                userCollapsed: minimapFolded)
+                    let compactKey = BoardChromeLayout.useCompactKey(boardWidth: boardW)
+                    let compactDock = BoardChromeLayout.useCompactDockControls(boardWidth: boardW)
+                    let hasFit = model.repo != nil
+                    let dockMaxW = BoardChromeLayout.maxDockWidth(boardWidth: boardW, minimap: mapMode, hasFitButton: hasFit)
+                    let trailingReserve: CGFloat = hasFit ? (14 + CenterFitButton.reserve) : 14
+
+                    ZStack {
+                        BoardKeyView(model: model, compact: compactKey, maxCardWidth: min(340, boardW * 0.36))   // E4: responsive key — folds cleanly on narrow viewports so it never clips
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            .padding(.top, BoardTopHUD.topInset).padding(.trailing, 12)
+                        MinimapView(onScrub: { dismissCard() }, model: model, mode: mapMode,
+                                    onToggleFold: { withAnimation(.easeOut(duration: 0.18)) { minimapFolded.toggle() } })   // responsive RTS minimap: full → compact → 34×34 icon + popover
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.minimapFrame = $0 }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .padding(.leading, 12).padding(.bottom, Self.boardBottomInset)
+                        CodeFlowPlayer(model: model)   // the walk-through bar (CF-03): bottom-centre, clear of the minimap and the fit button
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.leading, max(mapMode.bottomLeftReserve, 64))
+                            .padding(.trailing, trailingReserve)
+                            .padding(.bottom, Self.boardBottomInset)
+                            .animation(.easeOut(duration: 0.2), value: model.lensActive)
+                        if hasFit {
+                            BoardViewportToolbar(model: model)   // bottom-right grouped panel: Projection Globe · Zoom · Center & Fit
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                                .padding(.trailing, 14).padding(.bottom, Self.boardBottomInset)
+                        }
+                        if model.blueprint != nil, model.codeFlow == nil {
+                            VStack(spacing: 8) {
+                                BlueprintWiringBanner(model: model)
+                                BlueprintLabelPrompt(model: model)
+                                ShapeDock(model: model, maxWidth: dockMaxW, compactControls: compactDock)   // adaptive scrollable ribbon — never overflows or squishes the minimap
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.blueprintDockFrame = $0 }
+                                    .onDisappear { model.blueprintDockFrame = nil }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.leading, mapMode.bottomLeftReserve)
+                            .padding(.trailing, trailingReserve)
+                            .padding(.bottom, Self.boardBottomInset)
+                        }
+                    }
+                    .frame(width: chromeGeo.size.width, height: chromeGeo.size.height)
                 }
                 BlueprintStarterCue(model: model)   // an empty blueprint says what to do first
-                if model.blueprint != nil, model.codeFlow == nil {
-                    VStack(spacing: 8) {
-                        BlueprintWiringBanner(model: model)
-                        BlueprintLabelPrompt(model: model)
-                        ShapeDock(model: model)   // the roles, the layer, Compile — bottom-centre, between the minimap and the fit button
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.blueprintDockFrame = $0 }
-                            .onDisappear { model.blueprintDockFrame = nil }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.leading, 200).padding(.trailing, 16 + CenterFitButton.reserve).padding(.bottom, Self.boardBottomInset)
-                }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 if model.repo != nil, !model.controlHintsSeen, !model.lensActive, model.codeFlow == nil, model.blueprint == nil {
                     ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, 16)
                         .transition(.opacity)
+                }
+                if let ct = model.blueprintCustomizeTarget {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            BlueprintCustomizePopover(model: model, target: ct,
+                                                      onClose: { model.blueprintCustomizeTarget = nil })
+                                .padding(.top, 52).padding(.trailing, 14)
+                        }
+                        Spacer()
+                    }
+                    .transition(.opacity)
                 }
                 if let et = editTarget {
                     VStack {
@@ -201,6 +253,7 @@ struct ContentView: View {
                 }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.boardFrame = $0 }   // Center & Fit measures it
+            .onExitCommand { model.clearAllInteraction() }   // Esc cancels wiring, popovers, and selection regardless of focus
             .environment(\.flatCards, model.cardsFlat)   // X-1: flat while capture_view draws the window
             .frame(minWidth: 480, minHeight: 400)
             .layoutPriority(1)   // spare width goes to the BOARD: without this the HStack grew the right
@@ -212,7 +265,6 @@ struct ContentView: View {
                 model.blueprintPinRequest = nil
                 model.blueprintEditingEdge = nil
                 pinBase(id)
-                model.frameSelectionOrHome()
             }
             .onChange(of: model.blueprintWiringFrom) { _, from in
                 if from != nil {

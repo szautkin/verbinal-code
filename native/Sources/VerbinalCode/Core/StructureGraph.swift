@@ -240,6 +240,26 @@ struct CodeGraph: Sendable {
         return (hits, total)
     }
 
+    /// Unsorted file-only match for slab partitioning: skips all non-file nodes (functions, modules) and avoids the
+    /// O(N log N) string sort of `find(...)` when callers only need the set of matching repo-relative file paths.
+    func findFilePaths(query: String?, folders: [String], importsModule: String?) -> Set<String> {
+        let q = query?.lowercased()
+        var importerSet: Set<String>?
+        if let m = importsModule {
+            let pid = NodeID.module(m)
+            importerSet = Set((inByNode[pid] ?? []).filter { $0.kind == .imports }.map { $0.from })
+        }
+        var out = Set<String>()
+        for n in nodes.values where n.kind == .file {
+            guard let p = n.path else { continue }
+            if let q, !(n.name.lowercased().contains(q) || p.lowercased().contains(q)) { continue }
+            if !folders.isEmpty, !folders.contains(where: { p.hasPrefix($0) }) { continue }
+            if let importerSet, !importerSet.contains(n.id) { continue }
+            out.insert(p)
+        }
+        return out
+    }
+
     /// Counts per node kind + per edge kind (for `get_repo_summary`-style overviews).
     func counts() -> (nodes: [NodeKind: Int], edges: [EdgeKind: Int]) {
         var nc: [NodeKind: Int] = [:]

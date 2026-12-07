@@ -14,59 +14,448 @@ import SwiftUI
 // MARK: - the dock
 
 /// The roles a part can play, each with its silhouette and name (NN/g #6: recognition, not recall) — click one to add a
-/// part; then the layer toggle and Compile with the lint's verdict on it.
+/// part; then C4 Detail Level, Wire Labels, Layer toggle, and Compile with the lint's verdict on it.
+///
+/// Designed around Don Norman's principles:
+/// - **Discoverability & Signifiers:** When shapes exceed the available width, the role palette becomes a smooth
+///   scrollable ribbon with left/right edge fade masks AND clickable `‹`/`›` stepper chevrons (never silently hidden).
+/// - **Affordances & Feedback:** Hovering any shape tile highlights its tactile hit region; single-line labels never
+///   break mid-word (`Middleware`); `Compile` wears a clear tinted primary pill that never clips off-screen.
+/// - **Responsive Constraints:** Strictly respects `maxWidth` from `BoardChromeLayout` so compact viewports switch
+///   secondary pickers to sleek menu pills rather than overflowing or squishing the minimap.
 struct ShapeDock: View {
     @ObservedObject var model: AppModel
+    var maxWidth: CGFloat = 1100
+    var compactControls: Bool = false
+
+    @State private var scrollIndex: Int = 0
+    @State private var addPartPopoverOpen = false
+
+    /// Estimated natural width of all role tiles laid out side by side (used to decide when scroll signifiers appear).
+    static func estimatedRoleStripWidth(_ roles: [ShapeArchetype]) -> CGFloat {
+        roles.reduce(CGFloat(0)) { sum, r in
+            sum + max(48, CGFloat(r.displayName.count) * 6.4 + 18) + 3
+        }
+    }
 
     var body: some View {
         let diags = model.blueprintDiagnostics
         let errors = diags.filter { $0.severity == .error }.count
-        HStack(spacing: 4) {
-            ForEach(model.shapeCatalog.ordered, id: \.id) { role in
-                Button { model.addBlueprintPart(role.id) } label: {
-                    VStack(spacing: 1) {
-                        Text(role.glyph2D).font(.system(size: 17)).foregroundStyle(Color(hex: role.color))
-                        Text(role.displayName).font(.system(size: 9.5, weight: .medium))
+        let roles = model.shapeCatalog.ordered
+        let isCodeOnly = (model.blueprintLayer == .code)
+        let hasContainers = !(model.blueprint?.containers.isEmpty ?? true)
+        let ribbonBudget = BoardChromeLayout.shapeRibbonBudget(maxDockWidth: maxWidth,
+                                                               hasContainers: hasContainers,
+                                                               compactControls: compactControls)
+        let naturalStripW = Self.estimatedRoleStripWidth(roles)
+        let needsScroll = naturalStripW > ribbonBudget + 4
+        let usePaletteButton = ribbonBudget < 126
+
+        BoardFloatingToolbar(horizontalPadding: 9, verticalPadding: 6) {
+            HStack(spacing: 4) {
+            if !isCodeOnly {
+                // Zone 1 — Add Parts (adaptive: full strip → scrollable ribbon with ‹/› signifiers → compact "+ Part" popover)
+                if usePaletteButton {
+                    Button { addPartPopoverOpen.toggle() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus.square.on.square")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.cyan)
+                            Text("Add Part")
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                     }
-                    .frame(minWidth: 50).padding(.vertical, 4)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .help("Choose an architectural shape to add to the blueprint")
+                    .popover(isPresented: $addPartPopoverOpen, arrowEdge: .top) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Add Blueprint Part").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], spacing: 6) {
+                                ForEach(roles, id: \.id) { role in
+                                    ShapeDockTile(role: role) {
+                                        addPartPopoverOpen = false
+                                        model.addBlueprintPart(role.id)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .frame(width: 320)
+                    }
+                } else if needsScroll {
+                    scrollableRibbon(roles: roles, width: ribbonBudget)
+                } else {
+                    HStack(spacing: 3) {
+                        ForEach(roles, id: \.id) { role in
+                            ShapeDockTile(role: role) { model.addBlueprintPart(role.id) }
+                        }
+                    }
+                }
+
+                Divider().frame(height: 26).padding(.horizontal, 2)
+
+                // Zone 2 — C4 Abstraction Level (Overview ↔ Detailed)
+                if let containers = model.blueprint?.containers, !containers.isEmpty {
+                    let allCollapsed = containers.allSatisfy(\.collapsed)
+                    if compactControls {
+                        Button { model.setBlueprintContainersCollapsed(!allCollapsed) } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: allCollapsed ? "square.stack.3d.up" : "square.grid.2x2")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.cyan)
+                                Text(allCollapsed ? "Overview" : "Detailed")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .help(allCollapsed ? "Currently C4 Overview — click to expand all containers to Detailed" : "Currently C4 Detailed — click to collapse all containers to Overview")
+                        .pointable("blueprint.dock.detail")
+                    } else {
+                        Picker("", selection: Binding<Bool>(
+                            get: { allCollapsed },
+                            set: { model.setBlueprintContainersCollapsed($0) }
+                        )) {
+                            Text("Overview").tag(true)
+                            Text("Detailed").tag(false)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 122)
+                        .help("C4 Detail Level — Overview (high-level containers) vs. Detailed (internal routes, middleware, endpoints, services)")
+                        .pointable("blueprint.dock.detail")
+                    }
+                    Divider().frame(height: 26).padding(.horizontal, 2)
+                }
+
+                // Zone 3 — Three independent Blueprint Label switches (All + High / Parts / Wires; High ON by default)
+                BlueprintLabelSwitches(model: model, compact: compactControls)
+
+                Divider().frame(height: 26).padding(.horizontal, 2)
+            }
+
+            // Zone 4 — Blueprint / Both / Code layer switcher (always available; in Code mode it stands alone with zero false signifiers)
+            if compactControls && !isCodeOnly {
+                Menu {
+                    Button { model.blueprintLayer = .blueprint } label: {
+                        Label("Blueprint", systemImage: model.blueprintLayer == .blueprint ? "checkmark" : "")
+                    }
+                    Button { model.blueprintLayer = .both } label: {
+                        Label("Both", systemImage: model.blueprintLayer == .both ? "checkmark" : "")
+                    }
+                    Button { model.blueprintLayer = .code } label: {
+                        Label("Code", systemImage: model.blueprintLayer == .code ? "checkmark" : "")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.2.layers.3d")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Text(layerLabel(model.blueprintLayer))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Switch between pure Architecture (Blueprint), pure Code, or Both together")
+                .pointable("blueprint.dock.layer")
+            } else {
+                Picker("", selection: $model.blueprintLayer) {
+                    Text("Blueprint").tag(BlueprintLayer.blueprint)
+                    Text("Both").tag(BlueprintLayer.both)
+                    Text("Code").tag(BlueprintLayer.code)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 152)
+                .help("Switch between pure Architecture (Blueprint), pure Code, or Both together")
+                .pointable("blueprint.dock.layer")
+            }
+
+            if !isCodeOnly {
+                Divider().frame(height: 26).padding(.horizontal, 2)
+
+                // Zone 5 — Primary Action: Compile (high-affordance tinted pill, NEVER clipped)
+                let compileTint: Color = errors > 0 ? .red : (diags.isEmpty ? .green : Color(red: 0.95, green: 0.78, blue: 0.40))
+                Button {
+                    let r = model.blueprintActions.compileBlueprint([:])
+                    model.flashInfo(ToolOutcome.isFailure(r) ? String(r.dropFirst(ToolOutcome.failureMark.count)) : r.components(separatedBy: "\n").first ?? r)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: errors > 0 ? "xmark.octagon" : (diags.isEmpty ? "checkmark.seal" : "sparkles"))
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Compile")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                        if !diags.isEmpty {
+                            Text("\(diags.count)")
+                                .font(.system(size: 10, weight: .bold))
+                                .monospacedDigit()
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(compileTint.opacity(0.22), in: Capsule())
+                        }
+                    }
+                    .foregroundStyle(compileTint)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(compileTint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(compileTint.opacity(0.38), lineWidth: 1))
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.plain)
-                .help("Add a part: \(role.displayName) — \(role.summary)")
-                .accessibilityLabel("Add a \(role.displayName) part")
-                .pointable("blueprint.dock.\(role.id)")
+                .help(errors > 0 ? "Fix the errors first — the Blueprint pill lists them"
+                      : diags.isEmpty ? "Write the specs (spec/), the rules and the walk-throughs" : "Compile — \(diags.count) gap(s) the specs will carry")
+                .pointable("blueprint.dock.compile")
             }
-            Divider().frame(height: 28).padding(.horizontal, 4)
-            Picker("", selection: $model.blueprintLayer) {
-                Text("Blueprint").tag(BlueprintLayer.blueprint)
-                Text("Both").tag(BlueprintLayer.both)
-                Text("Code").tag(BlueprintLayer.code)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 190)
-            .help("Show the planned parts, the code, or both together")
-            .pointable("blueprint.dock.layer")
-            Divider().frame(height: 28).padding(.horizontal, 4)
-            Button {
-                let r = model.blueprintActions.compileBlueprint([:])
-                model.flashInfo(ToolOutcome.isFailure(r) ? String(r.dropFirst(ToolOutcome.failureMark.count)) : r.components(separatedBy: "\n").first ?? r)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: errors > 0 ? "xmark.octagon" : (diags.isEmpty ? "checkmark.seal" : "sparkles"))
-                        .foregroundStyle(errors > 0 ? Color.red : (diags.isEmpty ? Color.green : Color(red: 0.95, green: 0.78, blue: 0.40)))
-                    Text("Compile")
-                    if !diags.isEmpty { Text("\(diags.count)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: maxWidth)
+        .pointableArea("blueprint.dock", label: "The blueprint dock")
+    }
+
+    private func layerLabel(_ layer: BlueprintLayer) -> String {
+        switch layer {
+        case .blueprint: return "Blueprint"
+        case .both:      return "Both"
+        case .code:      return "Code"
+        }
+    }
+
+    /// Scrollable shape ribbon with unmistakable Norman signifiers: clickable `‹`/`›` stepper buttons + soft edge fade masks.
+    @ViewBuilder
+    private func scrollableRibbon(roles: [ShapeArchetype], width: CGFloat) -> some View {
+        let clampedIndex = min(max(0, scrollIndex), max(0, roles.count - 1))
+        let canStepLeft = clampedIndex > 0
+        let canStepRight = clampedIndex < roles.count - 1
+        ScrollViewReader { proxy in
+            HStack(spacing: 2) {
+                Button {
+                    let target = max(0, clampedIndex - 3)
+                    scrollIndex = target
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(roles[target].id, anchor: .leading)
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(canStepLeft ? Color.white.opacity(0.85) : Color.white.opacity(0.24))
+                        .frame(width: 18, height: 32)
+                        .background(canStepLeft ? Color.white.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                 }
-                .foregroundStyle(errors > 0 ? Color.red : (diags.isEmpty ? Color.green : Color.white.opacity(0.9)))
+                .buttonStyle(.plain)
+                .disabled(!canStepLeft)
+                .help("Scroll shapes left")
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 3) {
+                        ForEach(roles, id: \.id) { role in
+                            ShapeDockTile(role: role) { model.addBlueprintPart(role.id) }
+                                .id(role.id)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .frame(width: max(84, width - 42))
+                .fixedSize(horizontal: false, vertical: true)
+                .mask(
+                    LinearGradient(stops: [
+                        .init(color: canStepLeft ? .clear : .black, location: 0.0),
+                        .init(color: .black, location: 0.06),
+                        .init(color: .black, location: 0.94),
+                        .init(color: canStepRight ? .clear : .black, location: 1.0)
+                    ], startPoint: .leading, endPoint: .trailing)
+                )
+
+                Button {
+                    let target = min(roles.count - 1, clampedIndex + 3)
+                    scrollIndex = target
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(roles[target].id, anchor: .trailing)
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(canStepRight ? Color.white.opacity(0.85) : Color.white.opacity(0.24))
+                        .frame(width: 18, height: 32)
+                        .background(canStepRight ? Color.white.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canStepRight)
+                .help("Scroll shapes right — more architectural roles available")
+            }
+        }
+    }
+}
+
+/// One shape tile in `ShapeDock`: tactile hover feedback + single-line non-wrapping label.
+private struct ShapeDockTile: View {
+    let role: ShapeArchetype
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Text(role.glyph2D)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color(hex: role.color))
+                Text(role.displayName)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(hovered ? Color.white : Color.white.opacity(0.88))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6).padding(.vertical, 4)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(hovered ? Color.white.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(hovered ? Color(hex: role.color).opacity(0.55) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("Add a part: \(role.displayName) — \(role.summary)")
+        .accessibilityLabel("Add a \(role.displayName) part")
+        .pointable("blueprint.dock.\(role.id)")
+    }
+}
+
+/// Three independent Blueprint label switches + quick `All` master toggle (Norman: discoverable labeled switches
+/// instead of a mystery icon — High-level ON by default; Parts and Wires reveal on hover/select when OFF).
+private struct BlueprintLabelSwitches: View {
+    @ObservedObject var model: AppModel
+    var compact: Bool = false
+    @State private var popoverOpen = false
+
+    private var allOn: Bool {
+        model.showBlueprintContainerLabels && model.showBlueprintComponentLabels && model.showBlueprintWireLabels
+    }
+    private var activeCount: Int {
+        (model.showBlueprintContainerLabels ? 1 : 0)
+            + (model.showBlueprintComponentLabels ? 1 : 0)
+            + (model.showBlueprintWireLabels ? 1 : 0)
+    }
+
+    var body: some View {
+        if compact {
+            Button { popoverOpen.toggle() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: activeCount > 0 ? "tag.fill" : "tag")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(activeCount > 0 ? Color.cyan : Color.white.opacity(0.75))
+                    Text("Labels")
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Text("\(activeCount)/3")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
             }
             .buttonStyle(.plain)
-            .help(errors > 0 ? "Fix the errors first — the Blueprint pill lists them"
-                  : diags.isEmpty ? "Write the specs (spec/), the rules and the walk-throughs" : "Compile — \(diags.count) gap(s) the specs will carry")
-            .pointable("blueprint.dock.compile")
+            .help("Toggle Blueprint label visibility (High-level, Components, Connections)")
+            .popover(isPresented: $popoverOpen, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Blueprint Labels").font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Button(allOn ? "Hide All" : "Show All") { setAll(!allOn) }
+                            .controlSize(.small)
+                    }
+                    Divider()
+                    Toggle(isOn: $model.showBlueprintContainerLabels) {
+                        Label("High-level containers", systemImage: "square.stack.3d.up")
+                    }
+                    Toggle(isOn: $model.showBlueprintComponentLabels) {
+                        Label("Components (parts)", systemImage: "cube")
+                    }
+                    Toggle(isOn: $model.showBlueprintWireLabels) {
+                        Label("Connections (wires)", systemImage: "arrow.right.circle")
+                    }
+                    Text("Toggle each Blueprint label group independently — off means completely hidden.")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .padding(12)
+                .frame(width: 240)
+            }
+            .pointable("blueprint.dock.labels")
+        } else {
+            HStack(spacing: 2) {
+                switchButton(title: "All",
+                             icon: allOn ? "tag.fill" : "tag",
+                             on: allOn,
+                             tint: Color(red: 0.45, green: 0.88, blue: 1.0),
+                             help: allOn ? "Hide all Blueprint labels" : "Show all Blueprint labels (High-level, Parts, and Wires)",
+                             pointID: "blueprint.dock.labels.all") {
+                    setAll(!allOn)
+                }
+                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 18).padding(.horizontal, 1)
+                switchButton(title: "High",
+                             icon: model.showBlueprintContainerLabels ? "square.stack.3d.up.fill" : "square.stack.3d.up",
+                             on: model.showBlueprintContainerLabels,
+                             tint: Color.cyan,
+                             help: "Toggle high-level C4 container headers (on by default)",
+                             pointID: "blueprint.dock.labels.high") {
+                    model.showBlueprintContainerLabels.toggle()
+                }
+                switchButton(title: "Parts",
+                             icon: model.showBlueprintComponentLabels ? "cube.fill" : "cube",
+                             on: model.showBlueprintComponentLabels,
+                             tint: Color.cyan,
+                             help: "Show or hide component labels",
+                             pointID: "blueprint.dock.labels.parts") {
+                    model.showBlueprintComponentLabels.toggle()
+                }
+                switchButton(title: "Wires",
+                             icon: model.showBlueprintWireLabels ? "arrow.right.circle.fill" : "arrow.right.circle",
+                             on: model.showBlueprintWireLabels,
+                             tint: Color.cyan,
+                             help: "Show or hide connection/wire labels",
+                             pointID: "blueprint.dock.wireLabels") {
+                    model.showBlueprintWireLabels.toggle()
+                }
+            }
+            .padding(2)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.14)))
-        .pointableArea("blueprint.dock", label: "The blueprint dock")
+    }
+
+    private func setAll(_ on: Bool) {
+        model.showBlueprintContainerLabels = on
+        model.showBlueprintComponentLabels = on
+        model.showBlueprintWireLabels = on
+    }
+
+    @ViewBuilder
+    private func switchButton(title: String, icon: String, on: Bool, tint: Color,
+                              help: String, pointID: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 8.5, weight: on ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(on ? tint : Color.white.opacity(0.58))
+            .frame(minWidth: 32)
+            .padding(.horizontal, 4).padding(.vertical, 3)
+            .background(on ? tint.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel("\(title) labels: \(on ? "on" : "off")")
+        .pointable(pointID)
     }
 }
 
@@ -111,7 +500,21 @@ struct BlueprintList: View {
         let g = model.blueprint
         let diags = model.blueprintDiagnostics
         VStack(alignment: .leading, spacing: 8) {
-            Text(g?.project.name.isEmpty == false ? g!.project.name : "Blueprint").font(.headline)
+            HStack {
+                Text(g?.project.name.isEmpty == false ? g!.project.name : "Blueprint").font(.headline)
+                Spacer()
+                if let g, !g.nodes.isEmpty {
+                    Button {
+                        close()
+                        model.arrangeBlueprint()
+                    } label: {
+                        Label("Arrange", systemImage: "square.grid.3x1.below.line.grid.1x2")
+                    }
+                    .controlSize(.small)
+                    .help("Re-compose parts into clean left→right columns and parallel lanes")
+                    .pointable("blueprint.arrange")
+                }
+            }
             if let p = model.blueprintProblem { Text("The file can’t be read: \(p)").font(.caption).foregroundStyle(.red) }
             if diags.isEmpty {
                 Label("No gaps — ready to compile", systemImage: "checkmark.seal").font(.callout).foregroundStyle(.green)
@@ -215,7 +618,7 @@ struct BlueprintLabelPrompt: View {
 struct BlueprintStarterCue: View {
     @ObservedObject var model: AppModel
     var body: some View {
-        if let g = model.blueprint, g.nodes.isEmpty {
+        if let g = model.blueprint, g.nodes.isEmpty, g.containers.isEmpty {
             VStack(spacing: 10) {
                 Text("An empty blueprint").font(.title3.weight(.semibold))
                 Text("Add its first part from the dock below — start with △ Entry: where input comes in. Then wire each part to the one it hands on to.")
@@ -301,6 +704,7 @@ struct BlueprintCard: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 9) {
                         header(n, role, tint)
+                        foundationRow(n)
                         code(n)
                         section("What to build") {
                             CommitText(text: n.intent, placeholder: "In a sentence: what this part must do", editable: pinned, lines: 3) {
@@ -361,6 +765,71 @@ struct BlueprintCard: View {
                     Text(c).font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                }
+            }
+        }
+    }
+
+    /// Always-visible Foundation Group membership & 1-click attachment/transfer picker directly on the Part Card.
+    @ViewBuilder private func foundationRow(_ n: BlueprintNode) -> some View {
+        let containers = (model.blueprint?.containers ?? []).sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+        let current = n.container.flatMap { model.blueprint?.container($0) }
+        let badgeColor = current.map { Color(hex: $0.color) } ?? Color.white.opacity(0.45)
+        HStack(spacing: 6) {
+            Text("Foundation").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if pinned {
+                Menu {
+                    ForEach(containers, id: \.id) { c in
+                        Button {
+                            model.assignBlueprintNode(n.id, toContainer: c.id)
+                        } label: {
+                            Label(c.name, systemImage: n.container == c.id ? "checkmark" : "square.stack.3d.up")
+                        }
+                    }
+                    if !containers.isEmpty { Divider() }
+                    Button {
+                        model.assignBlueprintNode(n.id, toContainer: nil)
+                    } label: {
+                        Label("Free-floating (No Foundation)", systemImage: n.container == nil ? "checkmark" : "circle.dashed")
+                    }
+                    Button {
+                        _ = model.createBlueprintContainer(aroundNode: n.id)
+                    } label: {
+                        Label("New Foundation Around Piece…", systemImage: "plus.rectangle.on.rectangle")
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(badgeColor).frame(width: 7, height: 7)
+                        Text(current?.name ?? "Free-floating (attach…)").font(.caption.weight(.medium))
+                            .foregroundStyle(current != nil ? .primary : .secondary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(badgeColor.opacity(0.45), lineWidth: 0.75))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .pointable("blueprintCard.foundation")
+                .help("Attach this piece to a Foundation Group, move it to another foundation, or detach it")
+                Spacer(minLength: 4)
+                Button {
+                    model.blueprintCustomizeTarget = .node(n.id)
+                } label: {
+                    Label("Style", systemImage: "paintbrush")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .pointable("blueprintCard.style")
+                .help("Customize 3D shape, size, color, and foundation")
+            } else {
+                HStack(spacing: 5) {
+                    Circle().fill(badgeColor).frame(width: 7, height: 7)
+                    Text(current?.name ?? "Free-floating — click card to attach").font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -507,6 +976,255 @@ struct CommitText: View {
                 .onChange(of: text) { _, now in if !focused { draft = now } }
                 .onChange(of: focused) { _, isFocused in if !isFocused, draft != text { commit(draft) } }
                 .onSubmit { if lines == 1, draft != text { commit(draft) } }
+        }
+    }
+}
+
+// MARK: - Right-Click Blueprint Customize Popover (Foundations + Individual Architecture Pieces)
+
+/// Floating dark-glass customization sheet opened via right-click (`Customize Foundation…` or `Customize Piece…`)
+/// so users can tune shape, size, color, elevation, and role with live board feedback and full Undo/Redo support.
+struct BlueprintCustomizePopover: View {
+    @ObservedObject var model: AppModel
+    let target: BlueprintCustomizeTarget
+    var onClose: () -> Void
+
+    var body: some View {
+        BoardFloatingToolbar(horizontalPadding: 12, verticalPadding: 12) {
+            Group {
+                switch target {
+                case .container(let cid):
+                    if let c = model.blueprint?.container(cid) {
+                        containerEditor(c)
+                    } else {
+                        missingView
+                    }
+                case .node(let nid):
+                    if let n = model.blueprint?.node(nid) {
+                        nodeEditor(n)
+                    } else {
+                        missingView
+                    }
+                }
+            }
+            .frame(width: 268)
+        }
+        .pointableArea("blueprint.customize", label: "Customize blueprint element")
+    }
+
+    private var missingView: some View {
+        HStack {
+            Text("Element no longer exists").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Close", action: onClose).controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private func containerEditor(_ c: BlueprintContainer) -> some View {
+        let tint = Color(hex: c.color)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Circle().fill(tint).frame(width: 9, height: 9)
+                Text(c.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.buttonStyle(.plain)
+            }
+            Text("Foundation Group · \(c.collapsed ? "C4 Overview" : "C4 Detailed")")
+                .font(.caption2).foregroundStyle(.secondary)
+
+            // Shape selector
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Foundation Shape").font(.caption2).foregroundStyle(.secondary)
+                Picker("", selection: Binding(
+                    get: { c.shape },
+                    set: { model.updateBlueprintContainerStyle(c.id, shape: $0) }
+                )) {
+                    ForEach(PlateShape.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+
+            // Size scale slider
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Size").font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(String(format: "%.2f×", c.scale)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(
+                    get: { Double(c.scale) },
+                    set: { model.updateBlueprintContainerStyle(c.id, scale: Float($0)) }
+                ), in: 0.65...1.8, step: 0.05)
+                .controlSize(.small)
+            }
+
+            // Elevation slider
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Tier Height").font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(c.elevation.rounded()))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(
+                    get: { Double(c.elevation) },
+                    set: { model.updateBlueprintContainerStyle(c.id, elevation: Float($0)) }
+                ), in: 0...30, step: 1)
+                .controlSize(.small)
+            }
+
+            // Color swatches + ColorPicker
+            colorSection(currentHex: c.color, resetTitle: nil, onPick: { hex in
+                model.updateBlueprintContainerStyle(c.id, color: hex)
+            }, onReset: nil)
+
+            Divider()
+
+            HStack {
+                Button("Apply Shape to All") {
+                    model.updateBlueprintContainerStyle(c.id, shape: c.shape, applyShapeToAll: true)
+                }.controlSize(.small)
+                Spacer()
+                Button("Reset") {
+                    model.updateBlueprintContainerStyle(c.id, shape: .rect, scale: 1.0)
+                }.controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func nodeEditor(_ n: BlueprintNode) -> some View {
+        let role = model.shapeCatalog[n.shapeID]
+        let effColor = n.customColor ?? role?.color ?? "#94A3B8"
+        let effScale = n.customScale ?? 1.0
+        let tint = Color(hex: effColor)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(role?.glyph2D ?? "◆").font(.system(size: 13)).foregroundStyle(tint)
+                Text(n.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.buttonStyle(.plain)
+            }
+            Text("Architecture Piece · \(role?.displayName ?? n.shapeID)")
+                .font(.caption2).foregroundStyle(.secondary)
+
+            // 3D Shape picker
+            HStack {
+                Text("Shape").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: Binding<ShapeClass?>(
+                    get: { n.customShape },
+                    set: { model.updateBlueprintNodeStyle(n.id, customShape: .some($0)) }
+                )) {
+                    Text("Default (\(role?.shapeClass?.label ?? "Prism"))").tag(ShapeClass?.none)
+                    ForEach(ShapeClass.allCases, id: \.self) { Text($0.label).tag(ShapeClass?.some($0)) }
+                }
+                .pickerStyle(.menu).labelsHidden().controlSize(.small)
+            }
+
+            // Architectural role switcher
+            HStack {
+                Text("Role").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: Binding<String>(
+                    get: { n.shapeID },
+                    set: { model.updateBlueprintNodeStyle(n.id, shapeID: $0) }
+                )) {
+                    ForEach(model.shapeCatalog.ordered, id: \.id) { r in
+                        Text("\(r.glyph2D) \(r.displayName)").tag(r.id)
+                    }
+                }
+                .pickerStyle(.menu).labelsHidden().controlSize(.small)
+            }
+
+            // Foundation Group attachment / transfer picker
+            HStack {
+                Text("Foundation").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: Binding<String?>(
+                    get: { n.container },
+                    set: { model.assignBlueprintNode(n.id, toContainer: $0) }
+                )) {
+                    Text("None (Free)").tag(String?.none)
+                    ForEach((model.blueprint?.containers ?? []).sorted(by: { ($0.order, $0.id) < ($1.order, $1.id) }), id: \.id) { c in
+                        Text(c.name).tag(String?.some(c.id))
+                    }
+                }
+                .pickerStyle(.menu).labelsHidden().controlSize(.small)
+            }
+
+            // Size scale slider
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Size").font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(String(format: "%.2f×", effScale)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(
+                    get: { Double(effScale) },
+                    set: { model.updateBlueprintNodeStyle(n.id, customScale: .some(Float($0))) }
+                ), in: 0.6...2.2, step: 0.05)
+                .controlSize(.small)
+            }
+
+            // Color swatches + ColorPicker
+            colorSection(currentHex: effColor,
+                         resetTitle: n.customColor != nil ? "Role Default" : nil,
+                         onPick: { hex in model.updateBlueprintNodeStyle(n.id, customColor: .some(hex)) },
+                         onReset: { model.updateBlueprintNodeStyle(n.id, customColor: .some(nil)) })
+
+            Divider()
+
+            HStack {
+                Button("Apply to All \(role?.displayName ?? n.shapeID)") {
+                    model.updateBlueprintNodeStyle(n.id,
+                                                   customShape: .some(n.customShape),
+                                                   customColor: .some(n.customColor),
+                                                   customScale: .some(n.customScale),
+                                                   applyToRole: true)
+                }.controlSize(.small)
+                Spacer()
+                Button("Reset") {
+                    model.updateBlueprintNodeStyle(n.id, customShape: .some(nil), customColor: .some(nil), customScale: .some(nil))
+                }.controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func colorSection(currentHex: String, resetTitle: String?,
+                              onPick: @escaping (String) -> Void, onReset: (() -> Void)?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Color").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                if let resetTitle, let onReset {
+                    Button(resetTitle, action: onReset).font(.caption2).buttonStyle(.plain).foregroundStyle(.cyan)
+                }
+                ColorPicker("", selection: Binding(
+                    get: { Color(hex: currentHex) },
+                    set: { onPick(SlabsPanel.hexString($0)) }
+                ), supportsOpacity: false)
+                .labelsHidden()
+            }
+            HStack(spacing: 6) {
+                ForEach(BlueprintColorSwatch.all) { sw in
+                    let active = currentHex.caseInsensitiveCompare(sw.hex) == .orderedSame
+                    Button { onPick(sw.hex) } label: {
+                        Circle().fill(Color(hex: sw.hex))
+                            .frame(width: 18, height: 18)
+                            .overlay(Circle().strokeBorder(active ? Color.white : Color.white.opacity(0.22),
+                                                           lineWidth: active ? 2 : 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help(sw.name)
+                }
+            }
         }
     }
 }

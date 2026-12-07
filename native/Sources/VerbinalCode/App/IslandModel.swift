@@ -22,8 +22,10 @@ extension AppModel {
     /// plates of the plates / galaxy layouts (top-level folders). Empty when the board has no islands.
     var islandKeys: [String] {
         if basesMode {
-            let slabs = slabsOrdered.filter(\.enabled).map(\.id)
-            let bases = Set(effectivePartition.keyByFile.values).filter { !$0.isSlabKey }.sorted()
+            let slabs = slabsOrdered
+                .filter { $0.enabled && (!isPureCodeMode || $0.blueprintNode == nil) && (!isPureBlueprintMode || $0.blueprintNode != nil) }
+                .map(\.id)
+            let bases = isPureBlueprintMode ? [] : Set(effectivePartition.keyByFile.values).filter { !$0.isSlabKey }.sorted()
             return slabs + bases
         }
         guard platesEnabled || galaxyMode, let files = (displayRepo ?? repo)?.files else { return [] }
@@ -34,10 +36,12 @@ extension AppModel {
     /// view mode or the look). The viewport builds the real one; this one answers `list_islands` without a window.
     func geometryBuildRequest() -> BoardBuildRequest? {
         guard let repo = displayRepo else { return nil }
-        var r = BoardBuildRequest(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [], mode: .file)
-        r.offsets = memberFileOffsets(); r.elevations = memberFileElevations()
+        let pureBP = isPureBlueprintMode
+        let boardRepo = pureBP ? RepoModel(root: repo.root, files: []) : repo
+        var r = BoardBuildRequest(repo: boardRepo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [], mode: .file)
+        r.offsets = pureBP ? [:] : memberFileOffsets(); r.elevations = pureBP ? [:] : memberFileElevations()
         r.platesActive = platesEnabled || galaxyMode || basesMode
-        r.baseOf = baseKeyByFile; r.slabZones = slabZonesForBuild
+        r.baseOf = pureBP ? [:] : baseKeyByFile; r.slabZones = slabZonesForBuild
         r.plateShape = plateShape; r.plateShapes = plateShapes; r.rotations = plateRotations
         return r
     }
@@ -117,24 +121,46 @@ extension AppModel {
 // MARK: - shown or hidden (C5)
 
 extension AppModel {
+    /// Blueprint parts folded inside a collapsed C4 Level-1 container. Excluded from `userHiddenIslands` so
+    /// switching to C4 Overview never triggers a misleading "19 islands hidden · Show all" banner.
+    var blueprintCollapsedContainerIslands: Set<String> {
+        guard basesMode, let g = blueprint, !g.containers.isEmpty else { return [] }
+        let collapsed = Set(g.containers.filter(\.collapsed).map(\.id))
+        guard !collapsed.isEmpty else { return [] }
+        return Set(g.nodes.compactMap { n in
+            guard let cid = n.container, collapsed.contains(cid) else { return nil }
+            return BlueprintProjection.slabID(n.id)
+        })
+    }
     /// Islands the person explicitly hid (one by one, or via "Show slabs only") — the exact set `showAllIslands()`
-    /// restores, and what `HiddenIslandsPill` counts so the Blueprint layer toggle never triggers a broken "Show all" pill.
+    /// restores, and what `HiddenIslandsPill` counts so neither the Blueprint layer toggle nor collapsed C4
+    /// containers trigger a false "hidden islands" pill.
     var userHiddenIslands: Set<String> {
         guard basesMode else { return [] }
         let onBoard = Set(effectivePartition.keyByFile.values)
         var hidden = overlay.hiddenIslands.intersection(onBoard.union(overlay.slabs.map(\.id)))
+        hidden.subtract(blueprintCollapsedContainerIslands)
         if overlay.slabsOnly { hidden.formUnion(onBoard.filter { !$0.isSlabKey }) }
         return hidden
     }
-    /// Non-blueprint islands intentionally filtered out by the dock's `Blueprint` layer toggle.
+    /// Islands intentionally stepped aside by the active Blueprint / Code layer toggle:
+    /// - In pure `Blueprint` mode: all non-blueprint code islands stay out of the architecture view.
+    /// - In pure `Code` mode: all blueprint slabs stay out of the code view (zero pink Planned discs or blueprint lifts).
     var blueprintLayerHiddenIslands: Set<String> {
-        guard basesMode, blueprint != nil, blueprintLayer == .blueprint else { return [] }
+        guard basesMode, blueprint != nil else { return [] }
         let onBoard = Set(effectivePartition.keyByFile.values)
-        return onBoard.union(overlay.slabs.map(\.id)).filter { BlueprintProjection.nodeID(ofSlab: $0) == nil }
+        let allSlabs = overlay.slabs.map(\.id)
+        if blueprintLayer == .blueprint {
+            return onBoard.union(allSlabs).filter { BlueprintProjection.nodeID(ofSlab: $0) == nil }
+        }
+        if blueprintLayer == .code {
+            return Set(allSlabs.filter { BlueprintProjection.nodeID(ofSlab: $0) != nil })
+        }
+        return []
     }
-    /// All islands off the board now: user-hidden islands plus those stepped aside by the `Blueprint` layer.
+    /// All islands off the board now: user-hidden islands, Blueprint-layer hidden islands, and collapsed C4 container children.
     var hiddenIslandsForBuild: Set<String> {
-        userHiddenIslands.union(blueprintLayerHiddenIslands)
+        userHiddenIslands.union(blueprintLayerHiddenIslands).union(blueprintCollapsedContainerIslands)
     }
     /// How many files are off the board in user-hidden islands — what `HiddenIslandsPill` says.
     var userHiddenFileCount: Int {
@@ -169,11 +195,20 @@ extension AppModel {
 // MARK: - in hand (C6)
 
 extension AppModel {
-    /// The islands a hand-move carries: the one in focus and those ⇧-clicked onto it.
+    /// The islands a hand-move carries: the one in focus and those ⇧-clicked onto it. When a Blueprint Container
+    /// platform is in hand, automatically expand it to include its member slabs (while expanded) so the entire
+    /// architectural district moves as one cohesive structure.
     var islandsInHand: [String] {
         var s = selectedIslands
         if let a = activePlateModule { s.insert(a) }
-        return s.sorted()
+        var expanded = s
+        for key in s {
+            if let cid = BlueprintProjection.containerID(ofKey: key),
+               let c = blueprint?.container(cid), !c.collapsed {
+                expanded.formUnion(blueprintContainerMemberSlabs(cid))
+            }
+        }
+        return expanded.sorted()
     }
     /// ⇧-click on a plate while one is in focus: add it to the hand, or take it out.
     func toggleIslandInHand(_ id: String) {
@@ -249,28 +284,40 @@ extension AppModel {
     func islandPillInfo() -> [String: BoardLabels.IslandInfo] {
         let keys = islandKeys
         guard !keys.isEmpty, let files = (displayRepo ?? repo)?.files else { return [:] }
-        let byFile = basesMode ? effectivePartition.keyByFile : [:]
+        let part = isPureBlueprintMode ? blueprintFilePartition : effectivePartition
+        let byFile = basesMode ? part.keyByFile : [:]
         var count: [String: Int] = [:], loc: [String: Int] = [:]
         for f in files {
             guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
             count[k, default: 0] += 1; loc[k, default: 0] += f.loc
         }
         let colors = slabColorsForBuild
-        let breaking = Set(ruleBreaks().map(\.from))   // the island that reaches where it shouldn't
-        let bp = blueprint
+        let breaking = isPureBlueprintMode ? Set<String>() : Set(ruleBreaks().map(\.from))
+        let bp = isPureCodeMode ? nil : blueprint
         let catalog = bp != nil ? shapeCatalog : nil
+        // Maximize data-ink ratio: when 3+ blueprint parts are ALL uniform Planned (none building, none with code),
+        // drop the repeated "· Planned" suffix so pills stay compact and avoid overlapping neighbours.
+        let uniformPlanned = bp.map { g in
+            g.nodes.count >= 3 && g.nodes.allSatisfy { !$0.building && (count[BlueprintProjection.slabID($0.id)] ?? 0) == 0 }
+        } ?? false
         var out: [String: BoardLabels.IslandInfo] = [:]
         for key in keys {
-            let files = count[key] ?? 0
+            let fileCount = count[key] ?? 0
             if let nodeID = BlueprintProjection.nodeID(ofSlab: key), let n = bp?.node(nodeID) {
                 let glyph = catalog?[n.shapeID]?.glyph2D
                 let label = glyph.map { "\($0) \(n.name)" } ?? n.name
-                let status: String? = files == 0 ? (n.building ? "Building…" : "Planned") : nil
-                out[key] = .init(name: label, files: files, loc: loc[key] ?? 0,
+                let status: String?
+                if isPureBlueprintMode {
+                    // Pure Architecture mode: compact architectural badge (no noisy "36 files · 7.4k LOC" code stats).
+                    status = fileCount > 0 ? "Built" : (n.building ? "Building…" : (uniformPlanned ? "" : "Planned"))
+                } else {
+                    status = fileCount == 0 ? (n.building ? "Building…" : (uniformPlanned ? "" : "Planned")) : nil
+                }
+                out[key] = .init(name: label, files: fileCount, loc: loc[key] ?? 0,
                                  color: colors[key] ?? Glossary.districtColor(key), breaks: breaking.contains(key),
                                  statusDetail: status)
             } else {
-                out[key] = .init(name: islandDisplayName(key), files: files, loc: loc[key] ?? 0,
+                out[key] = .init(name: islandDisplayName(key), files: fileCount, loc: loc[key] ?? 0,
                                  color: colors[key] ?? Glossary.districtColor(key), breaks: breaking.contains(key))
             }
         }

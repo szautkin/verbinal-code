@@ -230,7 +230,7 @@ enum VerbinalTools {
                 return actions.pan(dbl(a["dx"]) ?? 0, dbl(a["dy"]) ?? 0) },
             tool("camera_zoom", "Dolly the camera. `delta` is a percent: positive zooms in (50 ≈ half the distance), negative zooms out (-100 ≈ twice as far).", obj(["delta": num("percent; + = closer, - = farther")], required: ["delta"])) { a in actions.zoom(dbl(a["delta"]) ?? 0) },
             tool("camera_reset", "Snap the camera back to the home framing (the F-key view).", obj()) { _ in actions.resetCamera() },
-            tool("camera_set_projection", "Switch the camera projection: orthographic (CAD drafting view) or perspective.", obj(["orthographic": boolp("true = orthographic, false = perspective")])) { a in actions.setProjection((a["orthographic"] as? Bool) ?? true) },
+            tool("camera_set_projection", "Switch the camera projection or viewing angle preset: pass `preset` (top | isometric | perspective | front) to fly & fit that view, or `orthographic` (true/false) to flip the lens in place.", obj(["preset": str("optional: top (2D overhead), isometric (3D ortho), perspective (3D depth), or front (elevation)"), "orthographic": boolp("true = orthographic, false = perspective")])) { a in actions.setProjection(a["orthographic"] as? Bool, preset: a["preset"] as? String) },
             tool("camera_frame", "Center the camera on a board element by id — canonical node ids (\"file:…\"/\"fn:…\" from find_nodes/get_structure) and raw keys (function id, file path, \"pkg:<module>\", \"ch:<channel>\") both work; keeps the current zoom.", obj(["id": str("node id (file:…/fn:…) or raw key (function id / file path / pkg:… / ch:…)")], required: ["id"])) { a in actions.cameraFrame(a["id"] as? String ?? "") },
             tool("frame_selection", "Fit the camera to the CURRENT selection (flies + zooms to bound it), or ease back to the home framing when nothing is selected — the F key / toolbar scope button. Unlike camera_frame this fits the zoom distance to the whole selection.", obj()) { _ in actions.frameSelection() },
         ]
@@ -341,11 +341,16 @@ enum VerbinalTools {
         let contracts: [String: Any] = ["type": "object", "description": "Design by Contract: {inputs?: [{name, type, constraints?}], outputs?: [same], requires?: [text], ensures?: [text], invariants?: [text], throwsErrors?: [{name, when, handling?}], entityFields?: [{name, type, constraints?}] (a store's entity — mark one primary_key), states?: [text] (a decision's outcomes)}"]
         return [
             tool("get_blueprint", "The repository's planned architecture (.verbinal-code/architecture.json): its parts and wires, what the linter says (errors stop a compile; warnings are gaps to fill), the build order, each part's slab on the board, each wire's kind, and the roles a part can play. Read this first.", obj()) { _ in actions.getBlueprint() },
-            tool("add_blueprint_node", "Add a planned PART to the blueprint: a role (shapeID — entry △, process ▭, store ⌭, decision ◇, view ▯, external ⬭, or a project shape), a name, and what it must do (intent, in a plain sentence), optionally its contracts and the folders its code will live in (boundPaths). It appears as a ghost of its role's silhouette on its own slab, on its role's tier, right of the build order. Answers with its id and the lint line. Starts the blueprint if there is none. Composable in apply_changes — a whole chain in one change.", obj([
+            tool("add_blueprint_node", "Add ONE planned PART to the blueprint: a role (shapeID — entry △, process ▭, store ⌭, decision ◇, view ▯, external ⬭, or a project shape), a name, and what it must do (intent, in a plain sentence), optionally its architectural `lane` (e.g. read, write, auth, core, hub), exact `x`/`z` coordinates, contracts, and boundPaths. Step-by-step friendly: lands cleanly in its pattern/lane slot without scrambling placed parts (pass autoArrange: true to re-compose the active pattern immediately). Answers with its id and lint line.", obj([
                 "shapeID": str("the role: entry | process | store | decision | view | external | a project shape"),
                 "name": str("the part's name, e.g. \"Validate & Grant Access\""),
                 "id": str("a stable id: lowercase letters, digits and _ (optional; from the name)"),
                 "intent": str("what to build, in a sentence (the linter asks for one)"),
+                "container": str("parent architectural container id (optional, e.g. frontend | backend | data — add_blueprint_container creates one)"),
+                "lane": str("architectural slice or zone name (optional, e.g. read | write | auth | core | hub)"),
+                "x": num("explicit world X placement (optional; give with z to pin exactly)"),
+                "z": num("explicit world Z placement (optional; give with x to pin exactly)"),
+                "autoArrange": boolp("re-compose the whole blueprint under its active pattern after adding this part (default false)"),
                 "customSystemPrompt": str("instructions for this part only, added to its role's system prompt (optional)"),
                 "contracts": contracts,
                 "boundPaths": ["type": "array", "items": ["type": "string"], "description": "repo-relative folders or files its code will live in — files there land on its slab (optional; they need not exist yet)"],
@@ -355,7 +360,8 @@ enum VerbinalTools {
                 "from": str("the part the wire leaves (its id)"),
                 "to": str("the part it reaches (its id)"),
                 "label": str("what travels, e.g. SignupRequest"),
-                "payloadType": str("the RECORD it travels as (its fields: from's outputs)"),
+                "payloadType": str("the RECORD it travels as (its fields: payloadFields if given, else from's outputs)"),
+                "payloadFields": ["type": "array", "items": ["type": "object"], "description": "narrow per-wire RECORD fields [{name, type, constraints?}] — optional; overrides from's outputs on fan-out wires"],
                 "errorPolicy": str("what happens when this hop fails"),
                 "cancelPolicy": str("PSL CANCEL AT behaviour (optional)"),
                 "fromPort": str("a port of from, or a decision's branch name (optional)"),
@@ -363,11 +369,16 @@ enum VerbinalTools {
                 "kind": str("call | flow | feedback (optional; from the tiers)"),
                 "id": str("the wire's id (optional; e_<from>_<to>)"),
             ], required: ["from", "to"])) { a in actions.connectBlueprintNodes(a) },
-            tool("update_blueprint_node", "Change a planned part: its name, role (shapeID), intent, contracts (each section given REPLACES that section — e.g. {ensures: [...]} leaves the others), boundPaths, customSystemPrompt (\"\" clears), exports (null clears), or `building` — true while you implement it (its ghost breathes on the board), false when you stop. `status` takes planned | building; implemented and verified are worked out from the repository, never set. The id stays.", obj([
+            tool("update_blueprint_node", "Change a planned part: its name, role (shapeID), intent, lane (\"\" clears), contracts (each section given REPLACES that section — e.g. {ensures: [...]} leaves the others), boundPaths, customSystemPrompt (\"\" clears), exports (null clears), or `building` — true while you implement it (its ghost breathes on the board), false when you stop. `status` takes planned | building; implemented and verified are worked out from the repository, never set. The id stays.", obj([
                 "id": str("the part's id"), "name": str("its name"), "shapeID": str("its role"), "intent": str("what to build, in a sentence"),
+                "container": str("parent architectural container id (\"\" unassigns)"),
+                "lane": str("architectural slice/zone name (\"\" clears)"),
                 "customSystemPrompt": str("instructions for this part only (\"\" clears)"), "contracts": contracts,
                 "boundPaths": ["type": "array", "items": ["type": "string"], "description": "repo-relative folders or files its code lives in"],
                 "exports": ["type": "object", "description": "{interface?, operation?}"],
+                "customShape": str("optional 3D shape override (prism | cylinder | cone | octahedron | torus | pyramid | cappedPrism | sphere…; \"\" resets)"),
+                "customColor": str("optional #RRGGBB color override (\"\" resets to role color)"),
+                "customScale": num("optional size scale override (0.5…2.5; 1.0 resets)"),
                 "building": boolp("an assistant is implementing it now"), "status": str("planned | building"),
             ], required: ["id"])) { a in actions.updateBlueprintNode(a) },
             tool("remove_blueprint_node", "Remove a planned part — with its slab, its wires, and any flow that started at it. One change, one undo.", obj([
@@ -375,15 +386,18 @@ enum VerbinalTools {
             ], required: ["id"])) { a in actions.removeBlueprintNode(a) },
             tool("update_blueprint_edge", "Change a wire: label, payloadType, errorPolicy, cancelPolicy, fromPort, toPort (\"\" clears any of them), or kind (call | flow | feedback; \"\" = by the tiers). Name it by id, or by from and to. Its ends stay — to move a wire, remove it and connect again.", obj([
                 "id": str("the wire's id"), "from": str("…or its from part"), "to": str("…and its to part"),
-                "label": str("what travels"), "payloadType": str("the RECORD"), "errorPolicy": str("what happens when the hop fails"),
+                "label": str("what travels"), "payloadType": str("the RECORD"),
+                "payloadFields": ["type": "array", "items": ["type": "object"], "description": "narrow per-wire RECORD fields [{name, type, constraints?}] ([] clears back to from's outputs)"],
+                "errorPolicy": str("what happens when the hop fails"),
                 "cancelPolicy": str("PSL CANCEL AT"), "fromPort": str("from's port / a decision's branch"), "toPort": str("to's port"),
                 "kind": str("call | flow | feedback, or \"\" for the tiers"),
             ])) { a in actions.updateBlueprintEdge(a) },
             tool("remove_blueprint_edge", "Remove one wire, named by id (or by from and to).", obj([
                 "id": str("the wire's id"), "from": str("…or its from part"), "to": str("…and its to part"),
             ])) { a in actions.removeBlueprintEdge(a) },
-            tool("update_blueprint", "The project itself: name, summary, globalInvariants (system-wide truths every part keeps; the list replaces), targetNotes (non-binding notes on the stack), and its named flows — each {id, name, trigger, entry: a part's id}; its steps are the parts reachable from entry, in build order (the list replaces). Starts a blueprint if there is none.", obj([
+            tool("update_blueprint", "The project itself: name, summary, pattern (pipeline | vertical_slices | layered | hexagonal | hub_and_spoke), globalInvariants (system-wide truths every part keeps; the list replaces), targetNotes (non-binding notes on the stack), and its named flows — each {id, name, trigger, entry: a part's id}; its steps are the parts reachable from entry, in build order (the list replaces). Starts a blueprint if there is none.", obj([
                 "name": str("the project's name"), "summary": str("one line: what it is for"),
+                "pattern": str("spatial architecture pattern: pipeline | vertical_slices | layered | hexagonal | hub_and_spoke (\"\" clears)"),
                 "globalInvariants": ["type": "array", "items": ["type": "string"], "description": "system-wide invariants"],
                 "targetNotes": str("non-binding notes on the stack (\"\" clears)"),
                 "flows": ["type": "array", "items": ["type": "object"], "description": "[{id, name, trigger, entry}]"],
@@ -407,6 +421,46 @@ enum VerbinalTools {
             tool("get_build_packet", "Everything needed to build one part, in any stack: its role's full system prompt (the discipline to follow), what to build, its PSL spec, the contracts of the wires in and out, what it may and must never depend on, and the acceptance checks it is done by.", obj([
                 "nodeId": str("the part's id (get_build_plan lists them in order)"),
             ], required: ["nodeId"])) { a in actions.getBuildPacket(a["nodeId"] as? String ?? "") },
+            tool("arrange_blueprint", "Re-compose every blueprint part using an architectural pattern (pipeline | vertical_slices | layered | hexagonal | hub_and_spoke) with sightline anti-eclipse protection and generous spacing, then frame the full composition in the gallery hero view. One undo step.", obj([
+                "pattern": str("optional architecture pattern: pipeline | vertical_slices | layered | hexagonal | hub_and_spoke (defaults to the project's pattern)"),
+            ])) { a in actions.arrangeBlueprint(a) },
+            tool("audit_blueprint_composition", "Audit the blueprint's live 3D visual composition against spatial art & legibility rules: reports visible vs. hidden container headers and component labels, off-screen clipping, screen-space shape sightline occlusions, world XZ clearance collisions, forward wire crossings, active architecture pattern, and actionable fixes. Run after each piece/slice during step-by-step authoring.", obj()) { _ in actions.auditBlueprintComposition() },
+            tool("add_blueprint_container", "Add a high-level architectural CONTAINER / BOUNDARY (C4 Level 1 district such as Frontend, Backend, Data & Security). Renders as a tinted 3D architectural platform enclosing its member parts, or as a sleek monolith when collapsed/empty. Start top-down architectures by declaring containers first, then adding parts inside them.", obj([
+                "name": str("container title, e.g. \"Frontend\", \"Backend\", \"Data & Security\""),
+                "id": str("stable slug (optional, e.g. frontend, backend, data)"),
+                "subtitle": str("technology / stack label, e.g. \"React + TypeScript SPA\" or \"ASP.NET Core API\""),
+                "color": str("accent tint #RRGGBB (optional, default #3B82F6)"),
+                "elevation": num("terrace floor height (optional, e.g. 10 for Frontend, 5 for Backend, 0 for Data)"),
+                "order": num("left→right sequence index (optional, 0, 1, 2…)"),
+                "collapsed": boolp("start collapsed at C4 Level 1 overview (default false)"),
+            ], required: ["name"])) { a in actions.addBlueprintContainer(a) },
+            tool("update_blueprint_container", "Update an architectural container's name, subtitle, color, terrace elevation, order, or collapsed (C4 Level 1/2) state.", obj([
+                "id": str("the container's id"),
+                "name": str("new title"),
+                "subtitle": str("new stack subtitle"),
+                "color": str("#RRGGBB accent tint"),
+                "elevation": num("terrace height"),
+                "order": num("left→right order"),
+                "shape": str("foundation shape: rect | octagon | circle"),
+                "scale": num("foundation size multiplier (0.65…2.0, default 1.0)"),
+                "collapsed": boolp("true = C4 Level 1 monolith; false = Level 2 expanded platform"),
+            ], required: ["id"])) { a in actions.updateBlueprintContainer(a) },
+            tool("remove_blueprint_container", "Remove an architectural container boundary while keeping its member parts intact on the board.", obj([
+                "id": str("the container's id"),
+            ], required: ["id"])) { a in actions.removeBlueprintContainer(a) },
+            tool("set_blueprint_detail", "Switch C4 abstraction level (`overview` | `detailed`), active layer (`blueprint` | `both` | `code`), or the 3 independent Blueprint label switches (`showContainerLabels`, `showComponentLabels`, `showWireLabels`, or `showAllLabels`).", obj([
+                "level": str("overview | detailed (applies to all containers)"),
+                "container": str("optional single container id to collapse/expand"),
+                "collapsed": boolp("for a single container: true = collapsed, false = expanded (omitted toggles)"),
+                "layer": str("blueprint (pure architecture) | both (code + blueprint) | code (pure codebase)"),
+                "showAllLabels": boolp("convenience master switch: true turns all 3 label categories on, false turns all 3 off"),
+                "showContainerLabels": boolp("true (default) = show high-level C4 container headers"),
+                "showComponentLabels": boolp("false (default) = show component pills on hover/select only; true = show all"),
+                "showWireLabels": boolp("false (default) = show wire pills on hover/select only; true = show all"),
+            ])) { a in actions.setBlueprintDetail(a) },
+            tool("register_shape_pack", "Register a curated architectural shape pack into `.verbinal-code/shapes/` in one step. Pack `web_fullstack` adds `route` (React URL Route), `client_state` (Frontend State/API Client), `middleware` (Backend HTTP Middleware), and `endpoint` (Backend HTTP Endpoint Group).", obj([
+                "pack": str("shape pack id: web_fullstack (default)"),
+            ])) { a in actions.registerShapePack(a) },
         ]
     }
 

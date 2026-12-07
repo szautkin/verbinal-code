@@ -105,7 +105,21 @@ final class BlueprintBoardTests: XCTestCase {
         XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("account_store")]?.shape, .cylinder)
         m.repo = RepoModel(root: root, files: [FileEntry(path: "app/signup/SignupForm.swift", loc: 80, bytes: 800)])
         m.requestBoardRebuild()
-        XCTAssertNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("entry_signup")], "its code stands there now")
+        // In default pure Blueprint mode, all architecture pieces (built & planned) render with the original shiny holographic wireframe (`ghostBit`).
+        XCTAssertEqual(m.blueprintLayer, .blueprint)
+        XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("entry_signup")]?.implemented, true)
+        XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("account_store")]?.implemented, false)
+        var bpReq = try XCTUnwrap(m.geometryBuildRequest())
+        bpReq.blueprintShells = m.blueprintShellsForBuild
+        let bpBoard = BoardScene.build(bpReq)
+        XCTAssertTrue(bpBoard.instancesByClass[.cone]?.contains { $0.flags & BoardScene.ghostBit != 0 } == true,
+                      "built architecture piece keeps the original shiny holographic wireframe (`ghostBit`) in pure Blueprint mode")
+        XCTAssertTrue(bpBoard.instancesByClass[.cylinder]?.contains { $0.flags & BoardScene.ghostBit != 0 } == true,
+                      "planned architecture piece keeps the original shiny holographic wireframe (`ghostBit`)")
+
+        // In Both (convergence) mode, real code stands on the slab so the ghost shell disappears.
+        m.blueprintLayer = .both
+        XCTAssertNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("entry_signup")], "in Both mode, its code stands there now")
         XCTAssertEqual(m.blueprintShellsForBuild.count, 3)
 
         var request = try XCTUnwrap(m.geometryBuildRequest())

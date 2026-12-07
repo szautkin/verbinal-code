@@ -242,7 +242,7 @@ enum BoardScene {
             // them. The live drag gathers a slab's children via THIS, so a move carries exactly its own column —
             // no neighbour bleed (replaces the spatial footprint guess). SSOT for membership.
             let plateKeyOf: (String) -> String = { request.baseOf[$0] ?? ParadigmClassifier.module(of: $0) }
-            let sortedBounds = layout.plateBounds.sorted { $0.key < $1.key }   // deterministic (build is golden-locked)
+            let sortedBounds = layout.plateBounds.filter { !$0.key.hasPrefix("container:") }.sorted { $0.key < $1.key }   // deterministic (build is golden-locked)
             let pickIsland: [String?] = picks.map { p in
                 switch p.target {
                 case .file(let path):  return plateKeyOf(path)
@@ -266,6 +266,16 @@ enum BoardScene {
             let skyCount = layout.showSky ? Set(request.externalRefs.map { $0.channel }).count : 0
             FileHandle.standardError.write(Data("[verbinal] picks=\(picks.count) classes=\(byClass.count) segs=\(segments.count) sky=\(skyCount)\n".utf8))
             #endif
+            // Merge Blueprint Container platform territories into the output BuiltBoard bounds/centers AFTER all
+            // geometry emission (orthogonal to emitPlateSlabs, so containers NEVER spawn bogus octagon slabs, yet
+            // Renderer, Minimap, focus, and live drag all share one authoritative territory table).
+            var outBounds = layout.plateBounds
+            var outCenters = layout.plateCenters
+            for p in request.blueprintPlatforms {
+                let key = BlueprintProjection.containerKey(p.id)
+                outBounds[key] = Rect(x: p.minX, z: p.minZ, w: p.width, d: p.depth)
+                outCenters[key] = SIMD3<Float>(p.centerX, p.y + (p.collapsed ? 4.5 : 0.5), p.centerZ)
+            }
             return BuiltBoard(instancesByClass: byClass,
                               picks: picks,
                               pickIsland: pickIsland,
@@ -276,8 +286,8 @@ enum BoardScene {
                               linksBySelectable: linksBySelectable,
                               fileFaces: fileFaces,
                               packageLabels: packageLabels,
-                              plateCenters: layout.plateCenters,
-                              plateBounds: layout.plateBounds,
+                              plateCenters: outCenters,
+                              plateBounds: outBounds,
                               plateGlows: plateGlows)
         }
     }
@@ -407,6 +417,8 @@ enum BoardScene {
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
         }
+        emitBlueprintPlatforms(r.blueprintPlatforms, addInstance: s.addInstance,
+                               addPick: s.addPick, addBackdropPick: s.addBackdropPick, plateGlows: &s.plateGlows)
         emitBlueprintShells(r.blueprintShells, plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
                             hidden: r.hiddenIslands, addInstance: s.addInstance, addPick: s.addPick)
 
@@ -930,6 +942,66 @@ enum BoardScene {
     /// Blueprint Mode (R2/R16): a planned part with no code yet stands on its slab as its role's silhouette, drawn as a
     /// ghost (flags 0x400; 0x800 while an assistant builds it) — the hologram of what is meant to stand there. It picks
     /// as its island, so a click opens the island's card and a drag carries it with the slab.
+    /// High-level Blueprint Containers rendered as sculptural 3D architectural platforms (C4 Level 2 expanded floor
+    /// plinths enclosing member components) or solid district monoliths (C4 Level 1 collapsed / empty containers).
+    private static func emitBlueprintPlatforms(_ platforms: [BlueprintPlatform],
+                                               addInstance: (ShapeClass, GPUInstance) -> Int,
+                                               addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
+                                               addBackdropPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
+                                               plateGlows: inout [PlateGlow]) {
+        for p in platforms {
+            let key = BlueprintProjection.containerKey(p.id)
+            let padMesh = p.shape.shapeClass
+            let foot = p.footprintScaleXZ
+            let halfX = foot.x * 0.5, halfZ = foot.z * 0.5
+            let padMin = SIMD3<Float>(p.centerX - halfX, p.y - 1.2, p.centerZ - halfZ)
+            let padMax = SIMD3<Float>(p.centerX + halfX, p.y + 0.12, p.centerZ + halfZ)
+            if p.collapsed {
+                // C4 Level 1 architectural monolith: matte base pad (in chosen PlateShape) + matching sculpted satin block.
+                // Both meshes register count=1 picks under `.base(key)` so live dragging moves pad + block together.
+                let padH: Float = 1.0
+                let padColor = mix(SIMD3<Float>(0.16, 0.19, 0.25), p.color, t: 0.34)
+                let padModel = translationMatrix(SIMD3<Float>(p.centerX, p.y - padH * 0.5, p.centerZ))
+                             * scaleMatrix(SIMD3<Float>(foot.x, padH, foot.z))
+                let padLocal = addInstance(padMesh, GPUInstance(model: padModel, color: SIMD4<Float>(padColor, 1),
+                                                                roughness: 0.88, metalness: 0.04))
+                addBackdropPick(padMesh, padLocal,
+                                SIMD3<Float>(padMin.x, p.y - padH, padMin.z), padMax, .base(key), 1)
+
+                let bodyMesh: ShapeClass = (p.shape == .rect) ? .cappedPrism : padMesh
+                let mw = min(foot.x * 0.62, 32 * max(p.scale, 0.8))
+                let md = min(foot.z * 0.58, 26 * max(p.scale, 0.8))
+                let mh: Float = 9.5 * min(max(p.scale, 0.75), 1.5)
+                let bodyColor = mix(SIMD3<Float>(0.20, 0.24, 0.32), p.color, t: 0.64)
+                let bodyModel = translationMatrix(SIMD3<Float>(p.centerX, p.y, p.centerZ))
+                              * scaleMatrix(SIMD3<Float>(mw, mh, md))
+                let local = addInstance(bodyMesh, GPUInstance(model: bodyModel, color: SIMD4<Float>(bodyColor, 1),
+                                                              roughness: 0.62, metalness: 0.10))
+                addPick(bodyMesh, local,
+                        SIMD3<Float>(padMin.x, p.y - padH, padMin.z),
+                        SIMD3<Float>(padMax.x, p.y + mh, padMax.z), .base(key), 1)
+                let glowR = max(foot.x, foot.z) * 0.62
+                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(p.centerX, p.y - padH, p.centerZ, glowR),
+                                            color: SIMD4<Float>(p.color * 0.45, 0.32)))
+            } else {
+                // C4 Level 2 expanded district floor plinth: matte architectural slate in chosen PlateShape (rect/octagon/circle).
+                // Registered as a BACKDROP pick with count=1:
+                //  - backdrop=true guarantees any blueprint node standing on top ALWAYS wins hover/click/drag.
+                //  - count=1 guarantees live dragging the district floor carries its GPU plinth (never left behind).
+                let h: Float = 1.2
+                let floorColor = mix(SIMD3<Float>(0.15, 0.18, 0.24), p.color, t: 0.24)
+                let floorModel = translationMatrix(SIMD3<Float>(p.centerX, p.y - h * 0.55, p.centerZ))
+                               * scaleMatrix(SIMD3<Float>(foot.x, h, foot.z))
+                let local = addInstance(padMesh, GPUInstance(model: floorModel, color: SIMD4<Float>(floorColor, 1),
+                                                             roughness: 0.94, metalness: 0.02))
+                addBackdropPick(padMesh, local, padMin, padMax, .base(key), 1)
+                let glowR = max(foot.x, foot.z) * 0.58
+                plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(p.centerX, p.y - h, p.centerZ, glowR),
+                                            color: SIMD4<Float>(p.color * 0.30, 0.22)))
+            }
+        }
+    }
+
     static let ghostBit: UInt32 = 0x400, buildingBit: UInt32 = 0x800
     private static func emitBlueprintShells(_ shells: [String: BlueprintShell], plateBounds: [String: Rect],
                                             moduleElevation: [String: Float], hidden: Set<String>,
@@ -938,14 +1010,19 @@ enum BoardScene {
         for (key, shell) in shells.sorted(by: { $0.key < $1.key }) where !hidden.contains(key) {
             guard let b = plateBounds[key] else { continue }
             let elev = moduleElevation[key] ?? 0
-            let w = max(min(b.w, b.d) * 0.62, 2)
-            let h = max(w * 1.15, 6)
+            let s = min(max(shell.scale, 0.5), 2.5)
+            let w = max(min(b.w, b.d) * 0.62, 2) * s
+            let h = max(w * 1.15, 6 * s)
             let model = translationMatrix(SIMD3<Float>(b.centerX, elev, b.centerZ)) * scaleMatrix(SIMD3<Float>(w, h, w))
             let inst = GPUInstance(model: model, color: SIMD4<Float>(shell.color, 1),
                                    flags: ghostBit | (shell.building ? buildingBit : 0), roughness: 0.4)
             let local = addInstance(shell.shape, inst)
-            addPick(shell.shape, local, SIMD3<Float>(b.centerX - w / 2, elev, b.centerZ - w / 2),
-                    SIMD3<Float>(b.centerX + w / 2, elev + h, b.centerZ + w / 2), .base(key), 1)
+            // Generous RTS unit hit volume covering both silhouette and base halo ring so individual nodes
+            // (Entry, Process, Route, Endpoint…) are crisp to select and drag even from high architectural zoom.
+            let pickHalf = max(w * 0.5, 3.6 * s)
+            let pickH = max(h, 7.5 * s)
+            addPick(shell.shape, local, SIMD3<Float>(b.centerX - pickHalf, elev, b.centerZ - pickHalf),
+                    SIMD3<Float>(b.centerX + pickHalf, elev + pickH, b.centerZ + pickHalf), .base(key), 1)
         }
     }
 
@@ -972,7 +1049,7 @@ enum BoardScene {
         func slabColor(_ mod: String) -> SIMD3<Float> { plateColors[mod] ?? Glossary.districtColor(mod) }
         var moduleRepFile: [String: String] = [:]   // plate key → a file in it (the slab's pick target)
         for f in repo.files { let mm = plateKeyOf(f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
-        for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) {
+        for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) where !mod.hasPrefix("container:") {
             let pad: Float = Self.platePad
             let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
             let focused = focusedModule == mod

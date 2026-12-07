@@ -59,25 +59,155 @@ struct MinimapProjection: Equatable {
     }
 }
 
+/// Responsive presentation mode for the RTS minimap (Norman: natural mapping + never squish or clip).
+enum MinimapDisplayMode: Equatable {
+    case hidden          // < 2 islands: nothing to map
+    case iconButton      // narrow viewport (< 860pt) or user-folded: 34×34 button matching Center & Fit + interactive popover
+    case compact         // medium viewport (860..<1120pt): 112×112 docked minimap
+    case full            // wide viewport (>= 1120pt): 156×156 docked minimap
+
+    var side: CGFloat {
+        switch self {
+        case .hidden:     return 0
+        case .iconButton: return CenterFitButton.size
+        case .compact:    return 112
+        case .full:       return 156
+        }
+    }
+
+    /// Horizontal width reserved at bottom-left for the minimap (map/button + outer margin + breathing gap).
+    var bottomLeftReserve: CGFloat {
+        switch self {
+        case .hidden:     return 14
+        case .iconButton: return CenterFitButton.size + 26
+        case .compact:    return 112 + 28
+        case .full:       return 156 + 28
+        }
+    }
+}
+
+/// Pure, unit-testable responsive chrome layout calculator so bottom dock, minimap, and KEY adapt smoothly
+/// across every viewport width (from narrow 480pt split panes to wide 2560pt monitors) without ever clipping.
+enum BoardChromeLayout {
+    static let fullMinimapThreshold: CGFloat = 1120
+    static let compactMinimapThreshold: CGFloat = 860
+    static let compactKeyThreshold: CGFloat = 860
+    static let compactControlsThreshold: CGFloat = 880
+
+    static func minimapMode(boardWidth: CGFloat, islandCount: Int, userCollapsed: Bool) -> MinimapDisplayMode {
+        guard islandCount >= 2 else { return .hidden }
+        if userCollapsed || boardWidth < compactMinimapThreshold { return .iconButton }
+        if boardWidth < fullMinimapThreshold { return .compact }
+        return .full
+    }
+
+    static func useCompactKey(boardWidth: CGFloat) -> Bool {
+        boardWidth < compactKeyThreshold
+    }
+
+    static func useCompactDockControls(boardWidth: CGFloat) -> Bool {
+        boardWidth < compactControlsThreshold
+    }
+
+    /// Maximum horizontal width available to the bottom-centre `ShapeDock` between the minimap and `CenterFitButton`.
+    static func maxDockWidth(boardWidth: CGFloat, minimap: MinimapDisplayMode, hasFitButton: Bool) -> CGFloat {
+        let leading = minimap.bottomLeftReserve
+        let trailing: CGFloat = hasFitButton ? (14 + CenterFitButton.reserve) : 14
+        return max(260, boardWidth - leading - trailing)
+    }
+
+    /// Width budget left for the scrollable shape ribbon inside `ShapeDock` after reserving room for pinned
+    /// right-hand controls (C4 Overview/Detailed, 3-switch Labels group, Blueprint/Both/Code layer, and Compile).
+    static func shapeRibbonBudget(maxDockWidth: CGFloat, hasContainers: Bool, compactControls: Bool) -> CGFloat {
+        let detailW: CGFloat = hasContainers ? (compactControls ? 86 : 124) : 0
+        let labelsW: CGFloat = compactControls ? 76 : 154
+        let layerW: CGFloat = compactControls ? 92 : 156
+        let compileW: CGFloat = compactControls ? 82 : 94
+        let dividers: CGFloat = hasContainers ? 42 : 30
+        let outerPad: CGFloat = 22
+        return max(92, maxDockWidth - (detailW + labelsW + layerW + compileW + dividers + outerPad))
+    }
+}
+
 /// The RTS minimap (bottom-left overlay): island footprints, the camera's ground frustum + orbit target,
 /// and click/drag-to-move (instant, like an RTS). North-up — the map never rotates, the frustum quad does.
-/// Shown only when there's an archipelago to navigate (≥2 islands). Redraws on a 30 Hz timeline so the
-/// frustum tracks live camera motion without touching the render loop.
+/// Adapts across viewport sizes: full (156pt) → compact (112pt) → sleek 34×34 icon button with interactive popover.
 struct MinimapView: View {
     var onScrub: () -> Void = {}
     @ObservedObject var model: AppModel
-    var side: CGFloat = 168
+    var mode: MinimapDisplayMode = .full
+    var onToggleFold: () -> Void = {}
+
+    @State private var popoverOpen = false
+    @State private var hoveringMap = false
 
     var body: some View {
-        if model.minimapIslands.count >= 2 {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-                map
+        switch mode {
+        case .hidden:
+            EmptyView()
+        case .iconButton:
+            Button { popoverOpen.toggle() } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "map")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(popoverOpen ? Color.cyan : Color.white.opacity(0.9))
+                        .frame(width: CenterFitButton.size, height: CenterFitButton.size)
+                        .background(.black.opacity(0.60), in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(popoverOpen ? Color.cyan.opacity(0.55) : Color.white.opacity(0.16)))
+                    Circle()
+                        .fill(Color(red: 0.3, green: 0.95, blue: 0.8))
+                        .frame(width: 5, height: 5)
+                        .padding(5)
+                }
             }
+            .buttonStyle(.plain)
+            .help("Minimap — click to open navigation map")
+            .accessibilityLabel("Open minimap")
+            .popover(isPresented: $popoverOpen, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("Minimap", systemImage: "map")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Click or drag to pan")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundStyle(.tertiary)
+                    }
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                        interactiveMap(side: 176)
+                    }
+                }
+                .padding(10)
+            }
+            .transition(.opacity)
+        case .compact, .full:
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                interactiveMap(side: mode.side)
+                    .overlay(alignment: .topTrailing) {
+                        if hoveringMap {
+                            Button(action: onToggleFold) {
+                                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.85))
+                                    .frame(width: 18, height: 18)
+                                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(5)
+                            .help("Collapse minimap to icon")
+                            .accessibilityLabel("Collapse minimap")
+                            .transition(.opacity)
+                        }
+                    }
+            }
+            .onHover { hoveringMap = $0 }
             .transition(.opacity)
         }
     }
 
-    private var map: some View {
+    private func interactiveMap(side: CGFloat) -> some View {
         let proj = MinimapProjection.fit(islands: model.minimapIslands.map(\.rect), side: side)
         let active = model.activePlateModule
         let accent = Color(red: 0.3, green: 0.95, blue: 0.8)
@@ -86,8 +216,14 @@ struct MinimapView: View {
                 let r = proj.mapRect(isle.rect)
                 let path = Path(roundedRect: r, cornerRadius: min(4, r.width * 0.25))
                 let isActive = isle.key == active
-                g.fill(path, with: .color(isActive ? accent.opacity(0.35) : .white.opacity(0.16)))
-                g.stroke(path, with: .color(isActive ? accent : .white.opacity(0.4)), lineWidth: 1)
+                let isContainer = BlueprintProjection.containerID(ofKey: isle.key) != nil
+                if isContainer {
+                    g.fill(path, with: .color(isActive ? accent.opacity(0.24) : .white.opacity(0.08)))
+                    g.stroke(path, with: .color(isActive ? accent : .white.opacity(0.32)), lineWidth: 1.2)
+                } else {
+                    g.fill(path, with: .color(isActive ? accent.opacity(0.35) : .white.opacity(0.18)))
+                    g.stroke(path, with: .color(isActive ? accent : .white.opacity(0.42)), lineWidth: 1)
+                }
             }
             if let cam = model.boardCamera {
                 let quad = MinimapProjection.frustumQuad(targetX: cam.target.x, targetZ: cam.target.z,

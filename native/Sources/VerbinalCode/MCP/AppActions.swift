@@ -312,7 +312,18 @@ struct AppActions {
     }
     private func sprayIndex(named: String) -> Int? { sprayNames.firstIndex(of: named.lowercased()) }   // SSOT beside sprayRGB
     func reanalyze() -> String { m.reanalyze(); return "re-analyzing the repo from source (ignoring the cached snapshot)" }
-    func setProjection(_ ortho: Bool) -> String { m.boardCamera?.isOrthographic = ortho; return "ok" }
+    func setProjection(_ ortho: Bool? = nil, preset: String? = nil) -> String {
+        if let raw = preset, !raw.isEmpty {
+            guard let p = AppModel.CameraProjectionPreset.parse(raw) else {
+                return fail("unknown projection preset “\(raw)” — use top, isometric, perspective, or front")
+            }
+            m.applyCameraProjection(p)
+            return "camera projection set to \(p.displayName) (\(p.isOrthographic ? "orthographic" : "perspective"))"
+        }
+        let useOrtho = ortho ?? true
+        m.setCameraOrthographic(useOrtho)
+        return useOrtho ? "orthographic projection" : "perspective projection"
+    }
     func cameraFrame(_ id: String) -> String {
         // Accept BOTH the legacy raw keys (file path / function id) the picker indexes AND the canonical
         // NodeIDs (`file:…` / `fn:…`) every read tool returns — find_nodes → camera_frame must chain.

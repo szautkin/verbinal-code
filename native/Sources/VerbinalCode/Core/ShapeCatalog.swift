@@ -330,4 +330,82 @@ extension ShapeCatalog {
             - NEVER hardcode secrets or endpoints; bind them via PSL CONFIG declarations.
             """),
     ]
+
+    /// Architectural shape packs that projects can register in one step (`.verbinal-code/shapes/*.json`) so real
+    /// engineering concepts (Frontend Routes, Backend Middleware, HTTP Endpoints, Client State) render with distinct
+    /// silhouettes and disciplines alongside the 6 universal core roles.
+    static func shapePack(named id: String) -> [ShapeArchetype]? {
+        switch id.lowercased() {
+        case "web_fullstack", "web", "fullstack": return webFullStackPack
+        default: return nil
+        }
+    }
+
+    static let availableShapePacks: [(id: String, name: String, roles: [String])] = [
+        ("web_fullstack", "Web Full-Stack (Routes · Client State · Middleware · Endpoints)",
+         ["route", "client_state", "middleware", "endpoint"]),
+    ]
+
+    static let webFullStackPack: [ShapeArchetype] = [
+        ShapeArchetype(
+            id: "route", displayName: "Route", glyph2D: "⌘", geometry: "panel", color: "#A855F7", defaultElevation: 20, defaultTag: "outer",
+            summary: "A frontend URL route / page (e.g. /, /posts/:slug, /login, /studio) with its UI states and user actions.",
+            pslConstructs: ["ROUTE", "COMPONENT", "STATE", "HANDLER", "RENDER"],
+            ports: .init(in: [.init("params")], out: [.init("action")]),
+            neverDependsOn: ["store"],
+            systemPrompt: """
+            ROLE: Frontend URL Route / Page Component (PSL: ROUTE, COMPONENT, STATE, HANDLER, RENDER).
+            MANDATE:
+            1. Own one explicit client URL route (path, params, layout) and its complete UI states (loading, empty, success, error).
+            2. Dispatch user mutations and queries through typed frontend client/state hooks — never raw ad-hoc fetch calls duplicated across pages.
+            3. Enforce client-side route guards for UX affordance only; backend middleware and services remain authoritative for security.
+            CONSTRAINTS (MUST NOT):
+            - NEVER import backend modules, database repositories, or signing secrets.
+            """),
+        ShapeArchetype(
+            id: "client_state", displayName: "Client State", glyph2D: "◎", geometry: "torus", color: "#6366F1", defaultElevation: 20, defaultTag: "outer",
+            summary: "Frontend state store, session context, or typed HTTP API client bridging Routes to Backend Endpoints.",
+            pslConstructs: ["STATE", "SERVICE", "INTERFACE", "RECORD"],
+            ports: .init(in: [.init("action")], out: [.init("request"), .init("state")]),
+            lintPolicy: .init(requiresErrorPolicy: true),
+            neverDependsOn: ["store"],
+            systemPrompt: """
+            ROLE: Frontend State & Typed API Client Boundary (PSL: STATE, SERVICE, INTERFACE, RECORD).
+            MANDATE:
+            1. Own client auth session hydration, query caching/invalidation, and strongly-typed HTTP transport to backend endpoints.
+            2. Attach auth credentials consistently and normalize RFC 7807 ProblemDetails / 401/403/404/409 responses into typed frontend error objects.
+            CONSTRAINTS (MUST NOT):
+            - NEVER persist plaintext passwords or duplicate authoritative backend business invariants.
+            """),
+        ShapeArchetype(
+            id: "middleware", displayName: "Middleware", glyph2D: "⛨", geometry: "strata", color: "#F59E0B", defaultElevation: 10, defaultTag: "outer",
+            summary: "A backend HTTP pipeline stage (CORS, JWT Auth, Rate Limiting, ProblemDetails Error Handling) intercepting requests before endpoints.",
+            pslConstructs: ["MIDDLEWARE", "FUNCTION", "EXCEPTION"],
+            ports: .init(in: [.init("request", required: true)], out: [.init("next"), .init("reject")]),
+            lintPolicy: .init(requiresErrorPolicy: true),
+            neverDependsOn: ["store", "view", "route"],
+            systemPrompt: """
+            ROLE: Backend HTTP Pipeline Middleware (PSL: MIDDLEWARE, FUNCTION, EXCEPTION).
+            MANDATE:
+            1. Own a single cross-cutting HTTP pipeline concern (e.g. JWT token verification & principal attachment, RFC 7807 exception mapping, CORS, request correlation).
+            2. Short-circuit invalid/unauthenticated requests cleanly with explicit status codes, or forward enriched context to the next stage.
+            CONSTRAINTS (MUST NOT):
+            - NEVER embed domain entity persistence or business CRUD logic inside HTTP middleware.
+            """),
+        ShapeArchetype(
+            id: "endpoint", displayName: "Endpoint", glyph2D: "⟐", geometry: "pyramid", color: "#0EA5E9", defaultElevation: 10, defaultTag: "outer",
+            summary: "A backend HTTP API endpoint group (e.g. /api/auth/*, /api/posts/*) parsing DTOs and mapping domain outcomes to HTTP status codes.",
+            pslConstructs: ["ROUTE", "TRIGGER", "RECORD", "EXCEPTION"],
+            ports: .init(in: [.init("http")], out: [.init("command")]),
+            lintPolicy: .init(requiresOutgoingEdge: true, requiresErrorPolicy: true),
+            neverDependsOn: ["store"],
+            systemPrompt: """
+            ROLE: Backend HTTP API Endpoint Group (PSL: ROUTE, TRIGGER, RECORD, EXCEPTION).
+            MANDATE:
+            1. Map concrete HTTP verbs and paths to strongly-typed request/response DTOs and invoke declared application services.
+            2. Translate domain Result/Error outcomes cleanly to exact HTTP status codes (200/201/204/400/401/403/404/409) and RFC 7807 ProblemDetails.
+            CONSTRAINTS (MUST NOT):
+            - NEVER call repositories/DbContext directly or embed domain invariants inside endpoint handlers.
+            """),
+    ]
 }

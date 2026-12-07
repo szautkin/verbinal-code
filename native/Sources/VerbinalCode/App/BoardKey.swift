@@ -44,10 +44,15 @@ extension AppModel {
                 }
             }
         }
-        // Blueprint: a ghost is a part planned with no code yet; one that breathes is being built.
+        // Blueprint: every architectural part renders in the iconic glowing holographic wireframe (`ghostBit`);
+        // one that breathes is being built now.
         let shells = blueprintShellsForBuild
         if !shells.isEmpty {
-            out.append(.init(id: "blueprint:ghost", mark: .faded, color: SIMD3(0.55, 0.85, 1.0), label: "ghost", means: "a planned part, no code yet"))
+            if isPureBlueprintMode {
+                out.append(.init(id: "blueprint:ghost", mark: .faded, color: SIMD3(0.55, 0.85, 1.0), label: "part", means: "an architectural blueprint shape"))
+            } else if shells.values.contains(where: { !$0.implemented }) {
+                out.append(.init(id: "blueprint:ghost", mark: .faded, color: SIMD3(0.55, 0.85, 1.0), label: "ghost", means: "a planned part, no code yet"))
+            }
             if shells.values.contains(where: \.building) {
                 out.append(.init(id: "blueprint:building", mark: .ring, color: SIMD3(0.55, 0.85, 1.0), label: "breathing ghost", means: "being built now"))
             }
@@ -55,8 +60,8 @@ extension AppModel {
         if !blueprintWires.isEmpty {
             out.append(.init(id: "blueprint:wire", mark: .line, color: SIMD3(0.95, 0.75, 0.30), label: "wire", means: "solid: a call · pale: a result handed on · broken: a loop"))
         }
-        // Island links: what their colours say — the declared rules, or else the inferred layering.
-        if basesMode, showLinks, !flowOnlyLinks, !effectivePartition.links.filter({ $0.from != $0.to }).isEmpty {
+        // Island links: suppressed in pure Blueprint mode (zero raw code import noise); shown in Code and Both modes.
+        if basesMode, !isPureBlueprintMode, showLinks, !flowOnlyLinks, !effectivePartition.links.filter({ $0.from != $0.to }).isEmpty {
             if !overlay.dependencyRules.isEmpty {
                 out += [.init(id: "link:break", mark: .line, color: SIMD3(0.96, 0.26, 0.22), label: "red link", means: "breaks a dependency rule"),
                         .init(id: "link:allowed", mark: .line, color: SIMD3(0.30, 0.85, 0.88), label: "cool link", means: "a rule allows it"),
@@ -84,15 +89,29 @@ extension AppModel {
     }
 
     /// Human-readable label for a height tier in `KEY`: hides internal blueprint projection tags (`blueprint`, `bp-*`,
-    /// raw node IDs) and summarizes blueprint-only tiers by their role display names (e.g. `Entry`, `Process, Decision`).
+    /// `container-*`, raw node IDs) and summarizes blueprint-only tiers by their Container names (e.g. `Science Portal`)
+    /// or role display names (e.g. `Entry`, `Process, Decision`).
     private func heightTierDescription(for keys: [String]) -> String {
         func publicTags(_ key: String) -> Set<String> {
             let bpNode = BlueprintProjection.nodeID(ofSlab: key)
             return Set(islandTags(key).filter { tag in
-                tag != BlueprintProjection.tag && !tag.hasPrefix("bp-") && tag != bpNode
+                tag != BlueprintProjection.tag && !tag.hasPrefix("bp-") && !tag.hasPrefix("container-") && tag != bpNode
             })
         }
         if let bp = blueprint, keys.allSatisfy({ BlueprintProjection.nodeID(ofSlab: $0) != nil }) {
+            // Prefer human-readable Container names when these parts belong to declared C4 containers.
+            if !bp.containers.isEmpty {
+                var seenC = Set<String>(), cNames: [String] = []
+                for key in keys.sorted() {
+                    guard let nodeID = BlueprintProjection.nodeID(ofSlab: key),
+                          let cid = bp.node(nodeID)?.container,
+                          let c = bp.container(cid) else { continue }
+                    if seenC.insert(c.id).inserted { cNames.append(c.name) }
+                }
+                if !cNames.isEmpty {
+                    return cNames.prefix(3).joined(separator: ", ") + (cNames.count > 3 ? " +\(cNames.count - 3)" : "")
+                }
+            }
             let sharedCustom = keys.map(publicTags).reduce(publicTags(keys[0])) { $0.intersection($1) }
             if !sharedCustom.isEmpty { return sharedCustom.sorted().joined(separator: ", ") }
             let catalog = shapeCatalog

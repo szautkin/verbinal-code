@@ -23,14 +23,55 @@ enum FlowPaths {
     static let speed: Float = 0.42        // path lengths per second
     static let beadLength: Float = 0.06   // share of the path one bead covers
 
-    /// An arc lifted over the gap — higher for a longer hop — so it clears the buildings between the two ends.
-    static func arc(from a: SIMD3<Float>, to b: SIMD3<Float>, segments: Int = arcSegments) -> [SIMD3<Float>] {
-        let lift = max(a.y, b.y) + 1.5 + simd_distance(SIMD2(a.x, a.z), SIMD2(b.x, b.z)) * 0.3
+    /// An arc lifted over the gap — sleek and low-profile inside a container (`lowProfile: true`), taut and graceful
+    /// across container boundaries, or soaring cleanly above the tallest tier in a back-bowed architectural skybridge
+    /// when `elevated` is true (feedback / return loops so they never slash across forward labels or silhouettes).
+    static func arc(from a: SIMD3<Float>, to b: SIMD3<Float>, segments: Int = arcSegments,
+                    elevated: Bool = false, lowProfile: Bool = false, bowZ: Float? = nil) -> [SIMD3<Float>] {
+        let dist = simd_distance(SIMD2(a.x, a.z), SIMD2(b.x, b.z))
+        let lift: Float
+        if elevated {
+            lift = max(max(a.y, b.y) + 18, 34) + min(dist * 0.22, 24)
+        } else if lowProfile {
+            lift = max(a.y, b.y) + 0.8 + min(dist * 0.08, 4.5)
+        } else {
+            lift = max(a.y, b.y) + 1.5 + min(dist * 0.24, 16)
+        }
         let mid = (a + b) * 0.5
-        let control = SIMD3<Float>(mid.x, lift * 1.6 - (a.y + b.y) * 0.3, mid.z)
+        let zBow: Float = bowZ ?? (elevated ? -14 : 0)
+        let control = SIMD3<Float>(mid.x, lift * 1.6 - (a.y + b.y) * 0.3, mid.z + zBow)
         return (0...segments).map { i in
             let t = Float(i) / Float(segments), u = 1 - t
             return u * u * a + 2 * u * t * control + t * t * b
+        }
+    }
+
+    /// Snapshot of one blueprint wire captured at the start of a live slab drag so wires re-arc smoothly at 60fps
+    /// instead of detaching from dragged silhouettes.
+    struct WireDragSpec: Equatable {
+        let fromSlab: String
+        let toSlab: String
+        let baseFrom: SIMD3<Float>
+        let baseTo: SIMD3<Float>
+        let color: SIMD3<Float>
+        let label: String
+        let dashed: Bool
+        let elevated: Bool
+        var lowProfile: Bool = false
+        let edgeID: String
+    }
+
+    /// Re-arcs blueprint wires live for the slabs in `moving` transformed by `transform`. Pure & unit-tested.
+    static func rubberBanded(_ specs: [WireDragSpec], moving: Set<String>, by transform: simd_float4x4) -> [FlowHopPath] {
+        func xform(_ p: SIMD3<Float>) -> SIMD3<Float> {
+            let v = transform * SIMD4<Float>(p.x, p.y, p.z, 1)
+            return SIMD3<Float>(v.x, v.y, v.z)
+        }
+        return specs.map { s in
+            let a = moving.contains(s.fromSlab) ? xform(s.baseFrom) : s.baseFrom
+            let b = moving.contains(s.toSlab) ? xform(s.baseTo) : s.baseTo
+            return FlowHopPath(points: arc(from: a, to: b, elevated: s.elevated, lowProfile: s.lowProfile),
+                               color: s.color, label: s.label, dashed: s.dashed, edgeID: s.edgeID)
         }
     }
 

@@ -96,9 +96,15 @@ final class BlueprintConvergenceTests: XCTestCase {
         """)
         await analyzeDisk(m, paths: ["src/entry/SignupForm.swift", "src/validate/AccessValidator.swift", "Tests/SignupTests.swift"])
 
-        // Both implemented parts turn solid (ghosts gone), `building` cleared on disk & in memory, test counted, both verified.
-        XCTAssertNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("entry_signup")], "entry_signup turned solid")
-        XCTAssertNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("validate_access")], "validate_access turned solid")
+        // In default pure Blueprint mode, implemented parts turn solid (`implemented == true`) while unbuilt parts stay ghosts.
+        XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("entry_signup")]?.implemented, true, "entry_signup turned solid")
+        XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("validate_access")]?.implemented, true, "validate_access turned solid")
+        XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("account_store")]?.implemented, false, "account_store stays a ghost")
+        XCTAssertEqual(m.blueprintShellsForBuild[BlueprintProjection.slabID("route_dashboard")]?.implemented, false, "route_dashboard stays a ghost")
+        // In Both (convergence) mode, implemented parts yield their slabs to real code buildings (shell == nil).
+        m.blueprintLayer = .both
+        XCTAssertNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("entry_signup")], "in Both mode, entry_signup yields to code")
+        XCTAssertNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("validate_access")], "in Both mode, validate_access yields to code")
         XCTAssertNotNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("account_store")], "account_store stays a ghost")
         XCTAssertNotNil(m.blueprintShellsForBuild[BlueprintProjection.slabID("route_dashboard")], "route_dashboard stays a ghost")
         XCTAssertEqual(m.blueprint?.node("entry_signup")?.building, false, "building cleared when files landed")
