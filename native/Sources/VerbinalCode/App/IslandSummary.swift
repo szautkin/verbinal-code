@@ -46,7 +46,13 @@ struct IslandSummary: Equatable {
 /// What a summary depends on: the island, the board, the analysis and the working tree.
 struct IslandSummaryKey: Equatable {
     var key: String
-    var scene: Int
+    // What the summary reads — not `sceneVersion`, which every look change bumps: on a 500k-file repo each bump re-walked
+    // every file for a card that hadn't changed.
+    var inputs: AppModel.LayoutInputs
+    var partition: AppModel.PartitionKey
+    var overlay: SceneOverlay
+    var bases: Bool
+    var layer: String
     var analysis: Int
     var git: GitWorkingState
 }
@@ -54,7 +60,9 @@ struct IslandSummaryKey: Equatable {
 extension AppModel {
     /// `islandSummary`, kept while nothing it reads has changed — the card asks every frame it follows the camera.
     func cachedIslandSummary(_ key: String) -> IslandSummary? {
-        islandSummaryMemo.value(for: IslandSummaryKey(key: key, scene: sceneVersion, analysis: analysisVersion, git: gitWorking)) {
+        islandSummaryMemo.value(for: IslandSummaryKey(key: key, inputs: layoutInputs, partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
+                                                      overlay: overlay, bases: basesMode, layer: "\(blueprintLayer)",
+                                                      analysis: analysisVersion, git: gitWorking)) {
             islandSummary(key)
         }
     }

@@ -16,7 +16,7 @@ struct ScenePicker {
     private let picks: [PickEntry]
     /// Picks that can't be hit right now: folded away under a walk-through's spotlight (C3).
     var hidden: Set<Int> = []
-    private let aabbs: [(SIMD3<Float>, SIMD3<Float>)]
+    let aabbs: [(SIMD3<Float>, SIMD3<Float>)]   // read by the renderer (shadow bounds), set once here
     private let bvhNodes: [BVHNode]
     private let bvhOrder: [Int]
     private let blueprintNodeIndices: [Int]

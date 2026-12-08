@@ -95,6 +95,11 @@ struct AppActions {
         // archipelago disabled and the world in deep space on the host app).
         d["layout"] = ["bases": m.basesMode, "plates": m.platesEnabled, "galaxy": m.galaxyMode]
         d["render"] = m.renderDetail.rawValue   // the bottom-right cathedral (detailed) / house (optimized)
+        if let f = m.boardRenderProxy?.frameStats() {   // the renderer's own account of its last frames
+            d["frame"] = ["gpuMs": (f.gpuMs * 10).rounded() / 10, "worstGpuMs": (f.worstGpuMs * 10).rounded() / 10,
+                          "drawn": f.drawn, "detailed": f.detailed, "resident": f.resident,
+                          "renderScale": Double(f.renderScale), "effects": f.effects]
+        }
         d["appearance"] = ["background": m.backgroundStyle.rawValue, "material": m.materialFinish.rawValue,
                            "lighting": m.lightMode.rawValue, "glow": Double(m.glowLevel)]
         // Which instance + build answered this. The liveness probe in a hang investigation calls

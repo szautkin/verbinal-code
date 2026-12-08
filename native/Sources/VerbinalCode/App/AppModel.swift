@@ -1036,8 +1036,13 @@ final class AppModel: ObservableObject {
     var historyFlushPending = false
     var historyWatch: AnyCancellable?
     var islandGeometryMemo = Memoized<[String: IslandGeometry]>()   // list_islands: positions per board version (C3)
+    /// The islands of the board the viewport last drew, and the scene version it was built for (`islandGeometry`).
+    /// Plain storage — no SwiftUI update rides on it.
+    var drawnBoardGeometry: (version: Int, bounds: [String: Rect], centers: [String: SIMD3<Float>])?
     var islandSummaryMemo = KeyedMemo<IslandSummaryKey, IslandSummary?>()   // the island card, re-drawn every frame it follows the camera (D2)
-    var islandReachesMemo = Memoized<[String: IslandSeparation.Reach]>()   // per board version: the card asks every frame (QA4-04)
+    /// The card asks every frame (QA4-04); keyed on what the reaches read (files, islands, imports), not every look change.
+    struct IslandReachesKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey; let bases: Bool }
+    var islandReachesMemo = KeyedMemo<IslandReachesKey, [String: IslandSeparation.Reach]>()
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?
@@ -1247,7 +1252,8 @@ final class AppModel: ObservableObject {
     /// Every island's reach below and above its plate (C4) — what list_islands reports and stacking must clear.
     /// Kept per board version (tier visibility bumps it too).
     func islandReaches() -> [String: IslandSeparation.Reach] {
-        islandReachesMemo.value(at: sceneVersion) { computeIslandReaches() }
+        islandReachesMemo.value(for: IslandReachesKey(inputs: layoutInputs, partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
+                                                      bases: basesMode)) { computeIslandReaches() }
     }
     private func computeIslandReaches() -> [String: IslandSeparation.Reach] {
         guard let repo = displayRepo else { return [:] }
@@ -3644,7 +3650,19 @@ final class AppModel: ObservableObject {
     /// File-path → XZ rearrange offset, combining each group's whole-group translation `(dx,dz)` with its
     /// per-member `scatter` (a spread-about-centroid push, so a dense cluster fans out). Functions map to
     /// their file; a file in several offset groups takes the last.
-    private var memberOffsetsMemo = Memoized<[String: SIMD2<Float>]>()
+    /// What every file's offset (and height) actually depends on. Keyed on this — not `sceneVersion`, which bumps on
+    /// every look change (focus, collapse, colour) — so a 500k-file board doesn't re-walk every file on each of them.
+    private struct FileOffsetsKey: Equatable {
+        let mode: ModeOffsetsKey
+        let groups: [BoardGroup]
+        let plateOffsets: [String: SIMD3<Float>]
+        let partition: PartitionKey
+    }
+    private var fileOffsetsKey: FileOffsetsKey {
+        FileOffsetsKey(mode: modeOffsetsKey, groups: overlay.groups, plateOffsets: overlay.plateOffsets,
+                       partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode))
+    }
+    private var memberOffsetsMemo = KeyedMemo<FileOffsetsKey, [String: SIMD2<Float>]>()
 
     /// What the layout MODE's offsets depend on: the file list (`layoutInputs`), which mode is on, and — for
     /// islands — the user's slabs, base pins and slab zones that re-home files. Nothing else: a selection, a
@@ -3734,7 +3752,7 @@ final class AppModel: ObservableObject {
     func memberFileOffsets() -> [String: SIMD2<Float>] {
         // Memoize by sceneVersion (offsets only change when the overlay bumps it) — `ContentView.body`
         // re-runs on many unrelated @Published changes, and the scatter path rebuilds the whole treemap.
-        memberOffsetsMemo.value(at: sceneVersion) {
+        memberOffsetsMemo.value(for: fileOffsetsKey) {
             var groupOffs: [String: SIMD2<Float>] = [:]
             // Scatter needs each member's base (un-offset) treemap centre; compute once iff any group scatters.
             let centers: [String: SIMD2<Float>] = overlay.groups.contains { $0.scatter != 0 }
@@ -3778,14 +3796,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var elevationMemo = Memoized<[String: Float]>()
+    private var elevationMemo = KeyedMemo<FileOffsetsKey, [String: Float]>()
     /// File-path → Y lift so the per-module plates float in 3D (galaxy = by volatility band, pure/stable
     /// core grounded and I/O edge high; grid plates = terraced by index). Read alongside memberFileOffsets
     /// and fed to BoardScene. Layout-only, memoized by sceneVersion; empty unless plates/galaxy is on.
     func memberFileElevations() -> [String: Float] {
         // Fast aggregated / streamed path uses `plateElevationsForBuild` (O(moved plates)) instead of scanning 500k files.
         if isAllCodeIslandsCollapsed { return [:] }
-        return elevationMemo.value(at: sceneVersion) {
+        return elevationMemo.value(for: fileOffsetsKey) {
             var elev: [String: Float] = [:]
             // Island mode (C2, QA2-07): each island — base or slab — at its own height; its plate rises with its files
             // (BoardScene takes a plate's height from its files). No island rose here before.

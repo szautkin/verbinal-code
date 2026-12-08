@@ -43,6 +43,10 @@ final class MetalContext {
     let pipeline: MTLRenderPipelineState
     /// `fmain` specialised for the far lists (kFarShading): no grain, no clearcoat, a one-tap shadow.
     let farPipeline: MTLRenderPipelineState
+    /// `vspeck` + the far shading: a building under a pixel as one screen-facing quad (point splatting).
+    let speckPipeline: MTLRenderPipelineState
+    /// The speck's quad: four corner ids (the shader places them) and two triangles.
+    let speckIndex: MTLBuffer
     let shadowPipeline: MTLRenderPipelineState   // depth-only, from the light's POV
     let prepassPipeline: MTLRenderPipelineState  // depth-only, from the camera (feeds SSAO)
     let personPipeline: MTLRenderPipelineState        // animated minifig — alpha-blended PBR + emissive screen
@@ -91,6 +95,11 @@ final class MetalContext {
         self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
         pd.fragmentFunction = try shading(far: true)
         self.farPipeline = try device.makeRenderPipelineState(descriptor: pd)
+        pd.vertexFunction = try fn("vspeck")
+        self.speckPipeline = try device.makeRenderPipelineState(descriptor: pd)
+        let quad: [UInt16] = [0, 1, 3, 0, 3, 2]
+        guard let qb = device.makeBuffer(bytes: quad, length: quad.count * 2, options: .storageModeShared) else { throw MetalError.noBuffer }
+        self.speckIndex = qb
 
         // Shadow pass: same instance vertex layout, transformed by the light matrix; depth only,
         // single-sample, no color attachment.

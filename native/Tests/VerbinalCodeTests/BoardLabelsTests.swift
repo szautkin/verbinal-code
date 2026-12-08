@@ -53,6 +53,23 @@ final class BoardLabelsTests: XCTestCase {
         XCTAssertFalse(files.contains("Leaf.swift"))
     }
 
+    /// The bounded selection picks exactly what labelling every file and sorting them picked.
+    func testTheLandmarkSelectionMatchesAFullSort() {
+        var rng = SystemRandomNumberGenerator()
+        for trial in 0..<20 {
+            var faces: [String: FileFace] = [:], degree: [String: Int] = [:]
+            let n = [5, 300, 301, 2_000][trial % 4]
+            for i in 0..<n {
+                let path = "d\(Int.random(in: 0..<9, using: &rng))/f\(Int.random(in: 0..<100_000, using: &rng))_\(i).swift"
+                faces[path] = FileFace(center: .zero, halfX: 1, halfZ: 1)
+                if Int.random(in: 0..<4, using: &rng) == 0 { degree[path] = Int.random(in: 0..<6, using: &rng) }
+            }
+            let naive = faces.keys.map { (w: degree[$0] ?? 0, path: $0) }
+                .sorted { (-$0.w, $0.path) < (-$1.w, $1.path) }.prefix(BoardLabels.maxFileCandidates).map(\.path)
+            XCTAssertEqual(BoardLabels.topFiles(faces, degree: degree, limit: BoardLabels.maxFileCandidates), Array(naive))
+        }
+    }
+
     func testAHugeBoardHandsTheOverlayOnlyItsLandmarks() {
         var b = board()
         for i in 0..<2_000 { b.fileFaces["big/f\(i).swift"] = FileFace(center: .zero, halfX: 1, halfZ: 1) }

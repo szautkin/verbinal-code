@@ -115,6 +115,6 @@ struct GPUCullParams {
     var views: (GPUCullView, GPUCullView, GPUCullView) = (GPUCullView(), GPUCullView(), GPUCullView())   // camera · mirror · light
     var count: UInt32 = 0
     var yInflate: Float = 0
-    var pad0: UInt32 = 0
+    var speckPx: Float = 1     // camera: below this bounding radius (px) a building is drawn as a speck
     var pad1: UInt32 = 0
 }

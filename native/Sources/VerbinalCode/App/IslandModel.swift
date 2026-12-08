@@ -50,14 +50,24 @@ extension AppModel {
         return r
     }
 
-    /// Every island's geometry now — memoized per board version.
+    /// Every island's geometry now — memoized per board version. It comes from the board the viewport built for this
+    /// version when there is one (built off the main actor anyway); only without it is a board built here — and never on
+    /// a huge repository, where that second whole-repo build cost seconds of main actor per scene change: there the last
+    /// drawn board's islands answer until the current one lands.
     func islandGeometry() -> [String: IslandGeometry] {
         islandGeometryMemo.value(at: sceneVersion) {
-            guard let r = geometryBuildRequest() else { return [:] }
-            let board = BoardScene.build(r)
+            let bounds: [String: Rect], centers: [String: SIMD3<Float>]
+            if let g = drawnBoardGeometry, streamingSelection == nil,   // a streamed board leaves far islands out
+               g.version == sceneVersion || (displayRepo?.files.count ?? 0) > Self.asyncLayoutAboveFiles {
+                (bounds, centers) = (g.bounds, g.centers)
+            } else {
+                guard let r = geometryBuildRequest() else { return [:] }
+                let board = BoardScene.build(r)
+                (bounds, centers) = (board.plateBounds, board.plateCenters)
+            }
             var out: [String: IslandGeometry] = [:]
-            for (key, b) in board.plateBounds {
-                let c = board.plateCenters[key] ?? SIMD3(b.centerX, 0, b.centerZ)
+            for (key, b) in bounds {
+                let c = centers[key] ?? SIMD3(b.centerX, 0, b.centerZ)
                 out[key] = IslandGeometry(center: SIMD3(c.x, islandLift(key), c.z), minX: b.x, maxX: b.x + b.w, minZ: b.z, maxZ: b.z + b.d)
             }
             // A slab sits at its zone's centre exactly (its plate's bounds are its files').

@@ -91,8 +91,16 @@ final class GPUCullingTests: XCTestCase {
         camera.target = SIMD3(0, 0, 0); camera.distance = 90; camera.targetDistance = 90; camera.azimuth = 0.7; camera.elevation = 0.6
         _ = try pixels(renderer, device)
         let wide = renderer.cullCounts()
-        XCTAssertEqual((wide[.near] ?? 0) + (wide[.far] ?? 0), 1600, "the whole city is in view")
+        XCTAssertEqual((wide[.near] ?? 0) + (wide[.far] ?? 0) + (wide[.speck] ?? 0), 1600, "the whole city is in view")
         XCTAssertGreaterThan(wide[.far] ?? 0, wide[.near] ?? 0, "seen from afar, most buildings are a few pixels: the plain mesh")
+
+        // From very far, buildings under a pixel become specks — drawn, not dropped: the district keeps its grain.
+        camera.distance = 900; camera.targetDistance = 900
+        _ = try pixels(renderer, device)
+        let tiny = renderer.cullCounts()
+        XCTAssertGreaterThan(tiny[.speck] ?? 0, 1000, "sub-pixel buildings are specks (\(tiny))")
+        XCTAssertEqual((tiny[.near] ?? 0) + (tiny[.far] ?? 0) + (tiny[.speck] ?? 0), 1600, "…and none is lost")
+        camera.distance = 90; camera.targetDistance = 90
         XCTAssertGreaterThan((wide[.lightNear] ?? 0) + (wide[.lightFar] ?? 0), 1500, "every building casts a shadow")
 
         // Close up on one corner: only a small part of the city is drawn, and the near buildings get the detailed mesh.

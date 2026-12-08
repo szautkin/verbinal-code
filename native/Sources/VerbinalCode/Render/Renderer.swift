@@ -20,6 +20,50 @@ import simd
     func flashNode(_ id: String)      // a brief GREEN pulse on ONE glyph (file box / function) — the "show me THIS" reveal
     func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)?   // union AABB — the F-frame fit
     func pickBoxes() -> [BoardPickBox]   // every pickable thing's box, target and island — what can stand in a camera's way
+    func frameStats() -> FrameStats?     // what the GPU spent and drew on the last frames (get_current_view `frame`)
+    func shownBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)?   // the box of what is drawn now (Center & Fit)
+}
+
+/// Lock-guarded frame history: Metal's completion thread records, the main actor reads.
+final class FrameStatsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var gpuTimes: [Double] = []   // the last frames' GPU milliseconds
+    private var drawn = 0, detailed = 0
+
+    func record(gpuMs: Double, args: MTLBuffer) {
+        let words = args.contents().bindMemory(to: UInt32.self, capacity: args.length / 4)
+        let lists = Renderer.DrawList.allCases.count
+        var all = 0, near = 0
+        for ci in 0..<ShapeClass.allCases.count {
+            let n = Int(words[(ci * lists + Renderer.DrawList.near.rawValue) * 5 + 1])
+            near += n
+            all += n + Int(words[(ci * lists + Renderer.DrawList.far.rawValue) * 5 + 1])
+                     + Int(words[(ci * lists + Renderer.DrawList.speck.rawValue) * 5 + 1])
+        }
+        lock.lock()
+        gpuTimes.append(gpuMs)
+        if gpuTimes.count > 30 { gpuTimes.removeFirst(gpuTimes.count - 30) }
+        drawn = all; detailed = near
+        lock.unlock()
+    }
+
+    func snapshot(resident: Int, renderScale: Float, effects: Bool) -> FrameStats? {
+        lock.lock(); defer { lock.unlock() }
+        guard !gpuTimes.isEmpty else { return nil }
+        return FrameStats(gpuMs: gpuTimes.reduce(0, +) / Double(gpuTimes.count), worstGpuMs: gpuTimes.max() ?? 0,
+                          drawn: drawn, detailed: detailed, resident: resident, renderScale: renderScale, effects: effects)
+    }
+}
+
+/// The renderer's own account of its recent frames — the numbers a game engine's stats overlay shows.
+struct FrameStats: Sendable, Equatable {
+    var gpuMs: Double = 0          // GPU time per frame, averaged over the last frames
+    var worstGpuMs: Double = 0     // the slowest of them
+    var drawn: Int = 0             // instances the camera drew on the last frame (after culling)
+    var detailed: Int = 0          // …of which with the detailed mesh
+    var resident: Int = 0          // instances on the board (all resident on the GPU)
+    var renderScale: Float = 1     // scene resolution / display resolution
+    var effects: Bool = true       // contact occlusion + floor reflection on
 }
 
 /// One pickable thing on the board as a box: what it is and which island it belongs to (StepView's occluders).
@@ -32,6 +76,14 @@ struct BoardPickBox {
 
 extension BoardRenderProxy {
     func pickBoxes() -> [BoardPickBox] { [] }   // stubs and probes have no board
+    func frameStats() -> FrameStats? { nil }
+    func shownBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        let boxes = pickBoxes()
+        guard !boxes.isEmpty else { return nil }
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        for b in boxes { lo = simd_min(lo, b.mn); hi = simd_max(hi, b.mx) }
+        return lo.x <= hi.x ? (lo, hi) : nil
+    }
 }
 
 /// The fixed "studio look" tuning that `buildUniforms()` bakes into the per-frame uniforms — the warm
@@ -112,12 +164,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // light's split the same way — and their indirect draw records. The passes draw ONLY those lists, so whatever is off screen or under a speck
     // costs nothing. Per frame slot, so the GPU reading slot N never races the cull writing slot N+1.
     enum DrawList: Int, CaseIterable {
-        case near = 0, far = 1, mirror = 2, lightNear = 3, lightFar = 4
-        /// The near lists draw the detailed mesh; the rest the plain one.
+        case near = 0, far = 1, speck = 2, mirror = 3, lightNear = 4, lightFar = 5
+        /// The near lists draw the detailed mesh; the rest the plain one (specks: a screen-facing quad).
         var detailed: Bool { self == .near || self == .lightNear }
     }
-    /// Bounding radius, in pixels, below which a glyph is not drawn by the camera — a speck smaller than a pixel.
-    var cullMinPx: Float = 0.3
+    /// Bounding radius, in pixels, below which a glyph is not drawn by the camera at all — far under a pixel.
+    var cullMinPx: Float = 0.02
+    /// Bounding radius, in pixels, below which the camera draws a glyph as a speck (one screen-facing quad).
+    var speckPx: Float = 1
     /// Bounding radius, in pixels, above which the camera draws the detailed (chamfered) mesh instead of the plain one.
     var detailPx: Float = 10
     private static let argsRecordBytes = 20   // MTLDrawIndexedPrimitivesIndirectArguments: 5 × UInt32
@@ -126,6 +180,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var cullCapacity: [[ShapeClass: Int]] = []
     /// Off for the differential test that proves culling changes nothing on screen.
     var gpuCulling = true
+    /// Frame stats, written from Metal's completion thread and read on the main actor.
+    private let stats = FrameStatsBox()
     /// Off: every list draws the detailed mesh (the differential test isolates culling from the level of detail).
     var lodMeshes = true
     /// Off: the far boxes draw their back faces too (the test that proves skipping them changes no pixel).
@@ -283,11 +339,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     // MARK: scene
 
     func setScene(_ board: BuiltBoard, animate: Bool = true, morph: Bool = false) {
+        setScene(PreparedScene.make(board, device: context.device), animate: animate, morph: morph)
+    }
+
+    /// Past this many picks a rebuild hard-cuts instead of morphing: matching every glyph by id is a main-actor pass over
+    /// the whole world (618 ms on 504k Chromium buildings), for a glide no one can follow across half a million of them.
+    nonisolated static let morphMaxPicks = 60_000
+
+    /// Adopt a scene prepared OFF the main actor (`PreparedScene.make` on the build queue): the GPU buffers, pick index
+    /// and BVH already exist, so handing a 500k-building world to the renderer is a swap.
+    func setScene(_ prepared: PreparedScene, animate: Bool = true, morph: Bool = false) {
+        let board = prepared.board
         // Rebuild MORPH: capture where every pick sits on screen RIGHT NOW — read from the LIVE buffers, not
         // the outgoing build, so a just-committed drag SETTLES from where the user dropped it instead of
         // replaying from its old home. Matched picks then glide to their new spot; a rebuild never hard-cuts.
         var oldPos: [String: SIMD3<Float>] = [:]
-        if morph {
+        if morph, picks.count <= Self.morphMaxPicks, board.picks.count <= Self.morphMaxPicks {
             for e in picks {
                 guard let g = groups[e.shape], let buf = g.buffer, e.local < g.count else { continue }
                 let t = buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * e.local)
@@ -295,47 +362,30 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 oldPos[NodeID.of(e.target)] = SIMD3<Float>(t.x, t.y, t.z)
             }
         }
+        // The outgoing world's tables (half a million picks, their string index, the instance buffers) are released on a
+        // background queue: freeing them here was a visible share of a big hand-over.
+        let retired = (picks, pickIsland, picker, groups, baseColorsByClass, keepBits)
+        DispatchQueue.global(qos: .utility).async { withExtendedLifetime(retired) {} }
         morphList = []                  // stale indices — rebuilt below when morphing
         selectedGlobals = []
         flashPicks = []; flashEnd = 0   // a rebuild replaces `picks` → drop any in-flight command-flash (its indices are now stale)
         hoverGlobals = []               // …and the hover rim (same staleness; the next mouse move re-applies it)
-        groups = [:]
-        baseColorsByClass = [:]
-        var solidCount = 0
         // (re)start the assemble-in reveal — unless this is a live watcher rebuild, where pushing the
         // start far into the past makes every shape's rise factor t=1 immediately (no replay on saves).
         sceneSetTime = animate ? CACurrentMediaTime() : CACurrentMediaTime() - 1000
-        for (cls, insts) in board.instancesByClass {
-            baseColorsByClass[cls] = insts.map { $0.color }
-            solidCount += insts.count
-            if insts.isEmpty {
-                groups[cls] = (nil, 0)
-            } else {
-                var arr = insts
-                for i in arr.indices {   // radial cascade: inner shapes rise first (clamped so huge worlds never wait 8+ seconds)
-                    let p = arr[i].model.columns.3
-                    arr[i].appearDelay = min((p.x * p.x + p.z * p.z).squareRoot() * 0.02, 0.45)
-                }
-                let len = MemoryLayout<GPUInstance>.stride * arr.count
-                let buf = context.device.makeBuffer(bytes: arr, length: len, options: .storageModeShared)
-                groups[cls] = (buf, arr.count)
-            }
-        }
-        totalSolidInstances = solidCount
+        groups = prepared.groups
+        baseColorsByClass = prepared.baseColors
+        totalSolidInstances = prepared.solidCount
         picks = board.picks
         pickIsland = board.pickIsland
-        keepBits = [:]
-        for (gi, e) in board.picks.enumerated() {
-            if let insts = board.instancesByClass[e.shape], e.local < insts.count, insts[e.local].flags & ~UInt32(0x3FF) != 0 {
-                keepBits[gi] = insts[e.local].flags & ~UInt32(0x3FF)
-            }
-        }
+        keepBits = prepared.keepBits
         plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
         plateBoundsByModule = board.plateBounds   // …and over the SAME footprint, so underground packages + sky beacons ride along
-        aabbs = picks.map { ($0.mn, $0.mx) }
-        picker = ScenePicker(picks: board.picks)   // rebuild the pure pick table (aabbs + id index) in lockstep
+        picker = prepared.picker   // the pure pick table (aabbs + id index + BVH), built with the scene
+        aabbs = picker.aabbs
+        sceneBounds = prepared.bounds
         computeShadowMatrix()
-        people.setBoardTargets(board)        // where the ambient walkers may roam
+        people.setBoardTargets(prepared.walkers)   // where the ambient walkers may roam (made with the scene, off-main)
         lastActivity = CACurrentMediaTime()  // a rebuild is activity → defer idle wandering
         auxDirty = true                      // new geometry → shadow/SSAO/reflection must re-render
         if !oldPos.isEmpty {
@@ -359,8 +409,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
     func setGitCodes(_ codes: [String: Float]) {
         guard codes != gitCodes else { return }
+        let previous = gitCodes
         gitCodes = codes
-        applyGitCodes()
+        applyGitCodes(clearing: previous)
     }
 
     private static let gitOffset = MemoryLayout<GPUInstance>.offset(of: \GPUInstance.git)!
@@ -439,20 +490,23 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// The interaction state an instance shows now (hover over the base state).
     private func currentFlag(at i: Int) -> UInt32 { hoverGlobals.contains(i) ? 5 : baseFlag(at: i) }
 
-    private func applyGitCodes() {
-        for e in picks {
-            let key: String
-            switch e.target {
-            case .file(let p):     key = NodeID.file(p)
-            case .function(let f): key = NodeID.function(f.id)
-            default: continue
-            }
+    /// Write each changed glyph's git code into its instances — through the pick index, so the cost is the number of
+    /// glyphs that changed (now or before: `previous` are zeroed when they no longer carry a change), not the board's
+    /// size. A fresh board's instances carry none.
+    private func applyGitCodes(clearing previous: [String: Float] = [:]) {
+        var keys = Set(gitCodes.keys)
+        keys.formUnion(previous.keys)
+        for key in keys {
             var value = gitCodes[key] ?? 0
-            guard let buf = groups[e.shape]?.buffer else { continue }
-            let bound = groups[e.shape]?.count ?? 0
-            for k in e.local..<(e.local + e.count) where k < bound {
-                buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * k + Self.gitOffset)
-                    .copyMemory(from: &value, byteCount: 4)
+            for gi in picker.indices(forID: key) where gi < picks.count {
+                let e = picks[gi]
+                switch e.target { case .file, .function: break; default: continue }
+                guard let buf = groups[e.shape]?.buffer else { continue }
+                let bound = groups[e.shape]?.count ?? 0
+                for k in e.local..<(e.local + e.count) where k < bound {
+                    buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * k + Self.gitOffset)
+                        .copyMemory(from: &value, byteCount: 4)
+                }
             }
         }
     }
@@ -613,6 +667,16 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func boundingBox(ofIDs ids: Set<String>) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
         picker.boundingBox(ofIDs: ids)
     }
+
+    /// The box of everything drawn now — made with the scene (off-main); only a spotlight's folds need a pass, and that
+    /// one reads the boxes in place instead of copying half a million picks (`pickBoxes`) to union them.
+    func shownBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        guard !folded.isEmpty else { return sceneBounds }
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        for i in aabbs.indices where !folded.contains(i) { lo = simd_min(lo, aabbs[i].0); hi = simd_max(hi, aabbs[i].1) }
+        return lo.x <= hi.x ? (lo, hi) : nil
+    }
+    private var sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
 
     func pickBoxes() -> [BoardPickBox] {
         picks.indices.filter { !folded.contains($0) }.map { i in   // folded away under a spotlight: not on the board now
@@ -991,7 +1055,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
               let cmd = context.queue.makeCommandBuffer() else {
             sem.signal(); return
         }
-        cmd.addCompletedHandler { _ in sem.signal() }
+        // Read this frame's GPU time and draw counts the moment it completes — before the slot is released, so the
+        // indirect records cannot have been reset for the next frame yet.
+        let box = stats
+        nonisolated(unsafe) let args = cullArgs[frameIndex]   // read only after the GPU finished with it, before release
+        cmd.addCompletedHandler { cb in
+            box.record(gpuMs: (cb.gpuEndTime - cb.gpuStartTime) * 1000, args: args)
+            sem.signal()
+        }
 
         let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
         targets.ensure(size: sceneSize(forDrawable: size))
@@ -1249,7 +1320,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         main.depthAttachment.clearDepth = 1.0
         main.depthAttachment.storeAction = .dontCare
         if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
-            encodeSolids(into: enc, uniformBuffer: ubuf, slot: slot, lists: [.near, .far])
+            encodeSolids(into: enc, uniformBuffer: ubuf, slot: slot, lists: [.near, .far, .speck])
             people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
                               depth: context.depthState, shadowMap: targets.shadowMap)
             // Sky AFTER the opaques (z=1, lessEqual): occluded sky pixels early-z out instead of
@@ -1477,6 +1548,20 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         for list in lists {
             let detailed = list.detailed || !lodMeshes
+            if list == .speck {   // one screen-facing quad per building — its own vertex stage, the far shading
+                enc.setRenderPipelineState(context.speckPipeline)
+                enc.setCullMode(.none)
+                for (ci, cls) in ShapeClass.allCases.enumerated() {
+                    guard let g = groups[cls], g.count > 0, let buf = g.buffer, let listBuf = cullLists[slot][cls] else { continue }
+                    enc.setVertexBuffer(buf, offset: 0, index: 1)
+                    enc.setVertexBuffer(listBuf, offset: list.rawValue * g.count * 4, index: 3)
+                    enc.drawIndexedPrimitives(type: .triangle, indexType: .uint16, indexBuffer: context.speckIndex, indexBufferOffset: 0,
+                                              indirectBuffer: args,
+                                              indirectBufferOffset: (ci * DrawList.allCases.count + list.rawValue) * Self.argsRecordBytes)
+                }
+                if let shading { enc.setRenderPipelineState(shading.far) }
+                continue
+            }
             if let shading { enc.setRenderPipelineState(detailed ? shading.near : shading.far) }
             for (ci, cls) in ShapeClass.allCases.enumerated() {
                 guard let g = groups[cls], g.count > 0, let buf = g.buffer, let listBuf = cullLists[slot][cls],
@@ -1519,7 +1604,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             let nearCount = UInt32(context.meshes[cls]?.indexCount ?? 0), farCount = UInt32(context.farMeshes[cls]?.indexCount ?? 0)
             for list in DrawList.allCases {
                 let w = (ci * DrawList.allCases.count + list.rawValue) * 5
-                words[w] = list.detailed || !lodMeshes ? nearCount : farCount   // indexCount
+                words[w] = list == .speck ? 6 : (list.detailed || !lodMeshes ? nearCount : farCount)   // indexCount
                 words[w + 1] = 0                                  // instanceCount — the cull adds to it
                 words[w + 2] = 0; words[w + 3] = 0; words[w + 4] = 0
             }
@@ -1534,6 +1619,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         if light { p.views.2 = GPUCullView(viewProj: lightViewProj, heightPx: Float(RenderConfig.shadowSize), minPx: 0.5) }
         p.yInflate = frameTime < riseDuration + 0.6 ? riseHeight : 0
+        p.speckPx = lodMeshes ? speckPx : 0   // the differential test draws every glyph as a mesh
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
         enc.label = "cull"
         enc.setComputePipelineState(context.cullPipeline)
@@ -1558,6 +1644,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         cullLists[slot][cls] = b
         cullCapacity[slot][cls] = cap
         return b
+    }
+
+    func frameStats() -> FrameStats? {
+        stats.snapshot(resident: totalSolidInstances, renderScale: renderScale, effects: screenSpaceEffects)
     }
 
     /// How many instances each list drew in the last frame rendered into `slot` (tests; valid once that frame completed).
@@ -1637,5 +1727,49 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.gitParams    = SIMD4<Float>(g.enabled ? g.intensity : 0, g.breathe && gitBreathes ? 1 : 0, 0, 0)
         u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, 0, 0)
         return u
+    }
+}
+
+
+/// Everything `Renderer.setScene` derives from a board without touching live renderer state: the per-class GPU instance
+/// buffers (with the assemble-in cascade baked in), the base colours the highlight restores, the flag bits a state poke
+/// keeps, and the pick table with its BVH. Pure — built on the board build queue, so a 500k-building hand-over is a swap.
+struct PreparedScene: @unchecked Sendable {   // the MTLBuffers are written once here and only read after
+    let board: BuiltBoard
+    let groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)]
+    let baseColors: [ShapeClass: [SIMD4<Float>]]
+    let keepBits: [Int: UInt32]
+    let picker: ScenePicker
+    let solidCount: Int
+    let walkers: PeopleSystem.BoardTargets
+    let bounds: (min: SIMD3<Float>, max: SIMD3<Float>)?   // the union of every pick's box
+
+    nonisolated static func make(_ board: BuiltBoard, device: MTLDevice) -> PreparedScene {
+        var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
+        var colors: [ShapeClass: [SIMD4<Float>]] = [:]
+        var solid = 0
+        for (cls, insts) in board.instancesByClass {
+            colors[cls] = insts.map { $0.color }
+            solid += insts.count
+            guard !insts.isEmpty else { groups[cls] = (nil, 0); continue }
+            var arr = insts
+            for i in arr.indices {   // radial cascade: inner shapes rise first (clamped so huge worlds never wait 8+ seconds)
+                let p = arr[i].model.columns.3
+                arr[i].appearDelay = min((p.x * p.x + p.z * p.z).squareRoot() * 0.02, 0.45)
+            }
+            groups[cls] = (device.makeBuffer(bytes: arr, length: MemoryLayout<GPUInstance>.stride * arr.count,
+                                             options: .storageModeShared), arr.count)
+        }
+        var keep: [Int: UInt32] = [:]
+        for (gi, e) in board.picks.enumerated() {
+            if let insts = board.instancesByClass[e.shape], e.local < insts.count, insts[e.local].flags & ~UInt32(0x3FF) != 0 {
+                keep[gi] = insts[e.local].flags & ~UInt32(0x3FF)
+            }
+        }
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        for p in board.picks { lo = simd_min(lo, p.mn); hi = simd_max(hi, p.mx) }
+        return PreparedScene(board: board, groups: groups, baseColors: colors, keepBits: keep,
+                             picker: ScenePicker(picks: board.picks), solidCount: solid,
+                             walkers: PeopleSystem.targets(of: board), bounds: lo.x <= hi.x ? (lo, hi) : nil)
     }
 }

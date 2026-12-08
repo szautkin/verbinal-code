@@ -109,14 +109,38 @@ enum BoardLabels {
             degree[path, default: 0] += links.count
         }
         // Only the best-connected files are candidates — the landmarks; the overlay re-projects every candidate on
-        // every frame, so a 50,000-file board must not hand it 50,000.
-        let files = board.fileFaces.map { path, face in
-            BoardLabelAnchor(id: "file:" + path, text: (path as NSString).lastPathComponent, kind: .file,
-                             point: face.center + SIMD3(0, 0.25, 0), size: 2 * max(face.halfX, face.halfZ),
-                             weight: Float(degree[path] ?? 0))
-        }.sorted { (-$0.weight, $0.id) < (-$1.weight, $1.id) }
-        out += files.prefix(maxFileCandidates)
+        // every frame, so a 50,000-file board must not hand it 50,000. Chosen without labelling or sorting the whole
+        // board (a 500,000-file one spent 200 ms of main actor on that): the top `maxFileCandidates` by links, ties by path.
+        out += topFiles(board.fileFaces, degree: degree, limit: maxFileCandidates).map { path in
+            let face = board.fileFaces[path]!
+            return BoardLabelAnchor(id: "file:" + path, text: (path as NSString).lastPathComponent, kind: .file,
+                                    point: face.center + SIMD3(0, 0.25, 0), size: 2 * max(face.halfX, face.halfZ),
+                                    weight: Float(degree[path] ?? 0))
+        }
         return out.sorted { ($0.kind, -$0.weight, $0.id) < ($1.kind, -$1.weight, $1.id) }
+    }
+
+    /// The `limit` paths ranked first by (most links, then path) — what a full sort's prefix would be, found with one
+    /// bounded insertion pass: linked files are few and sorted outright; the rest fill up by path order.
+    static func topFiles(_ faces: [String: FileFace], degree: [String: Int], limit: Int) -> [String] {
+        var linked: [(w: Int, path: String)] = []
+        for (path, n) in degree where n > 0 && faces[path] != nil { linked.append((n, path)) }
+        linked.sort { ($0.w, $1.path) > ($1.w, $0.path) }   // more links first; equal links → path ascending
+        var out = linked.prefix(limit).map(\.path)
+        let need = limit - out.count
+        guard need > 0 else { return out }
+        // The `need` smallest unlinked paths: a sorted window that only admits a path below its current largest.
+        var window: [String] = []
+        window.reserveCapacity(need + 1)
+        for path in faces.keys where (degree[path] ?? 0) <= 0 {
+            if window.count == need, let last = window.last, !(path < last) { continue }
+            var lo = 0, hi = window.count
+            while lo < hi { let mid = (lo + hi) / 2; if window[mid] < path { lo = mid + 1 } else { hi = mid } }
+            window.insert(path, at: lo)
+            if window.count > need { window.removeLast() }
+        }
+        out += window
+        return out
     }
 
     /// A plate's top face — it hides what hangs beneath it (the underground packages) from a camera above it.

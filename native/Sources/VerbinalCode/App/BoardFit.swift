@@ -52,12 +52,7 @@ extension AppModel {
 
     /// The box of what is drawn now — every pickable thing on the board (hidden islands aren't drawn; what the
     /// spotlight folded doesn't count).
-    func shownBox() -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-        guard let boxes = boardRenderProxy?.pickBoxes(), !boxes.isEmpty else { return nil }
-        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
-        for b in boxes { lo = simd_min(lo, b.mn); hi = simd_max(hi, b.mx) }
-        return lo.x <= hi.x ? (lo, hi) : nil
-    }
+    func shownBox() -> (min: SIMD3<Float>, max: SIMD3<Float>)? { boardRenderProxy?.shownBounds() }
 
     /// Gallery framing rect for Blueprint Mode: keeps clear of centered top HUD and bottom dock without letting
     /// narrow corner chrome (top-right KEY, bottom-left minimap, bottom-right viewport toolbar) crush the canvas vertically.

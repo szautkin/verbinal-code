@@ -90,28 +90,46 @@ final class PeopleSystem {
     // MARK: board geometry (where walkers can go)
 
     /// Cache the file/function box footprints from the freshly-built board so walkers know where to roam.
-    func setBoardTargets(_ board: BuiltBoard) {
-        boardTargets.removeAll(keepingCapacity: true); boardHalf.removeAll(keepingCapacity: true)
-        boardY.removeAll(keepingCapacity: true); boardModule.removeAll(keepingCapacity: true)
-        // A box's island is the plate it stands on — by FOOTPRINT, not by top-level folder: in the islands layout one
-        // folder spans many islands, and a walker sent to "its module" walked across the water to another (QA-12).
-        // No plates (one board) → one island.
+    /// Where walkers may roam: file/function box centres, their half-extent, the slab top they stand on and their island.
+    struct BoardTargets: Sendable {
+        var centers: [SIMD2<Float>] = []
+        var half: [Float] = []
+        var y: [Float] = []
+        var module: [String] = []
+    }
+    /// A handful of devnions never need half a million destinations: past this many glyphs the table is an even sample
+    /// (every k-th), so a walker's retarget — a scan of its island's entries — stays a fraction of a millisecond.
+    nonisolated static let maxBoardTargets = 20_000
+
+    /// The walk table for `board` — pure, so the board build queue makes it (`PreparedScene`), not the main actor.
+    /// A box's island is the plate it stands on — by FOOTPRINT, not by top-level folder: in the islands layout one folder
+    /// spans many islands, and a walker sent to "its module" walked across the water to another (QA-12). The build's own
+    /// pick → island table says exactly that when the island has a plate; only otherwise is the footprint searched.
+    nonisolated static func targets(of board: BuiltBoard) -> BoardTargets {
         let plates = board.plateBounds.sorted { $0.key < $1.key }.map { (key: $0.key, rect: $0.value) }
         func island(_ c: SIMD2<Float>) -> String {
             plates.first { c.x >= $0.rect.x && c.x <= $0.rect.x + $0.rect.w && c.y >= $0.rect.z && c.y <= $0.rect.z + $0.rect.d }?.key ?? ""
         }
-        for p in board.picks {
-            switch p.target {
-            case .file, .function: break
-            default: continue
-            }
-            let c = SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5)
-            let mod = island(c)
-            boardTargets.append(c)
-            boardHalf.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
-            boardY.append(p.mn.y)     // the box's base = the slab top it sits on → where a devnion's feet go
-            boardModule.append(mod)
+        let glyphs = board.picks.indices.filter {
+            switch board.picks[$0].target { case .file, .function: return true; default: return false }
         }
+        var t = BoardTargets()
+        let step = max(1, glyphs.count / maxBoardTargets)
+        for j in stride(from: 0, to: glyphs.count, by: step) {
+            let i = glyphs[j], p = board.picks[i]
+            let c = SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5)
+            let own = i < board.pickIsland.count ? board.pickIsland[i] : nil
+            t.centers.append(c)
+            t.half.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
+            t.y.append(p.mn.y)     // the box's base = the slab top it sits on → where a devnion's feet go
+            t.module.append(own.flatMap { board.plateBounds[$0] != nil ? $0 : nil } ?? island(c))
+        }
+        return t
+    }
+
+    func setBoardTargets(_ board: BuiltBoard) { setBoardTargets(Self.targets(of: board)) }
+    func setBoardTargets(_ t: BoardTargets) {
+        boardTargets = t.centers; boardHalf = t.half; boardY = t.y; boardModule = t.module
     }
 
     // MARK: pop-ins (transient, on a file change)

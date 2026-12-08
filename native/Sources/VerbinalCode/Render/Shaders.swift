@@ -146,6 +146,43 @@ vertex float4 prepass_vertex(uint vid [[vertex_id]],
     return u.viewProj * worldPos;
 }
 
+// A speck: a building smaller than a pixel, drawn as a quad facing the camera at its box centre (vid 0…3 = the quad's
+// corners), sized to cover about what its box would, lit as its roof. Shares VOut and the far fragment shading.
+vertex VOut vspeck(uint vid [[vertex_id]],
+                   uint iid [[instance_id]],
+                   device const Instance* insts   [[buffer(1)]],
+                   constant Uniforms& u           [[buffer(2)]],
+                   device const uint* visible     [[buffer(3)]])
+{
+    Instance inst = insts[visible[iid]];
+    float4x4 m = inst.model;
+    float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;
+    float3 ex = abs(m[0].xyz), ey = abs(m[1].xyz), ez = abs(m[2].xyz);
+    float3 e = 0.5 * (ex + ey + ez);
+    float rad = 0.5 * (length(m[0].xyz) + max(length(m[1].xyz), length(m[2].xyz))) * 0.5;
+    float3 right = normalize(float3(u.viewProj[0][0], u.viewProj[1][0], u.viewProj[2][0]));
+    float3 up = normalize(float3(u.viewProj[0][1], u.viewProj[1][1], u.viewProj[2][1]));
+    float2 k = float2((vid & 1u) != 0u ? 1.0 : -1.0, (vid & 2u) != 0u ? 1.0 : -1.0);
+    float3 p = c + (right * k.x + up * k.y) * rad;
+    float rt = clamp((u.params0.x - inst.appearDelay) / max(0.001, u.params1.w), 0.0, 1.0);
+    float reveal = rt * rt * (3.0 - 2.0 * rt);
+    p.y -= (1.0 - reveal) * u.params1.z;
+    VOut o;
+    o.position = u.viewProj * float4(p, 1.0);
+    o.worldPos = float3(c.x, c.y + e.y, c.z);   // shaded as the roof: where the light and fog meet it
+    o.normalWS = float3(0.0, 1.0, 0.0);
+    o.color = inst.color;
+    o.roughness = inst.roughness;
+    o.metalness = inst.metalness;
+    o.reveal = reveal;
+    o.emissive = inst.emissive;
+    o.boxTint = hash13(m.columns[3].xyz);
+    o.chroma = inst.chroma;
+    o.git = inst.git;
+    o.flags = inst.flags;
+    return o;
+}
+
 // ── GPU-driven culling (the open-world way to draw a 500k-building city) ─────────────────────────────────────────
 // One thread per instance tests its world box against up to three views — the camera, the floor reflection's mirrored
 // camera and the shadow light — and appends its index to that view's draw list, which the passes then draw indirectly.
@@ -153,7 +190,7 @@ vertex float4 prepass_vertex(uint vid [[vertex_id]],
 // detailed mesh (record 0), smaller → the plain box (record 1). A SIMD group reserves its slots with ONE atomic and
 // keeps its own order, so neighbouring glyphs (a file and its stripes) stay in emit order.
 struct CullView { float4 planes[6]; float4 wRow; float focalPx; float minPx; float lodPx; uint enabled; };
-struct CullParams { CullView views[3]; uint count; float yInflate; uint pad0; uint pad1; };
+struct CullParams { CullView views[3]; uint count; float yInflate; float speckPx; uint pad1; };
 static_assert(sizeof(CullParams) == \(MemoryLayout<GPUCullParams>.stride), "CullParams vs GPUCullParams layout drift");
 
 static inline bool inView(constant CullView& v, float3 c, float3 e, float r, thread float& px) {
@@ -168,11 +205,11 @@ static inline bool inView(constant CullView& v, float3 c, float3 e, float r, thr
 
 kernel void cull_instances(device const Instance* insts [[buffer(0)]],
                            constant CullParams& p        [[buffer(1)]],
-                           device atomic_uint* args      [[buffer(2)]],   // 5 indirect records × 5 words (instanceCount at +1)
-                           device uint* lists            [[buffer(3)]],   // 5 lists × count: near · far · mirror · light near · light far
+                           device atomic_uint* args      [[buffer(2)]],   // 6 indirect records × 5 words (instanceCount at +1)
+                           device uint* lists            [[buffer(3)]],   // 6 lists × count: near · far · speck · mirror · light near · light far
                            uint i [[thread_position_in_grid]])
 {
-    bool want[5] = { false, false, false, false, false };
+    bool want[6] = { false, false, false, false, false, false };
     if (i < p.count) {
         float4x4 m = insts[i].model;
         float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;                      // unit mesh: x,z ∈ ±0.5, y ∈ [0, 1]
@@ -180,16 +217,19 @@ kernel void cull_instances(device const Instance* insts [[buffer(0)]],
         c.y -= p.yInflate * 0.5; e.y += p.yInflate * 0.5;                    // the assemble-in rise starts below
         float r = length(e), px = 0.0;
         if (p.views[0].enabled != 0u && inView(p.views[0], c, e, r, px)) {
-            if (px >= p.views[0].lodPx) want[0] = true; else want[1] = true;
+            // Near: the detailed mesh. Far: the plain box. Under a pixel: a speck — a 4-vertex screen-facing quad (point
+            // splatting), so a district seen from afar keeps its grain of buildings instead of turning into a bare plate.
+            if (px >= p.views[0].lodPx) want[0] = true; else if (px >= p.speckPx) want[1] = true; else want[2] = true;
         }
-        if (p.views[1].enabled != 0u && inView(p.views[1], c, e, r, px)) want[2] = true;
+        if (p.views[1].enabled != 0u && inView(p.views[1], c, e, r, px)) want[3] = true;
         // A building the camera sees in detail casts its shadow with the detailed mesh too: the plain box encloses the
         // chamfer, so as its own caster it would shadow its bevels.
         if (p.views[2].enabled != 0u && !isGhost(insts[i].flags) && inView(p.views[2], c, e, r, px)) {
-            if (want[0]) want[3] = true; else want[4] = true;
+            // Off screen still casts (into the view). Only a speck — under a pixel from here — casts nothing worth a texel.
+            if (want[0]) want[4] = true; else if (!want[2]) want[5] = true;
         }
     }
-    for (uint k = 0; k < 5; k++) {
+    for (uint k = 0; k < 6; k++) {
         uint w = want[k] ? 1u : 0u;
         uint before = simd_prefix_exclusive_sum(w);
         uint total = simd_sum(w);

@@ -55,9 +55,11 @@ final class HugeWorldRenderProbeTests: XCTestCase {
         let renderer = try Renderer(context: ctx, camera: camera)
         lap("renderer init")
         renderer.setScene(board, animate: false)
-        lap("setScene (main thread hand-over)")
-        renderer.setScene(board, animate: false, morph: true)
-        lap("setScene again with morph")
+        lap("setScene(board) — prepare + adopt on one thread")
+        let prepared = PreparedScene.make(board, device: device)
+        lap("PreparedScene.make (the build queue's part)")
+        renderer.setScene(prepared, animate: false, morph: true)
+        lap("setScene(prepared, morph) — the main actor's part")
 
         let w = 1600, h = 1000
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
