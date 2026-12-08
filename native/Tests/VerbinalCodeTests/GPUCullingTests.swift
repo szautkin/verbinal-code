@@ -65,6 +65,26 @@ final class GPUCullingTests: XCTestCase {
         }
     }
 
+    func testSkippingTheFarBoxesBackFacesChangesNoPixel() throws {
+        let (renderer, camera, device) = try setUpRenderer()
+        for (dist, el) in [(Float(90), Float(0.6)), (40, 0.25), (60, 1.3)] {
+            camera.target = SIMD3(0, 0, 0); camera.distance = dist; camera.targetDistance = dist; camera.azimuth = 0.9; camera.elevation = el
+            renderer.cullFarBackFaces = true
+            let culled = try pixels(renderer, device)
+            XCTAssertGreaterThan(renderer.cullCounts()[.far] ?? 0, 100, "the view draws far boxes")
+            renderer.cullFarBackFaces = false
+            let both = try pixels(renderer, device)
+            var differing = 0, maxd = 0
+            for i in stride(from: 0, to: culled.count, by: 4) {
+                let d = abs(Int(culled[i]) - Int(both[i])) + abs(Int(culled[i + 1]) - Int(both[i + 1])) + abs(Int(culled[i + 2]) - Int(both[i + 2]))
+                if d > 0 { differing += 1; maxd = max(maxd, d) }
+            }
+            // A closed box's back faces are never seen; at most a silhouette-edge MSAA sample lands differently.
+            XCTAssertLessThan(differing, 40, "back faces are never seen (distance \(dist), elevation \(el))")
+            XCTAssertLessThan(maxd, 60, "and an edge sample differs by a shade, not a colour")
+        }
+    }
+
     func testACloseUpDrawsOnlyWhatItSeesAndFarGlyphsUseThePlainMesh() throws {
         let (renderer, camera, device) = try setUpRenderer()
         // Whole city in view: everything is drawn by the camera, nearly all of it small → the plain mesh.

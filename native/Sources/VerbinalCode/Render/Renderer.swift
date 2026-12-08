@@ -128,6 +128,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var gpuCulling = true
     /// Off: every list draws the detailed mesh (the differential test isolates culling from the level of detail).
     var lodMeshes = true
+    /// Off: the far boxes draw their back faces too (the test that proves skipping them changes no pixel).
+    var cullFarBackFaces = true
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
@@ -1432,6 +1434,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             for (ci, cls) in ShapeClass.allCases.enumerated() {
                 guard let g = groups[cls], g.count > 0, let buf = g.buffer, let listBuf = cullLists[slot][cls],
                       let mesh = detailed ? context.meshes[cls] : context.farMeshes[cls] else { continue }
+                // The far box is a closed, consistently wound mesh: from the camera its back faces are never seen.
+                // (Not the mirrored reflection — its y-flip reverses the winding — nor the depth-only light.)
+                let closedFar = cullFarBackFaces && !detailed && (list == .far) && (cls == .prism || cls == .panel)
+                enc.setCullMode(closedFar ? .back : .none)
+                enc.setFrontFacing(.counterClockwise)   // BoxMesh.makePlain winds every face CCW seen from outside
                 enc.setVertexBuffer(buf, offset: 0, index: 1)
                 enc.setVertexBuffer(mesh.vertex, offset: 0, index: 0)
                 enc.setVertexBuffer(listBuf, offset: list.rawValue * g.count * 4, index: 3)
