@@ -172,3 +172,51 @@ final class RenderDetailSnapshotTests: XCTestCase {
         print("[snapshot] \(out)")
     }
 }
+
+/// A fit keeps its orbit point ON the content: the balanced view is unchanged, but zooming in heads for the island.
+final class FitAnchorTests: XCTestCase {
+    func testAFittedWideIslandKeepsItsOrbitPointOnTheIslandAndTheSameView() {
+        let cam = Camera(); cam.isOrthographic = false
+        cam.azimuth = 0.7; cam.elevation = 0.5
+        // Chromium's third_party: a thin plate 99 × 99 wide at y ≈ 0.
+        let mn = SIMD3<Float>(-49.4, -0.02, -122.9), mx = SIMD3<Float>(49.4, 0.12, -24.1)
+        let pose = cam.fitPose(boxMin: mn, boxMax: mx, around: (mn + mx) * 0.5, aspect: 1.4, margin: 0.6, floor: 6)
+        XCTAssertEqual(pose.target.y, 0.05, accuracy: 0.01, "the orbit point is on the island, not under it")
+        // Same view as the balanced fit: the eye sits on the line from the new target back along the view direction,
+        // and the balanced (un-anchored) target lies on that same line.
+        let back = SIMD3<Float>(cos(cam.elevation) * sin(cam.azimuth), sin(cam.elevation), cos(cam.elevation) * cos(cam.azimuth))
+        let eye = pose.target + back * pose.distance
+        XCTAssertGreaterThan(eye.y, 10, "the camera is above the island")
+        let halfway = pose.target + back * (pose.distance * 0.1)
+        XCTAssertGreaterThan(halfway.y, pose.target.y, "zooming in toward the target never goes under the island")
+    }
+}
+
+/// A big island is packed by district: each folder's files form a compact patch, not a sprinkle over the whole disc.
+final class DistrictPackTests: XCTestCase {
+    func testABigIslandsFoldersAreCompactNeighbourhoods() {
+        var files: [(path: String, loc: Int)] = []
+        for (k, dir) in ["blink", "skia", "v8", "angle"].enumerated() {
+            for i in 0..<600 { files.append(("third_party/\(dir)/f\(i).cc", 20 + (i * 7 + k) % 300)) }
+        }
+        let unit = BoardScene.unitArea(totalLoc: files.reduce(0) { $0 + $1.loc })
+        let R = BoardScene.discPlateRadius(files, unitArea: unit)
+        let packed = BoardScene.discPack(files, center: .zero, radius: R, unitArea: unit)
+        XCTAssertEqual(packed.count, files.count)
+        func spread(_ dir: String) -> Float {
+            let cs = packed.filter { $0.key.contains("/\(dir)/") }.map { SIMD2($0.value.centerX, $0.value.centerZ) }
+            let c = cs.reduce(.zero, +) / Float(cs.count)
+            return cs.map { simd_length($0 - c) }.reduce(0, +) / Float(cs.count)   // mean distance from its own middle
+        }
+        let all = packed.values.map { SIMD2($0.centerX, $0.centerZ) }
+        let wholeSpread = all.map { simd_length($0) }.reduce(0, +) / Float(all.count)
+        for dir in ["blink", "skia", "v8", "angle"] {
+            XCTAssertLessThan(spread(dir), wholeSpread * 0.7, "\(dir) is a neighbourhood, not spread over the island")
+        }
+        // A small island keeps its spiral: the biggest file downtown.
+        let small = Array(files.prefix(200))
+        let sp = BoardScene.discPack(small, center: .zero, radius: R, unitArea: unit)
+        let biggest = small.max { $0.loc < $1.loc }!.path
+        XCTAssertLessThan(simd_length(SIMD2(sp[biggest]!.centerX, sp[biggest]!.centerZ)), R * 0.2)
+    }
+}

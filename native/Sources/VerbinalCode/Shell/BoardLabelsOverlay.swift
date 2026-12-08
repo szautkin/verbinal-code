@@ -322,6 +322,7 @@ struct BoardLabelsOverlay: View {
                         if a.alert { Circle().fill(Color.red).frame(width: 5, height: 5).offset(x: 2, y: -2) }
                     }
                     .accessibilityHidden(true)
+            case .district: Image(systemName: "folder").accessibilityHidden(true)
             case .channel: Image(systemName: "antenna.radiowaves.left.and.right").accessibilityHidden(true)
             case .package: Image(systemName: "shippingbox").accessibilityHidden(true)
             case .file: EmptyView()
@@ -361,6 +362,7 @@ struct BoardLabelsOverlay: View {
             if let d = a.detail { t += ", " + d }
             t += a.alert ? ", collapsed" : ", expanded"
             return t
+        case .district: return "\(a.text) folder" + (a.detail.map { ", " + $0 } ?? "")
         case .channel: return "\(a.text) channel"
         case .package: return "\(a.text) package"
         case .flow:

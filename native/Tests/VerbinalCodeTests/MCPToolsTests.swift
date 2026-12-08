@@ -196,17 +196,12 @@ final class MCPToolsTests: XCTestCase {
         let start = CACurrentMediaTime()   // the flight starts on the real clock inside cameraFrame
         for i in 1...200 { cam.advanceAnimations(now: start + Double(i) / 60.0) }
         XCTAssertLessThan(cam.distance, 30, "the flight brings the camera IN to the element, not center-at-200")
-        // fitPose balances verticals by shifting the target along CAMERA-UP — so the landed target is the
-        // element's centre plus a small up-shift, not the exact centre point.
+        // fitPose balances verticals (a shift along camera-up), then slides the orbit point along the line of sight
+        // back onto the element's middle plane — the same view, but the next zoom heads for the element, not for a
+        // point under it (Chromium: 14 units underground, so zooming in dove through the island into nothing).
         let offset = cam.target - SIMD3<Float>(1, 0, 2)
         XCTAssertLessThan(simd_length(offset), 1.5, "…and lands on the element (centre + a small balance shift)")
-        let ce = cos(cam.elevation), se = sin(cam.elevation), ca = cos(cam.azimuth), sa = sin(cam.azimuth)
-        let back = SIMD3<Float>(ce * sa, se, ce * ca)
-        let up = simd_cross(back, simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), back)))
-        if simd_length(offset) > 0.001 {
-            XCTAssertGreaterThan(abs(simd_dot(simd_normalize(offset), up)), 0.99,
-                                 "the shift is purely along camera-up (the vertical balance), nothing else")
-        }
+        XCTAssertEqual(cam.target.y, 0, accuracy: 0.001, "the orbit point lies on the element's middle plane")
     }
 
     /// capture_scene must clamp width/height to the documented 16–4096 bound BEFORE rendering — not just in

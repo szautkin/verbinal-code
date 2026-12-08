@@ -735,18 +735,59 @@ enum BoardScene {
                          unitArea: Float) -> [String: Rect] {
         let n = files.count
         guard n > 0, radius > 0 else { return [:] }
-        let sorted = files.sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.path < $1.path }
         let golden: Float = 2.39996323
-        var out: [String: Rect] = [:]
-        for (i, f) in sorted.enumerated() {
+        // The sunflower's points: uniform density, the same for any order of the files.
+        func point(_ i: Int) -> SIMD2<Float> {
             let t = (Float(i) + 0.5) / Float(n)
             let r = radius * sqrt(t) * 0.90        // keep the outermost just inside the disc edge
             let ang = Float(i) * golden
-            let cx = center.x + r * cos(ang), cz = center.y + r * sin(ang)
+            return SIMD2(center.x + r * cos(ang), center.y + r * sin(ang))
+        }
+        let sorted: [(path: String, loc: Int)]
+        var places: [SIMD2<Float>] = (0..<n).map(point)
+        if n > districtPackAbove {
+            // A big island gets DISTRICTS: the same points, walked along a Hilbert curve, handed out in path order — every
+            // folder's files are contiguous in path order, and a run of the curve is a compact patch, so each folder (and
+            // each folder inside it) is a neighbourhood you can name and fly to, not a sprinkle across the whole disc.
+            sorted = files.sorted { $0.path < $1.path }
+            let lo = center - SIMD2(repeating: radius), span = max(2 * radius, 0.001)
+            let keyed = places.map { p -> (UInt64, SIMD2<Float>) in
+                let q = (p - lo) / span * 65535
+                return (hilbertIndex(UInt32(max(0, min(65535, q.x))), UInt32(max(0, min(65535, q.y)))), p)
+            }
+            places = keyed.sorted { $0.0 < $1.0 }.map(\.1)
+        } else {
+            sorted = files.sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.path < $1.path }   // big files downtown
+        }
+        var out: [String: Rect] = [:]
+        out.reserveCapacity(n)
+        for (i, f) in sorted.enumerated() {
+            let c = places[i]
             let side = locSide(loc: f.loc, unitArea: unitArea)
-            out[f.path] = Rect(x: cx - side / 2, z: cz - side / 2, w: side, d: side)
+            out[f.path] = Rect(x: c.x - side / 2, z: c.y - side / 2, w: side, d: side)
         }
         return out
+    }
+
+    /// Islands with more files than this are packed by district (folder neighbourhoods) rather than by size.
+    static let districtPackAbove = 1_000
+
+    /// Position along a Hilbert curve over a 65,536² grid — nearby on the curve means nearby on the grid.
+    static func hilbertIndex(_ x0: UInt32, _ y0: UInt32) -> UInt64 {
+        let n: UInt32 = 1 << 16
+        var x = x0, y = y0, d: UInt64 = 0
+        var s = n / 2
+        while s > 0 {
+            let rx: UInt32 = (x & s) > 0 ? 1 : 0
+            let ry: UInt32 = (y & s) > 0 ? 1 : 0
+            d += UInt64(s) * UInt64(s) * UInt64((3 * rx) ^ ry)
+            if ry == 0 {
+                if rx == 1 { x = n - 1 - x; y = n - 1 - y }
+                swap(&x, &y)
+            }
+            s /= 2
+        }
+        return d
     }
 
     /// Axis-aligned union (bounding rect) of two rects — accumulates a module's plate footprint.

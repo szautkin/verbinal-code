@@ -826,7 +826,7 @@ struct BoardViewport: NSViewRepresentable {
             // Discard any board built DURING the drag: it was held back by `!platePreviewActive`, carries the
             // OLD position, and would be applied on the next updateNSView (before the move's own debounced
             // renderTick supersedes it) — THE 1-2s "snap back". The commit's rebuild below is the only one wanted.
-            coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingBoardVersion = -1
+            coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingLabels = nil; coord.pendingBoardVersion = -1
             m.livePlateDragCenter = at   // card stays ON the island; cleared by applyBuiltBoard when focusPoint catches up
             m.liveDragReadout = nil
             // If dragging a Blueprint Container platform (expanded or collapsed), commit as ONE atomic container move
@@ -1381,9 +1381,10 @@ struct BoardViewport: NSViewRepresentable {
         // endless off-main rebuild loop that pins a core and floods boardBuildFinished).
         if coord.pendingBoardVersion == v, coord.platePreviewActive { return }
         if coord.pendingBoardVersion == v, let board = coord.pendingBoard, !coord.platePreviewActive {
-            let prepared = coord.pendingPrepared
-            coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingBoardVersion = -1; coord.appliedVersion = v
-            applyBuiltBoard(board, prepared: prepared, to: coord); return
+            let prepared = coord.pendingPrepared, labels = coord.pendingLabels
+            coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingLabels = nil
+            coord.pendingBoardVersion = -1; coord.appliedVersion = v
+            applyBuiltBoard(board, prepared: prepared, labels: labels, to: coord); return
         }
         if let sk = skeleton {                       // Tier 0: the preview is already built — apply it as is
             coord.buildingVersion = -1                 // and drop any build still running for the previous repo
@@ -1451,21 +1452,24 @@ struct BoardViewport: NSViewRepresentable {
             // Running synchronously eliminates cancelled mid-pan builds (empty void frames), snap-back on slab drag,
             // and labels sticking behind after releasing a dragged island.
             coord.buildingVersion = -1
-            coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingBoardVersion = -1
+            coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingLabels = nil; coord.pendingBoardVersion = -1
             coord.appliedVersion = v
             applyBuiltBoard(BoardScene.build(request), to: coord)
             return
         }
         coord.buildingVersion = v
         let device = coord.device   // MTLDevice is thread-safe; buffers made on the queue are only read after
+        let islandRoots = Self.islandRootFolders()
         Self.buildQueue.async {
             let board = BoardScene.build(request)
             // The renderer's half of the hand-over too — instance buffers, pick index, BVH — so the main actor only swaps.
             let prepared = device.map { PreparedScene.make(board, device: $0) }
+            let labels = Self.codeLabels(board, islandRoots: islandRoots)
             DispatchQueue.main.async {
                 guard coord.buildingVersion == v else { return }   // a newer version superseded this build → drop
                 coord.buildingVersion = -1
-                coord.pendingBoard = board; coord.pendingPrepared = prepared; coord.pendingBoardVersion = v
+                coord.pendingBoard = board; coord.pendingPrepared = prepared; coord.pendingLabels = labels
+                coord.pendingBoardVersion = v
                 AppModel.shared.boardBuildFinished()   // re-render → updateNSView → applyScene applies the pending board
             }
         }
@@ -1473,7 +1477,20 @@ struct BoardViewport: NSViewRepresentable {
 
     /// Apply a built board to the live renderer (instances + camera recenter + decals / links / glows / regions).
     /// MAIN actor; called from `applyScene` once a build (empty-sync or off-main) is ready.
-    private func applyBuiltBoard(_ board: BuiltBoard, prepared: PreparedScene? = nil, to coord: Coordinator) {
+    /// The board's own code labels — landmark files, packages, channels and the districts (big folders) — pure, so the
+    /// build queue makes them with the board.
+    nonisolated static func codeLabels(_ board: BuiltBoard, islandRoots: Set<String>) -> [BoardLabelAnchor] {
+        let districts = BoardLabels.districtAnchors(from: board, islandRoots: islandRoots)
+        let rest = BoardLabels.anchors(from: board)
+        return (districts + rest).sorted { ($0.kind, -$0.weight, $0.id) < ($1.kind, -$1.weight, $1.id) }
+    }
+    /// Folders that are islands themselves (a federation's `base:<folder>` islands): their pill already names them.
+    static func islandRootFolders() -> Set<String> {
+        Set(AppModel.shared.onBoardIslandKeys.compactMap { $0.hasPrefix("base:") ? String($0.dropFirst(5)) : nil })
+    }
+
+    private func applyBuiltBoard(_ board: BuiltBoard, prepared: PreparedScene? = nil, labels: [BoardLabelAnchor]? = nil,
+                                 to coord: Coordinator) {
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
         // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
@@ -1559,7 +1576,7 @@ struct BoardViewport: NSViewRepresentable {
         let allowedLabelKeys: Set<String>? = AppModel.shared.streamingSelection?.activeIslands
         let names = AppModel.shared.blueprintContainerLabelAnchors
             + BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo(), allowedKeys: allowedLabelKeys)
-            + BoardLabels.anchors(from: board)
+            + (labels ?? Self.codeLabels(board, islandRoots: Self.islandRootFolders()))
         if AppModel.shared.boardLabelAnchors != names { AppModel.shared.boardLabelAnchors = names }
         let plates = BoardLabels.plates(from: board)
         if AppModel.shared.boardLabelPlates != plates { AppModel.shared.boardLabelPlates = plates }
@@ -1669,7 +1686,7 @@ struct BoardViewport: NSViewRepresentable {
                 if let a = previewBaseFlowAnchors { AppModel.shared.flowLabelAnchors = a }
                 previewBaseBoardAnchors = nil; previewBaseFlowAnchors = nil
                 appliedFlowSig = ""
-                pendingBoard = nil; pendingPrepared = nil; pendingBoardVersion = -1
+                pendingBoard = nil; pendingPrepared = nil; pendingLabels = nil; pendingBoardVersion = -1
                 AppModel.shared.requestBoardRebuild()   // rebuild from committed state → instances + overlays restore
             }
             renderer.endGlyphDrag(restore: true)   // no-op when no glyph drag is active (empty glyphPreview)
@@ -1728,6 +1745,7 @@ struct BoardViewport: NSViewRepresentable {
         var buildingVersion = -1            // version whose BoardScene.build is running off-main (-1 = none)
         var pendingBoard: BuiltBoard?       // a finished off-main build awaiting apply on the next updateNSView
         var pendingPrepared: PreparedScene? // …with its GPU buffers + pick index already made off-main (nil: make on apply)
+        var pendingLabels: [BoardLabelAnchor]?   // …and its code labels (landmarks, packages, districts), made off-main too
         var pendingBoardVersion = -1
     }
 }

@@ -12,9 +12,10 @@ import simd
 /// built board, placement from a projection the caller supplies, so both are tested without a window.
 struct BoardLabelAnchor: Equatable {
     enum Kind: Int, Comparable {
-        case container = -3               // high-level architectural district header (Frontend, Backend, Data): always named first
-        case flow = -2                    // what travels along a code-flow hop: named next during walkthroughs
-        case island = -1                  // an island's name pill (B1, QA3-02): what the board is made of
+        case container = -4               // high-level architectural district header (Frontend, Backend, Data): always named first
+        case flow = -3                    // what travels along a code-flow hop: named next during walkthroughs
+        case island = -2                  // an island's name pill (B1, QA3-02): what the board is made of
+        case district = -1                // a big folder inside an island, named as you zoom in (a map's district names)
         case channel = 0, package, file   // also the order of precedence when two labels would overlap
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
@@ -44,7 +45,7 @@ enum BoardLabels {
 
     /// How big an object must look (points) before its name is worth the room.
     static func minScreenSize(_ kind: BoardLabelAnchor.Kind) -> CGFloat {
-        switch kind { case .container: 0; case .flow: 0; case .island: 30; case .channel: 14; case .package: 22; case .file: 46 }
+        switch kind { case .container: 0; case .flow: 0; case .island: 30; case .district: 120; case .channel: 14; case .package: 22; case .file: 46 }
     }
 
     /// What an island's pill says, from the model (its name as the person sees it, its numbers, its colour, whether
@@ -118,6 +119,61 @@ enum BoardLabels {
                                     weight: Float(degree[path] ?? 0))
         }
         return out.sorted { ($0.kind, -$0.weight, $0.id) < ($1.kind, -$1.weight, $1.id) }
+    }
+
+    // MARK: districts — the folders inside an island, named by zoom like a map
+
+    static let maxDistricts = 400
+    /// A folder is named only if it holds at least this many files…
+    static let minDistrictFiles = 30
+    /// …and fewer than this share of its parent's (a pass-through folder like `src/` under `pkg/` says nothing new).
+    static let passThroughShare = 0.95
+
+    /// One anchor per big folder two and three levels deep (`third_party/blink`, `third_party/blink/renderer`), hung over
+    /// the middle of its buildings and sized by their extent — so the overlay names it once it is big on screen (120 pt):
+    /// the island first, its districts as you come closer, its files closer still. Folders that are islands themselves
+    /// (`islandRoots`) are already named. Pure, and cheap enough per file for the board build queue (not the main actor).
+    static func districtAnchors(from board: BuiltBoard, islandRoots: Set<String>, minFaces: Int = 2_000) -> [BoardLabelAnchor] {
+        guard board.fileFaces.count >= minFaces else { return [] }
+        struct Acc { var n = 0; var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude
+                     var mnZ = Float.greatestFiniteMagnitude, mxZ = -Float.greatestFiniteMagnitude; var top: Float = 0 }
+        var acc: [Substring: Acc] = [:]
+        func add(_ key: Substring, _ f: FileFace) {
+            var a = acc[key] ?? Acc()
+            a.n += 1
+            a.mnX = min(a.mnX, f.center.x - f.halfX); a.mxX = max(a.mxX, f.center.x + f.halfX)
+            a.mnZ = min(a.mnZ, f.center.z - f.halfZ); a.mxZ = max(a.mxZ, f.center.z + f.halfZ)
+            a.top += f.center.y
+            acc[key] = a
+        }
+        var parentCount: [Substring: Int] = [:]
+        for (path, face) in board.fileFaces {
+            // The first three slashes: depth-1 / depth-2 / depth-3 folder ends (a file must sit INSIDE the folder).
+            var cuts: [String.Index] = []
+            var i = path.startIndex
+            while i < path.endIndex, cuts.count < 3 {
+                if path[i] == "/" { cuts.append(i) }
+                i = path.index(after: i)
+            }
+            if cuts.count >= 1 { parentCount[path[..<cuts[0]], default: 0] += 1 }
+            if cuts.count >= 2 { add(path[..<cuts[1]], face) }
+            if cuts.count >= 3 { add(path[..<cuts[2]], face) }
+        }
+        func parent(_ k: Substring) -> Substring? { k.lastIndex(of: "/").map { k[..<$0] } }
+        var out: [BoardLabelAnchor] = []
+        for (key, a) in acc where a.n >= minDistrictFiles && !islandRoots.contains(String(key)) {
+            if let p = parent(key) {
+                let pn = acc[p]?.n ?? parentCount[p] ?? 0
+                if pn > 0, Double(a.n) >= passThroughShare * Double(pn) { continue }
+            }
+            let name = key.split(separator: "/").last.map(String.init) ?? String(key)
+            out.append(BoardLabelAnchor(id: "dir:" + key, text: name, kind: .district,
+                                        point: SIMD3((a.mnX + a.mxX) / 2, a.top / Float(a.n) + 0.4, (a.mnZ + a.mxZ) / 2),
+                                        size: max(a.mxX - a.mnX, a.mxZ - a.mnZ), weight: Float(a.n),
+                                        detail: "\(a.n.formatted()) files"))
+        }
+        out.sort { (-$0.weight, $0.id) < (-$1.weight, $1.id) }
+        return Array(out.prefix(maxDistricts))
     }
 
     /// The `limit` paths ranked first by (most links, then path) — what a full sort's prefix would be, found with one
@@ -279,7 +335,7 @@ enum BoardLabels {
             let more = detail.map { CGFloat($0.count + 3) * 6.0 } ?? 0
             return CGSize(width: CGFloat(text.count) * 7.4 + 44 + more, height: 24)
         }
-        let icon: CGFloat = kind == .file ? 0 : 14   // flow, channel and package pills carry an icon; an island its dot
+        let icon: CGFloat = kind == .file ? 0 : 14   // flow, channel, package and district pills carry an icon; an island its dot
         let more = detail.map { CGFloat($0.count + 3) * 6.2 } ?? 0
         return CGSize(width: CGFloat(text.count) * 6.6 + 16 + icon + more, height: 19)
     }

@@ -414,7 +414,25 @@ final class Camera {
             target = t + delta * up
             d = fitDistance(boxMin: boxMin, boxMax: boxMax, target: target, aspect: aspect, margin: margin, floor: floor)
         }
-        return (target, d)
+        return anchored(target: target, distance: d, onPlaneY: (boxMin.y + boxMax.y) / 2, azimuth: azimuth, elevation: elevation)
+    }
+
+    /// The SAME view — same eye, same direction — with its orbit point slid along the line of sight onto the plane
+    /// `y` (the framed content's middle). Balancing a fit shifts the target along camera-up; for a wide flat island
+    /// that put it 14 units under the ground (46 for the whole of Chromium), and every zoom after dove at that point —
+    /// through the island into the empty underside. Orthographic keeps its distance (it is the view's scale).
+    func anchored(target t: SIMD3<Float>, distance d: Float, onPlaneY y: Float,
+                  azimuth az: Float, elevation el: Float) -> (target: SIMD3<Float>, distance: Float) {
+        let back = SIMD3<Float>(cos(el) * sin(az), sin(el), cos(el) * cos(az))
+        let fwd = -back
+        guard abs(fwd.y) > 0.05 else { return (t, d) }   // looking along the ground: no plane to land on
+        if isOrthographic {
+            return (t + fwd * ((y - t.y) / fwd.y), d)
+        }
+        let eye = t + back * d
+        let s = (y - eye.y) / fwd.y                      // how far along the line of sight the plane is
+        guard s > 0.5 else { return (t, d) }             // the plane is behind (or at) the eye: keep the fit as it is
+        return (eye + fwd * s, s)
     }
 
     /// How much of the view ONE element fills when it is framed (`reveal_node`, `camera_frame`): its projected box spans
@@ -441,7 +459,8 @@ final class Camera {
         let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), back)), up = simd_cross(back, right)
         // Move the view so the box's centre lands on the safe part's centre (points, y down).
         let dx = Float(safe.midX) - vw / 2, dy = Float(safe.midY) - vh / 2
-        return (fit.target - right * (dx * perPoint) + up * (dy * perPoint), d)
+        let shifted = fit.target - right * (dx * perPoint) + up * (dy * perPoint)
+        return anchored(target: shifted, distance: d, onPlaneY: (boxMin.y + boxMax.y) / 2, azimuth: azimuth, elevation: elevation)
     }
 
     /// A camera like this one looking from another direction — to fit a pose for a view the camera isn't in yet

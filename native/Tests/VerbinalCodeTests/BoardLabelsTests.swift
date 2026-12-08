@@ -70,6 +70,34 @@ final class BoardLabelsTests: XCTestCase {
         }
     }
 
+    /// A big island's folders are named like a map's districts: big ones only, not the island itself, not a folder that
+    /// only passes everything through — and each once it is big enough on screen.
+    func testABigIslandsFoldersAreNamedAsDistrictsByZoom() {
+        var b = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
+        func put(_ dir: String, _ n: Int, x: Float, z: Float) {
+            for i in 0..<n { b.fileFaces["\(dir)/f\(i).cc"] = FileFace(center: SIMD3(x + Float(i % 10), 1, z + Float(i / 10)), halfX: 0.4, halfZ: 0.4) }
+        }
+        put("third_party/blink/renderer/core", 900, x: 0, z: 0)
+        put("third_party/blink/renderer/platform", 700, x: 20, z: 0)
+        put("third_party/skia/src", 600, x: 0, z: 200)        // skia → src passes everything through: skia only
+        put("third_party/tiny/x", 12, x: 50, z: 50)            // too small to name
+        put("chrome/browser/ui", 400, x: 300, z: 0)            // chrome/browser is an island of its own here
+        let d = BoardLabels.districtAnchors(from: b, islandRoots: ["third_party", "chrome/browser"], minFaces: 100)
+        // blink/renderer holds all of blink, skia/src all of skia, browser/ui all of its island: pass-throughs, no new
+        // name; tiny is under 30 files; chrome/browser is an island, named by its pill.
+        XCTAssertEqual(Set(d.map(\.id)), ["dir:third_party/blink", "dir:third_party/skia"])
+        let blink = try! XCTUnwrap(d.first { $0.id == "dir:third_party/blink" })
+        XCTAssertEqual(blink.text, "blink"); XCTAssertEqual(blink.detail, "1,600 files"); XCTAssertEqual(blink.kind, .district)
+
+        // Named by zoom: blink's buildings span ~90 units — named at 2 pt/unit (~180 pt on screen), not at 1 (~90 pt).
+        XCTAssertEqual(blink.size, 89.8, accuracy: 0.01)
+        func shown(_ ppu: CGFloat) -> Bool {
+            BoardLabels.place([blink], viewport: CGSize(width: 2000, height: 2000),
+                              project: { _ in CGPoint(x: 1000, y: 1000) }, pointsPerUnit: { _ in ppu }).count == 1
+        }
+        XCTAssertFalse(shown(1)); XCTAssertTrue(shown(2))
+    }
+
     func testAHugeBoardHandsTheOverlayOnlyItsLandmarks() {
         var b = board()
         for i in 0..<2_000 { b.fileFaces["big/f\(i).swift"] = FileFace(center: .zero, halfX: 1, halfZ: 1) }
