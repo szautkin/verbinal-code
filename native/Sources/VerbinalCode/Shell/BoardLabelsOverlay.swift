@@ -257,7 +257,14 @@ struct BoardLabelsOverlay: View {
             guard c.w > 0.01 else { return nil }
             return CGPoint(x: CGFloat(c.x / c.w * 0.5 + 0.5) * viewport.width, y: CGFloat(0.5 - c.y / c.w * 0.5) * viewport.height)
         }
-        return BoardLabels.place(anchors, viewport: viewport, avoid: chrome(in: viewport) + extra, eye: camera.eye, plates: plates,
+        // Fast camera-frustum pre-filter: drop off-screen anchors before collision sorting (cuts SwiftUI work on large worlds).
+        let inView: [BoardLabelAnchor] = anchors.count <= 24 ? anchors : anchors.filter { a in
+            let c = vp * SIMD4<Float>(a.point.x, a.point.y, a.point.z, 1)
+            guard c.w > 0.01 else { return false }
+            let nx = c.x / c.w, ny = c.y / c.w
+            return nx >= -1.25 && nx <= 1.25 && ny >= -1.25 && ny <= 1.25
+        }
+        return BoardLabels.place(inView, viewport: viewport, avoid: chrome(in: viewport) + extra, eye: camera.eye, plates: plates,
                                  project: project,
                                  pointsPerUnit: { p in
                                      guard let a = project(p), let b = project(p + right) else { return 0 }

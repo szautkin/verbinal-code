@@ -6,21 +6,119 @@ import simd
 /// lockstep. The camera-dependent queries take a view-projection MATRIX in (not a `Camera`) so this stays
 /// dependency-light and trivially testable — `Renderer` resolves the matrix and forwards.
 struct ScenePicker {
+    private struct BVHNode {
+        var mn: SIMD3<Float>
+        var mx: SIMD3<Float>
+        var leftOrStart: Int32    // internal: left child index; leaf: start in bvhOrder
+        var rightOrCount: Int32   // internal: right child index (> 0); leaf: -count (< 0)
+    }
+
     private let picks: [PickEntry]
     /// Picks that can't be hit right now: folded away under a walk-through's spotlight (C3).
     var hidden: Set<Int> = []
     private let aabbs: [(SIMD3<Float>, SIMD3<Float>)]
+    private let bvhNodes: [BVHNode]
+    private let bvhOrder: [Int]
+    private let blueprintNodeIndices: [Int]
     private let pickIndexByID: [String: [Int]]   // canonical NodeID → ALL its pick copies (a shared
                                                  // package/channel appears once under each island — a
                                                  // last-wins [String:Int] highlighted the WRONG copy)
 
     init(picks: [PickEntry]) {
         self.picks = picks
-        self.aabbs = picks.map { ($0.mn, $0.mx) }
-        assert(picks.count == aabbs.count)   // the `i < picks.count` guards below rely on this — they can't actually decouple
+        let boxes = picks.map { ($0.mn, $0.mx) }
+        self.aabbs = boxes
+        assert(picks.count == boxes.count)
         var idx: [String: [Int]] = [:]
-        for (i, p) in picks.enumerated() { idx[NodeID.of(p.target), default: []].append(i) }
+        var bpNodes: [Int] = []
+        idx.reserveCapacity(picks.count)
+        for (i, p) in picks.enumerated() {
+            idx[NodeID.of(p.target), default: []].append(i)
+            if !p.backdrop, case .base(let id) = p.target, BlueprintProjection.nodeID(ofSlab: id) != nil {
+                bpNodes.append(i)
+            }
+        }
         self.pickIndexByID = idx
+        self.blueprintNodeIndices = bpNodes
+        if picks.count > 32 {
+            let (nodes, order) = Self.buildBVH(boxes: boxes)
+            self.bvhNodes = nodes
+            self.bvhOrder = order
+        } else {
+            self.bvhNodes = []
+            self.bvhOrder = []
+        }
+    }
+
+    private static func buildBVH(boxes: [(SIMD3<Float>, SIMD3<Float>)]) -> ([BVHNode], [Int]) {
+        var order = Array(0..<boxes.count)
+        let centroids = boxes.map { ($0.0 + $0.1) * 0.5 }
+        var nodes: [BVHNode] = []
+        nodes.reserveCapacity(boxes.count / 3 + 16)
+
+        func build(start: Int, end: Int) -> Int32 {
+            var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+            var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+            var cMin = mn, cMax = mx
+            for k in start..<end {
+                let i = order[k]
+                mn = simd_min(mn, boxes[i].0)
+                mx = simd_max(mx, boxes[i].1)
+                cMin = simd_min(cMin, centroids[i])
+                cMax = simd_max(cMax, centroids[i])
+            }
+            let count = end - start
+            let nodeIdx = Int32(nodes.count)
+            nodes.append(BVHNode(mn: mn, mx: mx, leftOrStart: Int32(start), rightOrCount: -Int32(count)))
+            if count <= 8 { return nodeIdx }
+            let ext = cMax - cMin
+            let axis = (ext.x >= ext.y && ext.x >= ext.z) ? 0 : (ext.y >= ext.z ? 1 : 2)
+            let splitVal = (cMin[axis] + cMax[axis]) * 0.5
+            if ext[axis] < 1e-5 { return nodeIdx }
+            // In-place Hoare partition around midpoint centroid along longest axis.
+            var l = start, r = end - 1
+            while l <= r {
+                if centroids[order[l]][axis] < splitVal {
+                    l += 1
+                } else {
+                    order.swapAt(l, r)
+                    r -= 1
+                }
+            }
+            let mid = (l > start && l < end) ? l : (start + count / 2)
+            let left = build(start: start, end: mid)
+            let right = build(start: mid, end: end)
+            nodes[Int(nodeIdx)].leftOrStart = left
+            nodes[Int(nodeIdx)].rightOrCount = right
+            return nodeIdx
+        }
+
+        _ = build(start: 0, end: boxes.count)
+        return (nodes, order)
+    }
+
+    @inline(__always)
+    private func visitBVH(origin: SIMD3<Float>, dir: SIMD3<Float>, grow: SIMD3<Float> = .zero,
+                          _ body: (Int) -> Void) {
+        if bvhNodes.isEmpty {
+            for i in 0..<aabbs.count { body(i) }
+            return
+        }
+        var stack: [Int] = []
+        stack.reserveCapacity(64)
+        stack.append(0)
+        while let ni = stack.popLast() {
+            let node = bvhNodes[ni]
+            if rayAABB(origin: origin, dir: dir, mn: node.mn - grow, mx: node.mx + grow) == nil { continue }
+            if node.rightOrCount < 0 {
+                let start = Int(node.leftOrStart)
+                let end = start + Int(-node.rightOrCount)
+                for k in start..<end { body(bvhOrder[k]) }
+            } else {
+                stack.append(Int(node.leftOrStart))
+                stack.append(Int(node.rightOrCount))
+            }
+        }
     }
 
     static let empty = ScenePicker(picks: [])
@@ -39,19 +137,18 @@ struct ScenePicker {
     private func pickIndex(origin: SIMD3<Float>, dir: SIMD3<Float>) -> Int? {
         var bestT = Float.greatestFiniteMagnitude, best: Int?
         var backT = Float.greatestFiniteMagnitude, back: Int?   // backdrop (plate slab) — only if nothing on it
-        for i in 0..<aabbs.count where !hidden.contains(i) {
+        let hasHidden = !hidden.isEmpty
+        visitBVH(origin: origin, dir: dir) { i in
+            if hasHidden && hidden.contains(i) { return }
             let t: Float?
-            if i < picks.count, let obb = picks[i].obb {
-                // EXACT ray-OBB for a rotated pick: push the ray into the plate's local (un-rotated) frame
-                // and test the pick's TRUE box, so a tilted big shape's loose AABB can't shadow the small
-                // shapes beside it. The transform is rigid, so `t` stays comparable across picks.
+            if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
                 t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn, mx: obb.mx)
             } else {
                 t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
             }
-            guard let t else { continue }
-            if i < picks.count, picks[i].backdrop {
+            guard let t else { return }
+            if picks[i].backdrop {
                 if t < backT { backT = t; back = i }
             } else if t < bestT { bestT = t; best = i }
         }
@@ -75,25 +172,27 @@ struct ScenePicker {
     func pickInteractiveIndex(origin: SIMD3<Float>, dir: SIMD3<Float>, blueprintInflate: Float = 1.6) -> Int? {
         var bestT = Float.greatestFiniteMagnitude, best: Int?
         var backT = Float.greatestFiniteMagnitude, back: Int?
-        for i in 0..<aabbs.count where !hidden.contains(i) {
+        let hasHidden = !hidden.isEmpty
+        visitBVH(origin: origin, dir: dir) { i in
+            if hasHidden && hidden.contains(i) { return }
             let t: Float?
-            if i < picks.count, let obb = picks[i].obb {
+            if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
                 t = rayAABB(origin: SIMD3<Float>(o.x, o.y, o.z), dir: SIMD3<Float>(d.x, d.y, d.z), mn: obb.mn, mx: obb.mx)
             } else {
                 t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
             }
-            guard let t else { continue }
-            if i < picks.count, picks[i].backdrop {
+            guard let t else { return }
+            if picks[i].backdrop {
                 if t < backT { backT = t; back = i }
             } else if t < bestT { bestT = t; best = i }
         }
         if let best { return best }
-        if blueprintInflate > 0 {
+        if blueprintInflate > 0 && !blueprintNodeIndices.isEmpty {
             let grow = SIMD3<Float>(repeating: blueprintInflate)
             var nearT = Float.greatestFiniteMagnitude, near: Int?
-            for i in 0..<picks.count where !picks[i].backdrop && !hidden.contains(i) {
-                guard case .base(let id) = picks[i].target, BlueprintProjection.nodeID(ofSlab: id) != nil else { continue }
+            for i in blueprintNodeIndices {
+                if hasHidden && hidden.contains(i) { continue }
                 if let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0 - grow, mx: aabbs[i].1 + grow), t < nearT {
                     nearT = t; near = i
                 }
@@ -114,7 +213,9 @@ struct ScenePicker {
     func pickAll(origin: SIMD3<Float>, dir: SIMD3<Float>) -> [HoverTarget] {
         var surface: [(t: Float, target: HoverTarget)] = []
         var back: (t: Float, target: HoverTarget)?
-        for i in 0..<picks.count where !hidden.contains(i) {
+        let hasHidden = !hidden.isEmpty
+        visitBVH(origin: origin, dir: dir) { i in
+            if hasHidden && hidden.contains(i) { return }
             let t: Float?
             if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
@@ -122,7 +223,7 @@ struct ScenePicker {
             } else {
                 t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0, mx: aabbs[i].1)
             }
-            guard let t else { continue }
+            guard let t else { return }
             if picks[i].backdrop {
                 if back == nil || t < back!.t { back = (t, picks[i].target) }
             } else {
@@ -144,7 +245,9 @@ struct ScenePicker {
     func pickNear(origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> HoverTarget? {
         let grow = SIMD3<Float>(repeating: inflate)
         var best: (t: Float, target: HoverTarget)?
-        for i in 0..<picks.count where !picks[i].backdrop && !hidden.contains(i) {
+        let hasHidden = !hidden.isEmpty
+        visitBVH(origin: origin, dir: dir, grow: grow) { i in
+            if picks[i].backdrop || (hasHidden && hidden.contains(i)) { return }
             let t: Float?
             if let obb = picks[i].obb {
                 // Rotated pick: push the ray into the plate's local frame and test its TRUE box (same as
@@ -264,6 +367,7 @@ struct ScenePicker {
             case .package(let m, _, _): match = "pkg:\(m)" == id
             case .channel(let c):       match = "ch:\(c.rawValue)" == id
             case .base(let bid):        match = bid == id          // a base island's slab (bases layout)
+            case .cluster(let i, let p, _, _, _, _): match = NodeID.cluster(island: i, path: p) == id
             }
             if match { return (e.mn, e.mx) }
         }

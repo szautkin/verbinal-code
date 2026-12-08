@@ -61,8 +61,10 @@ enum BoardLabels {
     /// One pill per island on the board, at its plate's front rim at the island's OWN height (B1, QA3-02: a name printed
     /// on the water in front of a raised island hung in the air over the island below). Hidden islands have no plate,
     /// so no pill.
-    static func islandAnchors(from board: BuiltBoard, info: [String: IslandInfo]) -> [BoardLabelAnchor] {
+    static func islandAnchors(from board: BuiltBoard, info: [String: IslandInfo],
+                              allowedKeys: Set<String>? = nil) -> [BoardLabelAnchor] {
         board.plateBounds.keys.sorted { (-(info[$0]?.files ?? 0), $0) < (-(info[$1]?.files ?? 0), $1) }.compactMap { key in   // bigger first
+            if let allowedKeys, !allowedKeys.contains(key), !key.hasPrefix(Slab.keyPrefix + "bp-") { return nil }
             guard let r = board.plateBounds[key], let c = board.plateCenters[key], let i = info[key] else { return nil }
             let top = c.y - 1.5   // plateCenters sit 1.5 above the plate's top
             let detail: String? = i.statusDetail.map { $0.isEmpty ? nil : $0 } ?? numbers(files: i.files, loc: i.loc)

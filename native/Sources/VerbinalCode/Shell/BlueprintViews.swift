@@ -472,7 +472,18 @@ struct BlueprintPill: View {
     @State private var open = false
 
     var body: some View {
-        if let g = model.blueprint {
+        if let g = model.blueprint, model.blueprintLayer == .code {
+            // The Code view shows no blueprint, so it never pays for checking it against the code: on Show all Chromium
+            // that check (a second partition of 506,924 files + a test scan of every path) froze the board for 2.5 s on
+            // each analysis — opening an island runs one. The count is free; the lifecycles are a click away.
+            Button { model.blueprintLayer = .both } label: {
+                BoardStatusPills.pill("Blueprint · \(g.nodes.count) part\(g.nodes.count == 1 ? "" : "s")", icon: "square.on.square.dashed",
+                                      tint: Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.75))
+            }
+            .buttonStyle(.plain)
+            .help("This repository has a blueprint — show it with the code (Both)")
+            .pointable("board.blueprint")
+        } else if let g = model.blueprint {
             let diags = model.blueprintDiagnostics
             let states = model.blueprintStates
             let built = states.values.filter { $0.lifecycle == .implemented || $0.lifecycle == .verified }.count

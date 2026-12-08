@@ -7,8 +7,10 @@ import simd
 final class BoardMTKView: MTKView {
     let camera: Camera
     var onPickRay: ((SIMD3<Float>, SIMD3<Float>, Bool, Int) -> Void)?   // origin, dir, additive, clickCount
-    var onHoverRay: ((SIMD3<Float>, SIMD3<Float>, CGSize) -> Void)?
+    /// Hover ray → returns true when what's under the cursor is grabbable (drives open-hand cursor in ONE raycast!).
+    var onHoverRay: ((SIMD3<Float>, SIMD3<Float>, CGSize) -> Bool)?
     var onHoverExit: (() -> Void)?
+    private var lastHoverProbeTime: CFTimeInterval = 0
     var onCameraMove: (() -> Void)?   // any orbit/pan/zoom/reset — hide hover cards while moving
     var moveMode = false              // drag relocates the active group instead of orbiting the camera
     weak var editing: BoardEditing?   // the Edit menu's undo / redo / select all / copy / delete (C1)
@@ -348,11 +350,13 @@ final class BoardMTKView: MTKView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        let now = CACurrentMediaTime()
+        guard now - lastHoverProbeTime >= (1.0 / 60.0) else { return }
+        lastHoverProbeTime = now
         let p = convert(event.locationInWindow, from: nil)
         guard let (o, d) = worldRay(at: p) else { return }
-        onHoverRay?(o, d, bounds.size)
-        // Grab affordance: an open hand over a draggable island plate or a selected glyph; arrow otherwise.
-        (cursorHint?(o, d) == true ? NSCursor.openHand : NSCursor.arrow).set()
+        let grabbable = onHoverRay?(o, d, bounds.size) ?? (cursorHint?(o, d) ?? false)
+        (grabbable ? NSCursor.openHand : NSCursor.arrow).set()
     }
 
     override func mouseExited(with event: NSEvent) {

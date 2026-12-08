@@ -52,15 +52,17 @@ enum BlueprintVerifier {
     }
 
     /// Count distinct test files per island key: either colocated on the island or referencing a file on it.
-    static func testCounts(keyByFile: [String: String], edges: [(from: String, to: String, w: Int)]) -> [String: Int] {
+    /// `only`: the islands to count for (the blueprint's parts) — the path test runs only on their files and on edges
+    /// into them, not on every path of the repository (506,924 on Show all Chromium: 1.2 s on the main actor).
+    static func testCounts(keyByFile: [String: String], edges: [(from: String, to: String, w: Int)],
+                           only: Set<String>? = nil) -> [String: Int] {
         var seen: [String: Set<String>] = [:]
-        for (path, key) in keyByFile where isTestFile(path) {
+        for (path, key) in keyByFile where (only?.contains(key) ?? true) && isTestFile(path) {
             seen[key, default: []].insert(path)
         }
-        for e in edges where isTestFile(e.from) {
-            if let targetKey = keyByFile[e.to] {
-                seen[targetKey, default: []].insert(e.from)
-            }
+        for e in edges {
+            guard let targetKey = keyByFile[e.to], only?.contains(targetKey) ?? true, isTestFile(e.from) else { continue }
+            seen[targetKey, default: []].insert(e.from)
         }
         return seen.mapValues(\.count)
     }

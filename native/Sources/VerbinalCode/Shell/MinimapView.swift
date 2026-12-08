@@ -210,6 +210,7 @@ struct MinimapView: View {
     private func interactiveMap(side: CGFloat) -> some View {
         let proj = MinimapProjection.fit(islands: model.minimapIslands.map(\.rect), side: side)
         let active = model.activePlateModule
+        let stream = model.streamingSelection
         let accent = Color(red: 0.3, green: 0.95, blue: 0.8)
         return Canvas { g, _ in
             for isle in model.minimapIslands {
@@ -220,10 +221,27 @@ struct MinimapView: View {
                 if isContainer {
                     g.fill(path, with: .color(isActive ? accent.opacity(0.24) : .white.opacity(0.08)))
                     g.stroke(path, with: .color(isActive ? accent : .white.opacity(0.32)), lineWidth: 1.2)
+                } else if let stream {
+                    let inZone0 = stream.activeIslands.contains(isle.key)
+                    let inZone1 = stream.horizonIslands.contains(isle.key)
+                    let fillColor: Color = isActive ? accent.opacity(0.45)
+                        : (inZone0 ? accent.opacity(0.22) : (inZone1 ? .white.opacity(0.16) : .white.opacity(0.06)))
+                    let strokeColor: Color = isActive ? accent
+                        : (inZone0 ? accent.opacity(0.62) : (inZone1 ? .white.opacity(0.34) : .white.opacity(0.18)))
+                    g.fill(path, with: .color(fillColor))
+                    g.stroke(path, with: .color(strokeColor), lineWidth: inZone0 ? 1.1 : 0.8)
                 } else {
                     g.fill(path, with: .color(isActive ? accent.opacity(0.35) : .white.opacity(0.18)))
                     g.stroke(path, with: .color(isActive ? accent : .white.opacity(0.42)), lineWidth: 1)
                 }
+            }
+            if let stream {
+                let centerPt = proj.toMap(stream.anchor)
+                let edgePt = proj.toMap(stream.anchor + SIMD2<Float>(stream.activeRadius, 0))
+                let r = max(8, hypot(edgePt.x - centerPt.x, edgePt.y - centerPt.y))
+                let ring = Path(ellipseIn: CGRect(x: centerPt.x - r, y: centerPt.y - r, width: r * 2, height: r * 2))
+                g.stroke(ring, with: .color(accent.opacity(0.45)),
+                         style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
             if let cam = model.boardCamera {
                 let quad = MinimapProjection.frustumQuad(targetX: cam.target.x, targetZ: cam.target.z,

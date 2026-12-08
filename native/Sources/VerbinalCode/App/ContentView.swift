@@ -54,7 +54,7 @@ struct ContentView: View {
                               highlightedFiles: model.highlightedFiles,
                               cycleFiles: model.cycleFiles,
                               groups: model.resolvedGroups(),
-                              offsets: model.memberFileOffsets(),
+                              offsets: (model.isPureBlueprintMode || model.isAllCodeIslandsCollapsed) ? [:] : model.memberFileOffsets(),
                               showLinks: model.showLinks,
                               hiddenLinkKinds: model.hiddenLinkKinds,
                               moveMode: model.moveMode,
@@ -556,6 +556,8 @@ struct ContentView: View {
             InfoCard.forPackage(module: m, external: ext, importers: n)
         case .channel(let c):
             InfoCard.forChannel(c)
+        case .cluster(_, let path, let count, let loc, let role, let canSubdivide):
+            InfoCard.forCluster(path: path, fileCount: count, loc: loc, role: role, canSubdivide: canSubdivide)
         case .base:
             EmptyView()   // base islands use the 3-D-anchored, island-tracking `baseCard` overlay, not a cursor card
         }
@@ -582,7 +584,10 @@ struct ContentView: View {
                 .background(.black.opacity(0.5), in: Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
             }
-            .padding(.bottom, 18)
+            // Above the blueprint dock when it is on the board (in the Code view it is the Blueprint · Both · Code picker,
+            // at the same bottom-centre spot): the two overlapped while a repository loaded.
+            .padding(.bottom, model.blueprint != nil && model.codeFlow == nil
+                     ? Self.boardBottomInset + (model.blueprintDockFrame?.height ?? 40) + 10 : 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .transition(.opacity)
             .allowsHitTesting(false)

@@ -7,15 +7,18 @@ enum HoverTarget {
     case package(module: String, external: Bool, importers: Int)    // underground (one per package)
     case channel(ExternalChannel)                                   // sky
     case base(String)                                               // a whole base island's octagon slab (base id) — bases/archipelago layout
+    /// Sculptural Super-Shape representing a grouped folder/subsystem of many files on an island slab.
+    case cluster(island: String, path: String, fileCount: Int, loc: Int, role: String, canSubdivide: Bool)
 
     // Stable identity for hover coalescing.
     var hoverID: String {
         switch self {
-        case .function(let f):       return f.id
-        case .file(let p):           return "file:\(p)"
-        case .package(let m, _, _):  return "pkg:\(m)"
-        case .channel(let c):        return "ch:\(c.rawValue)"
-        case .base(let id):          return id          // already "base:…"
+        case .function(let f):                  return f.id
+        case .file(let p):                      return "file:\(p)"
+        case .package(let m, _, _):             return "pkg:\(m)"
+        case .channel(let c):                   return "ch:\(c.rawValue)"
+        case .base(let id):                     return id          // already "base:…"
+        case .cluster(let i, let p, _, _, _, _): return "cluster:\(i)|\(p)"
         }
     }
 }
@@ -143,6 +146,25 @@ struct BoardBuildRequest {
     var mode: ViewMode
     var globalTreemap: GlobalTreemap? = nil               // the repo-wide treemap, precomputed once per file list;
                                                          // used only if it `matches` `repo`, else computed here
+    /// Memoized function construct classifications from `AppModel.classifications` (keyed on `analysisVersion`),
+    /// avoiding redundant `ConstructClassifier.classifyAll` work across layout/collapse/selection rebuilds.
+    var precomputedClassifications: [String: Classification]? = nil
+    /// Precomputed O(islands) centers for aggregated District Overview: when all files sit on collapsed islands and
+    /// no user slab zones exist, `BoardScene.computeLayout` bypasses the repo-wide treemap and per-file offset dicts.
+    var collapsedPlateCenters: [String: SIMD2<Float>] = [:]
+    /// Semantic Cluster Super-Shapes configuration for large repos (> 1,500 files): renders sculptural per-folder
+    /// buildings on collapsed islands instead of bare empty slabs, and supports recursive Ungroup ↔ Regroup.
+    var clusterConfig: CodeClusterConfig? = nil
+    /// Open-world 3-ring spatial streaming selection around the camera focus (nil on small repos & golden tests).
+    /// Zone 0 (`activeIslands`) renders full detail, Zone 1 (`horizonIslands`) renders 1 bare silhouette slab each,
+    /// and Zone 2 (all other islands) is omitted completely while remaining navigable via the Minimap.
+    var streamingSelection: StreamingSelection? = nil
+    /// Precomputed O(islands) World Atlas for zero-file-scan streamed rebuilds (< 1 ms on 507k-file Chromium).
+    var streamedAtlas: WorldAtlas? = nil
+    /// Precomputed per-island Super-Shape clusters + ungrouped loose files for active Zone 0 islands only.
+    var precomputedClusters: [String: (clusters: [CodeCluster], looseFiles: [FileEntry])]? = nil
+    /// Per-plate Y elevation overrides (`overlay.plateOffsets[key].y`), avoiding 500k per-file elevation scans.
+    var plateElevations: [String: Float] = [:]
 }
 
 // The renderable board: instances grouped by shape class (one draw call each), the pick

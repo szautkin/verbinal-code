@@ -245,13 +245,24 @@ final class AppModel: ObservableObject {
     @Published var interactionResetTick: Int = 0
     /// Live pointer position in board-view points (used to draw a live rubber-band curve while wiring).
     @Published var boardPointerPoint: CGPoint?
+    /// True once the user (or MCP) explicitly picks Blueprint / Both / Code; prevents an async repo load finishing
+    /// in the background from overwriting the user's chosen layer back to `.blueprint`.
+    var userExplicitBlueprintLayer = false
+    private var settingDefaultBlueprintLayer = false
+    /// Internal default-layer setter used on initial repo load (does not set `userExplicitBlueprintLayer`).
+    func setDefaultBlueprintLayer(_ layer: BlueprintLayer) {
+        settingDefaultBlueprintLayer = true
+        blueprintLayer = layer
+        settingDefaultBlueprintLayer = false
+    }
     /// Which layer the board shows: pure Architecture (`blueprint`, default — zero code clutter),
     /// pure `code` (zero blueprint contamination), or explicit opt-in convergence (`both`).
     @Published var blueprintLayer: BlueprintLayer = .blueprint {
         didSet {
+            if !settingDefaultBlueprintLayer { userExplicitBlueprintLayer = true }
             if blueprintLayer != oldValue {
                 sceneVersion += 1
-                pendingBlueprintAutoFit = true
+                if blueprintLayer != .code { pendingBlueprintAutoFit = true }
             }
         }
     }
@@ -274,6 +285,21 @@ final class AppModel: ObservableObject {
     /// renders completely uncontaminated.
     var isPureCodeMode: Bool { blueprint != nil && blueprintLayer == .code }
     @Published var blueprintDockFrame: CGRect?
+    /// Every island the effective partition puts files on, once per board version. It was rebuilt from every file's
+    /// key on each call — by the key, the hidden-island counts and `list_islands`, on every SwiftUI render — which on
+    /// Show all Chromium (506,924 files) was 200–500 ms per render of the board (sampled live).
+    var onBoardIslandKeys: Set<String> { Set(onBoardIslandFileCounts.keys) }
+    var onBoardIslandFileCountsMemo = Memoized<[String: Int]>()
+    /// Files per island on the board, once per board version (the hidden-file counts summed every file on each render).
+    var onBoardIslandFileCounts: [String: Int] {
+        onBoardIslandFileCountsMemo.value(at: sceneVersion) {
+            var c: [String: Int] = [:]
+            for k in effectivePartition.keyByFile.values { c[k, default: 0] += 1 }
+            return c
+        }
+    }
+    /// Files per top-level folder, once per file list (the View menu's skip list read every file on each render).
+    var topFolderCountsMemo = Memoized<[String: Int]>()
     var blueprintStatesMemo = KeyedMemo<BlueprintStatesKey, [String: BlueprintVerifier.State]>()
     var blueprintTestCountsMemo = KeyedMemo<PartitionKey, [String: Int]>()
     var ruleBreaksMemo = KeyedMemo<RuleBreaksKey, [RuleBreak]>()
@@ -536,6 +562,11 @@ final class AppModel: ObservableObject {
     /// MCP focus_plate). Distinct from a board click, which only selects/arms the plate (selectPicked) and
     /// leaves the camera put. `nil` deselects + recentres on the whole scene.
     func focusPlate(_ module: String?, fit: Bool = false) {
+        if let mod = module, streamingSelection != nil,
+           !(streamingSelection?.activeIslands.contains(mod) ?? false),
+           let entry = worldAtlasForBuild.byID[mod] {
+            updateStreamingWindow(focusXZ: entry.center, cameraDistance: boardCamera?.distance ?? 60, force: true)
+        }
         pendingPlateRecenter = true
         pendingPlateRecenterFit = fit   // fit=true (the MCP focus_base path) FLIES to frame the island —
                                         // an agent that focused an island wants it filling the shot; the
@@ -1294,26 +1325,348 @@ final class AppModel: ObservableObject {
     //
     // It is a DEFAULT, not a clamp: turn `aggregateHugeRepos` off to render every glyph and see where the
     // machine actually gives out. `RepoScaleProbeTests` is the measured ladder behind the threshold.
+    // Federation/call-graph scale gate (kept at 60k — mirrors `Analyzer.maxCallGraphFiles`).
     static let aggregateAboveFiles = 60_000
+    /// Visual district-LOD threshold: past ~2,500 files, rendering every file + function + underground package
+    /// simultaneously puts 10k–30k sub-pixel glyphs across 4 GPU passes per frame. Starting in District Overview
+    /// (sculpted Semantic Cluster Super-Shapes + inter-island dependency ribbons) keeps large repos like Chromium
+    /// at 60 FPS; double-click or right-click any Super-Shape to ungroup it on demand.
+    static let aggregateVisualAboveFiles = 2_500
+    /// Minimum repo size to render Semantic Cluster Super-Shapes on collapsed islands (keeps small repos & golden
+    /// layout tests on classic individual file/function glyphs).
+    static let clusterAboveFiles = 1_500
     @Persisted("VerbinalAggregateHuge", onSet: { $0.sceneVersion += 1 }) var aggregateHugeRepos = true
+    /// Open-world game streaming: on large archipelagos (> 16 islands), only build & render the closest slabs
+    /// around the camera focus (14 full active + 20 bare horizon proxies) and stream smoothly as you pan/jump.
+    @Persisted("VerbinalWorldStreaming", onSet: {
+        $0.animateNextReveal = false
+        $0.streamingSelection = nil
+        $0.sceneVersion += 1
+    }) var worldStreamingEnabled = true
 
-    /// Whether the board is currently aggregating islands because the repo is huge.
+    /// Live 3-ring spatial streaming state (Zone 0 active / Zone 1 horizon / Zone 2 culled), nil on small repos.
+    @Published var streamingSelection: StreamingSelection? = nil
+    private var worldAtlasMemo = KeyedMemo<PartitionKey, WorldAtlas>()
+    private var filesByIslandMemo = KeyedMemo<PartitionKey, [String: [FileEntry]]>()
+    private struct IslandClusterCacheKey: Hashable {
+        let islandID: String
+        let ungrouped: Set<String>
+    }
+    private var islandClusterCache: [IslandClusterCacheKey: (clusters: [CodeCluster], looseFiles: [FileEntry])] = [:]
+    private var islandClusterCachePartition: PartitionKey?
+
+    /// Pre-bucketed files per island, built ONCE per repo/partition (memoized) so streaming swaps never re-scan 507k files.
+    private var filesByIslandForBuild: [String: [FileEntry]] {
+        guard let r = displayRepo, !r.files.isEmpty else { return [:] }
+        let key = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
+        return filesByIslandMemo.value(for: key) {
+            let byFile = effectivePartition.keyByFile
+            var map: [String: [FileEntry]] = [:]
+            for f in r.files {
+                let mod = byFile[f.path] ?? ParadigmClassifier.module(of: f.path)
+                map[mod, default: []].append(f)
+            }
+            return map
+        }
+    }
+
+    /// Lazily partitions and caches Super-Shapes strictly for the active Zone 0 islands (~14 lookups → < 0.05 ms!).
+    func precomputedClustersForBuild(activeIslands: Set<String>) -> [String: (clusters: [CodeCluster], looseFiles: [FileEntry])] {
+        guard let cfg = codeClusterConfigForBuild, !activeIslands.isEmpty else { return [:] }
+        let pKey = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
+        if islandClusterCachePartition != pKey {
+            islandClusterCache.removeAll()
+            islandClusterCachePartition = pKey
+        }
+        let byIsland = filesByIslandForBuild
+        var out: [String: (clusters: [CodeCluster], looseFiles: [FileEntry])] = [:]
+        out.reserveCapacity(activeIslands.count)
+        for mod in activeIslands {
+            let prefix = CodeClusterLayout.islandRootPrefix(for: mod)
+            let localUngrouped: Set<String> = ungroupedClusters.isEmpty ? [] : ungroupedClusters.filter {
+                prefix.isEmpty || $0 == prefix || $0.hasPrefix(prefix + "/")
+            }
+            let cKey = IslandClusterCacheKey(islandID: mod, ungrouped: localUngrouped)
+            if let hit = islandClusterCache[cKey] {
+                out[mod] = hit
+            } else if let files = byIsland[mod], !files.isEmpty {
+                let built = CodeClusterLayout.partitionIsland(islandKey: mod, files: files, config: cfg)
+                islandClusterCache[cKey] = built
+                out[mod] = built
+            }
+        }
+        return out
+    }
+
+    /// Per-plate Y elevation overrides (`overlay.plateOffsets[key].y`) — O(moved plates) instead of 500k per-file scan.
+    var plateElevationsForBuild: [String: Float] {
+        guard !overlay.plateOffsets.isEmpty else { return [:] }
+        var out: [String: Float] = [:]
+        for (k, v) in overlay.plateOffsets where v.y != 0 { out[k] = v.y }
+        return out
+    }
+
+    /// O(islands) macro atlas of every island in the repo — always complete so the Minimap, Search, and
+    /// focus jumps work across the whole archipelago even while distant slabs are culled in 3D.
+    var worldAtlasForBuild: WorldAtlas {
+        guard !isPureBlueprintMode, basesMode, let r = displayRepo, !r.files.isEmpty else { return .empty }
+        let key = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
+        let baseAtlas = worldAtlasMemo.value(for: key) {
+            let centers = BoardLayout.baseIslandCenters(repo: r, baseByFile: effectivePartition.keyByFile)
+            return WorldAtlas.build(repo: r, baseByFile: effectivePartition.keyByFile,
+                                    centers: centers, hiddenIslands: hiddenIslandsForBuild)
+        }
+        if overlay.plateOffsets.isEmpty { return baseAtlas }
+        return WorldAtlas(entries: baseAtlas.entries.map { e in
+            guard let off = overlay.plateOffsets[e.id] else { return e }
+            return WorldAtlasEntry(id: e.id, center: e.center + SIMD2<Float>(off.x, off.z),
+                                   radius: e.radius, fileCount: e.fileCount, loc: e.loc)
+        })
+    }
+
+    /// Islands that must NEVER be evicted from Zone 0 (currently focused, expanded, ungrouped, or Blueprint slabs).
+    var streamingPinnedIslands: Set<String> {
+        var pinned = expandedBases
+        if let active = activePlateModule { pinned.insert(active) }
+        for path in ungroupedClusters {
+            let head = path.split(separator: "/").first.map(String.init) ?? ""
+            if !head.isEmpty, head != "·root", head != "·other" { pinned.insert("base:" + head) }
+        }
+        for key in slabZonesForBuild.keys { pinned.insert(key) }
+        return pinned
+    }
+
+    /// Streaming selection fed into `BoardBuildRequest` (nil when disabled, small repo, or Pure Blueprint mode).
+    func streamingSelectionForBuild() -> StreamingSelection? {
+        guard !isPureBlueprintMode, basesMode, worldStreamingEnabled,
+              (repo?.files.count ?? 0) > Self.clusterAboveFiles else { return nil }
+        let atlas = worldAtlasForBuild
+        guard atlas.totalIslands > StreamingConfig.default.activateAboveIslands else { return nil }
+        let pinned = streamingPinnedIslands
+        if let cur = streamingSelection, cur.totalIslands == atlas.totalIslands {
+            let missingPinned = pinned.filter { atlas.byID[$0] != nil && !cur.activeIslands.contains($0) }
+            if missingPinned.isEmpty { return cur }
+        }
+        let cam = boardCamera
+        let focus = cam.map { SIMD2<Float>($0.target.x, $0.target.z) } ?? .zero
+        let dist = cam?.distance ?? 80
+        let next = WorldStreaming.select(atlas: atlas, focusXZ: focus, cameraDistance: dist,
+                                         previous: streamingSelection, pinned: pinned)
+        streamingSelection = next
+        return next
+    }
+
+    /// Called when the camera pans/zooms or jumps via Minimap: re-evaluates the 3-ring streaming window only when
+    /// the camera has moved past the hysteresis step (or `force == true`), swapping smoothly with no reveal replay.
+    func updateStreamingWindow(focusXZ: SIMD2<Float>, cameraDistance: Float, force: Bool = false) {
+        guard !isPureBlueprintMode, basesMode, worldStreamingEnabled,
+              (repo?.files.count ?? 0) > Self.clusterAboveFiles else {
+            if streamingSelection != nil { streamingSelection = nil }
+            return
+        }
+        let atlas = worldAtlasForBuild
+        guard atlas.totalIslands > StreamingConfig.default.activateAboveIslands else {
+            if streamingSelection != nil { streamingSelection = nil }
+            return
+        }
+        if !force, !WorldStreaming.shouldRestream(focusXZ: focusXZ, cameraDistance: cameraDistance,
+                                                  previous: streamingSelection) {
+            return
+        }
+        let next = WorldStreaming.select(atlas: atlas, focusXZ: focusXZ, cameraDistance: cameraDistance,
+                                         previous: streamingSelection, pinned: streamingPinnedIslands)
+        let changed = next?.activeIslands != streamingSelection?.activeIslands
+            || next?.horizonIslands != streamingSelection?.horizonIslands
+            || next?.macroOverviewOnly != streamingSelection?.macroOverviewOnly
+        if changed || streamingSelection == nil {
+            streamingSelection = next
+            animateNextReveal = false   // game-world streaming swaps cleanly without replaying assemble-in
+            sceneVersion += 1
+        }
+    }
+
+    /// Folder cluster paths the user has explicitly ungrouped (double-click or right-click → Ungroup).
+    @Published var ungroupedClusters: Set<String> = []
+    /// Cluster prefixes whose files have already been lazily parsed on demand in federation mode.
+    private var analyzedClusterPrefixes: Set<String> = []
+    private var clusterAnalysisTask: Task<Void, Never>?
+
+    /// Semantic Cluster Super-Shape config for the current build, or nil for small repos / Pure Blueprint mode.
+    var codeClusterConfigForBuild: CodeClusterConfig? {
+        guard !isPureBlueprintMode, basesMode, aggregateHugeRepos,
+              (repo?.files.count ?? 0) > Self.clusterAboveFiles else { return nil }
+        return CodeClusterConfig(ungroupedPaths: ungroupedClusters)
+    }
+
+    /// True if any cluster inside `islandID` is currently ungrouped.
+    func hasUngroupedClusters(inIsland islandID: String) -> Bool {
+        guard !ungroupedClusters.isEmpty else { return false }
+        let prefix = CodeClusterLayout.islandRootPrefix(for: islandID)
+        if prefix.isEmpty { return true }
+        return ungroupedClusters.contains { $0 == prefix || $0.hasPrefix(prefix + "/") }
+    }
+
+    /// Ungroup a Semantic Cluster Super-Shape (double-click or right-click → Ungroup):
+    /// - Large clusters (> 250 files with subfolders) subdivide one folder level deeper into sub-clusters.
+    /// - Leaf clusters (≤ 250 files) reveal individual files & functions, triggering lazy on-demand analysis
+    ///   for ONLY those files when in federation mode (keeping RAM flat on 16 GB Macs).
+    func ungroupCluster(path: String, island: String? = nil) {
+        ungroupedClusters.insert(path)
+        if let island { activePlateModule = island }
+        sceneVersion += 1
+        let shortName = path.hasSuffix("/·other") || path == "·other"
+            ? "other folders"
+            : (path as NSString).lastPathComponent
+        // Check whether this cluster is a leaf (reveals real files) so we lazily analyze only its files.
+        if usesStructuralPartition, !path.hasSuffix("/·other"), path != "·other" {
+            let matching = filesMatchingCluster(prefix: path)
+            let isLeaf = matching.count <= 250 || !matching.contains { f in
+                let clean = path.hasSuffix("/·files") ? String(path.dropLast("/·files".count)) : (path == "·root" ? "" : path)
+                let drop = clean.isEmpty ? 0 : (clean.count + 1)
+                return f.path.count > drop && f.path.dropFirst(drop).contains("/")
+            }
+            if isLeaf {
+                analyzeClusterOnDemand(prefix: path, files: matching)
+                flashInfo("Ungrouped “\(shortName)” (\(matching.count.formatted()) files) — right-click to regroup")
+                return
+            }
+        }
+        flashInfo("Subdivided “\(shortName)” — double-click a sub-cluster to drill deeper or right-click to regroup")
+    }
+
+    /// Regroup a single cluster (and any deeper ungrouped descendants) back into one Super-Shape.
+    func regroupCluster(path: String) {
+        let before = ungroupedClusters.count
+        ungroupedClusters = ungroupedClusters.filter { $0 != path && !$0.hasPrefix(path + "/") }
+        if ungroupedClusters.count != before {
+            sceneVersion += 1
+            flashInfo("Regrouped “\((path as NSString).lastPathComponent)”")
+        }
+    }
+
+    /// Regroup every ungrouped cluster (optionally scoped to one island) back into clean Super-Shapes.
+    func regroupAllClusters(inIsland islandID: String? = nil) {
+        guard !ungroupedClusters.isEmpty else { return }
+        if let islandID {
+            let prefix = CodeClusterLayout.islandRootPrefix(for: islandID)
+            if prefix.isEmpty {
+                ungroupedClusters.removeAll()
+            } else {
+                ungroupedClusters = ungroupedClusters.filter { $0 != prefix && !$0.hasPrefix(prefix + "/") }
+            }
+            flashInfo("Regrouped clusters on “\(islandDisplayName(islandID))”")
+        } else {
+            ungroupedClusters.removeAll()
+            flashInfo("Regrouped all clusters")
+        }
+        sceneVersion += 1
+    }
+
+    private func filesMatchingCluster(prefix: String) -> [FileEntry] {
+        guard let files = displayRepo?.files ?? repo?.files else { return [] }
+        if prefix == "·root" { return files.filter { !$0.path.contains("/") } }
+        if prefix.hasSuffix("/·files") {
+            let dir = String(prefix.dropLast("/·files".count))
+            let head = dir + "/"
+            return files.filter { $0.path.hasPrefix(head) && !$0.path.dropFirst(head.count).contains("/") }
+        }
+        let head = prefix + "/"
+        return files.filter { $0.path.hasPrefix(head) || $0.path == prefix }
+    }
+
+    /// Demand-driven M5 16 GB RAM analyzer: parses ONLY the files inside a newly ungrouped leaf cluster (capped to
+    /// 400 files) off the main actor, and evicts stale federation entries if the active cache exceeds 2,000 files.
+    private func analyzeClusterOnDemand(prefix: String, files: [FileEntry]) {
+        guard let r = repo, !analyzedClusterPrefixes.contains(prefix) else { return }
+        let subset = Array(files.prefix(400))
+        guard !subset.isEmpty else { return }
+        analyzedClusterPrefixes.insert(prefix)
+        let readRoot = contentRoot ?? r.root
+        let gen = loadGen
+        clusterAnalysisTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let model = self
+            var fns: [String: [FunctionSymbol]] = [:]
+            var imps: [String: [ImportSpec]] = [:]
+            var refs: [ExternalRef] = []
+            for f in subset {
+                if Task.isCancelled { return }
+                guard let content = SourceRead.content(fullPath: readRoot + "/" + f.path, bytes: f.bytes) else { continue }
+                let syms = FunctionExtractor.extract(path: f.path, content: content)
+                let im = ImportExtractor.extract(path: f.path, content: content)
+                if !syms.isEmpty {
+                    fns[f.path] = syms
+                    let masked = FunctionExtractor.maskedLines(content.components(separatedBy: "\n"), path: f.path)
+                    for s in syms {
+                        let lo = max(0, s.startLine - 1), hi = min(masked.count, s.endLine)
+                        if lo < hi { refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(masked[lo..<hi]))) }
+                    }
+                }
+                if !im.isEmpty { imps[f.path] = im }
+            }
+            let outFns = fns, outImps = imps, outRefs = refs
+            await MainActor.run {
+                guard let model, gen == model.loadGen else { return }
+                // Bounded memory budget on federations: evict closed-cluster entries if cache exceeds 2,000 files.
+                if model.usesStructuralPartition, model.functionsByFile.count + outFns.count > 2_000 {
+                    let activePrefixes = model.ungroupedClusters
+                    let keep: (String) -> Bool = { p in
+                        activePrefixes.contains { pre in
+                            let clean = pre.hasSuffix("/·files") ? String(pre.dropLast("/·files".count)) : (pre == "·root" ? "" : pre)
+                            return clean.isEmpty ? !p.contains("/") : (p == clean || p.hasPrefix(clean + "/"))
+                        }
+                    }
+                    model.functionsByFile = model.functionsByFile.filter { keep($0.key) }
+                    model.importsByFile = model.importsByFile.filter { keep($0.key) }
+                    model.analyzedClusterPrefixes = model.analyzedClusterPrefixes.intersection(activePrefixes)
+                }
+                for (k, v) in outFns { model.functionsByFile[k] = v }
+                for (k, v) in outImps { model.importsByFile[k] = v }
+                if !outRefs.isEmpty { model.externalRefs.append(contentsOf: outRefs) }
+                model.sceneVersion += 1
+            }
+        }
+    }
+
+    /// Whether the board is currently aggregating islands into District Overview because the repo is large.
     var autoAggregating: Bool {
-        basesMode && aggregateHugeRepos && (repo?.files.count ?? 0) > Self.aggregateAboveFiles
+        basesMode && aggregateHugeRepos && (repo?.files.count ?? 0) > Self.aggregateVisualAboveFiles
     }
     /// Islands explicitly opened while auto-aggregation is on (it inverts the meaning of the collapse verb:
     /// everything starts collapsed, so what the user records is what they EXPANDED).
     @Published private(set) var expandedBases: Set<String> = []
 
+    /// True when Code/Both mode is in aggregated District Overview with every code island collapsed and no group
+    /// offsets active — allows `ContentView` / `BoardViewport` / `BoardScene` to bypass 500k-file treemap and
+    /// per-file offset dictionaries completely (even in `Both` mode when Blueprint slabs exist in `slabZonesForBuild`).
+    var isAllCodeIslandsCollapsed: Bool {
+        !isPureBlueprintMode && autoAggregating && (expandedBases.isEmpty || !perFileLayoutReady)
+            && overlay.groups.allSatisfy { $0.dx == 0 && $0.dz == 0 && $0.scatter == 0 }
+    }
+
+    private var collapsedCentersMemo = KeyedMemo<PartitionKey, [String: SIMD2<Float>]>()
+    /// O(islands)-memory district centers for aggregated District Overview, memoized on `PartitionKey`.
+    var collapsedBaseCentersForBuild: [String: SIMD2<Float>] {
+        guard isAllCodeIslandsCollapsed else { return [:] }
+        let key = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
+        var centers = collapsedCentersMemo.value(for: key) {
+            BoardLayout.baseIslandCenters(repo: displayRepo, baseByFile: effectivePartition.keyByFile)
+        }
+        if !overlay.plateOffsets.isEmpty {
+            for (id, off) in overlay.plateOffsets where centers[id] != nil {
+                centers[id]! += SIMD2<Float>(off.x, off.z)
+            }
+        }
+        return centers
+    }
+
     /// The collapsed set fed to the build (empty unless basesMode, so it's inert in every other layout).
     var collapsedBasesForBuild: Set<String> {
         guard basesMode else { return [] }
         guard autoAggregating else { return collapsedBases }
-        // Keys must come from the EFFECTIVE partition, not `basePartition`: the build tests
-        // `collapsedBases.contains(baseOf[file])` and `baseOf` is `effectivePartition.keyByFile`. With any
-        // user slab in play the two key spaces diverge, and collapsing base ids would silently miss every
-        // slab — the island would keep emitting one glyph per file, which is exactly what aggregation is for.
-        return Set(effectivePartition.keyByFile.values).subtracting(expandedBases)
+        // O(islands) instead of scanning 500k `effectivePartition.keyByFile.values` on the main thread every rebuild!
+        var all = Set(basePartition.bases.map(\.id))
+        for s in overlay.slabs where s.enabled { all.insert(s.id) }
+        return perFileLayoutReady ? all.subtracting(expandedBases) : all   // an island opens once its files have places
     }
 
     // Skip directories: drop a dir's files from the board / graph / clustering (e.g. non-code dirs that would
@@ -1341,9 +1694,10 @@ final class AppModel: ObservableObject {
     /// name asc.
     func skippableDirs() -> [(dir: String, files: Int, excluded: Bool)] {
         guard let repo else { return overlay.excludedDirs.sorted().map { (dir: $0, files: 0, excluded: true) } }
-        var counts: [String: Int] = [:]
-        for f in repo.files where f.path.contains("/") {
-            counts[String(f.path.prefix(while: { $0 != "/" })), default: 0] += 1
+        var counts = topFolderCountsMemo.value(at: repoVersion) {
+            var c: [String: Int] = [:]
+            for f in repo.files where f.path.contains("/") { c[String(f.path.prefix(while: { $0 != "/" })), default: 0] += 1 }
+            return c
         }
         for ex in overlay.excludedDirs where counts[ex] == nil {   // a deeper dir skipped from a base row
             counts[ex] = repo.files.filter { $0.path == ex || $0.path.hasPrefix(ex + "/") }.count
@@ -1490,7 +1844,7 @@ final class AppModel: ObservableObject {
     func isIslandKey(_ key: String) -> Bool {
         if let cid = BlueprintProjection.containerID(ofKey: key) { return blueprint?.container(cid) != nil }
         if key.isSlabKey { return overlay.slabs.contains { $0.id == key } }
-        if basesMode, key.hasPrefix("base:") { return effectivePartition.keyByFile.values.contains(key) || basePartition.bases.contains { $0.id == key } }
+        if basesMode, key.hasPrefix("base:") { return basePartition.bases.contains { $0.id == key } || onBoardIslandKeys.contains(key) }
         return (displayRepo ?? repo)?.files.contains { ParadigmClassifier.module(of: $0.path) == key } ?? false
     }
     /// Whether any island was moved or turned — a base nudged, a slab placed, a plate tumbled. What Reset Plates undoes,
@@ -1578,7 +1932,7 @@ final class AppModel: ObservableObject {
               seed.includedDirs == overlay.includedDirs, seed.noiseDisplay == noiseDisplay else { return false }
         let key = layoutInputs
         displayRepoMemo.seed(key, seed.displayRepo)
-        globalTreemapMemo.seed(key, seed.globalTreemap)
+        if let gt = seed.globalTreemap { globalTreemapMemo.seed(key, gt) }
         if usesStructuralPartition { structuralMemo.seed(key, seed.structural) }
         guard seed.opened == openedFolders else { return true }   // the folder partition is adopted; the opened one recomputes
         if usesStructuralPartition { federationPartitionMemo.seed(federationKey, seed.partition) }
@@ -1999,6 +2353,7 @@ final class AppModel: ObservableObject {
         let included = skips?.included ?? []
         let noise = noiseDisplay
         let islands = basesMode && !galaxyMode
+        let skipPerFile = aggregateHugeRepos && islands
         let opened = switchingRepo ? [] : openedFolders   // a different repo starts with no folder opened
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self   // captured once as a `let`, so the progress closure stays @Sendable
@@ -2027,7 +2382,8 @@ final class AppModel: ObservableObject {
             var seed: LayoutSeed?
             if let model = r?.model, model.files.count > threshold, !Task.isCancelled {
                 seed = LayoutSeed.build(repo: model, excludedDirs: excluded, includedDirs: included,
-                                        noiseDisplay: noise, islands: islands, opened: opened)
+                                        noiseDisplay: noise, islands: islands, opened: opened,
+                                        skipPerFileLayout: skipPerFile)
             }
             await self?.finishLoading(r, root: root, gen: gen, interactive: interactive, seed: seed)
         }
@@ -2804,6 +3160,7 @@ final class AppModel: ObservableObject {
         if let root = repo?.root { AppEvents.shared.post("Closed \((root as NSString).lastPathComponent)", tag: "repoClosed") }
         stopWatching()
         analysisTask?.cancel()
+        clusterAnalysisTask?.cancel()
         loadGen += 1            // supersede EVERY in-flight load/analysis/incremental-apply: task cancel is
         buildProgress = nil    // cooperative and finishLoading runs regardless, so a late commit would reopen
         cancelPendingRename()   // a preview from THIS repo must never be applicable in the next one
@@ -2815,7 +3172,7 @@ final class AppModel: ObservableObject {
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
-        commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
+        commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; ungroupedClusters = []; analyzedClusterPrefixes = []; streamingSelection = nil; islandClusterCache.removeAll(); islandClusterCachePartition = nil; userExplicitBlueprintLayer = false; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         skeleton = nil
         leaveAllIslands()
         openedFolders = []
@@ -3068,9 +3425,16 @@ final class AppModel: ObservableObject {
     /// centre, a base nudges plateOffsets — both carry the island's file glyphs. nil if the pick isn't an island
     /// plate; distinct from dragging a file GLYPH (which moves files between islands).
     func islandPlateUnder(_ target: HoverTarget?) -> String? {
-        guard basesMode, let target, case .base(let id) = target else { return nil }
+        guard basesMode, let target else { return nil }
+        let id: String
+        switch target {
+        case .base(let bid):                     id = bid
+        case .cluster(let island, _, _, _, _, _): id = island   // dragging a Super-Shape building grabs its host island slab!
+        default:                                 return nil
+        }
         if let cid = BlueprintProjection.containerID(ofKey: id), blueprint?.container(cid) != nil { return id }
         if id.isSlabKey { return overlay.slabs.contains(where: { $0.id == id }) ? id : nil }   // a user slab
+        if worldAtlasForBuild.byID[id] != nil { return id }                                    // O(1) streamed atlas hit
         return basePartition.bases.contains(where: { $0.id == id }) ? id : nil                 // an auto-base island
     }
     /// The island key a pick lands on (a base id or a slab id), for the drag-drop drop target. nil for non-island
@@ -3081,6 +3445,7 @@ final class AppModel: ObservableObject {
         case .base(let id):     return id                                    // an island slab (base OR user slab)
         case .file(let p):      return effectivePartition.keyByFile[p]        // the island that file sits on
         case .function(let f):  return effectivePartition.keyByFile[f.filePath]
+        case .cluster(let island, _, _, _, _, _): return island
         case .package, .channel: return nil
         }
     }
@@ -3189,12 +3554,15 @@ final class AppModel: ObservableObject {
         // The analysis feeds the offsets only through: the galaxy placement (functions + I/O refs), coupling-aware
         // islands (`cluster` over the graph — a federation's structural islands do not read it), and slab RULES
         // (matched against the graph). Elsewhere a new analysis leaves every offset where it was.
+        let activeSlabs = basesMode
+            ? (isPureCodeMode ? overlay.slabs.filter { $0.blueprintNode == nil } : overlay.slabs)
+            : []
         let readsAnalysis = galaxyMode || (basesMode && (!usesStructuralPartition
-            || overlay.slabs.contains { $0.enabled && !($0.rule?.isEmpty ?? true) }))
+            || activeSlabs.contains { $0.enabled && !($0.rule?.isEmpty ?? true) }))
         return ModeOffsetsKey(inputs: layoutInputs, opened: usesStructuralPartition ? openedFolders : [],
                               analysis: readsAnalysis ? analysisVersion : 0,
                               galaxy: galaxyMode, bases: basesMode, plates: platesEnabled,
-                              slabs: basesMode ? overlay.slabs : [], basePins: basesMode ? overlay.basePins : [:],
+                              slabs: activeSlabs, basePins: basesMode ? overlay.basePins : [:],
                               slabZones: basesMode ? slabZonesForBuild : [:])
     }
     private var modeOffsets: [String: SIMD2<Float>]? {
@@ -3207,6 +3575,49 @@ final class AppModel: ObservableObject {
                     : (platesEnabled ? BoardLayout.plateFileOffsets(repo: displayRepo, centers: treeCenters) : nil)
         }
     }
+    // The per-file layout of an aggregated huge repo (Show all on Chromium: 506,924 files). Opening an island needs every
+    // file's place — the repo-wide treemap and the island offsets — and computed on the main actor, inside SwiftUI's
+    // body, that was a ~1.2 s freeze on the first open (sampled live: GlobalTreemap.init 0.5 s + baseFileOffsets
+    // 0.43 s). It is computed OFF the main actor instead, as soon as the board is aggregated; an island opened before
+    // it lands opens the moment it does. Ordinary repos never wait: their layout comes with the load.
+    private var perFileLayoutWarmKey: ModeOffsetsKey?
+    private var perFileLayoutWarmTask: Task<Void, Never>?
+    /// Whether islands can open without the main actor laying out the whole repo.
+    /// Above this many files the per-file layout is made off the main actor (it costs ~1.8 µs a file: 0.93 s on Show all
+    /// Chromium, ~0.18 s here); below it an island opens synchronously, as it always did.
+    nonisolated static let asyncLayoutAboveFiles = 100_000
+    var perFileLayoutReady: Bool {
+        guard autoAggregating, !galaxyMode, (displayRepo?.files.count ?? 0) > Self.asyncLayoutAboveFiles else { return true }
+        if modeOffsetsMemo.peek(modeOffsetsKey) != nil, globalTreemapMemo.peek(layoutInputs) != nil { return true }
+        warmPerFileLayout()
+        return false
+    }
+    /// Starts (once per layout) the off-main computation of the treemap and the island offsets.
+    func warmPerFileLayout() {
+        guard autoAggregating, basesMode, !galaxyMode, let repo = displayRepo else { return }
+        let key = modeOffsetsKey
+        guard perFileLayoutWarmKey != key else { return }   // this layout is already being made
+        perFileLayoutWarmTask?.cancel()
+        perFileLayoutWarmKey = key
+        let inputs = layoutInputs, byFile = effectivePartition.keyByFile, zones = slabZonesForBuild
+        let haveTree = globalTreemapMemo.peek(inputs).flatMap { $0 }
+        perFileLayoutWarmTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let model = self   // captured once as a `let` (Swift 6: no captured var in concurrent code)
+            let tree = haveTree ?? GlobalTreemap(repo: repo)
+            if Task.isCancelled { return }
+            let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: byFile, slabZones: zones, centers: tree.centers)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                guard let m = model, let k = m.perFileLayoutWarmKey else { return }
+                m.perFileLayoutWarmKey = nil
+                guard m.modeOffsetsKey == k, m.layoutInputs == inputs else { m.warmPerFileLayout(); return }   // moved on: warm the new one
+                m.globalTreemapMemo.seed(inputs, tree)
+                m.modeOffsetsMemo.seed(k, offsets)
+                if !m.expandedBases.isEmpty { m.sceneVersion += 1 }   // the islands waiting to open, open
+            }
+        }
+    }
+
     func memberFileOffsets() -> [String: SIMD2<Float>] {
         // Memoize by sceneVersion (offsets only change when the overlay bumps it) — `ContentView.body`
         // re-runs on many unrelated @Published changes, and the scatter path rebuilds the whole treemap.
@@ -3259,7 +3670,9 @@ final class AppModel: ObservableObject {
     /// core grounded and I/O edge high; grid plates = terraced by index). Read alongside memberFileOffsets
     /// and fed to BoardScene. Layout-only, memoized by sceneVersion; empty unless plates/galaxy is on.
     func memberFileElevations() -> [String: Float] {
-        elevationMemo.value(at: sceneVersion) {
+        // Fast aggregated / streamed path uses `plateElevationsForBuild` (O(moved plates)) instead of scanning 500k files.
+        if isAllCodeIslandsCollapsed { return [:] }
+        return elevationMemo.value(at: sceneVersion) {
             var elev: [String: Float] = [:]
             // Island mode (C2, QA2-07): each island — base or slab — at its own height; its plate rises with its files
             // (BoardScene takes a plate's height from its files). No island rose here before.
@@ -3449,6 +3862,7 @@ final class AppModel: ObservableObject {
             case .file(let p):          activePlateModule = ParadigmClassifier.module(of: p)
             case .function(let f):      activePlateModule = ParadigmClassifier.module(of: f.filePath)
             case .package(let m, _, _): activePlateModule = m
+            case .cluster(let island, _, _, _, _, _): activePlateModule = island
             case .channel, .base:       break
             }
         } else { activePlateModule = nil }
@@ -3465,6 +3879,7 @@ final class AppModel: ObservableObject {
         case .package(let m, _, _):  selectedFocusID = "pkg:\(m)"
         case .channel(let c):        selectedFocusID = "ch:\(c.rawValue)"
         case .base(let id):          selectedFocusID = id     // unreachable (handled above); keeps the switch exhaustive
+        case .cluster(let i, let p, _, _, _, _): selectedFocusID = NodeID.cluster(island: i, path: p)
         }
     }
 
@@ -3481,9 +3896,13 @@ final class AppModel: ObservableObject {
             selectedPath = p; selectedFunction = nil; selectedFocusID = p; rightTab = .code
         }
     }
-    /// Open a board pick in Code (double-click) — keeps it the sole selection but jumps to its source.
+    /// Open a board pick in Code (double-click) — or, on a Semantic Cluster Super-Shape, ungroup/subdivide it in place.
     func openInCode(_ target: HoverTarget?) {
         guard let target else { return }
+        if case .cluster(let island, let path, _, _, _, _) = target {
+            ungroupCluster(path: path, island: island)
+            return
+        }
         selectPicked(target, additive: false)
         switch target { case .function, .file: rightTab = .code; default: break }
     }
@@ -3583,9 +4002,9 @@ final class AppModel: ObservableObject {
         animateNextReveal = true   // a real load animates the assemble-in (watch updates won't)
         skeleton = nil   // the real board replaces the Tier 0 preview
         leaveAllIslands()   // entered islands belong to the repo being replaced
-        if repo?.root != r.root { openedFolders = [] }   // opened folders are per repo
+        if repo?.root != r.root { openedFolders = []; ungroupedClusters = []; analyzedClusterPrefixes = []; streamingSelection = nil; islandClusterCache.removeAll(); islandClusterCachePartition = nil; clusterAnalysisTask?.cancel() }   // opened folders & clusters are per repo
         repo = r
-        tree = seed.flatMap { $0.files == r.files ? $0.tree : nil } ?? FileTree.build(from: r.files)
+        tree = seed.flatMap { $0.files == r.files ? $0.tree : nil } ?? FileTree.buildForUI(from: r.files)
         selectedPath = nil
         selectedFunction = nil
         selectedFocusID = nil
@@ -3621,6 +4040,15 @@ final class AppModel: ObservableObject {
         // list is still the one they were resolved for (`seedFederationLinks`).
         let linkKey = federationKey
         let federation = usesStructuralPartition
+        // M5 16 GB RAM budget: on federations (> 60k files, e.g. 507k-file Chromium) running in Semantic Cluster
+        // Super-Shape mode, skip eager whole-repo parsing at startup (which would parse 3M+ functions and spike RAM
+        // by 2–5 GB). Files and functions are analyzed lazily on demand the moment the user ungroups a leaf cluster
+        // (or if the user explicitly triggers Reanalyze / disables auto-aggregation).
+        if federation, autoAggregating, !freshOnly {
+            buildProgress = nil
+            if live { clearLandedBlueprintBuilding() }
+            return
+        }
         let islands = federation ? federationPartitionMemo.peek(linkKey) : nil
         let linkExcluded = overlay.excludedDirs, linkIncluded = overlay.includedDirs, linkOpened = openedFolders
         /// Off the main actor: the links for `imports`, over the cached islands — or, when none are cached (a load
@@ -3758,7 +4186,8 @@ final class AppModel: ObservableObject {
             let newRepo = RepoModel(root: root, files: current)
             let seed: LayoutSeed? = current.count > seedThreshold && !Task.isCancelled
                 ? LayoutSeed.build(repo: newRepo, excludedDirs: seedExcluded, includedDirs: seedIncluded,
-                                   noiseDisplay: seedNoise, islands: seedIslands, opened: seedOpened)
+                                   noiseDisplay: seedNoise, islands: seedIslands, opened: seedOpened,
+                                   skipPerFileLayout: seedIslands)
                 : nil
 
             // Fallback: branch switch / ignore change, a burst too large to patch cheaply, or a batch that
@@ -3771,7 +4200,7 @@ final class AppModel: ObservableObject {
                     guard gen == self.loadGen else { return }
                     let fresh = newRepo
                     self.repo = fresh
-                    self.tree = seed?.tree ?? FileTree.build(from: fresh.files)
+                    self.tree = seed?.tree ?? FileTree.buildForUI(from: fresh.files)
                     if let seed { self.adoptLayoutSeed(seed, for: fresh) }
                     self.pruneSelection(toFiles: currentPaths)
                     self.lastChangedFiles = Array(added.union(modified))   // little devs visit the changed files
@@ -3798,7 +4227,7 @@ final class AppModel: ObservableObject {
             let applied = await MainActor.run { () -> Bool in
                 guard gen == self.loadGen else { return false }
                 self.repo = newRepo
-                self.tree = seed?.tree ?? FileTree.build(from: current)
+                self.tree = seed?.tree ?? FileTree.buildForUI(from: current)
                 self.functionsByFile = result.functionsByFile
                 self.importsByFile = result.importsByFile
                 self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)

@@ -70,7 +70,14 @@ struct BoardViewport: NSViewRepresentable {
             let ctx = try MetalContext(device: device, colorPixelFormat: hdr, depthPixelFormat: depth)
             let renderer = try Renderer(context: ctx, camera: camera)
             AppModel.shared.boardRenderProxy = renderer   // MCP capture_scene/camera_frame + File ▸ Export
-            renderer.onCameraPoseChanged = { AppModel.shared.cameraClock.bump() }
+            renderer.onCameraPoseChanged = { [weak cam = camera] in
+                let m = AppModel.shared
+                m.cameraClock.bump()
+                if let cam, m.worldStreamingEnabled {
+                    m.updateStreamingWindow(focusXZ: SIMD2<Float>(cam.target.x, cam.target.z),
+                                            cameraDistance: cam.distance)
+                }
+            }
             // Atlas-label flip: cartographic island names reorient 180° when the camera crosses to the far
             // side of the world, so they never read upside-down (user captions + sprays are PAINT and stay
             // put). Hysteresis (±0.05 on the side-on cosine) so orbiting along the boundary can't flap; a
@@ -146,6 +153,7 @@ struct BoardViewport: NSViewRepresentable {
                     case .base(let id):     name = AppModel.shared.islandDisplayName(id)
                     case .package(let m, _, _): name = m
                     case .channel(let c):   name = c.rawValue
+                    case .cluster(_, let p, _, _, _, _): name = (p as NSString).lastPathComponent
                     }
                     AppModel.shared.flashInfo("Selected \(name) (\(idx + 1)/\(stack.count) in this stack) — click again for the one behind")
                 }
@@ -167,9 +175,12 @@ struct BoardViewport: NSViewRepresentable {
                 if let info = renderer?.hoverInfo(origin: origin, dir: dir, viewSize: size) {
                     renderer?.setHover(id: NodeID.of(info.target))   // instant rim on what's under the cursor
                     hover(info.target, info.point)
+                    let m = AppModel.shared
+                    return m.moveFilesMode ? m.pickArmsFileDrag(info.target) : (m.islandPlateUnder(info.target) != nil)
                 } else {
                     renderer?.setHover(id: nil)
                     hover(nil, .zero)
+                    return false
                 }
             }
             view.onHoverExit = { [weak renderer] in renderer?.setHover(id: nil); hover(nil, .zero) }
@@ -942,6 +953,27 @@ struct BoardViewport: NSViewRepresentable {
         let platesActive = m.platesEnabled || m.galaxyMode || m.basesMode   // islands are plates too (shape/move/reset)
         let menu = NSMenu()
 
+        // Dedicated contextual commands when right-clicking a Semantic Cluster Super-Shape.
+        if case .cluster(let island, let path, let count, _, let role, let canSubdivide) = target {
+            let shortName = path.hasSuffix("/·other") || path == "·other" ? "Other Subsystems" : (path as NSString).lastPathComponent
+            let header = menu.addItem(withTitle: "Cluster “\(shortName)” · \(role) (\(count.formatted()) files)", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            let verb = canSubdivide
+                ? "Ungroup “\(shortName)” into Sub-Clusters"
+                : "Ungroup “\(shortName)” into Files (\(count.formatted()))"
+            menu.addItem(ClosureMenuItem(verb) { m.ungroupCluster(path: path, island: island) })
+            menu.addItem(ClosureMenuItem("Focus Island “\(m.islandDisplayName(island))”") { m.focusPlate(island) })
+            if m.hasUngroupedClusters(inIsland: island) {
+                menu.addItem(ClosureMenuItem("Regroup Clusters on “\(m.islandDisplayName(island))”") {
+                    m.regroupAllClusters(inIsland: island)
+                })
+            }
+            if !m.ungroupedClusters.isEmpty {
+                menu.addItem(ClosureMenuItem("Regroup All Clusters") { m.regroupAllClusters() })
+            }
+            menu.addItem(.separator())
+        }
+
         // The plate (module) under the cursor → plate actions.
         var module: String?
         if platesActive, let t = target {
@@ -950,6 +982,7 @@ struct BoardViewport: NSViewRepresentable {
             case .function(let f):       module = m.baseKeyByFile[f.filePath] ?? ParadigmClassifier.module(of: f.filePath)
             case .package(let mod, _, _): module = mod
             case .base(let id):          module = id          // bases layout: the plate key IS the base id
+            case .cluster(let island, _, _, _, _, _): module = island
             case .channel:               break
             }
         }
@@ -1114,6 +1147,20 @@ struct BoardViewport: NSViewRepresentable {
             let header = menu.addItem(withTitle: "Plate “\(m.islandDisplayName(mod))”", action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.focusPlate(mod) })
+            if m.basesMode {
+                let isCollapsed = m.collapsedBasesForBuild.contains(mod)
+                menu.addItem(ClosureMenuItem(isCollapsed ? "Expand Island (Show Files)" : "Collapse Island (District Overview)") {
+                    m.setBaseCollapsed(mod, !isCollapsed)
+                })
+                if m.hasUngroupedClusters(inIsland: mod) {
+                    menu.addItem(ClosureMenuItem("Regroup Clusters on “\(m.islandDisplayName(mod))”") {
+                        m.regroupAllClusters(inIsland: mod)
+                    })
+                }
+                if !m.ungroupedClusters.isEmpty {
+                    menu.addItem(ClosureMenuItem("Regroup All Clusters") { m.regroupAllClusters() })
+                }
+            }
             menu.addItem(ClosureMenuItem("Move / rotate (drag moves · ⌥-drag spins)") { m.activePlateModule = mod; m.moveMode = true })
             let shape = NSMenuItem(title: "Foundation shape", action: nil, keyEquivalent: "")
             let sub = NSMenu()
@@ -1353,24 +1400,31 @@ struct BoardViewport: NSViewRepresentable {
         // edit only after the board settles (~the build time) rather than synchronously.
         let m = AppModel.shared
         let pureBP = m.isPureBlueprintMode
-        // In pure Architecture (`Blueprint`) mode, isolate the board completely from raw code files, functions,
-        // underground package resistors, sky beacons, and code-dependency webs so only C4 containers, architectural
-        // archetypes (solid if built, ghost if planned), and blueprint wires render.
-        let buildRepo = pureBP ? RepoModel(root: repo.root, files: []) : repo
+        let allCollapsed = m.isAllCodeIslandsCollapsed
+        let clusterCfg = pureBP ? nil : m.codeClusterConfigForBuild
+        let streamSel = pureBP ? nil : m.streamingSelectionForBuild()
+        let useStreamFast = !pureBP && allCollapsed && streamSel != nil
+        let streamAtlas = useStreamFast ? m.worldAtlasForBuild : nil
+        let preClusters = (useStreamFast && clusterCfg != nil && streamSel != nil)
+            ? m.precomputedClustersForBuild(activeIslands: streamSel!.activeIslands)
+            : nil
+        let hasUngrouped = !(clusterCfg?.ungroupedPaths.isEmpty ?? true)
+        // In pure Architecture (`Blueprint`) mode OR O(islands) streamed overview, avoid copying/scanning 507k raw files.
+        let buildRepo = (pureBP || useStreamFast) ? RepoModel(root: repo.root, files: []) : repo
         var request = BoardBuildRequest(
             repo: buildRepo,
-            functionsByFile: pureBP ? [:] : functionsByFile,
-            importsByFile: pureBP ? [:] : importsByFile,
-            callEdges: pureBP ? [] : callEdges,
-            externalRefs: pureBP ? [] : externalRefs,
-            legend: legend, offsets: pureBP ? [:] : offsets, visibleTiers: visibleTiers,
+            functionsByFile: (pureBP || (allCollapsed && !hasUngrouped)) ? [:] : functionsByFile,
+            importsByFile: (pureBP || allCollapsed) ? [:] : importsByFile,
+            callEdges: (pureBP || allCollapsed) ? [] : callEdges,
+            externalRefs: (pureBP || allCollapsed) ? [] : externalRefs,
+            legend: legend, offsets: (pureBP || allCollapsed) ? [:] : offsets, visibleTiers: visibleTiers,
             paradigmHue: paradigmHue, platesActive: platesOn,
-            elevations: pureBP ? [:] : m.memberFileElevations(),
+            elevations: (pureBP || allCollapsed) ? [:] : m.memberFileElevations(),
             plateShape: m.plateShape, plateShapes: m.plateShapes,
             plateColors: m.slabColorsForBuild, plateCaptions: m.plateCaptionsForBuild,
             plateAutoCaptions: m.plateAutoCaptionsForBuild,
             plateSubcaptions: m.plateSubcaptionsForBuild,
-            slabZones: m.slabZonesForBuild, baseOf: pureBP ? [:] : m.baseKeyByFile,
+            slabZones: m.slabZonesForBuild, baseOf: (pureBP || useStreamFast) ? [:] : m.baseKeyByFile,
             baseLinks: pureBP ? [] : m.baseLinksForBuild,
             linkVerdicts: pureBP ? [:] : m.islandLinkVerdicts(),
             hiddenIslands: m.hiddenIslandsForBuild,
@@ -1378,14 +1432,21 @@ struct BoardViewport: NSViewRepresentable {
             hubBases: pureBP ? [] : m.hubBasesForBuild, dimmedBases: pureBP ? [] : m.dimmedBasesForBuild,
             focusedModule: platesOn ? m.activePlateModule : nil,
             rotations: m.plateRotations, mode: viewMode,
-            globalTreemap: pureBP ? nil : m.globalTreemap)   // the same once-per-file-list treemap the offsets used
+            globalTreemap: (pureBP || allCollapsed) ? nil : m.globalTreemap,   // the same once-per-file-list treemap the offsets used
+            precomputedClassifications: (pureBP || allCollapsed) ? nil : m.classifications,
+            collapsedPlateCenters: allCollapsed ? m.collapsedBaseCentersForBuild : [:],
+            clusterConfig: clusterCfg,
+            streamingSelection: streamSel,
+            streamedAtlas: streamAtlas,
+            precomputedClusters: preClusters,
+            plateElevations: m.plateElevationsForBuild)
         request.waterNames = AppModel.shared.waterNames   // names pills by default; lettering on the water when asked (B2)
         request.blueprintShells = AppModel.shared.blueprintShellsForBuild   // planned parts with no code yet: ghosts (R2)
         request.blueprintPlatforms = AppModel.shared.blueprintPlatformsForBuild   // high-level architectural districts (C4 L1/L2)
-        if pureBP {
-            // Pure Blueprint mode builds only architectural shells + C4 platforms (0 raw code files → <1 ms).
-            // Running synchronously eliminates async round-trip latency and guarantees outlines/wires/handles
-            // never tear ahead of the 3D Metal meshes on Overview ↔ Detailed or piece edits.
+        if pureBP || useStreamFast {
+            // Pure Blueprint AND O(islands) Game-World Streamed builds touch ~34 slabs + ~120 cached clusters (< 1 ms).
+            // Running synchronously eliminates cancelled mid-pan builds (empty void frames), snap-back on slab drag,
+            // and labels sticking behind after releasing a dragged island.
             coord.buildingVersion = -1
             coord.pendingBoard = nil; coord.pendingBoardVersion = -1
             coord.appliedVersion = v
@@ -1466,12 +1527,25 @@ struct BoardViewport: NSViewRepresentable {
         }
         coord.linksBySelectable = board.linksBySelectable
         coord.fileFaces = board.fileFaces
-        // Feed the minimap the rebuilt geography (guarded — most rebuilds don't move islands).
-        let isles = board.plateBounds.map { MinimapIsland(key: $0.key, rect: $0.value) }.sorted { $0.key < $1.key }
+        // Feed the minimap the full geography: when spatial streaming is active, source all islands from the
+        // permanent World Atlas so culled Zone 2 districts stay visible and clickable for instant minimap jumps.
+        let isles: [MinimapIsland]
+        if AppModel.shared.streamingSelection != nil {
+            let atlas = AppModel.shared.worldAtlasForBuild
+            var byKey = Dictionary(uniqueKeysWithValues: atlas.entries.map { ($0.id, $0.rect) })
+            for (k, r) in board.plateBounds where byKey[k] == nil { byKey[k] = r }
+            isles = byKey.map { MinimapIsland(key: $0.key, rect: $0.value) }.sorted { $0.key < $1.key }
+            if let cam = coord.camera { cam.sceneRadius = max(cam.sceneRadius, atlas.worldRadius) }
+        } else {
+            isles = board.plateBounds.map { MinimapIsland(key: $0.key, rect: $0.value) }.sorted { $0.key < $1.key }
+        }
         if AppModel.shared.minimapIslands != isles { AppModel.shared.minimapIslands = isles }
         // What the board names without hovering (QA-06): container headers first, then each island, then code landmarks.
+        // When spatial streaming is active, label ONLY active Zone 0 islands (plus Blueprint parts) so 20 distant
+        // horizon discs don't flood the viewport with overlapping pills or slow down 60 Hz SwiftUI layout.
+        let allowedLabelKeys: Set<String>? = AppModel.shared.streamingSelection?.activeIslands
         let names = AppModel.shared.blueprintContainerLabelAnchors
-            + BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo())
+            + BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo(), allowedKeys: allowedLabelKeys)
             + BoardLabels.anchors(from: board)
         if AppModel.shared.boardLabelAnchors != names { AppModel.shared.boardLabelAnchors = names }
         let plates = BoardLabels.plates(from: board)

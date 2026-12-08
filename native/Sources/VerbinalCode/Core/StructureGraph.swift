@@ -20,15 +20,17 @@ enum NodeID {
     static func function(_ symbolID: String) -> String { "fn:\(symbolID)" }
     static func module(_ module: String) -> String { "pkg:\(module)" }
     static func channel(_ c: ExternalChannel) -> String { "ch:\(c.rawValue)" }
+    static func cluster(island: String, path: String) -> String { "cluster:\(island)|\(path)" }
 
     /// The canonical id for a `HoverTarget` (so a board pick speaks the same language as the graph).
     static func of(_ target: HoverTarget) -> String {
         switch target {
-        case .function(let f):       return function(f.id)
-        case .file(let p):           return file(p)
-        case .package(let m, _, _):  return module(m)
-        case .channel(let c):        return channel(c)
-        case .base(let id):          return id          // base ids are already canonical ("base:…")
+        case .function(let f):                  return function(f.id)
+        case .file(let p):                      return file(p)
+        case .package(let m, _, _):             return module(m)
+        case .channel(let c):                   return channel(c)
+        case .base(let id):                     return id          // base ids are already canonical ("base:…")
+        case .cluster(let i, let p, _, _, _, _): return cluster(island: i, path: p)
         }
     }
 

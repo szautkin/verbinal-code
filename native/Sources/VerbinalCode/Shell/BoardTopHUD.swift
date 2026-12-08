@@ -22,6 +22,7 @@ struct BoardTopHUD: View {
     var body: some View {
         VStack(spacing: Self.spacing) {
             BoardStatusPills(model: model)
+            WorldStreamingPill(model: model)   // Game-world spatial streaming indicator & toggle
             HiddenIslandsPill(model: model)   // C5: a board with things missing says so, and one click shows them
             AgentActivitySnackbar()
             if let info = model.mcpInfo {
@@ -149,5 +150,53 @@ struct HiddenIslandsPill: View {
         guard slabsOnly else { return "\(plural(count, "island")) hidden (\(plural(files, "file")))" }
         guard let shown else { return "Slabs only · \(plural(count, "island")) hidden (\(plural(files, "file")))" }
         return "Slabs only · \(plural(shown.slabs, "slab")) (\(plural(shown.files, "file"))) · \(count) hidden (\(plural(files, "file")))"
+    }
+}
+
+/// Game-world spatial streaming status pill: shows how many nearby districts are actively streamed vs total in the
+/// World Atlas, with a one-click toggle between `Nearby` streaming and `Show all`.
+struct WorldStreamingPill: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let accent = Color(red: 0.34, green: 0.92, blue: 0.82)
+        if let stream = model.streamingSelection {
+            Button { model.worldStreamingEnabled = false } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "scope")
+                    Text(stream.macroOverviewOnly
+                         ? "Horizon overview · \(stream.horizonIslands.count) / \(stream.totalIslands) districts"
+                         : "Nearby · \(stream.activeIslands.count) active · \(stream.horizonIslands.count) horizon / \(stream.totalIslands)")
+                    Text("Show all").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(accent)
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(.black.opacity(0.55), in: Capsule())
+                .overlay(Capsule().strokeBorder(accent.opacity(0.45)))
+            }
+            .buttonStyle(.plain)
+            .help("Game-world streaming renders only nearby slabs for 60–120 FPS — pan or click the Minimap to travel, or click to render all districts")
+            .transition(.opacity)
+        } else if !model.worldStreamingEnabled, !model.isPureBlueprintMode, model.basesMode,
+                  (model.repo?.files.count ?? 0) > AppModel.clusterAboveFiles,
+                  model.worldAtlasForBuild.totalIslands > StreamingConfig.default.activateAboveIslands {
+            let total = model.worldAtlasForBuild.totalIslands
+            Button { model.worldStreamingEnabled = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "globe")
+                    Text("All \(total) districts rendered")
+                    Text("Stream nearby").foregroundStyle(accent)
+                }
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(.black.opacity(0.55), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.22)))
+            }
+            .buttonStyle(.plain)
+            .help("Re-enable game-world proximity streaming (renders only the closest slabs around the camera)")
+            .transition(.opacity)
+        }
     }
 }

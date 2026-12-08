@@ -115,27 +115,39 @@ enum BoardScene {
         let board = Glossary.boardSize
         let depth = Glossary.undergroundDepth
         let boardRect = Rect(x: -board / 2, z: -board / 2, w: board, d: board)
-        let (fileCells, dirRegions) = r.globalTreemap.flatMap { $0.matches(r.repo) ? ($0.cells, $0.regions) : nil }
-            ?? TreemapLayout.compute(files: r.repo.files, rect: boardRect)
+        let atlasFast = r.streamedAtlas != nil && r.platesActive
+        let allFilesCollapsed = atlasFast || (!r.collapsedBases.isEmpty && !r.repo.files.isEmpty
+            && r.repo.files.allSatisfy { r.baseOf[$0.path].map(r.collapsedBases.contains) ?? false })
+        let fastAggregated = atlasFast || (allFilesCollapsed && r.platesActive && !r.collapsedPlateCenters.isEmpty)
+        let (fileCells, dirRegions): ([(FileEntry, Rect)], [(String, Rect, Int)])
+        if fastAggregated {
+            fileCells = []; dirRegions = []
+        } else {
+            (fileCells, dirRegions) = r.globalTreemap.flatMap { $0.matches(r.repo) ? ($0.cells, $0.regions) : nil }
+                ?? TreemapLayout.compute(files: r.repo.files, rect: boardRect)
+        }
         // Hidden tiers aren't emitted. Cross-tier links auto-skip: their endpoint positions only exist
         // when both endpoints' tiers are emitted (a riser needs its file; a beam needs its function).
         let showSky = r.visibleTiers.contains(.sky)
         let showSurface = r.visibleTiers.contains(.surface)
         let showUnder = r.visibleTiers.contains(.underground)
 
-        // Shape grammar (arc-dec/repo-to-3d-shape-grammar.md §3–4): classify each function's architectural
-        // role (deterministic) → its base shape; confidence drives a gentle desaturation (faint when
-        // unsure). Legend category / per-instance overrides still win over the classifier's defaults.
-        let classifications = ConstructClassifier.classifyAll(functionsByFile: r.functionsByFile,
-                                                              callEdges: r.callEdges, externalRefs: r.externalRefs)
+        // Skip per-function classification & fan-in when every file sits on a collapsed island (District Overview),
+        // or reuse the memoized `precomputedClassifications` from AppModel when supplied.
+        let classifications: [String: Classification] = allFilesCollapsed
+            ? [:]
+            : (r.precomputedClassifications ?? ConstructClassifier.classifyAll(
+                functionsByFile: r.functionsByFile, callEdges: r.callEdges, externalRefs: r.externalRefs))
         // Hue = paradigm (§5): classify each module's paradigm (only when the tint is on) → a per-function hue.
-        let modulePara: [String: Paradigm] = r.paradigmHue
+        let modulePara: [String: Paradigm] = (r.paradigmHue && !allFilesCollapsed)
             ? ParadigmClassifier.classifyModules(functionsByFile: r.functionsByFile, importsByFile: r.importsByFile,
                                                  classifications: classifications)
             : [:]
         // Scale ∝ √(loc·fanIn) (§4 magnitude): a heavily-depended-on function stands taller.
         var fanIn: [String: Int] = [:]
-        for e in r.callEdges { fanIn[e.toID, default: 0] += 1 }
+        if !allFilesCollapsed {
+            for e in r.callEdges { fanIn[e.toID, default: 0] += 1 }
+        }
 
         // The shape is per-module: `plateShapes[mod]` overrides the global `plateShape` default, so one
         // plate can be round while the rest stay square.
@@ -156,22 +168,71 @@ enum BoardScene {
         // Round plates (circle / octagon) re-pack their files into a DISC so the boxes fill the shape
         // instead of sitting in a rectangle the round slab merely circumscribes (the empty-corner problem).
         if r.platesActive {
-            let unit = Self.unitArea(totalLoc: r.repo.files.reduce(0) { $0 + $1.loc })
-            // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
-            // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
-            computePlateDatum(fileCells: fileCells, offsets: r.offsets, elevations: r.elevations, shapeOf: shapeOf,
-                              baseOf: r.baseOf, collapsed: r.collapsedBases, unitArea: unit,
-                              plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
-                              plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
+            let totalLOC = r.streamedAtlas?.totalLOC ?? r.repo.files.reduce(0) { $0 + $1.loc }
+            let unit = Self.unitArea(totalLoc: totalLOC)
+            var fastFilesBySlab: [String: [(path: String, loc: Int)]] = [:]
+            if let atlas = r.streamedAtlas {
+                // O(visible islands) datum directly from the cached WorldAtlas: zero 500k file scans!
+                let stream = r.streamingSelection
+                for e in atlas.entries {
+                    let mod = e.id
+                    if r.hiddenIslands.contains(mod) { continue }
+                    if let stream, r.slabZones[mod] == nil, !stream.containsVisible(mod) { continue }
+                    let elev = r.plateElevations[mod] ?? 0
+                    let R = e.radius
+                    plan.moduleElevation[mod] = elev
+                    if shapeOf(mod) != .rect { plan.plateRadius[mod] = R }
+                    plan.plateBounds[mod] = Rect(x: e.center.x - R, z: e.center.y - R, w: 2 * R, d: 2 * R)
+                    plan.plateCenters[mod] = SIMD3<Float>(e.center.x, elev + 1.5, e.center.y)
+                }
+            } else if fastAggregated {
+                // O(islands)-memory District Overview datum: one linear scan accumulates (area, maxSide, count) per
+                // collapsed island with zero 500k-file treemap, offset dictionary, or moduleFiles array allocations.
+                // When spatial streaming is active, Zone 2 (culled) islands are skipped right here!
+                let stream = r.streamingSelection
+                var areaByMod: [String: Float] = [:]
+                var maxSideByMod: [String: Float] = [:]
+                var countByMod: [String: Int] = [:]
+                var elevByMod: [String: Float] = [:]
+                for file in r.repo.files {
+                    let mod = r.baseOf[file.path] ?? ParadigmClassifier.module(of: file.path)
+                    let isUserSlab = r.slabZones[mod] != nil
+                    if let stream, !isUserSlab, !stream.containsVisible(mod) { continue }
+                    if isUserSlab { fastFilesBySlab[mod, default: []].append((file.path, file.loc)) }
+                    let s = Self.locSide(loc: file.loc, unitArea: unit)
+                    areaByMod[mod, default: 0] += s * s
+                    maxSideByMod[mod] = max(maxSideByMod[mod] ?? 0, s)
+                    countByMod[mod, default: 0] += 1
+                    if let ev = r.elevations[file.path] { elevByMod[mod] = ev }
+                }
+                for (mod, count) in countByMod {
+                    let c = r.collapsedPlateCenters[mod] ?? .zero
+                    let elev = elevByMod[mod] ?? 0
+                    let R = Self.discPlateRadius(area: areaByMod[mod] ?? 0, maxSide: maxSideByMod[mod] ?? 0, count: count)
+                    plan.moduleElevation[mod] = elev
+                    if shapeOf(mod) != .rect { plan.plateRadius[mod] = R }
+                    plan.plateBounds[mod] = Rect(x: c.x - R, z: c.y - R, w: 2 * R, d: 2 * R)
+                    plan.plateCenters[mod] = SIMD3<Float>(c.x, elev + 1.5, c.y)
+                }
+            } else {
+                // Re-lay round modules as discs + fix each plate's footprint/elevation/centre. Pure layout
+                // (no instances) so the surface, hanging packages, and sky channels all anchor to one origin.
+                computePlateDatum(fileCells: fileCells, offsets: r.offsets, elevations: r.elevations, shapeOf: shapeOf,
+                                  baseOf: r.baseOf, collapsed: r.collapsedBases, unitArea: unit,
+                                  plateBounds: &plan.plateBounds, moduleElevation: &plan.moduleElevation,
+                                  plateCenters: &plan.plateCenters, discRects: &plan.discRects, plateRadius: &plan.plateRadius)
+            }
             // Slab FREE-ZONES override the content-derived footprint: the island sits at the slab's OWN
             // centre, at the user's radius AS A MINIMUM — the island grows when its content needs the room
             // (files keep their global √LOC size; they never scale to fill the zone). computePlateDatum
             // above sized round plates from the file bbox — for a slab we replace that with its zone geometry.
             for (key, zone) in r.slabZones {
                 let round = shapeOf(key) != .rect
-                let files = fileCells.compactMap { (fc, _) -> (path: String, loc: Int)? in
-                    (r.baseOf[fc.path] ?? ParadigmClassifier.module(of: fc.path)) == key ? (fc.path, fc.loc) : nil
-                }
+                let files: [(path: String, loc: Int)] = fastAggregated
+                    ? (fastFilesBySlab[key] ?? [])
+                    : fileCells.compactMap { (fc, _) -> (path: String, loc: Int)? in
+                        (r.baseOf[fc.path] ?? ParadigmClassifier.module(of: fc.path)) == key ? (fc.path, fc.loc) : nil
+                    }
                 let R = Self.slabPlateRadius(files, zone: zone.radius, unitArea: unit)
                 plan.plateBounds[key] = Rect(x: zone.center.x - R, z: zone.center.y - R, w: 2 * R, d: 2 * R)
                 plan.plateRadius[key] = round ? R : nil
@@ -182,6 +243,17 @@ enum BoardScene {
                     for (p, rr) in Self.discPack(files, center: zone.center,
                                                  radius: Self.slabPackRadius(files, zone: zone.radius, unitArea: unit),
                                                  unitArea: unit) { plan.discRects[p] = rr }
+                }
+            }
+            // Enforce Zone 2 culling on non-fastAggregated paths (e.g. when one island is expanded on a large repo):
+            // drop plates outside Zone 0 + Zone 1 while always preserving Blueprint slabs & containers.
+            if let stream = r.streamingSelection, !fastAggregated {
+                for key in Array(plan.plateBounds.keys) {
+                    if key.hasPrefix("container:") || r.blueprintShells[key] != nil || r.slabZones[key] != nil { continue }
+                    if !stream.containsVisible(key) {
+                        plan.plateBounds[key] = nil; plan.plateCenters[key] = nil
+                        plan.plateRadius[key] = nil; plan.moduleElevation[key] = nil
+                    }
                 }
             }
         }
@@ -248,6 +320,7 @@ enum BoardScene {
                 case .file(let path):  return plateKeyOf(path)
                 case .function(let f): return plateKeyOf(f.filePath)
                 case .base(let id):    return id
+                case .cluster(let island, _, _, _, _, _): return island
                 case .package, .channel:
                     let c = (p.mn + p.mx) * 0.5
                     let holding = sortedBounds.filter { PlateFootprint(rect: $0.value).contains(c.x, c.z) }.map(\.key)
@@ -303,6 +376,10 @@ enum BoardScene {
             // LOD: a collapsed base shows only its bare octagon slab (sized in computePlateDatum) — skip its
             // member file/function glyphs. Its inter-base links still anchor to the island.
             if !r.collapsedBases.isEmpty, let bk = r.baseOf[file.path], r.collapsedBases.contains(bk) { continue }
+            if let stream = r.streamingSelection {
+                let bk = r.baseOf[file.path] ?? ParadigmClassifier.module(of: file.path)
+                if r.slabZones[bk] == nil, !stream.activeIslands.contains(bk) { continue }
+            }
             let fileRect = layout.discRects[file.path] ?? r.offsets[file.path].map {   // round plates: disc-packed cell
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
@@ -411,6 +488,7 @@ enum BoardScene {
                            plateAutoCaptions: r.plateAutoCaptions,
                            plateSubcaptions: r.plateSubcaptions,
                            hubBases: r.hubBases, dimmedBases: r.dimmedBases,
+                           horizonBases: r.streamingSelection?.horizonIslands ?? [],
                            waterNames: r.waterNames,
                            tilted: Set(r.rotations.filter { $0.value.act(SIMD3<Float>(0, 1, 0)).y < 0.999 }.keys),
                            ghostSlabs: Set(r.blueprintShells.keys),
@@ -421,6 +499,9 @@ enum BoardScene {
                                addPick: s.addPick, addBackdropPick: s.addBackdropPick, plateGlows: &s.plateGlows)
         emitBlueprintShells(r.blueprintShells, plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
                             hidden: r.hiddenIslands, addInstance: s.addInstance, addPick: s.addPick)
+        if let clusterCfg = r.clusterConfig, r.platesActive, layout.showSurface, !r.collapsedBases.isEmpty {
+            emitCodeClusters(r, layout, config: clusterCfg, into: s)
+        }
 
         // ── Module containers: a thin tinted platform under each opt-in promoted directory ──
         for (dirPath, dirRect, dirDepth) in layout.dirRegions where layout.showSurface && dirDepth <= 2 && r.legend.promotedDirs.contains(dirPath) {
@@ -442,6 +523,7 @@ enum BoardScene {
                 emitPackagesPerPlate(importsByFile: r.importsByFile, fileCenter: s.fileCenter,
                                      plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
                                      depth: layout.depth, legend: r.legend,
+                                     collapsed: r.collapsedBases,
                                      plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                                      addInstance: s.addInstance, addPick: s.addPick,
                                      segments: &s.segments, linksByFile: &s.linksBySelectable, packageLabels: &s.packageLabels)
@@ -458,6 +540,7 @@ enum BoardScene {
         //    single board the channels share fixed global anchors. ─────────────────────────────────────
         emitSkyChannels(externalRefs: r.externalRefs, mode: r.mode, platesActive: r.platesActive, showSky: layout.showSky,
                         plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation, filePos: s.filePos, positions: s.positions,
+                        collapsed: r.collapsedBases,
                         plateKeyOf: { r.baseOf[$0] ?? ParadigmClassifier.module(of: $0) },
                         emitCapsule: { s.emit(.capsule, $0, $1, $2, $3) },
                         segments: &s.segments, linksBySelectable: &s.linksBySelectable)
@@ -473,7 +556,13 @@ enum BoardScene {
         // ── Inter-base bundles: fat island→island ribbons over the gaps (archipelago mode). The hub, which
         //    every island links into, reads as the centre by sheer fan-in — no special-casing needed. ──
         s.afterCalls = s.segments.count
-        emitBaseLinks(baseLinks: r.baseLinks, plateCenters: layout.plateCenters, plateBounds: layout.plateBounds,
+        let streamedBaseLinks: [BaseLink] = r.streamingSelection.map { stream in
+            r.baseLinks.filter {
+                (stream.activeIslands.contains($0.from) || stream.activeIslands.contains($0.to))
+                    && stream.containsVisible($0.from) && stream.containsVisible($0.to)
+            }
+        } ?? r.baseLinks
+        emitBaseLinks(baseLinks: streamedBaseLinks, plateCenters: layout.plateCenters, plateBounds: layout.plateBounds,
                       plateRadius: layout.plateRadius, verdicts: r.linkVerdicts, segments: &s.segments)
     }
 
@@ -619,6 +708,13 @@ enum BoardScene {
         guard !files.isEmpty else { return 1.5 }
         return discContentRadius(files, unitArea: unitArea) * 0.9
              + maxLocSide(files, unitArea: unitArea) * 0.5 + platePad
+    }
+
+    /// Allocation-free equivalent of `discPlateRadius` from pre-accumulated `(area, maxSide, count)` totals.
+    static func discPlateRadius(area: Float, maxSide: Float, count: Int) -> Float {
+        guard count > 0 else { return 1.5 }
+        let contentR = max(sqrt(area / (.pi * 0.42)), maxSide * 1.15, 1.0)
+        return contentR * 0.9 + maxSide * 0.5 + platePad
     }
 
     /// A slab island's effective radii: the user's zone is a MINIMUM for the plate; files SPREAD over the
@@ -844,6 +940,7 @@ enum BoardScene {
                                              plateBounds: [String: Rect],
                                              moduleElevation: [String: Float],
                                              depth: Float, legend: BoardLegend,
+                                             collapsed: Set<String> = [],
                                              plateKeyOf: (String) -> String,
                                              addInstance: (ShapeClass, GPUInstance) -> Int,
                                              addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
@@ -851,18 +948,21 @@ enum BoardScene {
                                              linksByFile: inout [String: [LineSeg]],
                                              packageLabels: inout [PackageLabel]) {
         // Underground = THIRD-PARTY / foundational-library dependencies ONLY (a per-plate basement of the
-        // libraries that module pulls in). The project's OWN modules/files/constants are not buried here.
-        // Grouped by plateKeyOf — the SAME key the plates use — so the archipelago (base:…) and slab
-        // (slab:…) islands each get their basement; grouping by top-level module made every plateBounds
-        // lookup miss in the island layouts and the whole underground tier silently vanished there.
+        // libraries that module pulls in). Collapsed islands omit their underground basement until expanded so
+        // 500k-file federations don't emit tens of thousands of sub-pixel package cylinders under bare slabs.
         var external: [String: Bool] = [:]
         var byModule: [String: [String: [String]]] = [:]   // importing plate → package → its importing files
-        for (file, imps) in importsByFile.sorted(by: { $0.key < $1.key }) {   // deterministic emission order
+        for (file, imps) in importsByFile {
             let mod = plateKeyOf(file)
+            if !collapsed.isEmpty && collapsed.contains(mod) { continue }
             for imp in imps where imp.isExternal {
                 external[imp.module] = true
                 byModule[mod, default: [:]][imp.module, default: []].append(file)
             }
+        }
+        // Sort file lists only for the expanded modules that survived filtering (deterministic emission order).
+        for mod in byModule.keys {
+            for pkg in byModule[mod]!.keys { byModule[mod]![pkg]!.sort() }
         }
 
         for (mod, pkgs) in byModule.sorted(by: { $0.key < $1.key }) {
@@ -942,6 +1042,97 @@ enum BoardScene {
     /// Blueprint Mode (R2/R16): a planned part with no code yet stands on its slab as its role's silhouette, drawn as a
     /// ghost (flags 0x400; 0x800 while an assistant builds it) — the hologram of what is meant to stand there. It picks
     /// as its island, so a click opens the island's card and a drag carries it with the slab.
+    /// Emits sculptural Semantic Cluster Super-Shapes on collapsed islands for large repos (> 1,500 files), plus
+    /// individual file/function glyphs for any leaf clusters the user explicitly ungrouped (`config.ungroupedPaths`).
+    private static func emitCodeClusters(_ r: BoardBuildRequest, _ layout: LayoutPlan,
+                                         config: CodeClusterConfig, into s: BuildState) {
+        let stream = r.streamingSelection
+        if let stream, stream.macroOverviewOnly, stream.activeIslands.isEmpty { return }
+        let totalLOC = r.streamedAtlas?.totalLOC ?? r.repo.files.reduce(0) { $0 + $1.loc }
+        let unit = Self.unitArea(totalLoc: totalLOC)
+
+        // Fast O(active islands) path: reuse cached per-island Super-Shape clusters with ZERO 500k-file scan!
+        if let pre = r.precomputedClusters {
+            for mod in pre.keys.sorted() {
+                if r.hiddenIslands.contains(mod) { continue }
+                if let stream, !stream.activeIslands.contains(mod) { continue }
+                guard let pair = pre[mod], let plate = layout.plateBounds[mod] else { continue }
+                emitClusterBatch(mod: mod, clusters: pair.clusters, looseFiles: pair.looseFiles,
+                                 plate: plate, radius: layout.plateRadius[mod] ?? (min(plate.w, plate.d) * 0.5),
+                                 elev: layout.moduleElevation[mod] ?? 0, unit: unit, r: r, into: s)
+            }
+            return
+        }
+
+        // Fallback linear scan (direct unit tests passing raw `RepoModel` without a precomputed cluster cache).
+        var filesByIsland: [String: [FileEntry]] = [:]
+        for f in r.repo.files {
+            guard let mod = r.baseOf[f.path], r.collapsedBases.contains(mod), !r.hiddenIslands.contains(mod) else { continue }
+            if let stream, !stream.activeIslands.contains(mod) { continue }
+            filesByIsland[mod, default: []].append(f)
+        }
+        for mod in filesByIsland.keys.sorted() {
+            guard let files = filesByIsland[mod], !files.isEmpty,
+                  let plate = layout.plateBounds[mod] else { continue }
+            let (clusters, looseFiles) = CodeClusterLayout.partitionIsland(islandKey: mod, files: files, config: config)
+            emitClusterBatch(mod: mod, clusters: clusters, looseFiles: looseFiles,
+                             plate: plate, radius: layout.plateRadius[mod] ?? (min(plate.w, plate.d) * 0.5),
+                             elev: layout.moduleElevation[mod] ?? 0, unit: unit, r: r, into: s)
+        }
+    }
+
+    private static func emitClusterBatch(mod: String, clusters: [CodeCluster], looseFiles: [FileEntry],
+                                         plate: Rect, radius: Float, elev: Float, unit: Float,
+                                         r: BoardBuildRequest, into s: BuildState) {
+        let center = SIMD2<Float>(plate.centerX, plate.centerZ)
+        let packed = CodeClusterLayout.packClusters(clusters, center: center, plateRadius: radius)
+        for item in packed {
+            let c = item.cluster
+            var (inst, mn, mx) = shapeInstance(in: item.rect, height: item.height, shape: c.shape,
+                                               color: c.color, rough: 0.42, metal: 0.14, originY: elev)
+            inst.chroma = 0.85
+            s.emit(c.shape, inst, mn, mx,
+                   .cluster(island: mod, path: c.path, fileCount: c.fileCount, loc: c.loc,
+                            role: c.roleLabel, canSubdivide: c.canSubdivide))
+        }
+        // Emit real individual files/functions for any leaf cluster the user ungrouped on this island.
+        if !looseFiles.isEmpty {
+            let looseCenter = packed.isEmpty
+                ? center
+                : SIMD2<Float>(center.x, center.y + max(radius * 0.42, 2.0))
+            let looseRadius = packed.isEmpty ? max(radius - platePad, 1.5) : max(radius * 0.45, 2.0)
+            let looseRects = Self.discPack(looseFiles.map { ($0.path, $0.loc) }, center: looseCenter,
+                                           radius: looseRadius, unitArea: unit)
+            for file in looseFiles {
+                guard let fileRect = looseRects[file.path] else { continue }
+                s.fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elev, fileRect.centerZ)
+                let funcs = (r.functionsByFile[file.path] ?? [])
+                    .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.startLine < $1.startLine }
+                if r.mode == .file || funcs.isEmpty {
+                    let fr = r.legend.resolve(.file, id: file.path, builtinShape: .prism, builtinColor: fileSlabColor)
+                    let h = fileHeight(file.loc) * fr.heightScale
+                    emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elev,
+                                    functions: funcs, colorOverride: nil, rough: fr.roughness, metal: fr.metalness,
+                                    addInstance: s.addInstance, addPick: s.addPick)
+                    s.filePos[file.path] = SIMD3<Float>(fileRect.centerX, elev + h + 0.2, fileRect.centerZ)
+                } else {
+                    let inner = innerRect(fileRect)
+                    if inner.w > 0.001 && inner.d > 0.001 {
+                        let rects = TreemapLayout.squarifyRects(funcs.map { Double($0.loc) }, in: inner)
+                        for (k, fn) in funcs.enumerated() {
+                            let bi = glyphStyle(for: fn.kind)
+                            let h = funcHeight(fn.loc)
+                            let (inst, mn, mx) = shapeInstance(in: rects[k], height: h, shape: bi.shape,
+                                                               color: bi.color, rough: 0.45, metal: 0.08, originY: elev)
+                            s.emit(bi.shape, inst, mn, mx, .function(fn))
+                            s.positions[fn.id] = SIMD3<Float>(rects[k].centerX, elev + h, rects[k].centerZ)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// High-level Blueprint Containers rendered as sculptural 3D architectural platforms (C4 Level 2 expanded floor
     /// plinths enclosing member components) or solid district monoliths (C4 Level 1 collapsed / empty containers).
     private static func emitBlueprintPlatforms(_ platforms: [BlueprintPlatform],
@@ -1041,6 +1232,7 @@ enum BoardScene {
                                        plateAutoCaptions: [String: String],
                                        plateSubcaptions: [String: String],
                                        hubBases: Set<String> = [], dimmedBases: Set<String> = [],
+                                       horizonBases: Set<String> = [],
                                        waterNames: Bool = true, tilted: Set<String> = [],
                                        ghostSlabs: Set<String> = [],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
@@ -1076,9 +1268,14 @@ enum BoardScene {
                 let luma = SIMD3<Float>(repeating: district.x * 0.299 + district.y * 0.587 + district.z * 0.114)
                 district = mix(district, luma, t: 0.6) * 0.94
             }
+            let isHorizon = horizonBases.contains(mod)
             var tint = slabPlateTint(district, focused: focused, userColored: userColored)
             let isHub = !userColored && hubBases.contains(mod)
-            if isHub, !focused { tint *= 1.08 }
+            if isHorizon, !focused {
+                // Zone 1 atmospheric horizon silhouette: muted matte disc so active Zone 0 islands stay hero landmarks.
+                let luma = SIMD3<Float>(repeating: tint.x * 0.299 + tint.y * 0.587 + tint.z * 0.114)
+                tint = mix(tint, luma, t: 0.55) * 0.78
+            } else if isHub, !focused { tint *= 1.08 }
             let cls = shapeOf(mod).shapeClass
             // Round plates pack their files into a disc (radius plateRadius), so the slab is sized to that disc
             // — tight, no empty corners. A rect plate stays a rect; a non-disc-packed round plate falls back.
@@ -1106,6 +1303,8 @@ enum BoardScene {
                 addPick(cls, local, SIMD3<Float>(rect.x, elev - 0.02, rect.z),
                         SIMD3<Float>(rect.x + rect.w, elev + 0.12, rect.z + rect.d), slabTarget, 1)
             }
+            // Zone 1 horizon proxies skip contact shadows & water text decals (1 bare slab solid only).
+            if isHorizon { continue }
             // A faint light-pool / contact shadow hugging the plate UNDERSIDE (now elev − thickness), tinted by
             // its district — a subtle anchor in the void. Must track the plate down, or the shadow disc bands the
             // octagon's sides at mid-height instead of grounding it (the plate-overlay rubber-band invariant).
@@ -1162,8 +1361,37 @@ enum BoardScene {
         var inbound: [String: Int] = [:], outbound: [String: Int] = [:]
         for l in baseLinks { outbound[l.from, default: 0] += l.weight; inbound[l.to, default: 0] += l.weight }
         func rank(_ b: String) -> Int { (outbound[b] ?? 0) - (inbound[b] ?? 0) }
+        // On dense federations (>120 inter-island pairs, e.g. 40+ Chromium districts), keep all rule-breaking links,
+        // each island's single heaviest outgoing highway, and the top-weighted highways overall so the dependency web
+        // reads cleanly instead of turning into an opaque white static cloud. Small/normal repos emit every link.
+        let shownLinks: [BaseLink]
+        if baseLinks.count > 120 {
+            let sorted = baseLinks.sorted {
+                if $0.weight != $1.weight { return $0.weight > $1.weight }
+                return ($0.from, $0.to) < ($1.from, $1.to)
+            }
+            var kept: [BaseLink] = []
+            var seenPairs = Set<String>()
+            var bestOutSeen = Set<String>()
+            // 1. Always preserve rule violations.
+            for l in sorted where verdicts[l.from + "\t" + l.to] == -1 {
+                if seenPairs.insert(l.from + "\t" + l.to).inserted { kept.append(l); bestOutSeen.insert(l.from) }
+            }
+            // 2. Keep each island's single strongest outgoing dependency so no district looks orphaned.
+            for l in sorted where !bestOutSeen.contains(l.from) {
+                bestOutSeen.insert(l.from)
+                if seenPairs.insert(l.from + "\t" + l.to).inserted { kept.append(l) }
+            }
+            // 3. Fill up to 120 total heaviest architectural highways.
+            for l in sorted where kept.count < 120 {
+                if seenPairs.insert(l.from + "\t" + l.to).inserted { kept.append(l) }
+            }
+            shownLinks = kept
+        } else {
+            shownLinks = baseLinks
+        }
         let up = SIMD3<Float>(0, 1, 0)
-        for link in baseLinks {
+        for link in shownLinks {
             guard let ca = plateCenters[link.from], let cb = plateCenters[link.to] else { continue }
             var d = cb - ca; d.y = 0
             let len = simd_length(d)
@@ -1220,6 +1448,7 @@ enum BoardScene {
     private static func emitSkyChannels(externalRefs: [ExternalRef], mode: ViewMode, platesActive: Bool, showSky: Bool,
                                         plateBounds: [String: Rect], moduleElevation: [String: Float],
                                         filePos: [String: SIMD3<Float>], positions: [String: SIMD3<Float>],
+                                        collapsed: Set<String> = [],
                                         plateKeyOf: (String) -> String,
                                         emitCapsule: (GPUInstance, SIMD3<Float>, SIMD3<Float>, HoverTarget) -> Void,
                                         segments: inout [LineSeg], linksBySelectable: inout [String: [LineSeg]]) {
@@ -1270,7 +1499,9 @@ enum BoardScene {
             var chByModule: [String: Set<ExternalChannel>] = [:]
             for ref in externalRefs {
                 let file = String(ref.functionID.prefix(while: { $0 != "#" }))
-                chByModule[plateKeyOf(file), default: []].insert(ref.channel)
+                let mod = plateKeyOf(file)
+                if !collapsed.isEmpty && collapsed.contains(mod) { continue }
+                chByModule[mod, default: []].insert(ref.channel)
             }
             var anchorAt: [String: SIMD3<Float>] = [:]   // "module|channel" → anchor
             for (mod, chs) in chByModule {

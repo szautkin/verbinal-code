@@ -58,6 +58,45 @@ enum BoardLayout {
     /// isolated octagon islands. Files without a base entry fall back to their top-level module (matching
     /// `BoardScene`'s `plateKeyOf` fallback so the slab and the offsets agree). Deterministic (bases sorted);
     /// wider inter-island gap than plates so the islands read as genuinely separated. nil if ≤1 base.
+    /// O(islands)-memory island centers for aggregated District Overview: computes the exact same treemap-spaced
+    /// auto-base centers as `baseFileOffsets` without allocating a 500k-file `GlobalTreemap`, `discPack`, or
+    /// `[String: SIMD2<Float>]` per-file offset table.
+    nonisolated static func baseIslandCenters(repo: RepoModel?, baseByFile: [String: String]) -> [String: SIMD2<Float>] {
+        guard let repo, repo.files.count > 1 else { return [:] }
+        var totalLoc = 0
+        for f in repo.files { totalLoc += f.loc }
+        let unit = BoardScene.unitArea(totalLoc: totalLoc)
+        var areaByKey: [String: Float] = [:]
+        var maxSideByKey: [String: Float] = [:]
+        var countByKey: [String: Int] = [:]
+        for f in repo.files {
+            let key = baseByFile[f.path] ?? ParadigmClassifier.module(of: f.path)
+            let s = BoardScene.locSide(loc: f.loc, unitArea: unit)
+            areaByKey[key, default: 0] += s * s
+            maxSideByKey[key] = max(maxSideByKey[key] ?? 0, s)
+            countByKey[key, default: 0] += 1
+        }
+        let autoKeys = countByKey.keys.sorted()
+        guard autoKeys.count > 1 else { return [:] }
+        var plateR: [String: Float] = [:]
+        plateR.reserveCapacity(autoKeys.count)
+        var totalPlateArea: Float = 0
+        for key in autoKeys {
+            let r = BoardScene.discPlateRadius(area: areaByKey[key] ?? 0, maxSide: maxSideByKey[key] ?? 0, count: countByKey[key] ?? 0)
+            plateR[key] = r
+            totalPlateArea += .pi * r * r
+        }
+        let b = max(Glossary.boardSize, 2.1 * sqrt(totalPlateArea))
+        let basePseudo = autoKeys.map { key in
+            FileEntry(path: key, loc: max(1, Int((plateR[key] ?? 1) * (plateR[key] ?? 1) * 100)), bytes: 0)
+        }
+        let (baseCells, _) = TreemapLayout.compute(files: basePseudo, rect: Rect(x: -b / 2, z: -b / 2, w: b, d: b))
+        var centers: [String: SIMD2<Float>] = [:]
+        centers.reserveCapacity(baseCells.count)
+        for (pseudo, rect) in baseCells { centers[pseudo.path] = SIMD2<Float>(rect.centerX, rect.centerZ) }
+        return centers
+    }
+
     nonisolated static func baseFileOffsets(repo: RepoModel?, baseByFile: [String: String],
                                             slabZones: [String: SlabZone] = [:],
                                             centers: [String: SIMD2<Float>]? = nil) -> [String: SIMD2<Float>]? {

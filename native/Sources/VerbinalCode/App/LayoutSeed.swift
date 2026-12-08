@@ -17,7 +17,7 @@ struct LayoutSeed {
     let noiseDisplay: NoiseDisplay
     let tree: [FileTreeNode]
     let displayRepo: RepoModel
-    let globalTreemap: GlobalTreemap
+    let globalTreemap: GlobalTreemap?
     let structural: BasePartition          // the plain folder partition
     let opened: Set<String>                // the folders opened in `partition`
     let partition: BasePartition           // `structural` with `opened` opened — the board's islands
@@ -25,18 +25,19 @@ struct LayoutSeed {
     let islandOffsets: [String: SIMD2<Float>]?
 
     static func build(repo: RepoModel, excludedDirs: Set<String>, includedDirs: Set<String>,
-                      noiseDisplay: NoiseDisplay, islands: Bool, opened: Set<String> = []) -> LayoutSeed {
+                      noiseDisplay: NoiseDisplay, islands: Bool, opened: Set<String> = [],
+                      skipPerFileLayout: Bool = false) -> LayoutSeed {
         let analysis = AppModel.analysisRepo(of: repo, excludedDirs: excludedDirs, includedDirs: includedDirs)
         let display = AppModel.displayRepo(of: analysis, noise: noiseDisplay)
-        let treemap = GlobalTreemap(repo: display)
+        let treemap: GlobalTreemap? = skipPerFileLayout ? nil : GlobalTreemap(repo: display)
         let structural = BaseClustering.structural(files: analysis.files.map { (path: $0.path, weight: $0.loc) })
         let partition = opened.isEmpty ? structural
             : BaseClustering.openFolders(structural, opened: opened, weight: AppModel.locByPath(analysis))
-        let offsets = islands
-            ? BoardLayout.baseFileOffsets(repo: display, baseByFile: partition.baseByFile, slabZones: [:], centers: treemap.centers)
+        let offsets: [String: SIMD2<Float>]? = (islands && !skipPerFileLayout && treemap != nil)
+            ? BoardLayout.baseFileOffsets(repo: display, baseByFile: partition.baseByFile, slabZones: [:], centers: treemap!.centers)
             : nil
         return LayoutSeed(files: repo.files, excludedDirs: excludedDirs, includedDirs: includedDirs,
-                          noiseDisplay: noiseDisplay, tree: FileTree.build(from: repo.files), displayRepo: display,
+                          noiseDisplay: noiseDisplay, tree: FileTree.buildForUI(from: repo.files), displayRepo: display,
                           globalTreemap: treemap, structural: structural, opened: opened, partition: partition,
                           islandOffsets: offsets)
     }

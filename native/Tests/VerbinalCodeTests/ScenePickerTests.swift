@@ -305,4 +305,48 @@ final class ScenePickerTests: XCTestCase {
         XCTAssertFalse(picker.rayHitsAny(ids: ["file:tiny.ts"], origin: SIMD3<Float>(2, 100, 0), dir: down, inflate: 0.6),
                        "a genuinely far ray still misses")
     }
+
+    /// BVH spatial index: on a 15,000-pick large-repo board, ray picking matches exact grid targets, respects
+    /// backdrop precedence, and completes 200 hover probes in a handful of milliseconds (vs linear O(N) stalls).
+    func testBVHPicksAccuratelyAndFastOn15000LargeRepoPicks() {
+        var picks: [PickEntry] = []
+        picks.reserveCapacity(15_001)
+        // Wide backdrop plate under the entire grid.
+        picks.append(PickEntry(shape: .prism, local: 0, count: 1,
+                               mn: SIMD3<Float>(-10, -1, -10), mx: SIMD3<Float>(260, 0, 260),
+                               target: .base("base:huge"), backdrop: true))
+        let cols = 125
+        for i in 0..<15_000 {
+            let gx = Float(i % cols) * 2.0
+            let gz = Float(i / cols) * 2.0
+            picks.append(PickEntry(shape: .prism, local: i + 1, count: 1,
+                                   mn: SIMD3<Float>(gx, 0, gz), mx: SIMD3<Float>(gx + 1.0, 2.0, gz + 1.0),
+                                   target: .file("f\(i).cc")))
+        }
+        let picker = ScenePicker(picks: picks)
+        let down = SIMD3<Float>(0, -1, 0)
+        // Exact hit checks across grid corners and center.
+        for idx in [0, 777, 7_500, 14_999] {
+            let gx = Float(idx % cols) * 2.0 + 0.5
+            let gz = Float(idx / cols) * 2.0 + 0.5
+            let hit = picker.pickInteractive(origin: SIMD3<Float>(gx, 50, gz), dir: down)
+            XCTAssertEqual(hit.map { NodeID.of($0) }, "file:f\(idx).cc")
+            let stack = picker.pickAll(origin: SIMD3<Float>(gx, 50, gz), dir: down)
+            XCTAssertEqual(stack.map { NodeID.of($0) }, ["file:f\(idx).cc", "base:huge"])
+        }
+        // Gap between cells falls through cleanly to the backdrop plate.
+        let gapHit = picker.pickInteractive(origin: SIMD3<Float>(1.5, 50, 1.5), dir: down)
+        XCTAssertEqual(gapHit.map { NodeID.of($0) }, "base:huge")
+
+        // Measure 200 hover probes across 15,000 picks.
+        let t0 = CFAbsoluteTimeGetCurrent()
+        for k in 0..<200 {
+            let gx = Float((k * 73) % cols) * 2.0 + 0.5
+            let gz = Float((k * 41) % (15_000 / cols)) * 2.0 + 0.5
+            _ = picker.pickInteractive(origin: SIMD3<Float>(gx, 50, gz), dir: down)
+        }
+        let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        print(String(format: "[perf] BVH 200 hover raycasts across 15,000 picks: %.2f ms", ms))
+        XCTAssertLessThan(ms, 250, "200 hover raycasts over 15k picks via BVH must stay well under 250 ms")
+    }
 }

@@ -184,9 +184,9 @@ extension AppModel {
         if let p = file.problem { flashInfo("The blueprint file can’t be read: \(p)"); return }
         let graph = file.graph?.canonical
         let pickDefaultLayer = {
-            guard !announce else { return }
-            // Pure Architecture mode by default whenever a blueprint exists (never messy Both by default — Both is opt-in).
-            self.blueprintLayer = graph != nil ? .blueprint : .code
+            guard !announce, !self.userExplicitBlueprintLayer else { return }
+            // Pure Architecture mode by default whenever a blueprint exists — unless the user already picked Code/Both!
+            self.setDefaultBlueprintLayer(graph != nil ? .blueprint : .code)
         }
         guard graph != blueprint else { pickDefaultLayer(); reprojectBlueprint(); return }   // a role's file changed: its colour, its caption
         let adopt = {
@@ -207,7 +207,7 @@ extension AppModel {
             }
             pickDefaultLayer()
             self.reprojectBlueprint()
-            if !announce, let graph, (!graph.nodes.isEmpty || !graph.containers.isEmpty) { self.pendingBlueprintAutoFit = true }
+            if !announce, self.blueprintLayer != .code, let graph, (!graph.nodes.isEmpty || !graph.containers.isEmpty) { self.pendingBlueprintAutoFit = true }
         }
         if announce {
             AppEvents.shared.appChanges("The blueprint (\(BlueprintStore.path)) changed on disk — adopted", tag: "blueprintFileChanged") { adopt() }
@@ -233,7 +233,8 @@ extension AppModel {
             let part = basesMode ? blueprintFilePartition : nil
             let tests: [String: Int] = part.map { p in
                 blueprintTestCountsMemo.value(for: pKey) {
-                    BlueprintVerifier.testCounts(keyByFile: p.keyByFile, edges: directedFileEdges)
+                    BlueprintVerifier.testCounts(keyByFile: p.keyByFile, edges: directedFileEdges,
+                                                 only: Set(g.nodes.map { BlueprintProjection.slabID($0.id) }))
                 }
             } ?? [:]
             return BlueprintVerifier.verify(g, fileCount: part?.slabFileCount ?? [:], testCount: tests, breaks: breaks,

@@ -25,7 +25,7 @@ extension AppModel {
             let slabs = slabsOrdered
                 .filter { $0.enabled && (!isPureCodeMode || $0.blueprintNode == nil) && (!isPureBlueprintMode || $0.blueprintNode != nil) }
                 .map(\.id)
-            let bases = isPureBlueprintMode ? [] : Set(effectivePartition.keyByFile.values).filter { !$0.isSlabKey }.sorted()
+            let bases = isPureBlueprintMode ? [] : onBoardIslandKeys.filter { !$0.isSlabKey }.sorted()
             return slabs + bases
         }
         guard platesEnabled || galaxyMode, let files = (displayRepo ?? repo)?.files else { return [] }
@@ -37,11 +37,15 @@ extension AppModel {
     func geometryBuildRequest() -> BoardBuildRequest? {
         guard let repo = displayRepo else { return nil }
         let pureBP = isPureBlueprintMode
+        let allCollapsed = isAllCodeIslandsCollapsed
         let boardRepo = pureBP ? RepoModel(root: repo.root, files: []) : repo
         var r = BoardBuildRequest(repo: boardRepo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [], mode: .file)
-        r.offsets = pureBP ? [:] : memberFileOffsets(); r.elevations = pureBP ? [:] : memberFileElevations()
+        r.offsets = (pureBP || allCollapsed) ? [:] : memberFileOffsets()
+        r.elevations = pureBP ? [:] : memberFileElevations()
         r.platesActive = platesEnabled || galaxyMode || basesMode
         r.baseOf = pureBP ? [:] : baseKeyByFile; r.slabZones = slabZonesForBuild
+        r.collapsedBases = pureBP ? [] : collapsedBasesForBuild
+        r.collapsedPlateCenters = allCollapsed ? collapsedBaseCentersForBuild : [:]
         r.plateShape = plateShape; r.plateShapes = plateShapes; r.rotations = plateRotations
         return r
     }
@@ -137,7 +141,7 @@ extension AppModel {
     /// containers trigger a false "hidden islands" pill.
     var userHiddenIslands: Set<String> {
         guard basesMode else { return [] }
-        let onBoard = Set(effectivePartition.keyByFile.values)
+        let onBoard = onBoardIslandKeys
         var hidden = overlay.hiddenIslands.intersection(onBoard.union(overlay.slabs.map(\.id)))
         hidden.subtract(blueprintCollapsedContainerIslands)
         if overlay.slabsOnly { hidden.formUnion(onBoard.filter { !$0.isSlabKey }) }
@@ -148,7 +152,7 @@ extension AppModel {
     /// - In pure `Code` mode: all blueprint slabs stay out of the code view (zero pink Planned discs or blueprint lifts).
     var blueprintLayerHiddenIslands: Set<String> {
         guard basesMode, blueprint != nil else { return [] }
-        let onBoard = Set(effectivePartition.keyByFile.values)
+        let onBoard = onBoardIslandKeys
         let allSlabs = overlay.slabs.map(\.id)
         if blueprintLayer == .blueprint {
             return onBoard.union(allSlabs).filter { BlueprintProjection.nodeID(ofSlab: $0) == nil }
@@ -166,13 +170,13 @@ extension AppModel {
     var userHiddenFileCount: Int {
         let hidden = userHiddenIslands
         guard !hidden.isEmpty else { return 0 }
-        return effectivePartition.keyByFile.values.filter(hidden.contains).count
+        return hidden.reduce(0) { $0 + (onBoardIslandFileCounts[$1] ?? 0) }
     }
     /// How many files are off the board in all hidden islands.
     var hiddenFileCount: Int {
         let hidden = hiddenIslandsForBuild
         guard !hidden.isEmpty else { return 0 }
-        return effectivePartition.keyByFile.values.filter(hidden.contains).count
+        return hidden.reduce(0) { $0 + (onBoardIslandFileCounts[$1] ?? 0) }
     }
 
     func setIslandHidden(_ key: String, _ hidden: Bool) {
@@ -284,12 +288,20 @@ extension AppModel {
     func islandPillInfo() -> [String: BoardLabels.IslandInfo] {
         let keys = islandKeys
         guard !keys.isEmpty, let files = (displayRepo ?? repo)?.files else { return [:] }
-        let part = isPureBlueprintMode ? blueprintFilePartition : effectivePartition
-        let byFile = basesMode ? part.keyByFile : [:]
         var count: [String: Int] = [:], loc: [String: Int] = [:]
-        for f in files {
-            guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
-            count[k, default: 0] += 1; loc[k, default: 0] += f.loc
+        if !isPureBlueprintMode, basesMode, files.count > AppModel.clusterAboveFiles {
+            // O(islands) fast path from cached WorldAtlas: avoids scanning 507,000 files on the main thread every rebuild!
+            for e in worldAtlasForBuild.entries {
+                count[e.id] = e.fileCount
+                loc[e.id] = e.loc
+            }
+        } else {
+            let part = isPureBlueprintMode ? blueprintFilePartition : effectivePartition
+            let byFile = basesMode ? part.keyByFile : [:]
+            for f in files {
+                guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
+                count[k, default: 0] += 1; loc[k, default: 0] += f.loc
+            }
         }
         let colors = slabColorsForBuild
         let breaking = isPureBlueprintMode ? Set<String>() : Set(ruleBreaks().map(\.from))

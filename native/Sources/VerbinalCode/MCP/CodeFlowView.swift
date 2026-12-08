@@ -47,6 +47,8 @@ extension AppActions {
                 occluders.append(.init(min: b.mn, max: b.mx, name: owner.map { "\($0)'s packages" } ?? "packages"))
             case .channel(let c):
                 occluders.append(.init(min: b.mn, max: b.mx, name: "the \(c.displayName) sky channel"))
+            case .cluster(_, let p, _, _, _, _):
+                occluders.append(.init(min: b.mn, max: b.mx, name: (p as NSString).lastPathComponent))
             }
         }
         return (StepView.samples(tops), occluders)

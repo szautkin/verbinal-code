@@ -95,6 +95,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement (az/el/dist/ortho)
     private var lastOverlayPoseNotify: Double = 0
     private var pendingOverlayPoseNotify = false
+    private var totalSolidInstances = 0
+    /// Set when SSAO + planar reflection were deferred during active orbit/zoom on a dense scene (>2k solids);
+    /// cleared on the first resting frame so the settled image is always full quality.
+    private var pendingRestAux = false
     private var lastCamTarget = SIMD3<Float>(repeating: .greatestFiniteMagnitude)  // target tracked componentwise — summing x+y+z let a compensating pan alias to "unchanged" (stale SSAO/reflection)
     private var lastDrawTime: Double?   // per-frame dt for framerate-independent eases (clamped in draw)
     private var auxDirty = true                  // shadow/SSAO/reflection need a re-render (scene/drag/resize changed geometry)
@@ -243,24 +247,27 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         hoverGlobals = []               // …and the hover rim (same staleness; the next mouse move re-applies it)
         groups = [:]
         baseColorsByClass = [:]
+        var solidCount = 0
         // (re)start the assemble-in reveal — unless this is a live watcher rebuild, where pushing the
         // start far into the past makes every shape's rise factor t=1 immediately (no replay on saves).
         sceneSetTime = animate ? CACurrentMediaTime() : CACurrentMediaTime() - 1000
         for (cls, insts) in board.instancesByClass {
             baseColorsByClass[cls] = insts.map { $0.color }
+            solidCount += insts.count
             if insts.isEmpty {
                 groups[cls] = (nil, 0)
             } else {
                 var arr = insts
-                for i in arr.indices {   // radial cascade: inner shapes rise first
+                for i in arr.indices {   // radial cascade: inner shapes rise first (clamped so huge worlds never wait 8+ seconds)
                     let p = arr[i].model.columns.3
-                    arr[i].appearDelay = (p.x * p.x + p.z * p.z).squareRoot() * 0.02
+                    arr[i].appearDelay = min((p.x * p.x + p.z * p.z).squareRoot() * 0.02, 0.45)
                 }
                 let len = MemoryLayout<GPUInstance>.stride * arr.count
                 let buf = context.device.makeBuffer(bytes: arr, length: len, options: .storageModeShared)
                 groups[cls] = (buf, arr.count)
             }
         }
+        totalSolidInstances = solidCount
         picks = board.picks
         pickIsland = board.pickIsland
         keepBits = [:]
@@ -332,6 +339,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         case .function(let f): return !files.contains(f.filePath)
         case .package, .channel: return true
         case .base: return false
+        case .cluster(_, let p, _, _, _, _): return !files.contains { $0 == p || $0.hasPrefix(p + "/") }
         }
     }
 
@@ -963,13 +971,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if poseChanged { lastCamPose = pose; lastCamTarget = camera.target; lastActivity = now }
         if sizeChanged { lastDrawSize = size; auxDirty = true }   // resize reallocated the aux targets
         if poseChanged || sizeChanged {
-            if now - lastOverlayPoseNotify >= (1.0 / 30.0) {
+            if now - lastOverlayPoseNotify >= (1.0 / 60.0) {
                 lastOverlayPoseNotify = now; pendingOverlayPoseNotify = false
                 onCameraPoseChanged?()
             } else {
                 pendingOverlayPoseNotify = true
             }
-        } else if pendingOverlayPoseNotify, now - lastOverlayPoseNotify >= (1.0 / 30.0) {
+        } else if pendingOverlayPoseNotify, now - lastOverlayPoseNotify >= (1.0 / 60.0) {
             lastOverlayPoseNotify = now; pendingOverlayPoseNotify = false
             onCameraPoseChanged?()
         }
@@ -990,7 +998,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         //     drag/resize all fold into auxDirty (set in setScene / updatePlatePreview / resize) — those
         //     re-render the shadow in every mode.
         let revealing = frameTime < riseDuration + 0.6
-        let viewMoved = auxDirty || poseChanged || revealing || people.hasPeople              // SSAO + reflection
+        // Interactive GPU orbit LOD: on non-trivial scenes (>100 solids, e.g. large repos / Super-Shapes), defer
+        // expensive SSAO + planar reflection passes while the camera is actively moving so orbit/pan/zoom stay
+        // locked at 60–120 FPS, then flush crisp full quality the moment motion settles.
+        let deferAuxWhileMoving = totalSolidInstances > 100 && poseChanged && !auxDirty && !revealing
+        if deferAuxWhileMoving { pendingRestAux = true }
+        let restFlush = pendingRestAux && !poseChanged
+        let viewMoved = auxDirty || revealing || people.hasPeople || (poseChanged && !deferAuxWhileMoving) || restFlush
+        if viewMoved && !deferAuxWhileMoving { pendingRestAux = false }
         let shadowDirty = Self.shouldRenderShadow(lightMode: lightMode, auxDirty: auxDirty, revealing: revealing,
                                                   hasPeople: people.hasPeople, poseChanged: poseChanged)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),

@@ -45,7 +45,15 @@ enum FileTree {
         }
     }
 
-    static func build(from files: [FileEntry]) -> [FileTreeNode] {
+    /// Above this file count, `buildForUI` caps outline depth to 2 directory levels so opening a 500k-file
+    /// monorepo (e.g. Chromium) allocates ~800 `FileTreeNode`s instead of 550,000+ (~120 MB saved on M5 16 GB).
+    static let depthCapAboveFiles = 20_000
+
+    static func buildForUI(from files: [FileEntry]) -> [FileTreeNode] {
+        build(from: files, maxDepth: files.count > depthCapAboveFiles ? 2 : nil)
+    }
+
+    static func build(from files: [FileEntry], maxDepth: Int? = nil) -> [FileTreeNode] {
         let root = Builder(path: "", name: "", isDir: true)
 
         for file in files {
@@ -55,7 +63,9 @@ enum FileTree {
             var node = root
             // Walk/create directory ancestors and add this file's loc to each.
             node.loc += file.loc
-            for i in 0..<(components.count - 1) {
+            let dirLevels = components.count - 1
+            let limit = maxDepth.map { min(dirLevels, $0) } ?? dirLevels
+            for i in 0..<limit {
                 let name = components[i]
                 let childPath = components[0...i].joined(separator: "/")
                 let dir: Builder
@@ -68,6 +78,9 @@ enum FileTree {
                 dir.loc += file.loc
                 node = dir
             }
+
+            // Skip allocating deep leaf file nodes when `maxDepth` caps the outline tree.
+            if let maxDepth, dirLevels >= maxDepth { continue }
 
             // Leaf file node.
             let leaf = Builder(path: file.path, name: components[components.count - 1], isDir: false)

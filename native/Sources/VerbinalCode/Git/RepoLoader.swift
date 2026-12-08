@@ -202,6 +202,39 @@ enum RepoLoader {
     /// The line count deliberately still goes through `String(…, encoding: .utf8)`. Counting 0x0A on the raw
     /// bytes instead is only ~10% faster and is NOT equivalent — a file that is text but not valid UTF-8
     /// currently scores 0 and would start reporting a real line count, changing box heights on real repos.
+    /// Above this file count, `statFiles` switches to `statFileFast` (`lstat`-only byte-estimated LOC, zero file opens).
+    /// Keeps small/medium repos 100% exact while cutting 507k-file Chromium open time from ~25 s to ~1.5 s and
+    /// avoiding half a million transient UTF-8 file buffers on 16 GB machines.
+    static let fastStatAboveFiles = 20_000
+
+    /// Fast metadata-only stat (`lstat` only, ~42 bytes/line estimate for text files, zero disk reads).
+    static func statFileFast(root: String, path: String) -> FileEntry? {
+        let full = root + "/" + path
+        var st = Darwin.stat()
+        guard lstat(full, &st) == 0 else { return nil }
+        let size = Int(st.st_size)
+        let isDataless = (st.st_flags & UInt32(SF_DATALESS)) != 0
+        let loc = (size > 0 && size < 2_000_000 && !isDataless && !isBinaryByExtension(path)) ? max(1, size / 42) : 0
+        return FileEntry(path: path, loc: loc, bytes: size)
+    }
+
+    /// Files that are not text, by extension — they score 0 lines, as the exact path scores a non-UTF-8 file. Without
+    /// this the byte estimate made every video, font, database and archive a tall "code" building: measured on
+    /// Chromium, 41,708 such files were 20.3% of all the estimated lines (a 1.9 MB test video = 45,000 "lines").
+    static let binaryExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "ico", "icns", "bmp", "tif", "tiff", "jxl", "ktx", "icc", "svgz",
+        "mp3", "mp4", "m4a", "aac", "wav", "ogg", "opus", "flac", "webm", "mov", "mkv", "avi",
+        "ttf", "otf", "ttc", "woff", "woff2", "eot",
+        "zip", "gz", "tgz", "xz", "bz2", "7z", "zst", "jar", "apk", "crx", "pak", "dex", "class", "pyc", "wasm",
+        "so", "dylib", "a", "o", "obj", "dll", "exe", "bin", "dat", "db", "sqlite", "pb", "pdf",
+        "der", "p12", "keystore",
+    ]
+    static func isBinaryByExtension(_ path: String) -> Bool {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
+        return binaryExtensions.contains(name[name.index(after: dot)...].lowercased())
+    }
+
     static func statFile(root: String, path: String) -> FileEntry? {
         let full = root + "/" + path
         var st = Darwin.stat()
@@ -273,8 +306,12 @@ enum RepoLoader {
     /// the serial walk; unreadable files still drop out.
     static func statFiles(root: String, paths: [String],
                           onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) -> [FileEntry] {
+        let fast = paths.count > fastStatAboveFiles
+        let statOne: @Sendable (String) -> FileEntry? = { path in
+            fast ? statFileFast(root: root, path: path) : statFile(root: root, path: path)
+        }
         guard let onProgress, paths.count > progressSliceMin else {
-            return ParallelMerge.map(paths) { statFile(root: root, path: $0) }.compactMap { $0 }
+            return ParallelMerge.map(paths, statOne).compactMap { $0 }
         }
         // Sliced so the "Reading repository" bar ADVANCES instead of spinning for the ~19 s a half-million
         // file checkout takes. Slices are taken and concatenated in order, so the result is identical to the
@@ -286,7 +323,7 @@ enum RepoLoader {
         var start = 0
         while start < paths.count {
             let end = min(paths.count, start + sliceSize)
-            out.append(contentsOf: ParallelMerge.map(Array(paths[start..<end])) { statFile(root: root, path: $0) }
+            out.append(contentsOf: ParallelMerge.map(Array(paths[start..<end]), statOne)
                 .compactMap { $0 })
             start = end
             onProgress(start, paths.count)

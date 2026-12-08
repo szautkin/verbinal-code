@@ -749,7 +749,7 @@ struct AppActions {
     func enterIsland(_ id: String) -> String {
         guard m.repo != nil else { return fail("no repo loaded") }
         guard m.callGraphOff else { return fail("the whole-repo call graph is built — every island already has call links") }
-        guard Set(m.effectivePartition.keyByFile.values).contains(id) else { return fail("no such island: \(id) — see list_bases") }
+        guard m.onBoardIslandKeys.contains(id) else { return fail("no such island: \(id) — see list_bases") }
         if case .tooLarge = m.callScope(forIsland: id), let dir = m.openableFolder(ofIsland: id) {
             m.openFolder(dir)   // too large to enter → open it into its sub-folder islands
             return "\(m.islandName(id)) is past the \(m.callGraphFileLimit.formatted())-file call-graph limit — opening it into "
@@ -1352,5 +1352,21 @@ struct AppActions {
         var s = hex.trimmingCharacters(in: .whitespaces); if s.hasPrefix("#") { s.removeFirst() }
         guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
         return SIMD3(Float((v >> 16) & 0xFF) / 255, Float((v >> 8) & 0xFF) / 255, Float(v & 0xFF) / 255)
+    }
+}
+
+extension AppActions {
+    /// `set_file_limit`: the banner's Show all (lift the cap and reload) or its way back (cap and reload).
+    func setFileLimit(_ a: [String: Any]) -> String {
+        guard let root = m.repo?.root else { return fail("no repo loaded") }
+        if (a["all"] as? Bool) == true {
+            m.showAllFiles()
+            return "loading every file of \((root as NSString).lastPathComponent) (\(m.repoTotalFiles.formatted()) in all) — list_activity follows the load"
+        }
+        if let n = (a["limit"] as? Int) ?? (a["limit"] as? Double).map({ Int($0) }), n > 0 {
+            m.limitFiles(to: n)
+            return "loading the first \(n.formatted()) files of \((root as NSString).lastPathComponent)"
+        }
+        return fail("give all: true, or limit: a number of files")
     }
 }

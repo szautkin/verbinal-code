@@ -217,6 +217,7 @@ means no tool does it, on purpose — the reason is given.
 | The island card (hover an island or its name pill; click to pin): why it is an island, files · functions · lines, its files by git state, rule breaks, cycles inside, its landmark files, what it depends on and is depended on by; Explain ▸ “Copy for an assistant” | `list_islands(ids:, detail: true)` — the same summary; pinning it for the person: `open_ui island.<id>`, `close_ui` "Island Card" | read; view |
 | Place / raise / turn / resize / restyle / tag any island — one or several, as one change | `set_island` (the drag, ⇧-drag, ⌥-drag, arrow keys and the island card's fields reach the same model functions) | change: Layout & islands |
 | Slabs ▸ Show slabs only · the board's “N islands hidden — Show all” pill | `set_slabs_only`, `set_island` (hidden) | change: Layout & islands |
+| The board's “Showing N of M files · Show all” banner (and its way back, Limit) | `set_file_limit` (`all: true`, or `limit`) | change: Settings |
 | Slabs ▸ Dependency rules (add / remove a rule, the default, “N rule breaks” selects their files) · the island card's breaks | `set_dependency_rules`, `list_dependency_rules`, `check_dependencies` | change: Layout & islands; read |
 | docs/architecture-recipes.md — five worked architectures, each one batch | `architecture_recipes` | read |
 | Build a whole arrangement in one go — slabs, places, tags, rules — as ONE change with one undo (the person: drags and panel edits, each its own step; ⌘Z walks them) | `apply_changes` | change: by its steps — it waits unless the person allows every kind in it |
@@ -275,6 +276,11 @@ selected and framed with the island tools (`set_island`, `move_plate`, `camera_f
 | The Blueprint pill (`board.blueprint`) — its gaps and its parts; a row opens that part | `get_blueprint`; `open_ui` "board.blueprint" | read; view |
 | An empty blueprint's cue — Load the sign-up example (`blueprint.example`) | `init_architecture_project(starter: signup)`, or `apply_changes` | change |
 | What to build, in what order; one part's build packet | `get_build_plan`, `get_build_packet` | read |
+| Containers (C4 level 1 districts: a tinted platform round its parts; a monolith when collapsed) — add, change, remove | `add_blueprint_container`, `update_blueprint_container`, `remove_blueprint_container` | change: Layout & islands; removal (the parts stay) |
+| Re-compose the parts by a pattern (pipeline, vertical slices, layered, hexagonal, hub and spoke), then frame them | `arrange_blueprint` | change: Layout & islands (one undo step) |
+| The 3-D composition checked for legibility — labels hidden or clipped, shapes occluding each other, islands colliding | `audit_blueprint_composition` | read |
+| A curated shape pack into the project (e.g. the web full-stack pack) | `register_shape_pack` | change: New files |
+| Level of detail (overview · detailed), the layer (Blueprint · Both · Code), the label switches (containers, parts, wires) | `set_blueprint_detail` | view |
 | Each part's lifecycle on the board (ghost · breathing ghost · its code), its card's file and test counts and broken rules, the pill's “built” and “broken rules” | `verify_blueprint` | read |
 | The part's card — Play (the walk-through it is in) | `play_code_flow` (a compiled flow), `present_code_flow` | view |
 

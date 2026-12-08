@@ -50,6 +50,33 @@ struct InfoCard: View {
             detail: ch.blurb
         )
     }
+
+    // Semantic Cluster Super-Shape on a large-repo island slab.
+    static func forCluster(path: String, fileCount: Int, loc: Int, role: String, canSubdivide: Bool) -> InfoCard {
+        let name = path.hasSuffix("/·other") || path == "·other" ? "Other Subsystems" : (path as NSString).lastPathComponent
+        let style = CodeClusterLayout.classify(folderName: name)
+        let locText = loc >= 1_000_000 ? String(format: "%.1fM LOC", Double(loc) / 1_000_000)
+            : (loc >= 1_000 ? String(format: "%.1fk LOC", Double(loc) / 1_000) : "\(loc) LOC")
+        let icon: String
+        switch style.shape {
+        case .capsule:     icon = "checkmark.seal"
+        case .cylinder:    icon = "cylinder"
+        case .octahedron:  icon = "point.3.connected.trianglepath.dotted"
+        case .cone:        icon = "bolt.fill"
+        case .strata:      icon = "square.3.layers.3d"
+        default:           icon = "cube.fill"
+        }
+        let actionHint = canSubdivide
+            ? "Double-click to drill into sub-clusters · Right-click for options"
+            : "Double-click to ungroup into individual files · Right-click for options"
+        return InfoCard(
+            icon: icon,
+            title: path,
+            tag: "CLUSTER · \(role)",
+            tagColor: Color(red: Double(style.color.x), green: Double(style.color.y), blue: Double(style.color.z)),
+            detail: "\(fileCount.formatted()) files · \(locText)\n\(actionHint)"
+        )
+    }
 }
 
 extension ExternalChannel {
