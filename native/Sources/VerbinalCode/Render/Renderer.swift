@@ -130,6 +130,31 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var lodMeshes = true
     /// Off: the far boxes draw their back faces too (the test that proves skipping them changes no pixel).
     var cullFarBackFaces = true
+
+    // Render detail (the bottom-right cathedral / house): what the person asked of the renderer.
+    /// The scene's resolution as a fraction of the drawable's; the composite scales it up (Optimized draws fewer pixels).
+    private(set) var renderScale: Float = 1
+    /// Contact occlusion (SSAO) and the floor's planar reflection. Off: both stay cleared to neutral, never drawn.
+    private(set) var screenSpaceEffects = true
+    private var neutralEffectsSize: CGSize?   // the target size the neutral AO/reflection were cleared at (nil = redo)
+
+    /// Apply a render-detail choice. A scale change reallocates the scene targets on the next frame.
+    func apply(_ d: RenderDetail) {
+        detailPx = d.detailPx
+        if renderScale != d.renderScale { renderScale = d.renderScale; auxDirty = true }
+        if screenSpaceEffects != d.screenSpaceEffects {
+            screenSpaceEffects = d.screenSpaceEffects
+            neutralEffectsSize = nil
+            auxDirty = true
+        }
+    }
+
+    /// The scene-target size for a drawable of `size` at the current render scale (never below 1 px).
+    func sceneSize(forDrawable size: CGSize) -> CGSize {
+        guard renderScale < 0.999 else { return size }
+        return CGSize(width: max(1, (size.width * CGFloat(renderScale)).rounded()),
+                      height: max(1, (size.height * CGFloat(renderScale)).rounded()))
+    }
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
@@ -217,7 +242,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
-        targets.ensure(size: size)
+        targets.ensure(size: sceneSize(forDrawable: size))
     }
 
     func setOverlays(_ passes: [ScenePass]) { overlays = passes }
@@ -969,7 +994,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         cmd.addCompletedHandler { _ in sem.signal() }
 
         let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
-        targets.ensure(size: size)
+        targets.ensure(size: sceneSize(forDrawable: size))
         // Recompute aspect from THIS drawable every frame (not just on drawableSizeWillChange): a headless
         // snapshot / Export (renderFrameForTest) overwrites the shared `aspect` and never restores it, which
         // otherwise stretches the live board until the next manual window resize.
@@ -1039,7 +1064,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                                                   hasPeople: people.hasPeople, poseChanged: poseChanged)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex],
-                    slot: frameIndex, renderAux: viewMoved, renderShadow: shadowDirty)
+                    slot: frameIndex, renderAux: viewMoved && screenSpaceEffects, renderShadow: shadowDirty)
         auxDirty = false
         cmd.present(drawable)
         cmd.commit()
@@ -1080,6 +1105,14 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             return
         }
         loggedBlackFrame = false
+
+        // Effects off (Optimized): the occlusion the main pass reads and the reflection the floor reads hold neutral
+        // values — cleared once per target size, never left holding a stale frame.
+        let renderAux = renderAux && screenSpaceEffects
+        if !screenSpaceEffects, neutralEffectsSize != targets.size {
+            clearScreenSpaceEffects(commandBuffer: cmd)
+            neutralEffectsSize = targets.size
+        }
 
         // C — GPU culling: this frame's draw lists for every view the passes below will draw.
         encodeCull(commandBuffer: cmd, slot: slot, mirror: renderAux, light: renderShadow)
@@ -1124,6 +1157,20 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     // MARK: - Per-pass encoders (split out of renderFrame; the emitted command stream is unchanged)
+
+    /// Clear the contact-occlusion texture to "unoccluded" (1) and the floor reflection to black: what the main pass and
+    /// the baseplate read while those passes are off.
+    private func clearScreenSpaceEffects(commandBuffer cmd: MTLCommandBuffer) {
+        for (tex, value) in [(targets.aoBlur, 1.0), (targets.reflection, 0.0)] {
+            guard let tex else { continue }
+            let rp = MTLRenderPassDescriptor()
+            rp.colorAttachments[0].texture = tex
+            rp.colorAttachments[0].loadAction = .clear
+            rp.colorAttachments[0].clearColor = MTLClearColor(red: value, green: value, blue: value, alpha: 1)
+            rp.colorAttachments[0].storeAction = .store
+            cmd.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
+        }
+    }
 
     /// P0 — shadow map: solids + people, depth-only, from the light's POV. No-op when the shadow map
     /// target isn't allocated. The caller gates this on `renderShadow` (skipped → last frame reused).

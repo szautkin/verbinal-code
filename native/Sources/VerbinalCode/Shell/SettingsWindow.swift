@@ -99,11 +99,16 @@ struct GeneralSettingsTab: View {
         Form {
             Section {
                 Toggle("Watch repositories for changes", isOn: $model.watchEnabled)
-                Toggle("Map huge repositories by folder", isOn: $model.aggregateHugeRepos)
+                Picker("Render", selection: Binding(get: { model.renderDetail }, set: { model.setRenderDetail($0) })) {
+                    ForEach(RenderDetail.allCases) { d in
+                        Label { Text(d.title) } icon: { RenderDetailIcon(detail: d).frame(width: 13, height: 13) }.tag(d)
+                    }
+                }
+                .pickerStyle(.segmented)
             } header: {
                 Text("Repositories")
             } footer: {
-                Text("Watching redraws CodeWorld when files change on disk. A repository over 60,000 files opens with its folders as islands — open one to see the calls inside it; smaller ones get islands inferred from how the code depends on itself.")
+                Text("Watching redraws CodeWorld when files change on disk. Detailed draws every file as its own building with full light; Optimized shows a large island's folders as shapes (double-click one to open it) and lightens the light — also under the projection globe, bottom right. A repository over 60,000 files opens with its folders as islands — enter one to read the calls inside it.")
                     .formNote()
             }
             GitGlowSettingsSection(model: model)

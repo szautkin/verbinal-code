@@ -94,6 +94,7 @@ struct AppActions {
         // cleanup used to hardcode `bases: off` and never restore the backdrop — a run left the flagship
         // archipelago disabled and the world in deep space on the host app).
         d["layout"] = ["bases": m.basesMode, "plates": m.platesEnabled, "galaxy": m.galaxyMode]
+        d["render"] = m.renderDetail.rawValue   // the bottom-right cathedral (detailed) / house (optimized)
         d["appearance"] = ["background": m.backgroundStyle.rawValue, "material": m.materialFinish.rawValue,
                            "lighting": m.lightMode.rawValue, "glow": Double(m.glowLevel)]
         // Which instance + build answered this. The liveness probe in a hang investigation calls
@@ -399,11 +400,13 @@ struct AppActions {
         m.setWatchEnabled(on)
         return on ? "watching the repo for changes (running: \(m.watchRunning))" : "stopped watching the repo"
     }
-    /// Settings ▸ General ▸ Map huge repositories by folder.
-    func setFolderMap(_ on: Bool) -> String {
-        m.aggregateHugeRepos = on
-        return on ? "huge repositories open with their folders as islands" : "huge repositories open whole (every file on one board)"
+    /// The bottom-right cathedral / house (Settings ▸ General ▸ Render).
+    func setRenderDetail(_ raw: String) -> String {
+        guard let d = RenderDetail.parse(raw) else { return fail("mode must be detailed or optimized (got “\(raw)”)") }
+        return m.setRenderDetail(d)
     }
+    /// The older switch: on = optimized, off = detailed.
+    func setFolderMap(_ on: Bool) -> String { m.setRenderDetail(on ? .optimized : .detailed) }
     func setPeople(_ on: Bool) -> String {
         m.setShowPeople(on)
         return on ? "little developers will visit changed files" : "little developers off"

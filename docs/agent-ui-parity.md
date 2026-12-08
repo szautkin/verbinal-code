@@ -76,7 +76,7 @@ is *Remove what an assistant made*, removing the person's is *Remove notes, mark
 | Edit code | Ask me | `save_file`, `edit_lines`, `rename_symbol`, `move_function`, `extract_function` |
 | New files in the repository | Allowed | `apply_edit` or `capture_scene` (`path`) to a new path — never over a file |
 | Open or switch projects | Ask me | `open_project`, `load_repo` |
-| Verbinal Code's settings | Ask me | `set_watch`, `set_folder_map`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
+| Verbinal Code's settings | Ask me | `set_watch`, `set_render_detail`, `set_folder_map`, `set_autosave`, `set_dir_excluded`, `layout_storage` |
 | What every assistant is told | Always asks | `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` |
 
 | What removes, replaces or stops | Default | Tools |
@@ -314,7 +314,8 @@ selected and framed with the island tools (`set_island`, `move_plate`, `camera_f
 |---|---|---|
 | Activity bar ▸ the line, the list, Retry, Pause, Resume | `list_activity`, `get_job_status`, `retry_activity`, `pause_activity`, `resume_activity` | read; view |
 | Activity bar ▸ N assistants | `describe_app` (your own connection) | read |
-| Settings ▸ General ▸ Watch, Map huge repositories by folder, Auto-save | `set_watch`, `set_folder_map`, `set_autosave` | change: Verbinal Code's settings |
+| Settings ▸ General ▸ Watch, Render (Detailed · Optimized), Auto-save | `set_watch`, `set_render_detail` (older name: `set_folder_map`), `set_autosave` | change: Verbinal Code's settings |
+| The board's render buttons under the projection globe: the cathedral (Detailed — every file, full light) and the house (Optimized — folders as shapes, lighter light) | `set_render_detail` (`mode`), `get_current_view` (`render`) | change: Verbinal Code's settings |
 | Settings ▸ General ▸ Show the Control Hints Again | — the person's: hints for their first minutes | — |
 | Settings ▸ AI Agent ▸ every section | see *The person's side* above — the switch, permissions, sessions and autonomy are the person's; logs: `get_session_log`, `explain_log_entry`, `export_session_log`, `delete_session_logs`, `list_session_logs`; the AI Guide: `list_guide_tools`, `add_guide_tool`, `update_guide_tool`, `delete_guide_tool`, `set_tool_description`, `clear_tool_description` | read; change |
 | Settings ▸ MCP Clients | — the person's: setting up a client is done from outside an assistant's session | — |

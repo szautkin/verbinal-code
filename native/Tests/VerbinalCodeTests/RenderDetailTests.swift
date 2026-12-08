@@ -1,0 +1,174 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import XCTest
+import Metal
+import simd
+import TestSupport
+import SwiftUI
+import AppKit
+@testable import VerbinalCode
+
+/// The bottom-right cathedral / house: Detailed draws every file at any size, Optimized maps big islands by folder and
+/// lightens the light — one choice, kept, readable and switchable by an assistant.
+@MainActor
+final class RenderDetailTests: XCTestCase {
+
+    private func files(_ n: Int, ext: String = "swift") -> [FileEntry] {
+        (0..<n).map { FileEntry(path: "d\($0 % 30)/s\($0 % 7)/f\($0).\(ext)", loc: 40, bytes: 1600) }
+    }
+
+    func testDetailedIsTheDefaultAndDrawsEveryFileOfABigRepo() {
+        let m = AppModel(defaults: ephemeralDefaults("render-detail-default"))
+        XCTAssertEqual(m.renderDetail, .detailed)
+        m.setRepo(RepoModel(root: "/virtual-render-detail", files: files(6_000)), watch: false)
+        XCTAssertFalse(m.autoAggregating, "Detailed: no island starts as folder shapes")
+        XCTAssertNil(m.codeClusterConfigForBuild)
+        XCTAssertNil(m.streamingSelectionForBuild(), "the whole world stays resident — the GPU culls, not the CPU")
+        XCTAssertFalse(m.isAllCodeIslandsCollapsed)
+        XCTAssertTrue(m.collapsedBasesForBuild.isEmpty)
+
+        let note = m.setRenderDetail(.optimized)
+        XCTAssertTrue(note.contains("folders as shapes"), note)
+        XCTAssertEqual(m.mcpInfo, note, "the board says what changed")
+        XCTAssertTrue(m.aggregateHugeRepos, "the older switch reads the same choice")
+        XCTAssertTrue(m.autoAggregating)
+        XCTAssertNotNil(m.codeClusterConfigForBuild)
+        XCTAssertTrue(m.isAllCodeIslandsCollapsed)
+
+        m.aggregateHugeRepos = false
+        XCTAssertEqual(m.renderDetail, .detailed, "…and writes it")
+    }
+
+    func testTheChoiceIsRememberedAndReadInPlainWords() {
+        let d = ephemeralDefaults("render-detail-persist")
+        AppModel(defaults: d).renderDetail = .optimized
+        XCTAssertEqual(AppModel(defaults: d).renderDetail, .optimized)
+        XCTAssertEqual(RenderDetail.parse("Cathedral"), .detailed)
+        XCTAssertEqual(RenderDetail.parse("house"), .optimized)
+        XCTAssertEqual(RenderDetail.parse(" Optimised "), .optimized)
+        XCTAssertNil(RenderDetail.parse("ultra"))
+    }
+
+    func testAnAssistantSwitchesItAndReadsItBack() throws {
+        let m = AppModel(defaults: ephemeralDefaults("render-detail-mcp"))
+        let act = AppActions(model: m)
+        XCTAssertTrue(act.setRenderDetail("optimized").hasPrefix("Optimized"))
+        XCTAssertEqual(m.renderDetail, .optimized)
+        XCTAssertTrue(act.setRenderDetail("ultra").hasPrefix(ToolOutcome.fail("mode must be")))
+        XCTAssertEqual(m.renderDetail, .optimized, "a bad mode changes nothing")
+        let view = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(act.currentView().utf8)) as? [String: Any])
+        XCTAssertEqual(view["render"] as? String, "optimized")
+        XCTAssertTrue(act.setFolderMap(false).hasPrefix("Detailed"), "the older tool is the same switch")
+        XCTAssertEqual(m.renderDetail, .detailed)
+    }
+
+    /// A huge repo in Detailed: its files are placed OFF the main actor; meanwhile the board shows its islands, then the city.
+    func testADetailedHugeRepoPlacesItsFilesOffTheMainActorThenDrawsThemAll() async throws {
+        let m = AppModel(defaults: ephemeralDefaults("render-detail-huge"))
+        m.setRepo(RepoModel(root: "/virtual-render-detail-huge", files: files(AppModel.asyncLayoutAboveFiles + 20_000)), watch: false)
+        _ = m.effectivePartition; _ = m.displayRepo; _ = m.slabZonesForBuild   // once-per-repo memos, not layout
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let waiting = m.isAllCodeIslandsCollapsed
+        let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        XCTAssertTrue(waiting, "until every file has its place, the board shows the islands")
+        XCTAssertLessThan(ms, 100, "asking never lays the repository out on the main actor (\(Int(ms)) ms)")
+        let deadline = Date(timeIntervalSinceNow: 30)
+        while !m.perFileLayoutReady, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(m.perFileLayoutReady)
+        XCTAssertFalse(m.isAllCodeIslandsCollapsed, "then the whole city is drawn")
+        XCTAssertTrue(m.collapsedBasesForBuild.isEmpty)
+    }
+
+    /// A federation skips the eager whole-repo parse; entering one of its islands reads that island's files — and only them.
+    func testEnteringAFederationIslandReadsItsOwnFiles() async throws {
+        let dir = try TempDir.make("verbinal-render-detail-island-")
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/app", withIntermediateDirectories: true)
+        try "func start() { helper() }\nfunc helper() {}\n".write(toFile: dir + "/app/main.swift", atomically: true, encoding: .utf8)
+        try "func other() { helper() }\n".write(toFile: dir + "/app/more.swift", atomically: true, encoding: .utf8)
+        // The rest of the federation exists only in the listing (never read): past 60,000 files the repo is a federation.
+        var listing = files(AppModel.aggregateAboveFiles + 500, ext: "txt")
+        listing += [FileEntry(path: "app/main.swift", loc: 2, bytes: 48), FileEntry(path: "app/more.swift", loc: 1, bytes: 26)]
+        let m = AppModel(defaults: ephemeralDefaults("render-detail-island"))
+        m.setRepo(RepoModel(root: dir, files: listing), watch: false)
+        XCTAssertTrue(m.usesStructuralPartition)
+        XCTAssertTrue(m.functionsByFile.isEmpty, "no eager whole-repo parse on a federation")
+        let island = try XCTUnwrap(m.basePartition.bases.first { $0.files.contains("app/main.swift") }?.id)
+
+        m.enterIsland(island)
+        XCTAssertTrue(m.islandsBeingRead.contains(island), "the island says it is being read")
+        let deadline = Date(timeIntervalSinceNow: 20)
+        while m.islandCallEdges[island] == nil, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(m.islandsBeingRead.contains(island))
+        XCTAssertEqual(Set(m.functionsByFile.keys), ["app/main.swift", "app/more.swift"], "its files — and only its files")
+        XCTAssertEqual(Set(try XCTUnwrap(m.islandCallEdges[island]).map(\.toID)), ["app/main.swift#helper#0"],
+                       "its calls resolve inside the island")
+    }
+
+    // MARK: the renderer's half
+
+    func testOptimizedDrawsFewerPixelsAndNeverReadsAStaleOcclusion() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        func renderer() throws -> (Renderer, Camera) {
+            let cam = Camera()
+            cam.target = SIMD3(0, 0.5, 0); cam.distance = 14; cam.targetDistance = 14; cam.azimuth = 0.8; cam.elevation = 0.5
+            let r = try Renderer(context: ctx, camera: cam)
+            r.peopleEnabled = false
+            // A dense block: the contact occlusion darkens the alleys between the boxes.
+            var insts: [GPUInstance] = []
+            for x in -3...3 { for z in -3...3 {
+                insts.append(GPUInstance(model: translationMatrix(SIMD3(Float(x) * 1.1, 0, Float(z) * 1.1)) * scaleMatrix(SIMD3(1, 2.2, 1)),
+                                         color: SIMD4(0.7, 0.72, 0.75, 1), roughness: 0.6))
+            } }
+            r.setScene(BuiltBoard(instancesByClass: [.prism: insts], picks: [], fileRegions: [], dirRegions: []), animate: false)
+            return (r, cam)
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: 320, height: 240, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
+        let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        func grab(_ r: Renderer) -> [UInt8] {
+            r.renderFrameForTest(into: tex, size: CGSize(width: 320, height: 240))
+            var b = [UInt8](repeating: 0, count: 320 * 240 * 4)
+            tex.getBytes(&b, bytesPerRow: 320 * 4, from: MTLRegionMake2D(0, 0, 320, 240), mipmapLevel: 0)
+            return b
+        }
+
+        let (was, _) = try renderer()
+        was.apply(.detailed)
+        let detailed = grab(was)                  // contact occlusion computed into its texture
+        was.apply(.optimized)
+        XCTAssertEqual(was.sceneSize(forDrawable: CGSize(width: 1000, height: 600)), CGSize(width: 700, height: 420))
+        let switched = grab(was)
+
+        let (fresh, _) = try renderer()
+        fresh.apply(.optimized)
+        XCTAssertEqual(switched, grab(fresh), "after switching, the frame is the Optimized frame — no occlusion left over")
+        XCTAssertNotEqual(detailed, switched, "Detailed's occlusion and soft shadows are visibly its own")
+    }
+}
+
+/// Offscreen look at the bottom-right panel with the new pair (eyeballed at the path printed below).
+final class RenderDetailSnapshotTests: XCTestCase {
+    @MainActor
+    func testTheViewportPanelShowsTheCathedralAndTheHouse() throws {
+        let m = AppModel(defaults: ephemeralDefaults("render-detail-snapshot"))
+        let out = (NSTemporaryDirectory() as NSString).appendingPathComponent("verbinal-render-detail-panel.png")
+        let panel = HStack(spacing: 24) {
+            BoardViewportToolbar(model: m)
+            VStack(spacing: 10) {
+                RenderDetailIcon(detail: .detailed).foregroundStyle(.white).frame(width: 64, height: 64)
+                RenderDetailIcon(detail: .optimized).foregroundStyle(.white).frame(width: 64, height: 64)
+            }
+        }
+        .padding(20)
+        .background(Color(red: 0.12, green: 0.16, blue: 0.24))
+        guard SnapshotHost.renderPNG(panel, size: NSSize(width: 220, height: 300), to: out) != nil
+        else { throw XCTSkip("host cannot rasterize a bitmap") }
+        print("[snapshot] \(out)")
+    }
+}

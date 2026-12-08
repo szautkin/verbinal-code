@@ -108,6 +108,7 @@ final class FileLimitTests: XCTestCase {
     @MainActor
     func testHugeRepoAggregatesUntilTurnedOff() {
         let m = AppModel(defaults: ephemeralDefaults("filelimit-agg"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         m.repo = RepoModel(root: "/r", files: (0..<10).map { FileEntry(path: "src/f\($0).ts", loc: 1, bytes: 10) })
         XCTAssertFalse(m.autoAggregating, "a small repo renders every glyph")
 
@@ -134,6 +135,7 @@ final class FileLimitTests: XCTestCase {
     @MainActor
     func testSixThousandFileRepoAutoAggregatesInCodeModeAndBuildsFast() {
         let m = AppModel(defaults: ephemeralDefaults("filelimit-6k"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         let dirs = ["agents", "android_webview", "apps", "ash/app_list", "ash/ambient", "ash/capture_mode", "ash/display", "ash/constants"]
         m.repo = RepoModel(root: "/chromium", files: (0..<6000).map {
             FileEntry(path: "\(dirs[$0 % dirs.count])/f\($0).cc", loc: 80 + ($0 % 40), bytes: 2048)
@@ -162,6 +164,7 @@ final class FileLimitTests: XCTestCase {
     @MainActor
     func testHundredThousandFileFederationEmitsZeroCollapsedBasementOrSkyAndBuildsFast() {
         let m = AppModel(defaults: ephemeralDefaults("filelimit-100k"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         let dirs = (0..<30).map { "dir_\($0)" }
         let files = (0..<100_000).map { i in
             FileEntry(path: "\(dirs[i % dirs.count])/f\(i).cc", loc: 50 + (i % 100), bytes: 1024)

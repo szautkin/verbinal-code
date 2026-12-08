@@ -352,7 +352,14 @@ struct BoardViewportToolbar: View {
 
                 Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
 
-                // 2. Quick Zoom In / Zoom Out — crisp dolly companion for trackpads & mice
+                // 2. Render detail — a cathedral (every file, full light) over a house (folders as shapes, lighter light).
+                // Both choices stay visible and the current one is lit (recognition, not recall; NN/g #6), and each says
+                // in its tooltip what it costs and gives.
+                RenderDetailButtons(model: model)
+
+                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
+
+                // 3. Quick Zoom In / Zoom Out — crisp dolly companion for trackpads & mice
                 VStack(spacing: 1) {
                     ViewportStripButton(height: 26) { model.zoomCamera(stepIn: true) } label: {
                         Image(systemName: "plus")
@@ -375,7 +382,7 @@ struct BoardViewportToolbar: View {
 
                 Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
 
-                // 3. Center & Fit (QA4-05) — emergency exit framing everything from the active projection angle
+                // 4. Center & Fit (QA4-05) — emergency exit framing everything from the active projection angle
                 ViewportStripButton(height: CenterFitButton.size) { model.fitWhatIsShown() } label: {
                     Image(systemName: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left")
                         .font(.system(size: 13, weight: .semibold))
@@ -389,6 +396,78 @@ struct BoardViewportToolbar: View {
         .pointableArea("board.viewportControls", label: "Viewport controls")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.fitButtonFrame = $0 }
         .onDisappear { model.fitButtonFrame = nil }
+    }
+}
+
+/// The render-detail pair in the bottom-right panel: Detailed (a cathedral) above Optimized (a house). The lit one is in
+/// force; clicking the other switches the board. On a huge repository the tooltip says what the switch does to it.
+private struct RenderDetailButtons: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 1) {
+            ForEach(RenderDetail.allCases) { d in
+                let on = model.renderDetail == d
+                ViewportStripButton(height: 26, active: on) { model.setRenderDetail(d) } label: {
+                    RenderDetailIcon(detail: d)
+                        .foregroundStyle(on ? Color.cyan : Color.white.opacity(0.72))
+                        .frame(width: 15, height: 15)
+                }
+                .help("\(d.title) — \(d.summary)\(on ? " (on)" : "")")
+                .accessibilityLabel("\(d.title) render")
+                .accessibilityValue(on ? "selected" : "")
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .pointable("board.render.\(d.rawValue)")
+            }
+        }
+    }
+}
+
+/// The two render-detail icons: a drawn cathedral (SF Symbols has none) and the SF house.
+struct RenderDetailIcon: View {
+    let detail: RenderDetail
+    var body: some View {
+        switch detail {
+        case .detailed: CathedralShape().fill(style: FillStyle(eoFill: true))
+        case .optimized: Image(systemName: "house.fill").font(.system(size: 12.5, weight: .semibold))
+        }
+    }
+}
+
+/// A Gothic cathedral facade on a unit grid: two spired towers flanking a gabled nave, with the door, the rose window and
+/// the tower lancets cut out (even-odd fill) — the "every detail" counterpart of the plain house.
+struct CathedralShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height) }
+        var path = Path()
+        // Silhouette: left tower + spire, nave gable, right tower + spire.
+        path.move(to: p(0.04, 1.0))
+        path.addLine(to: p(0.04, 0.40))
+        path.addLine(to: p(0.17, 0.0))
+        path.addLine(to: p(0.30, 0.40))
+        path.addLine(to: p(0.30, 0.52))
+        path.addLine(to: p(0.50, 0.24))
+        path.addLine(to: p(0.70, 0.52))
+        path.addLine(to: p(0.70, 0.40))
+        path.addLine(to: p(0.83, 0.0))
+        path.addLine(to: p(0.96, 0.40))
+        path.addLine(to: p(0.96, 1.0))
+        path.closeSubpath()
+        // Pointed-arch door.
+        path.move(to: p(0.41, 1.0))
+        path.addLine(to: p(0.41, 0.80))
+        path.addQuadCurve(to: p(0.50, 0.66), control: p(0.41, 0.70))
+        path.addQuadCurve(to: p(0.59, 0.80), control: p(0.59, 0.70))
+        path.addLine(to: p(0.59, 1.0))
+        path.closeSubpath()
+        // Rose window.
+        path.addEllipse(in: CGRect(origin: p(0.43, 0.46), size: CGSize(width: 0.14 * rect.width, height: 0.14 * rect.height)))
+        // Tower lancets.
+        for x in [CGFloat(0.135), 0.795] {
+            path.addRoundedRect(in: CGRect(origin: p(x, 0.52), size: CGSize(width: 0.07 * rect.width, height: 0.22 * rect.height)),
+                                cornerSize: CGSize(width: 0.035 * rect.width, height: 0.035 * rect.width))
+        }
+        return path
     }
 }
 

@@ -409,6 +409,8 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.renderer?.apply(app)
             context.coordinator.lastAppliedAppearance = app
         }
+        // Render detail (cathedral / house): the renderer's half — resolution, screen-space effects, LOD — is a push too.
+        context.coordinator.renderer?.apply(AppModel.shared.renderDetail)
         applyScene(to: context.coordinator)
         let coord = context.coordinator
         // Git glow (GIT-02): the look is a uniform push, which glyphs carry which change an in-place poke — no rebuild.

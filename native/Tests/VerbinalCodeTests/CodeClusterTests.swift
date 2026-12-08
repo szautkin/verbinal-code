@@ -152,6 +152,7 @@ final class CodeClusterTests: XCTestCase {
     @MainActor
     func testAppModelClusterUngroupRegroupAndFederationLazyAnalysis() {
         let m = AppModel(defaults: ephemeralDefaults("clusters-appmodel"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         let n = AppModel.aggregateAboveFiles + 10
         var files: [FileEntry] = []
         files.reserveCapacity(n)

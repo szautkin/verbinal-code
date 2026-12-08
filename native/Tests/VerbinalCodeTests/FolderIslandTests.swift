@@ -75,6 +75,7 @@ final class FolderIslandTests: XCTestCase {
         for i in 0..<40_000 { entries.append(FileEntry(path: "big/s\(i % 30)/f\(i).txt", loc: 5 + i % 40, bytes: 100)) }
         for i in 0..<20_001 { entries.append(FileEntry(path: "o\(i % 25)/x\(i % 3)/f\(i).txt", loc: 3 + i % 20, bytes: 100)) }
         let m = AppModel(defaults: ephemeralDefaults("folders-fed"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         m.callGraphFileLimit = 30_000
         m.repo = RepoModel(root: "/r-fed", files: entries)
         XCTAssertTrue(m.usesStructuralPartition)
@@ -120,6 +121,7 @@ final class FolderIslandTests: XCTestCase {
         var entries = (0..<40_001).map { FileEntry(path: "flat/f\($0).txt", loc: 3, bytes: 100) }
         for i in 0..<20_001 { entries.append(FileEntry(path: "o\(i % 25)/f\(i).txt", loc: 3, bytes: 100)) }
         let m = AppModel(defaults: ephemeralDefaults("folders-flat"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         m.callGraphFileLimit = 30_000
         m.repo = RepoModel(root: "/r-flat", files: entries)
         guard case .tooLarge = m.callScope(forIsland: "base:flat") else { return XCTFail("flat should be past the limit") }

@@ -120,6 +120,7 @@ final class WorldStreamingTests: XCTestCase {
     @MainActor
     func testAppModelStreamingAndBothModeFastPath() {
         let m = AppModel(defaults: ephemeralDefaults("world-streaming-app"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         var files: [FileEntry] = []
         let islandCount = 24
         for i in 0..<3_000 {
@@ -150,6 +151,7 @@ final class WorldStreamingTests: XCTestCase {
     @MainActor
     func testStreamedAtlasBuildIsSub5msAndLabelsOnlyZone0() throws {
         let m = AppModel(defaults: ephemeralDefaults("world-streaming-fast"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         let islandCount = 64
         let subDirs = ["browser", "renderer", "mojo", "resources", "javatests", "core"]
         var files: [FileEntry] = []
@@ -203,6 +205,7 @@ final class WorldStreamingTests: XCTestCase {
         try BlueprintStore.save(graph, root: tmp)
 
         let m = AppModel(defaults: ephemeralDefaults("mode-lock"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         // User clicks Code BEFORE the repo finishes reading/loading its blueprint!
         m.blueprintLayer = .code
         XCTAssertTrue(m.userExplicitBlueprintLayer)

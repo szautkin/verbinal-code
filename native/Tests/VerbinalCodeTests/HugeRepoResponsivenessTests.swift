@@ -10,6 +10,7 @@ import TestSupport
 final class HugeRepoResponsivenessTests: XCTestCase {
     private func hugeModel(_ n: Int = 120_000) -> AppModel {
         let m = AppModel(defaults: ephemeralDefaults("huge-resp"))
+        m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         let dirs = (0..<24).map { "dir_\($0)" }
         m.repo = RepoModel(root: "/huge", files: (0..<n).map { FileEntry(path: "\(dirs[$0 % dirs.count])/s\($0 % 40)/f\($0).cc", loc: 40 + $0 % 60, bytes: 2000) })
         m.setBasesMode(true)
