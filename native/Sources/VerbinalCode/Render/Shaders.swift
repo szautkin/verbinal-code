@@ -48,6 +48,20 @@ static inline float shadowFactor(float3 worldPos, float3 N, constant Uniforms& u
     return pcfShadow(worldPos, N * 0.03, u, shadowMap, 1.8);
 }
 
+// Shading level of detail: the pipeline that draws the FAR lists (buildings a few pixels across, and the floor
+// reflection) is this same shader specialised with kFarShading — what a pixel-sized face cannot show is skipped: the
+// fine roughness grain, the clearcoat glint (on a speck it only sparkles), and the 12-tap soft shadow, which becomes
+// one hardware-filtered tap (a 2×2 compare). Same colours, same light, a fraction of the ALU.
+constant bool kFarShading [[function_constant(0)]];
+static inline float shadowFactorFast(float3 worldPos, float3 N, constant Uniforms& u, depth2d<float> shadowMap) {
+    float4 lp = u.lightViewProj * float4(worldPos + N * 0.03, 1.0);
+    float3 ndc = lp.xyz / lp.w;
+    float2 uv = float2(ndc.x * 0.5 + 0.5, ndc.y * -0.5 + 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) return 1.0;
+    constexpr sampler ss(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+    return shadowMap.sample_compare(ss, uv, ndc.z - u.params0.y);
+}
+
 // C3 (QA3-05): under a walk-through's spotlight, what hangs off an island the step isn't about — its packages below, its
 // channels above — folds to its own middle as the spotlight comes up, instead of darkening into an opaque wall in front
 // of the step (flags bit 0x200). Meshes are unit, bottom-origin: their middle is (0, 0.5, 0). The same fold in every
@@ -74,10 +88,11 @@ vertex VOut vmain(uint vid [[vertex_id]],
                   uint iid [[instance_id]],
                   device const VertexIn* verts   [[buffer(0)]],
                   device const Instance* insts   [[buffer(1)]],
-                  constant Uniforms& u           [[buffer(2)]])
+                  constant Uniforms& u           [[buffer(2)]],
+                  device const uint* visible     [[buffer(3)]])   // this view's culled draw list (cull_instances)
 {
     VertexIn v = verts[vid];
-    Instance inst = insts[iid];
+    Instance inst = insts[visible[iid]];
     float4 worldPos = inst.model * float4(folded(v.position, inst.flags, u), 1.0);
     float3 nWS = normalize((inst.model * float4(v.normal, 0.0)).xyz);
 
@@ -108,10 +123,12 @@ vertex float4 shadow_vertex(uint vid [[vertex_id]],
                             uint iid [[instance_id]],
                             device const VertexIn* verts [[buffer(0)]],
                             device const Instance* insts [[buffer(1)]],
-                            constant Uniforms& u         [[buffer(2)]])
+                            constant Uniforms& u         [[buffer(2)]],
+                            device const uint* visible   [[buffer(3)]])
 {
-    if (isGhost(insts[iid].flags)) return offClip();
-    float4 worldPos = insts[iid].model * float4(folded(verts[vid].position, insts[iid].flags, u), 1.0);
+    uint ii = visible[iid];
+    if (isGhost(insts[ii].flags)) return offClip();
+    float4 worldPos = insts[ii].model * float4(folded(verts[vid].position, insts[ii].flags, u), 1.0);
     return u.lightViewProj * worldPos;
 }
 
@@ -120,11 +137,67 @@ vertex float4 prepass_vertex(uint vid [[vertex_id]],
                              uint iid [[instance_id]],
                              device const VertexIn* verts [[buffer(0)]],
                              device const Instance* insts [[buffer(1)]],
-                             constant Uniforms& u         [[buffer(2)]])
+                             constant Uniforms& u         [[buffer(2)]],
+                             device const uint* visible   [[buffer(3)]])
 {
-    if (isGhost(insts[iid].flags)) return offClip();
-    float4 worldPos = insts[iid].model * float4(folded(verts[vid].position, insts[iid].flags, u), 1.0);
+    uint ii = visible[iid];
+    if (isGhost(insts[ii].flags)) return offClip();
+    float4 worldPos = insts[ii].model * float4(folded(verts[vid].position, insts[ii].flags, u), 1.0);
     return u.viewProj * worldPos;
+}
+
+// ── GPU-driven culling (the open-world way to draw a 500k-building city) ─────────────────────────────────────────
+// One thread per instance tests its world box against up to three views — the camera, the floor reflection's mirrored
+// camera and the shadow light — and appends its index to that view's draw list, which the passes then draw indirectly.
+// Nothing off screen costs a vertex. The camera's list splits by on-screen size: big enough to show the chamfer → the
+// detailed mesh (record 0), smaller → the plain box (record 1). A SIMD group reserves its slots with ONE atomic and
+// keeps its own order, so neighbouring glyphs (a file and its stripes) stay in emit order.
+struct CullView { float4 planes[6]; float4 wRow; float focalPx; float minPx; float lodPx; uint enabled; };
+struct CullParams { CullView views[3]; uint count; float yInflate; uint pad0; uint pad1; };
+static_assert(sizeof(CullParams) == \(MemoryLayout<GPUCullParams>.stride), "CullParams vs GPUCullParams layout drift");
+
+static inline bool inView(constant CullView& v, float3 c, float3 e, float r, thread float& px) {
+    for (int k = 0; k < 6; k++) {
+        float4 pl = v.planes[k];
+        if (dot(pl.xyz, c) + pl.w + dot(abs(pl.xyz), e) < 0.0) return false;   // the whole box is behind this plane
+    }
+    float w = max(dot(v.wRow.xyz, c) + v.wRow.w, 1e-3);   // clip w: view depth in perspective, 1 in ortho
+    px = r * v.focalPx / w;                                // bounding-sphere radius on screen, in pixels
+    return px >= v.minPx;                                  // smaller than a speck: not worth a vertex
+}
+
+kernel void cull_instances(device const Instance* insts [[buffer(0)]],
+                           constant CullParams& p        [[buffer(1)]],
+                           device atomic_uint* args      [[buffer(2)]],   // 5 indirect records × 5 words (instanceCount at +1)
+                           device uint* lists            [[buffer(3)]],   // 5 lists × count: near · far · mirror · light near · light far
+                           uint i [[thread_position_in_grid]])
+{
+    bool want[5] = { false, false, false, false, false };
+    if (i < p.count) {
+        float4x4 m = insts[i].model;
+        float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;                      // unit mesh: x,z ∈ ±0.5, y ∈ [0, 1]
+        float3 e = 0.5 * (abs(m[0].xyz) + abs(m[1].xyz) + abs(m[2].xyz));     // world half-extents of the rotated box
+        c.y -= p.yInflate * 0.5; e.y += p.yInflate * 0.5;                    // the assemble-in rise starts below
+        float r = length(e), px = 0.0;
+        if (p.views[0].enabled != 0u && inView(p.views[0], c, e, r, px)) {
+            if (px >= p.views[0].lodPx) want[0] = true; else want[1] = true;
+        }
+        if (p.views[1].enabled != 0u && inView(p.views[1], c, e, r, px)) want[2] = true;
+        // A building the camera sees in detail casts its shadow with the detailed mesh too: the plain box encloses the
+        // chamfer, so as its own caster it would shadow its bevels.
+        if (p.views[2].enabled != 0u && !isGhost(insts[i].flags) && inView(p.views[2], c, e, r, px)) {
+            if (want[0]) want[3] = true; else want[4] = true;
+        }
+    }
+    for (uint k = 0; k < 5; k++) {
+        uint w = want[k] ? 1u : 0u;
+        uint before = simd_prefix_exclusive_sum(w);
+        uint total = simd_sum(w);
+        uint base = 0u;
+        if (simd_is_first() && total > 0u) base = atomic_fetch_add_explicit(&args[k * 5u + 1u], total, memory_order_relaxed);
+        base = simd_broadcast_first(base);
+        if (w != 0u) lists[k * p.count + base + before] = i;
+    }
 }
 
 fragment float4 fmain(VOut in [[stage_in]],
@@ -148,7 +221,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     // mottle break the flat-plastic look; up-facing faces catch a touch more sky (a subtle form cue).
     // Sample at the SETTLED position (add back the reveal rise) so the grain doesn't crawl while rising in.
     float3 detailPos = float3(in.worldPos.x, in.worldPos.y + (1.0 - in.reveal) * u.params1.z, in.worldPos.z);
-    float grain = vnoise(detailPos * 3.5);
+    float grain = kFarShading ? 0.5 : vnoise(detailPos * 3.5);
     float mottle = vnoise(detailPos * 0.7);
     roughness = clamp(roughness + (grain - 0.5) * 0.18, 0.045, 1.0);
     albedo *= 1.0 + (mottle - 0.5) * 0.16;
@@ -192,17 +265,19 @@ fragment float4 fmain(VOut in [[stage_in]],
     // product" cue). Kelemen-Szirmay-Kalos visibility BOUNDS the lobe — a raw NDF spikes to thousands of
     // radiance (firefly + MSAA aliasing + bloom blowout); a ~0.13 roughness widens it so the hotspot is a
     // visible streak across a face, not a sub-pixel glint. specAA widens it further so it never aliases.
-    float ccA = 0.13 * 0.13 + specAA;
-    float ccA2 = ccA * ccA;
-    float ccDen = ndh * ndh * (ccA2 - 1.0) + 1.0;
-    float ccD = ccA2 / (PI * ccDen * ccDen);
-    float ccVis = 0.25 / max(vdh * vdh, 1e-3);                  // Kelemen visibility (replaces G/(4·ndv·ndl))
-    float ccF = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-    spec += min(ccD * ccVis * ccF, 10.0) * u.appearance.x;     // clearcoat sheen — user "Material finish" (matte→glossy)
+    if (!kFarShading) {
+        float ccA = 0.13 * 0.13 + specAA;
+        float ccA2 = ccA * ccA;
+        float ccDen = ndh * ndh * (ccA2 - 1.0) + 1.0;
+        float ccD = ccA2 / (PI * ccDen * ccDen);
+        float ccVis = 0.25 / max(vdh * vdh, 1e-3);                  // Kelemen visibility (replaces G/(4·ndv·ndl))
+        float ccF = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
+        spec += min(ccD * ccVis * ccF, 10.0) * u.appearance.x;     // clearcoat sheen — user "Material finish" (matte→glossy)
+    }
     float3 kd = (1.0 - F) * (1.0 - metalness);
     float3 diffuse = kd * albedo / PI;
 
-    float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
+    float shadow = kFarShading ? shadowFactorFast(in.worldPos, N, u, shadowMap) : shadowFactor(in.worldPos, N, u, shadowMap);
     shadow = mix(0.25, 1.0, shadow);   // a REAL low shadow gives form (a cool fill, not black, keeps it readable)
     float3 lightRad = u.lightColor.rgb * u.lightColor.w;   // uniforms arrive LINEAR (CPU pows once)
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;
@@ -434,7 +509,7 @@ fragment float4 person_fragment(PVOut in [[stage_in]],
     float3 spec = ggxSpec(F0, roughness, ndl, ndv, ndh, vdh, F);   // the shared GGX core
     float3 diffuse = (1.0 - F) * (1.0 - metalness) * albedo / PI;
 
-    float shadow = shadowFactor(in.worldPos, N, u, shadowMap);
+    float shadow = kFarShading ? shadowFactorFast(in.worldPos, N, u, shadowMap) : shadowFactor(in.worldPos, N, u, shadowMap);
     shadow = mix(0.25, 1.0, shadow);   // a REAL low shadow gives form (a cool fill, not black, keeps it readable)
     float3 lightRad = u.lightColor.rgb * u.lightColor.w;   // uniforms arrive LINEAR (CPU pows once)
     float3 direct = (diffuse + spec) * ndl * shadow * lightRad;

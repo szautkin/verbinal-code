@@ -1,0 +1,116 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (C) 2025-2026 Serhii Zautkin
+
+import XCTest
+import Metal
+import simd
+@testable import VerbinalCode
+
+/// What does drawing EVERY file of a huge checkout cost, and where? Point `VERBINAL_SCALE_REPO` at it:
+///
+///   VERBINAL_SCALE_REPO=/path/to/chromium swift test -c release --filter HugeWorldRenderProbeTests
+///
+/// Separates the three budgets a game engine keeps apart: the CPU scene build (off the main thread), the hand-over
+/// to the renderer (on the main thread), and the GPU frame (whole world in view, and one district close up).
+final class HugeWorldRenderProbeTests: XCTestCase {
+
+    @MainActor
+    func testDetailedWorldBudgets() throws {
+        guard let root = ProcessInfo.processInfo.environment["VERBINAL_SCALE_REPO"],
+              FileManager.default.fileExists(atPath: root) else {
+            throw XCTSkip("set VERBINAL_SCALE_REPO=<repo path> to run the huge-world probe")
+        }
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let cap = Int(ProcessInfo.processInfo.environment["VERBINAL_SCALE_CAP"] ?? "") ?? 10_000_000
+
+        var t = CFAbsoluteTimeGetCurrent()
+        func lap(_ what: String) {
+            let now = CFAbsoluteTimeGetCurrent()
+            print(String(format: "[world] %-34@ %8.0f ms", what as NSString, (now - t) * 1000))
+            t = now
+        }
+        guard let repo = RepoLoader.loadOutcome(root: root, maxFiles: cap)?.model else { XCTFail("no repo"); return }
+        lap("load \(repo.files.count) files")
+        let part = BaseClustering.structural(files: repo.files.map { (path: $0.path, weight: $0.loc) })
+        lap("structural partition (\(part.bases.count) islands)")
+        let tree = GlobalTreemap(repo: repo)
+        lap("global treemap")
+        let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: part.baseByFile, centers: tree.centers) ?? [:]
+        lap("island offsets")
+
+        let board = BoardScene.build(BoardBuildRequest(
+            repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [],
+            legend: .default, offsets: offsets, visibleTiers: [.surface], paradigmHue: false,
+            platesActive: true, baseOf: part.baseByFile, collapsedBases: [], mode: .file, globalTreemap: tree))
+        lap("BoardScene.build (detailed)")
+        let byClass = board.instancesByClass.mapValues(\.count).filter { $0.value > 0 }
+        let total = byClass.values.reduce(0, +)
+        print("[world] instances \(total) picks \(board.picks.count) by class \(byClass.sorted { $0.value > $1.value }.prefix(6))")
+
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        lap("renderer init")
+        renderer.setScene(board, animate: false)
+        lap("setScene (main thread hand-over)")
+        renderer.setScene(board, animate: false, morph: true)
+        lap("setScene again with morph")
+
+        let w = 1600, h = 1000
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .private
+        guard let tex = device.makeTexture(descriptor: desc) else { XCTFail("no texture"); return }
+        let size = CGSize(width: w, height: h)
+
+        func gpu(_ label: String, aux: Bool = true, shadow: Bool = true) {
+            renderer.renderFrameForTest(into: tex, size: size, renderAux: aux, renderShadow: shadow)   // warm
+            var ms: [Double] = []
+            for _ in 0..<5 { ms.append(renderer.renderFrameForTest(into: tex, size: size, renderAux: aux, renderShadow: shadow)) }
+            ms.sort()
+            let n = renderer.cullCounts()
+            print(String(format: "[world] GPU %-40@ median %6.1f ms  (min %.1f, max %.1f)  drawn near %d far %d mirror %d light %d+%d",
+                         label as NSString, ms[2], ms[0], ms[4], n[.near] ?? 0, n[.far] ?? 0, n[.mirror] ?? 0, n[.lightNear] ?? 0, n[.lightFar] ?? 0))
+        }
+        // Whole world in view.
+        let all = board.plateBounds.values.reduce(into: (mn: SIMD2<Float>(repeating: .greatestFiniteMagnitude),
+                                                         mx: SIMD2<Float>(repeating: -.greatestFiniteMagnitude))) {
+            $0.mn = simd_min($0.mn, SIMD2($1.x, $1.z)); $0.mx = simd_max($0.mx, SIMD2($1.x + $1.w, $1.z + $1.d))
+        }
+        let c = (all.mn + all.mx) * 0.5
+        let pose = camera.fitPose(boxMin: SIMD3(all.mn.x, 0, all.mn.y), boxMax: SIMD3(all.mx.x, 6, all.mx.y),
+                                  around: SIMD3(c.x, 0, c.y), aspect: Float(w) / Float(h), floor: 10)
+        camera.target = pose.target; camera.distance = pose.distance; camera.targetDistance = pose.distance
+        camera.sceneRadius = simd_length(all.mx - all.mn) * 0.5
+        print(String(format: "[world] world %.0f × %.0f, camera distance %.0f", all.mx.x - all.mn.x, all.mx.y - all.mn.y, pose.distance))
+        gpu("whole world, every pass")
+        gpu("whole world, main pass only", aux: false, shadow: false)
+        if ProcessInfo.processInfo.environment["VERBINAL_PROBE_SMALL"] != nil {
+            let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: 400, height: 250, mipmapped: false)
+            sd.usage = [.renderTarget, .shaderRead]; sd.storageMode = .private
+            if let small = device.makeTexture(descriptor: sd) {
+                var ms: [Double] = []
+                for _ in 0..<6 { ms.append(renderer.renderFrameForTest(into: small, size: CGSize(width: 400, height: 250), renderAux: false, renderShadow: false)) }
+                print(String(format: "[world] GPU whole world, main only at 400×250: %.1f ms", ms.sorted()[3]))
+                renderer.renderFrameForTest(into: tex, size: size)   // restore the full-size targets
+            }
+            // Fixed cost: the same frame with no buildings at all (sky, post, MSAA resolve).
+            renderer.gpuCulling = true
+            renderer.cullMinPx = .greatestFiniteMagnitude
+            gpu("whole world, NOTHING drawn (fixed cost)", aux: false, shadow: false)
+            renderer.cullMinPx = 0.3
+        }
+        // One district close up (the biggest island).
+        if let big = board.plateBounds.max(by: { $0.value.w * $0.value.d < $1.value.w * $1.value.d }) {
+            let r = big.value
+            let p = camera.fitPose(boxMin: SIMD3(r.x, 0, r.z), boxMax: SIMD3(r.x + r.w * 0.2, 6, r.z + r.d * 0.2),
+                                   around: SIMD3(r.x + r.w * 0.1, 0, r.z + r.d * 0.1), aspect: Float(w) / Float(h), floor: 10)
+            camera.target = p.target; camera.distance = p.distance; camera.targetDistance = p.distance
+            gpu("close up in \(big.key), every pass")
+            gpu("close up, main pass only", aux: false, shadow: false)
+        }
+    }
+}

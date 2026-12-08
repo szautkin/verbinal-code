@@ -62,4 +62,24 @@ enum BoxMesh {
         }
         return (verts, indices)
     }
+
+    /// The far level of detail: the same unit box with sharp edges — 12 triangles instead of 44. Past a dozen pixels
+    /// on screen the chamfer is under a pixel wide, so a distant building loses nothing and costs a quarter.
+    static func makePlain() -> (vertices: [GPUVertex], indices: [UInt16]) {
+        var verts: [GPUVertex] = []
+        var indices: [UInt16] = []
+        func quad(_ n: SIMD3<Float>, _ ps: [SIMD3<Float>]) {
+            let base = UInt16(verts.count)
+            for p in ps { verts.append(GPUVertex(position: p, normal: n)) }
+            indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+        }
+        let h: Float = 0.5
+        quad(SIMD3(0, 1, 0),  [SIMD3(-h, 1, -h), SIMD3(h, 1, -h), SIMD3(h, 1, h), SIMD3(-h, 1, h)])
+        quad(SIMD3(0, -1, 0), [SIMD3(-h, 0, -h), SIMD3(h, 0, -h), SIMD3(h, 0, h), SIMD3(-h, 0, h)])
+        quad(SIMD3(0, 0, 1),  [SIMD3(-h, 0, h), SIMD3(h, 0, h), SIMD3(h, 1, h), SIMD3(-h, 1, h)])
+        quad(SIMD3(0, 0, -1), [SIMD3(-h, 0, -h), SIMD3(h, 0, -h), SIMD3(h, 1, -h), SIMD3(-h, 1, -h)])
+        quad(SIMD3(1, 0, 0),  [SIMD3(h, 0, -h), SIMD3(h, 0, h), SIMD3(h, 1, h), SIMD3(h, 1, -h)])
+        quad(SIMD3(-1, 0, 0), [SIMD3(-h, 0, -h), SIMD3(-h, 0, h), SIMD3(-h, 1, h), SIMD3(-h, 1, -h)])
+        return (verts, indices)
+    }
 }

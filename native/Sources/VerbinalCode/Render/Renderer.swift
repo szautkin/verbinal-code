@@ -106,6 +106,28 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     // Dynamic scene: instances grouped by shape class.
     private var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
+
+    // GPU-driven culling (game-engine drawing for 500k-building worlds): each frame `cull_instances` writes, per shape
+    // class, five draw lists — camera near (detailed mesh), camera far (plain mesh), floor reflection, and the shadow
+    // light's split the same way — and their indirect draw records. The passes draw ONLY those lists, so whatever is off screen or under a speck
+    // costs nothing. Per frame slot, so the GPU reading slot N never races the cull writing slot N+1.
+    enum DrawList: Int, CaseIterable {
+        case near = 0, far = 1, mirror = 2, lightNear = 3, lightFar = 4
+        /// The near lists draw the detailed mesh; the rest the plain one.
+        var detailed: Bool { self == .near || self == .lightNear }
+    }
+    /// Bounding radius, in pixels, below which a glyph is not drawn by the camera — a speck smaller than a pixel.
+    var cullMinPx: Float = 0.3
+    /// Bounding radius, in pixels, above which the camera draws the detailed (chamfered) mesh instead of the plain one.
+    var detailPx: Float = 10
+    private static let argsRecordBytes = 20   // MTLDrawIndexedPrimitivesIndirectArguments: 5 × UInt32
+    private var cullArgs: [MTLBuffer] = []                       // per slot: classes × 4 records
+    private var cullLists: [[ShapeClass: MTLBuffer]] = []        // per slot, per class: 4 lists × capacity
+    private var cullCapacity: [[ShapeClass: Int]] = []
+    /// Off for the differential test that proves culling changes nothing on screen.
+    var gpuCulling = true
+    /// Off: every list draws the detailed mesh (the differential test isolates culling from the level of detail).
+    var lodMeshes = true
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
@@ -183,6 +205,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
             uniformBuffers.append(b)
             mirrorUniformBuffers.append(m)
+            let argsLen = ShapeClass.allCases.count * DrawList.allCases.count * Self.argsRecordBytes
+            guard let a = context.device.makeBuffer(length: argsLen, options: .storageModeShared) else { throw MetalError.noBuffer }
+            cullArgs.append(a)
+            cullLists.append([:])
+            cullCapacity.append([:])
         }
     }
 
@@ -1052,15 +1079,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         loggedBlackFrame = false
 
+        // C — GPU culling: this frame's draw lists for every view the passes below will draw.
+        encodeCull(commandBuffer: cmd, slot: slot, mirror: renderAux, light: renderShadow)
+
         // P0 — shadow map: solids only, depth-only, from the light's POV. (Skipped when static — reused.)
-        if renderShadow { encodeShadowPass(commandBuffer: cmd, uniformBuffer: ubuf) }
+        if renderShadow { encodeShadowPass(commandBuffer: cmd, uniformBuffer: ubuf, slot: slot) }
 
         // P1 — depth prepass (single-sample) → P2/P3 SSAO → aoBlur (modulates ambient in the main pass).
-        if renderAux { encodePrepassAndSSAO(commandBuffer: cmd, uniformBuffer: ubuf) }
+        if renderAux { encodePrepassAndSSAO(commandBuffer: cmd, uniformBuffer: ubuf, slot: slot) }
 
         // P3.5 — planar reflection: solids mirrored about y=0 into a low-res target the glassy baseplate
         // samples in the main pass.
-        if renderAux { encodeReflectionPass(commandBuffer: cmd, mirrorUniformBuffer: mbuf) }
+        if renderAux { encodeReflectionPass(commandBuffer: cmd, mirrorUniformBuffer: mbuf, slot: slot) }
 
         // P4 — main pass: solids (+ overlays) into the 4× HDR target, resolved to 1× hdrColor.
         encodeMainPass(commandBuffer: cmd, uniformBuffer: ubuf, slot: slot,
@@ -1095,7 +1125,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// P0 — shadow map: solids + people, depth-only, from the light's POV. No-op when the shadow map
     /// target isn't allocated. The caller gates this on `renderShadow` (skipped → last frame reused).
-    private func encodeShadowPass(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer) {
+    private func encodeShadowPass(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer, slot: Int) {
         guard let shadowMap = targets.shadowMap else { return }
         let sp = MTLRenderPassDescriptor()
         sp.depthAttachment.texture = shadowMap
@@ -1103,7 +1133,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         sp.depthAttachment.clearDepth = 1.0
         sp.depthAttachment.storeAction = .store
         if let enc = cmd.makeRenderCommandEncoder(descriptor: sp) {
-            encodeShadow(into: enc, uniformBuffer: ubuf)
+            encodeShadow(into: enc, uniformBuffer: ubuf, slot: slot)
             people.encodeShadow(into: enc, uniformBuffer: ubuf,
                                 pipeline: context.personShadowPipeline, depth: context.depthState)
             enc.endEncoding()
@@ -1112,7 +1142,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     /// P1–P3 — depth prepass (single-sample) into sceneDepth, then SSAO → aoBlur (modulates ambient in
     /// the main pass). No-op when any of the aux targets isn't allocated. Caller gates on `renderAux`.
-    private func encodePrepassAndSSAO(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer) {
+    private func encodePrepassAndSSAO(commandBuffer cmd: MTLCommandBuffer, uniformBuffer ubuf: MTLBuffer, slot: Int) {
         guard let sceneDepth = targets.sceneDepth, let aoRaw = targets.aoRaw, let aoBlur = targets.aoBlur else { return }
         let pp = MTLRenderPassDescriptor()
         pp.depthAttachment.texture = sceneDepth
@@ -1120,7 +1150,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         pp.depthAttachment.clearDepth = 1.0
         pp.depthAttachment.storeAction = .store
         if let enc = cmd.makeRenderCommandEncoder(descriptor: pp) {
-            encodePrepass(into: enc, uniformBuffer: ubuf)
+            encodePrepass(into: enc, uniformBuffer: ubuf, slot: slot)
             enc.endEncoding()
         }
         // `size` = the AO TARGET's size (half-res), not the drawable's: the shader derives its texel
@@ -1134,7 +1164,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// samples in the main pass. The low resolution heavily blurs it on upscale (the art-review demand
     /// that the reflection stay soft/dim so it reads premium, not like a cheap mirror). No-op when the
     /// reflection targets aren't allocated. Caller gates on `renderAux`.
-    private func encodeReflectionPass(commandBuffer cmd: MTLCommandBuffer, mirrorUniformBuffer mbuf: MTLBuffer) {
+    private func encodeReflectionPass(commandBuffer cmd: MTLCommandBuffer, mirrorUniformBuffer mbuf: MTLBuffer, slot: Int) {
         guard let rMS = targets.reflectionMS, let rTex = targets.reflection, let rDepth = targets.reflectionDepthMS else { return }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = rMS
@@ -1150,7 +1180,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             enc.setViewport(MTLViewport(originX: 0, originY: 0,
                                         width: Double(RenderTargets.reflectionW), height: Double(RenderTargets.reflectionH),
                                         znear: 0, zfar: 1))
-            encodeSolids(into: enc, uniformBuffer: mbuf)   // mirrored VP → boxes/beacons flipped below y=0
+            encodeSolids(into: enc, uniformBuffer: mbuf, slot: slot, lists: [.mirror])   // mirrored VP → boxes/beacons flipped below y=0
             enc.endEncoding()
         }
     }
@@ -1170,7 +1200,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         main.depthAttachment.clearDepth = 1.0
         main.depthAttachment.storeAction = .dontCare
         if let enc = cmd.makeRenderCommandEncoder(descriptor: main) {
-            encodeSolids(into: enc, uniformBuffer: ubuf)
+            encodeSolids(into: enc, uniformBuffer: ubuf, slot: slot, lists: [.near, .far])
             people.encodeMain(into: enc, uniformBuffer: ubuf, pipeline: context.personPipeline,
                               depth: context.depthState, shadowMap: targets.shadowMap)
             // Sky AFTER the opaques (z=1, lessEqual): occluded sky pixels early-z out instead of
@@ -1203,7 +1233,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         return buf.contents().advanced(by: MemoryLayout<GPUInstance>.stride * picks[gi].local + Self.flagsOffset).load(as: UInt32.self)
     }
 
-    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize, time: Float = 10, peopleNow: CFTimeInterval = 0) {
+    @discardableResult
+    func renderFrameForTest(into colorTexture: MTLTexture, size: CGSize, time: Float = 10, peopleNow: CFTimeInterval = 0,
+                            renderAux: Bool = true, renderShadow: Bool = true) -> Double {
         frameTime = time
         aspect = size.height > 0 ? Float(size.width / size.height) : 1
         targets.ensure(size: size)
@@ -1215,11 +1247,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         writeMirrorUniforms(into: mirrorUniformBuffers[0])
         people.update(now: peopleNow)
         people.writeInstances(slot: 0, now: peopleNow)
-        guard let cmd = context.queue.makeCommandBuffer() else { return }
+        guard let cmd = context.queue.makeCommandBuffer() else { return 0 }
         renderFrame(into: RenderDestination(colorTexture: colorTexture),
-                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[0], slot: 0)
+                    commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[0], slot: 0,
+                    renderAux: renderAux, renderShadow: renderShadow)
         cmd.commit()
         cmd.waitUntilCompleted()
+        return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000   // GPU milliseconds — the frame-budget probes read this
     }
 
     /// Capture the CURRENT scene + camera + overlays to PNG at `width`×`height`. Renders into a fresh
@@ -1343,7 +1377,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         return projectWorldToScreen(world, viewProjection: camera.viewProjection(aspect: asp), screenSize: screenSize)
     }
 
-    private func encodeSolids(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
+    private func encodeSolids(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer, slot: Int, lists: [DrawList]) {
         enc.setRenderPipelineState(context.pipeline)
         enc.setDepthStencilState(context.depthState)
         enc.setCullMode(.none)
@@ -1351,37 +1385,135 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         enc.setFragmentBuffer(ubuf, offset: 0, index: 2)
         enc.setFragmentTexture(targets.shadowMap, index: 0)
         enc.setFragmentTexture(targets.aoBlur, index: 1)
-        drawInstancedMeshes(into: enc)
+        drawInstancedMeshes(into: enc, slot: slot, lists: lists, shading: (context.pipeline, context.farPipeline))
     }
 
     /// Depth-only solids into the shadow map. Slope-scaled bias handles grazing faces under a low light.
-    private func encodeShadow(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
+    private func encodeShadow(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer, slot: Int) {
         enc.setRenderPipelineState(context.shadowPipeline)
         enc.setDepthStencilState(context.depthState)
         enc.setCullMode(.none)
         enc.setDepthBias(0.0, slopeScale: 2.5, clamp: 0.01)
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
-        drawInstancedMeshes(into: enc)
+        drawInstancedMeshes(into: enc, slot: slot, lists: [.lightNear, .lightFar])
     }
 
-    /// Depth-only solids from the camera into sceneDepth (feeds SSAO).
-    private func encodePrepass(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer) {
+    /// Depth-only solids from the camera into sceneDepth (feeds SSAO) — the same lists and meshes as the main pass, so
+    /// the occlusion it darkens matches what is drawn.
+    private func encodePrepass(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer, slot: Int) {
         enc.setRenderPipelineState(context.prepassPipeline)
         enc.setDepthStencilState(context.depthState)
         enc.setCullMode(.none)
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
-        drawInstancedMeshes(into: enc)
+        drawInstancedMeshes(into: enc, slot: slot, lists: [.near, .far])
     }
 
-    private func drawInstancedMeshes(into enc: MTLRenderCommandEncoder) {
-        for cls in ShapeClass.allCases {
-            guard let g = groups[cls], g.count > 0, let buf = g.buffer,
-                  let mesh = context.meshes[cls] else { continue }
-            enc.setVertexBuffer(mesh.vertex, offset: 0, index: 0)
-            enc.setVertexBuffer(buf, offset: 0, index: 1)
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint16,
-                                      indexBuffer: mesh.index, indexBufferOffset: 0, instanceCount: g.count)
+    /// Draw each class's culled `lists` indirectly: the near lists with the detailed mesh, every other list with the far
+    /// one — and, when the pass shades (`shading`), with the matching fragment level of detail. With culling off (the
+    /// differential test) every instance is drawn with the detailed mesh and shading, as before.
+    private func drawInstancedMeshes(into enc: MTLRenderCommandEncoder, slot: Int, lists: [DrawList],
+                                     shading: (near: MTLRenderPipelineState, far: MTLRenderPipelineState)? = nil) {
+        let args = cullArgs[slot]
+        guard gpuCulling else {
+            if let shading { enc.setRenderPipelineState(shading.near) }
+            for cls in ShapeClass.allCases {
+                guard let g = groups[cls], g.count > 0, let buf = g.buffer, let mesh = context.meshes[cls] else { continue }
+                enc.setVertexBuffer(buf, offset: 0, index: 1)
+                enc.setVertexBuffer(mesh.vertex, offset: 0, index: 0)
+                enc.setVertexBuffer(identityList(count: g.count), offset: 0, index: 3)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint16,
+                                          indexBuffer: mesh.index, indexBufferOffset: 0, instanceCount: g.count)
+            }
+            return
         }
+        for list in lists {
+            let detailed = list.detailed || !lodMeshes
+            if let shading { enc.setRenderPipelineState(detailed ? shading.near : shading.far) }
+            for (ci, cls) in ShapeClass.allCases.enumerated() {
+                guard let g = groups[cls], g.count > 0, let buf = g.buffer, let listBuf = cullLists[slot][cls],
+                      let mesh = detailed ? context.meshes[cls] : context.farMeshes[cls] else { continue }
+                enc.setVertexBuffer(buf, offset: 0, index: 1)
+                enc.setVertexBuffer(mesh.vertex, offset: 0, index: 0)
+                enc.setVertexBuffer(listBuf, offset: list.rawValue * g.count * 4, index: 3)
+                enc.drawIndexedPrimitives(type: .triangle, indexType: .uint16, indexBuffer: mesh.index, indexBufferOffset: 0,
+                                          indirectBuffer: args,
+                                          indirectBufferOffset: (ci * DrawList.allCases.count + list.rawValue) * Self.argsRecordBytes)
+            }
+        }
+    }
+
+    /// 0, 1, 2 … — the "draw everything" list the un-culled path reads through (grow-only, shared by every class).
+    private var identity: MTLBuffer?
+    private var identityCount = 0
+    private func identityList(count: Int) -> MTLBuffer? {
+        if count > identityCount {
+            let n = max(count, 1024)
+            identity = context.device.makeBuffer(bytes: Array(0..<UInt32(n)), length: n * 4, options: .storageModeShared)
+            identityCount = n
+        }
+        return identity
+    }
+
+    /// The camera's (and, when those passes run this frame, the reflection's and the light's) draw lists for `slot`.
+    /// Resets the indirect records (the slot's previous frame has finished — `draw` waited on the semaphore, the
+    /// snapshot paths wait for completion), then one compute dispatch per class fills them.
+    private func encodeCull(commandBuffer cmd: MTLCommandBuffer, slot: Int, mirror: Bool, light: Bool) {
+        guard gpuCulling else { return }
+        let args = cullArgs[slot]
+        let words = args.contents().bindMemory(to: UInt32.self, capacity: args.length / 4)
+        for (ci, cls) in ShapeClass.allCases.enumerated() {
+            let nearCount = UInt32(context.meshes[cls]?.indexCount ?? 0), farCount = UInt32(context.farMeshes[cls]?.indexCount ?? 0)
+            for list in DrawList.allCases {
+                let w = (ci * DrawList.allCases.count + list.rawValue) * 5
+                words[w] = list.detailed || !lodMeshes ? nearCount : farCount   // indexCount
+                words[w + 1] = 0                                  // instanceCount — the cull adds to it
+                words[w + 2] = 0; words[w + 3] = 0; words[w + 4] = 0
+            }
+        }
+        let vp = camera.viewProjection(aspect: aspect)
+        var p = GPUCullParams()
+        p.views.0 = GPUCullView(viewProj: vp, heightPx: Float(max(targets.size.height, 1)),
+                                minPx: cullMinPx, lodPx: detailPx)
+        if mirror {
+            p.views.1 = GPUCullView(viewProj: vp * simd_float4x4(diagonal: SIMD4<Float>(1, -1, 1, 1)),
+                                    heightPx: Float(RenderTargets.reflectionH), minPx: 0.75)
+        }
+        if light { p.views.2 = GPUCullView(viewProj: lightViewProj, heightPx: Float(RenderConfig.shadowSize), minPx: 0.5) }
+        p.yInflate = frameTime < riseDuration + 0.6 ? riseHeight : 0
+        guard let enc = cmd.makeComputeCommandEncoder() else { return }
+        enc.label = "cull"
+        enc.setComputePipelineState(context.cullPipeline)
+        let tg = MTLSize(width: min(256, context.cullPipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
+        for (ci, cls) in ShapeClass.allCases.enumerated() {
+            guard let g = groups[cls], g.count > 0, let buf = g.buffer, let lists = cullListBuffer(slot: slot, cls: cls, count: g.count) else { continue }
+            p.count = UInt32(g.count)
+            enc.setBuffer(buf, offset: 0, index: 0)
+            enc.setBytes(&p, length: MemoryLayout<GPUCullParams>.stride, index: 1)
+            enc.setBuffer(args, offset: ci * DrawList.allCases.count * Self.argsRecordBytes, index: 2)
+            enc.setBuffer(lists, offset: 0, index: 3)
+            enc.dispatchThreads(MTLSize(width: g.count, height: 1, depth: 1), threadsPerThreadgroup: tg)
+        }
+        enc.endEncoding()
+    }
+
+    /// The slot's list buffer for `cls`, grown (never shrunk) to hold all five lists of `count`. GPU-only memory.
+    private func cullListBuffer(slot: Int, cls: ShapeClass, count: Int) -> MTLBuffer? {
+        if let b = cullLists[slot][cls], (cullCapacity[slot][cls] ?? 0) >= count { return b }
+        let cap = max(count, 256)
+        let b = context.device.makeBuffer(length: cap * DrawList.allCases.count * 4, options: .storageModePrivate)
+        cullLists[slot][cls] = b
+        cullCapacity[slot][cls] = cap
+        return b
+    }
+
+    /// How many instances each list drew in the last frame rendered into `slot` (tests; valid once that frame completed).
+    func cullCounts(slot: Int = 0) -> [DrawList: Int] {
+        let words = cullArgs[slot].contents().bindMemory(to: UInt32.self, capacity: cullArgs[slot].length / 4)
+        var out: [DrawList: Int] = [:]
+        for ci in ShapeClass.allCases.indices {
+            for list in DrawList.allCases { out[list, default: 0] += Int(words[(ci * DrawList.allCases.count + list.rawValue) * 5 + 1]) }
+        }
+        return out
     }
 
     private func writeUniforms(into ubuf: MTLBuffer) {

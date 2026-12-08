@@ -41,12 +41,18 @@ final class MetalContext {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
+    /// `fmain` specialised for the far lists (kFarShading): no grain, no clearcoat, a one-tap shadow.
+    let farPipeline: MTLRenderPipelineState
     let shadowPipeline: MTLRenderPipelineState   // depth-only, from the light's POV
     let prepassPipeline: MTLRenderPipelineState  // depth-only, from the camera (feeds SSAO)
     let personPipeline: MTLRenderPipelineState        // animated minifig — alpha-blended PBR + emissive screen
     let personShadowPipeline: MTLRenderPipelineState  // minifig depth-only (casts a grounding shadow)
     let depthState: MTLDepthStencilState
     let meshes: [ShapeClass: MeshBuffers]
+    /// The far level of detail per class — what a glyph a few pixels across, its reflection and its shadow are drawn
+    /// with. Shapes whose near mesh is already cheap reuse it.
+    let farMeshes: [ShapeClass: MeshBuffers]
+    let cullPipeline: MTLComputePipelineState   // `cull_instances`: per-view draw lists for GPU-driven drawing
 
     // The post-process MSL (PostFXShaders) compiled ONCE — the composite/bloom/SSAO passes all share it
     // (it was being recompiled three times at startup), plus its fullscreen-triangle vertex they all use.
@@ -65,20 +71,30 @@ final class MetalContext {
         self.fullscreenVertex = fsv
 
         let library = try device.makeLibrary(source: shaderSource, options: nil)
-        guard let vfn = library.makeFunction(name: "vmain"),
-              let ffn = library.makeFunction(name: "fmain") else { throw MetalError.noFunctions }
+        // The library declares a function constant (kFarShading), so Metal wants EVERY function in it specialised —
+        // the scene's own shading variants pick far/near, everything else is built with the default (near).
+        func fn(_ name: String, far: Bool = false) throws -> MTLFunction {
+            let cv = MTLFunctionConstantValues()
+            var flag = far
+            cv.setConstantValue(&flag, type: .bool, index: 0)
+            return try library.makeFunction(name: name, constantValues: cv)
+        }
+        func shading(far: Bool) throws -> MTLFunction { try fn("fmain", far: far) }
+        let vfn = try fn("vmain")
 
         let pd = MTLRenderPipelineDescriptor()
         pd.vertexFunction = vfn
-        pd.fragmentFunction = ffn
+        pd.fragmentFunction = try shading(far: false)
         pd.colorAttachments[0].pixelFormat = colorPixelFormat
         pd.depthAttachmentPixelFormat = depthPixelFormat
         pd.rasterSampleCount = RenderConfig.sampleCount
         self.pipeline = try device.makeRenderPipelineState(descriptor: pd)
+        pd.fragmentFunction = try shading(far: true)
+        self.farPipeline = try device.makeRenderPipelineState(descriptor: pd)
 
         // Shadow pass: same instance vertex layout, transformed by the light matrix; depth only,
         // single-sample, no color attachment.
-        guard let svfn = library.makeFunction(name: "shadow_vertex") else { throw MetalError.noFunctions }
+        let svfn = try fn("shadow_vertex")
         let sd = MTLRenderPipelineDescriptor()
         sd.vertexFunction = svfn
         sd.fragmentFunction = nil
@@ -87,7 +103,7 @@ final class MetalContext {
         self.shadowPipeline = try device.makeRenderPipelineState(descriptor: sd)
 
         // Camera depth prepass (single-sample) — same as shadow but transformed by viewProj.
-        guard let pvfn = library.makeFunction(name: "prepass_vertex") else { throw MetalError.noFunctions }
+        let pvfn = try fn("prepass_vertex")
         let ppd = MTLRenderPipelineDescriptor()
         ppd.vertexFunction = pvfn
         ppd.fragmentFunction = nil
@@ -97,9 +113,7 @@ final class MetalContext {
 
         // People: little-developer minifigs. Main = alpha-blended PBR (over the resolved scene) + an
         // emissive laptop screen; shadow = depth-only so they cast a grounding contact shadow.
-        guard let personV = library.makeFunction(name: "person_vertex"),
-              let personF = library.makeFunction(name: "person_fragment"),
-              let personSV = library.makeFunction(name: "person_shadow_vertex") else { throw MetalError.noFunctions }
+        let personV = try fn("person_vertex"), personF = try fn("person_fragment"), personSV = try fn("person_shadow_vertex")
         let perd = MTLRenderPipelineDescriptor()
         perd.vertexFunction = personV
         perd.fragmentFunction = personF
@@ -122,6 +136,8 @@ final class MetalContext {
         pesd.rasterSampleCount = 1
         self.personShadowPipeline = try device.makeRenderPipelineState(descriptor: pesd)
 
+        self.cullPipeline = try device.makeComputePipelineState(function: try fn("cull_instances"))
+
         guard let ds = MetalContext.makeDepthState(device: device, compare: .less, write: true) else {
             throw MetalError.noDepthState
         }
@@ -139,7 +155,7 @@ final class MetalContext {
         }
 
         let box = try upload(BoxMesh.make())
-        self.meshes = [
+        let near: [ShapeClass: MeshBuffers] = [
             .prism: box,
             .panel: box,
             .cappedPrism: try upload(ShapeMesh.cappedPrism()),
@@ -158,6 +174,19 @@ final class MetalContext {
             .shard: try upload(ShapeMesh.shard()),
             .octagon: try upload(ShapeMesh.octagon()),   // default plate base (flat-edge-forward 8-gon)
         ]
+        self.meshes = near
+        let plainBox = try upload(BoxMesh.makePlain())
+        var far = near
+        far[.prism] = plainBox
+        far[.panel] = plainBox
+        far[.cylinder] = try upload(ShapeMesh.cylinder(segments: 8))
+        far[.frustum] = try upload(ShapeMesh.frustum(segments: 8))
+        far[.capsule] = try upload(ShapeMesh.capsule(segments: 6))
+        far[.sphere] = try upload(ShapeMesh.sphere(segments: 8, rings: 5))
+        far[.cone] = try upload(ShapeMesh.cone(segments: 8))
+        far[.torus] = try upload(ShapeMesh.torus(major: 10, minor: 5))
+        far[.strata] = try upload(ShapeMesh.strata(layers: 4, segments: 8))
+        self.farMeshes = far
     }
 
     /// One blend configuration a fullscreen post pass needs: opaque (overwrite), or additive (accumulate,

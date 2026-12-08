@@ -84,3 +84,37 @@ struct GPUUniforms {
     // Skipped (appended, QA2-06): the colour of files git ignores changes to (linear rgb) + w = shown.
     var gitSkipped: SIMD4<Float> = .zero
 }
+
+/// One view the GPU culls against (MSL `CullView`): its six clip planes, the row that gives clip w, how many pixels a
+/// unit of radius covers at w = 1, the size below which a glyph is skipped, the size above which the camera draws the
+/// detailed mesh, and whether the view is culled this frame at all.
+struct GPUCullView {
+    var planes: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero, .zero, .zero, .zero)
+    var wRow: SIMD4<Float> = .zero
+    var focalPx: Float = 0
+    var minPx: Float = 0
+    var lodPx: Float = .greatestFiniteMagnitude
+    var enabled: UInt32 = 0
+
+    /// The view of `viewProj` on a `heightPx`-tall target (Metal clip space: x, y ∈ ±w, z ∈ [0, w]).
+    init(viewProj vp: simd_float4x4, heightPx: Float, minPx: Float, lodPx: Float = .greatestFiniteMagnitude) {
+        func row(_ i: Int) -> SIMD4<Float> { SIMD4(vp.columns.0[i], vp.columns.1[i], vp.columns.2[i], vp.columns.3[i]) }
+        let r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3)
+        planes = (r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2)
+        wRow = r3
+        // Pixels per world unit at w = 1: |row1.xyz| is the projection's y scale (P11 in perspective, 2/(t−b) in ortho).
+        focalPx = heightPx * 0.5 * simd_length(SIMD3(r1.x, r1.y, r1.z))
+        self.minPx = minPx
+        self.lodPx = lodPx
+        enabled = 1
+    }
+    init() {}
+}
+
+struct GPUCullParams {
+    var views: (GPUCullView, GPUCullView, GPUCullView) = (GPUCullView(), GPUCullView(), GPUCullView())   // camera · mirror · light
+    var count: UInt32 = 0
+    var yInflate: Float = 0
+    var pad0: UInt32 = 0
+    var pad1: UInt32 = 0
+}
