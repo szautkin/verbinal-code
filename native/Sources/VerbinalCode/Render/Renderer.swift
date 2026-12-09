@@ -562,10 +562,38 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if !any { mn = SIMD3<Float>(-12, 0, -12); mx = SIMD3<Float>(12, 8, 12) }
         mn.y = min(mn.y, 0)   // include the ground plane (it receives shadows)
         shadowMN = mn; shadowMX = mx
+        shadowFitsView = max(mx.x - mn.x, mx.z - mn.z) > Self.wholeSceneShadowExtent
         // Size the camera's clip range to the scene so off-centre plates don't cross a clip plane while
         // orbiting (the "edge plates vanish on rotation" bug). Full diagonal + margin covers a re-centred orbit.
         camera.sceneRadius = simd_length(mx - mn) + 20
         updateLighting()
+    }
+
+    /// Past this extent one shadow map over the whole scene is too coarse (2,048 texels over Chromium's 259 units: ~8 per
+    /// unit, close-up shadows were smudges), so the shadow frustum covers what the camera sees instead.
+    nonisolated static let wholeSceneShadowExtent: Float = 128
+    /// The shadow frustum follows the view (a big world) rather than covering the whole scene once.
+    private(set) var shadowFitsView = false
+
+    /// The part of the scene the camera sees — where its view's corner rays meet the ground — grown by what can cast
+    /// into it (the tallest building's reach), clamped to the scene. The whole scene when the view takes it all in.
+    private func viewFittedShadowBounds() -> (SIMD3<Float>, SIMD3<Float>) {
+        let mn = shadowMN, mx = shadowMX
+        let inv = camera.viewProjection(aspect: aspect).inverse
+        var lo = SIMD2<Float>(camera.target.x, camera.target.z), hi = lo
+        for (x, y) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            let a4 = inv * SIMD4<Float>(x, y, 0, 1), b4 = inv * SIMD4<Float>(x, y, 1, 1)
+            let a = SIMD3(a4.x, a4.y, a4.z) / a4.w, b = SIMD3(b4.x, b4.y, b4.z) / b4.w
+            let d = b - a
+            // Where the corner ray reaches the ground (within the view's depth), else as far as the view goes.
+            let t = abs(d.y) > 1e-5 ? (0 - a.y) / d.y : 2
+            let p = (t >= 0 && t <= 1) ? a + d * t : b
+            lo = simd_min(lo, SIMD2(p.x, p.z)); hi = simd_max(hi, SIMD2(p.x, p.z))
+        }
+        let reach = (mx.y - mn.y) * 1.5 + 2
+        lo = simd_max(lo - reach, SIMD2(mn.x, mn.z)); hi = simd_min(hi + reach, SIMD2(mx.x, mx.z))
+        guard lo.x < hi.x, lo.y < hi.y else { return (mn, mx) }
+        return (SIMD3(lo.x, mn.y, lo.y), SIMD3(hi.x, mx.y, hi.y))
     }
 
     /// Per-frame: resolve the key direction for the current `lightMode` (a headlight rides the camera), then
@@ -586,7 +614,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             keyDir = simd_normalize(fwd - camUp * headlightUp - right * headlightSide)
             fillDir = simd_normalize(fwd + camUp * 0.5)                 // gentle cool fill from below the viewer (lifts undersides)
         }
-        let mn = shadowMN, mx = shadowMX
+        let (mn, mx) = shadowFitsView ? viewFittedShadowBounds() : (shadowMN, shadowMX)
         let center = (mn + mx) * 0.5
         let radius = simd_length(mx - mn) * 0.5 + 0.5
         let L = simd_normalize(keyDir)
@@ -602,9 +630,18 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             lmx = simd_max(lmx, SIMD3<Float>(p.x, p.y, p.z))
         }}}
         let pad = (lmx.x - lmn.x) * 0.04 + 0.3
+        var lo = SIMD2<Float>(lmn.x - pad, lmn.y - pad), hi = SIMD2<Float>(lmx.x + pad, lmx.y + pad)
+        if shadowFitsView {
+            // Fitted to the view, the frustum moves with the camera: its size steps (~19%) instead of following every
+            // zoom, and its centre snaps to whole texels — so shadow edges hold still while you pan, as in a game.
+            let ext = max(hi.x - lo.x, hi.y - lo.y, 1)
+            let q = exp2((log2(ext) * 4).rounded(.up) / 4)
+            let texel = q / Float(RenderConfig.shadowSize)
+            let c = (((lo + hi) * 0.5) / texel).rounded(.down) * texel
+            lo = c - q / 2; hi = c + q / 2
+        }
         // RH view space looks down -z; distance-along-forward = -z (nearest = largest z).
-        let ortho = orthographicRH(left: lmn.x - pad, right: lmx.x + pad,
-                                   bottom: lmn.y - pad, top: lmx.y + pad,
+        let ortho = orthographicRH(left: lo.x, right: hi.x, bottom: lo.y, top: hi.y,
                                    near: -lmx.z - pad, far: -lmn.z + pad)
         lightViewProj = ortho * lightView
     }
@@ -1143,7 +1180,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         let viewMoved = auxDirty || revealing || people.hasPeople || (poseChanged && !deferAuxWhileMoving) || restFlush
         if viewMoved && !deferAuxWhileMoving { pendingRestAux = false }
         let shadowDirty = Self.shouldRenderShadow(lightMode: lightMode, auxDirty: auxDirty, revealing: revealing,
-                                                  hasPeople: people.hasPeople, poseChanged: poseChanged)
+                                                  hasPeople: people.hasPeople, poseChanged: poseChanged,
+                                                  viewFitted: shadowFitsView)
         renderFrame(into: RenderDestination(colorTexture: drawable.texture),
                     commandBuffer: cmd, uniformBuffer: ubuf, mirrorUniformBuffer: mirrorUniformBuffers[frameIndex],
                     slot: frameIndex, renderAux: viewMoved && screenSpaceEffects, renderShadow: shadowDirty)
@@ -1159,12 +1197,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// camera each frame), so there a camera move MUST re-render it. Geometry/scene/light/people/reveal/
     /// drag/resize all fold into `auxDirty` — those re-render the shadow in every mode.
     nonisolated static func shouldRenderShadow(lightMode: LightMode, auxDirty: Bool, revealing: Bool,
-                                               hasPeople: Bool, poseChanged: Bool) -> Bool {
+                                               hasPeople: Bool, poseChanged: Bool, viewFitted: Bool = false) -> Bool {
         // FLAT mode: the solids scale the key (and its shadow) to zero and the baseplate scales the
         // ground shadow by lightColor.w == 0 — nothing meaningfully samples the map, so never spend
         // a shadow pass on it.
         if lightMode == .flat { return false }
-        return auxDirty || revealing || hasPeople || (lightMode == .headlight && poseChanged)
+        // A view-fitted frustum (a big world) moves with the camera in every lit mode.
+        return auxDirty || revealing || hasPeople || ((lightMode == .headlight || viewFitted) && poseChanged)
     }
 
     /// Render one frame to an arbitrary color target. Shared by the live path (`draw`) and the

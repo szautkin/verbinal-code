@@ -143,4 +143,35 @@ final class GPUCullingTests: XCTestCase {
         renderer.setSelection([NodeID.file("f0_0")])
         XCTAssertEqual(renderer.flagsForTest(pick: 0).map { $0 & 0xFF }, 1)
     }
+
+    /// A world too big for one shadow map: close up, the shadow frustum covers what the camera sees (and what can cast
+    /// into it), not the whole world — so the shadow pass draws a neighbourhood and its texels are spent where you look.
+    func testABigWorldsShadowsFollowTheView() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        renderer.peopleEnabled = false
+        renderer.lightMode = .studio
+        var insts: [GPUInstance] = [], picks: [PickEntry] = []
+        for gx in 0..<40 { for gz in 0..<40 {   // 300 × 300 units
+            let x = Float(gx) * 7.5 - 150, z = Float(gz) * 7.5 - 150
+            insts.append(GPUInstance(model: translationMatrix(SIMD3(x, 0, z)) * scaleMatrix(SIMD3(3, 4, 3)), color: SIMD4(0.6, 0.6, 0.65, 1)))
+            picks.append(PickEntry(shape: .prism, local: insts.count - 1, count: 1, mn: SIMD3(x - 1.5, 0, z - 1.5), mx: SIMD3(x + 1.5, 4, z + 1.5),
+                                   target: .file("f\(gx)_\(gz)")))
+        } }
+        renderer.setScene(BuiltBoard(instancesByClass: [.prism: insts], picks: picks, fileRegions: [], dirRegions: []), animate: false)
+        XCTAssertTrue(renderer.shadowFitsView, "300 units is past one shadow map's reach")
+        camera.target = SIMD3(-140, 0, -140); camera.distance = 25; camera.targetDistance = 25; camera.azimuth = 0.7; camera.elevation = 0.5
+        _ = try pixels(renderer, device)
+        let close = renderer.cullCounts()
+        let casters = (close[.lightNear] ?? 0) + (close[.lightFar] ?? 0)
+        XCTAssertLessThan(casters, 400, "close up, only the neighbourhood casts (\(casters) of 1,600)")
+        XCTAssertGreaterThan(casters, 0)
+        // A small scene keeps one static whole-scene shadow map.
+        renderer.setScene(city(), animate: false)
+        XCTAssertFalse(renderer.shadowFitsView)
+        XCTAssertTrue(Renderer.shouldRenderShadow(lightMode: .studio, auxDirty: false, revealing: false, hasPeople: false,
+                                                  poseChanged: true, viewFitted: true), "a fitted frustum follows the camera")
+    }
 }
