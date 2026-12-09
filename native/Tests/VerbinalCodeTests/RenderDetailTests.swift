@@ -281,3 +281,25 @@ final class PreviewFramingTests: XCTestCase {
         XCTAssertLessThanOrEqual(box.min.z, -80); XCTAssertGreaterThanOrEqual(box.max.z, 130)
     }
 }
+
+/// The district tint splits a dominant district one level deeper — blink's neighbourhoods wear their own colours.
+final class DistrictTintTests: XCTestCase {
+    func testADominantDistrictIsSplitOneLevelDeeper() {
+        var files: [FileEntry] = []
+        for i in 0..<1_500 { files.append(FileEntry(path: "third_party/blink/\(i % 2 == 0 ? "web_tests" : "renderer")/f\(i).cc", loc: 10, bytes: 400)) }
+        for i in 0..<300 { files.append(FileEntry(path: "third_party/skia/f\(i).cc", loc: 10, bytes: 400)) }
+        for i in 0..<400 { files.append(FileEntry(path: "net/base/f\(i).cc", loc: 10, bytes: 400)) }
+        let dominant = Glossary.dominantDistricts(files)
+        XCTAssertEqual(dominant, ["third_party/blink"], "blink holds 1,500 of third_party's 1,800")
+        XCTAssertEqual(Glossary.districtKey(ofFile: "third_party/blink/web_tests/a/b.html", splitting: dominant), "third_party/blink/web_tests")
+        XCTAssertEqual(Glossary.districtKey(ofFile: "third_party/skia/f1.cc", splitting: dominant), "third_party/skia")
+        XCTAssertEqual(Glossary.districtKey(ofFile: "third_party/blink/README.md", splitting: dominant), "third_party/blink")
+        XCTAssertTrue(Glossary.dominantDistricts(Array(files.prefix(1_000))).isEmpty, "a small board keeps the plain rule")
+        // Level by level: web_tests holding nearly all of blink splits again.
+        var deep = files
+        for i in 0..<3_000 { deep.append(FileEntry(path: "third_party/blink/web_tests/\(i % 3 == 0 ? "external" : "fast")/f\(i).html", loc: 5, bytes: 100)) }
+        let d2 = Glossary.dominantDistricts(deep)
+        XCTAssertTrue(d2.contains("third_party/blink/web_tests"), "\(d2)")
+        XCTAssertEqual(Glossary.districtKey(ofFile: "third_party/blink/web_tests/fast/x.html", splitting: d2), "third_party/blink/web_tests/fast")
+    }
+}

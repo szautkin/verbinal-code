@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 // Single source of truth for the look-defining constants the board renders from — the
@@ -111,6 +112,58 @@ enum Glossary {
         return path[..<second]
     }
     static func fileDistrictColor(_ path: String) -> SIMD3<Float> { districtColor(String(districtKey(ofFile: path))) }
+
+    /// The same, but a DOMINANT district (one holding most of its parent — Chromium's third_party/blink is 83% of
+    /// third_party, and blink/web_tests 89% of blink) is split deeper, level by level while it stays dominant, so the
+    /// neighbourhoods inside it differ too.
+    static func districtKey(ofFile path: String, splitting dominant: Set<Substring>) -> Substring {
+        var key = districtKey(ofFile: path)
+        guard !dominant.isEmpty else { return key }
+        var depth = 2
+        while depth < maxTintDepth, dominant.contains(key) {
+            let rest = path[path.index(after: key.endIndex)...]
+            guard let next = rest.firstIndex(of: "/") else { break }
+            key = path[..<next]; depth += 1
+        }
+        return key
+    }
+    static let maxTintDepth = 5
+
+    /// The districts (two levels deep or more) that hold more than half of their parent folder and over 1,000 files —
+    /// the ones whose files take their colour one level deeper. Only on a board of 2,000+ files. Cached for the last
+    /// file list (it counts every file's folders: a quarter-second on 500k, once, not per rebuild).
+    static func dominantDistricts(_ files: [FileEntry]) -> Set<Substring> {
+        guard files.count >= 2_000 else { return [] }
+        let stamp = files.withUnsafeBufferPointer { ($0.baseAddress.map { Int(bitPattern: $0) } ?? 0, $0.count) }
+        dominantCache.lock.lock()
+        if let c = dominantCache.last, c.stamp == stamp, c.first == files.first?.path, c.lastPath == files.last?.path {
+            dominantCache.lock.unlock(); return c.set
+        }
+        dominantCache.lock.unlock()
+        var count: [Substring: Int] = [:]
+        for f in files {
+            let p = f.path
+            var i = p.startIndex, depth = 0
+            while i < p.endIndex, depth < maxTintDepth {
+                if p[i] == "/" { count[p[..<i], default: 0] += 1; depth += 1 }
+                i = p.index(after: i)
+            }
+        }
+        var out = Set<Substring>()
+        for (k, n) in count where n >= 1_000 {
+            guard let slash = k.lastIndex(of: "/"), let parent = count[k[..<slash]] else { continue }   // depth ≥ 2 only
+            if n * 2 > parent { out.insert(k) }
+        }
+        dominantCache.lock.lock()
+        dominantCache.last = (stamp, files.first?.path, files.last?.path, out)
+        dominantCache.lock.unlock()
+        return out
+    }
+    private final class DominantCache: @unchecked Sendable {
+        let lock = NSLock()
+        var last: (stamp: (Int, Int), first: String?, lastPath: String?, set: Set<Substring>)?
+    }
+    private static let dominantCache = DominantCache()
 
     static func districtColor(_ name: String) -> SIMD3<Float> {
         var h: UInt64 = 1469598103934665603

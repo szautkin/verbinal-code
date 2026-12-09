@@ -369,6 +369,11 @@ enum BoardScene {
     /// promoted-directory containers → underground packages → sky channels → surface call-flow). Records the
     /// `afterImports`/`afterExternal` segment marks the kind-tagging in `finish` relies on.
     private static func classifyAndEmitTiers(_ r: BoardBuildRequest, _ layout: LayoutPlan, into s: BuildState) {
+        // District tint: a file's neighbourhood colour, a dominant district split one level deeper (Glossary).
+        let dominant = Glossary.dominantDistricts(r.repo.files)
+        func districtTint(_ path: String) -> SIMD3<Float> {
+            Glossary.districtColor(String(Glossary.districtKey(ofFile: path, splitting: dominant)))
+        }
         // ── Surface: functions + file slabs ────────────────────────────────────────────────
         // A group's (dx,dz) shifts every member file's cell — the box, its functions, links, and face all
         // derive from `fileRect`, so they relocate together. Files on disk are untouched.
@@ -401,7 +406,7 @@ enum BoardScene {
                 // A user SHAPE mark replaces the striped box with that solid shape (stripes only exist on
                 // the prism) — the "custom shapes for files" the Edit/Mark UIs offer. Default stays striped.
                 if fr.shape != .prism {
-                    let c = fileColorOverride ?? Glossary.fileDistrictColor(file.path)
+                    let c = fileColorOverride ?? districtTint(file.path)
                     var (inst, mn, mx) = shapeInstance(in: fileRect, height: h, shape: fr.shape, color: c,
                                                        rough: fr.roughness, metal: fr.metalness, originY: elevation)
                     if fileColorOverride != nil { inst.chroma = 1 }
@@ -417,7 +422,8 @@ enum BoardScene {
                 } else {
                     emitFileStripes(file: file, fileRect: fileRect, height: h, originY: elevation,
                                     functions: r.functionsByFile[file.path] ?? [],
-                                    colorOverride: fileColorOverride, rough: fr.roughness, metal: fr.metalness,
+                                    colorOverride: fileColorOverride, districtColor: districtTint(file.path),
+                                    rough: fr.roughness, metal: fr.metalness,
                                     addInstance: s.addInstance, addPick: s.addPick)
                 }
                 s.filePos[file.path] = SIMD3<Float>(fileRect.centerX, elevation + h + 0.2, fileRect.centerZ)
@@ -863,7 +869,8 @@ enum BoardScene {
     // horizontal bands. No functions ⇒ a solid district box. One pick = the file.
     private static func emitFileStripes(file: FileEntry, fileRect: Rect, height: Float, originY: Float = 0,
                                         functions: [FunctionSymbol],
-                                        colorOverride: SIMD3<Float>?, rough: Float, metal: Float,
+                                        colorOverride: SIMD3<Float>?, districtColor: SIMD3<Float>? = nil,
+                                        rough: Float, metal: Float,
                                         addInstance: (ShapeClass, GPUInstance) -> Int,
                                         addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void) {
         let mn = SIMD3<Float>(fileRect.x, originY, fileRect.z)
@@ -872,7 +879,7 @@ enum BoardScene {
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
 
         if funcs.isEmpty || inner.w <= 0.01 {
-            let c = colorOverride ?? Glossary.fileDistrictColor(file.path)
+            let c = colorOverride ?? districtColor ?? Glossary.fileDistrictColor(file.path)
             let (inst, _, _) = fileBox(in: fileRect, height: height, color: c, rough: rough, metal: metal, originY: originY)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path), 1)
             return
