@@ -43,6 +43,22 @@ final class RenderDetailTests: XCTestCase {
         XCTAssertEqual(m.renderDetail, .detailed, "…and writes it")
     }
 
+    func testHeavyFramesSuggestOptimizedOnceAndNeverSwitch() {
+        let m = AppModel(defaults: ephemeralDefaults("render-detail-heavy"))
+        m.setRepo(RepoModel(root: "/virtual-heavy", files: files(50)), watch: false)
+        m.suggestOptimized(gpuMs: 31.6)
+        XCTAssertEqual(m.mcpInfo?.contains("32 ms a frame"), true, m.mcpInfo ?? "no hint")
+        XCTAssertEqual(m.renderDetail, .detailed, "a hint, never a switch")
+        m.mcpInfo = nil
+        m.suggestOptimized(gpuMs: 40)
+        XCTAssertNil(m.mcpInfo, "said once per repository")
+        let o = AppModel(defaults: ephemeralDefaults("render-detail-heavy-o"))
+        o.setRepo(RepoModel(root: "/virtual-heavy-o", files: files(50)), watch: false)
+        o.renderDetail = .optimized; o.mcpInfo = nil
+        o.suggestOptimized(gpuMs: 40)
+        XCTAssertNil(o.mcpInfo, "already optimized: nothing to suggest")
+    }
+
     func testTheChoiceIsRememberedAndReadInPlainWords() {
         let d = ephemeralDefaults("render-detail-persist")
         AppModel(defaults: d).renderDetail = .optimized

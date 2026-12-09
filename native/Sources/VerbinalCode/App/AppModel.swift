@@ -1411,6 +1411,16 @@ final class AppModel: ObservableObject {
     /// Nearby-district streaming runs only in Optimized: Detailed keeps the whole world resident and lets the GPU cull.
     var streamsWorld: Bool { renderDetail == .optimized && worldStreamingEnabled }
 
+    /// Repositories already told that Optimized would draw them lighter (the hint is said once per repository).
+    private var heavyHintShown: Set<String> = []
+    /// The renderer's frames stay heavy in Detailed: say once, plainly, where the lighter mode is (NN/g #10 — help where
+    /// it is needed, at the moment it is). Never switches by itself: the choice stays the person's.
+    func suggestOptimized(gpuMs: Double) {
+        guard renderDetail == .detailed, let root = repo?.root, !heavyHintShown.contains(root) else { return }
+        heavyHintShown.insert(root)
+        flashInfo("This board takes \(Int(gpuMs.rounded())) ms a frame to draw — the house under the projection globe (Optimized) draws big islands as folder shapes, lighter and faster")
+    }
+
     /// Switch render detail (the bottom-right cathedral / house, `set_render_detail`) and say what changed — on a big
     /// repository the board visibly changes shape, so the person hears why (NN/g #1, visibility of system status).
     @discardableResult

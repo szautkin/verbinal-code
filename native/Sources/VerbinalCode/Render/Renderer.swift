@@ -184,6 +184,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var gpuCulling = true
     /// Frame stats, written from Metal's completion thread and read on the main actor.
     private let stats = FrameStatsBox()
+    /// Called (on the main actor, from the draw loop) when the GPU has stayed over `heavyFrameMs` a frame for the last
+    /// frames at full render scale — the viewport turns it into a one-time "try Optimized" hint.
+    var onSustainedHeavyFrames: ((Double) -> Void)?
+    nonisolated static let heavyFrameMs: Double = 22
+    private var framesSinceHeavyCheck = 0
     /// Off: every list draws the detailed mesh (the differential test isolates culling from the level of detail).
     var lodMeshes = true
     /// Off: the far boxes draw their back faces too (the test that proves skipping them changes no pixel).
@@ -1188,6 +1193,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         auxDirty = false
         cmd.present(drawable)
         cmd.commit()
+        framesSinceHeavyCheck += 1
+        if framesSinceHeavyCheck >= 120, let heavy = onSustainedHeavyFrames {   // ~2 s at 60 fps
+            framesSinceHeavyCheck = 0
+            if renderScale >= 0.999, let f = stats.snapshot(resident: totalSolidInstances, renderScale: renderScale, effects: screenSpaceEffects),
+               f.gpuMs > Self.heavyFrameMs { heavy(f.gpuMs) }
+        }
     }
 
     /// The shadow-map gate decision, factored out of `draw` so it can be unit-tested without a GPU.
