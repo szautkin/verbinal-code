@@ -764,6 +764,10 @@ struct AppActions {
                 + "islands of its sub-folders (off the main thread); list_bases then shows them, and enter_island one of those"
         }
         if m.autoAggregating { m.setBaseCollapsed(id, false) } else { m.enterIsland(id) }   // expanding enters it too
+        if m.islandsBeingRead.contains(id) {   // a federation reads an island's files when it is entered
+            return "reading \(m.islandName(id))'s files (off the main thread) — its functions, then its call links, follow; "
+                + "list_islands(ids: [\"\(id)\"], detail: true) reports them"
+        }
         switch m.callScope(forIsland: id) {
         case .island: return "\(m.islandName(id)): \(m.islandCallEdges[id]?.count ?? 0) call links (its own functions only)"
         case .building: return "building the call graph of \(m.islandName(id)) — find_callers answers within it once done"

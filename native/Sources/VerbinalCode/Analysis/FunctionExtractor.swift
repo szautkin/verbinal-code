@@ -47,6 +47,18 @@ enum FunctionExtractor {
         return true
     }
 
+    /// Source code in a language this extractor does not read (C/C++, Objective-C, Java, Kotlin, Go, C#, Ruby…): its
+    /// functions are UNKNOWN, not absent — the board keeps such a file a building in the function view rather than the
+    /// flat "no functions" tile it gives docs and data (Chromium's C++ read as a grey plain).
+    static func isUnreadSource(_ path: String) -> Bool {
+        unreadSourceExtensions.contains(fileExtension(path).lowercased())
+    }
+    private static let unreadSourceExtensions: Set<String> = [
+        "c", "h", "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "inl", "inc", "m", "mm",
+        "java", "kt", "kts", "scala", "groovy", "go", "cs", "fs", "rb", "php", "pl", "pm", "lua", "dart",
+        "zig", "nim", "ex", "exs", "erl", "hs", "ml", "clj", "jl", "r", "sh", "bash", "zsh", "ps1", "vb", "pas", "d",
+    ]
+
     private static func language(forPath path: String) -> Language {
         switch fileExtension(path).lowercased() {
         case "swift":
