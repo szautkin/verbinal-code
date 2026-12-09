@@ -411,6 +411,7 @@ struct BoardViewport: NSViewRepresentable {
         }
         // Render detail (cathedral / house): the renderer's half — resolution, screen-space effects, LOD — is a push too.
         context.coordinator.renderer?.apply(AppModel.shared.renderDetail)
+        context.coordinator.renderer?.peopleEnabled = AppModel.shared.showPeople   // the panel toggle acts at once, no rebuild
         if context.coordinator.renderer?.onSustainedHeavyFrames == nil {
             context.coordinator.renderer?.onSustainedHeavyFrames = { ms in AppModel.shared.suggestOptimized(gpuMs: ms) }
         }

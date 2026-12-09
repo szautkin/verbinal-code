@@ -169,6 +169,9 @@ final class PeopleSystem {
     // MARK: walkers (ambient idle roam + agent-read pointer)
 
     /// Ensure `n` ambient walkers exist (roaming random board boxes); 0 winds them down.
+    /// Every devnion leaves the board now (the person turned them off).
+    func removeAll() { people.removeAll() }
+
     func setWanderers(_ n: Int, now: CFTimeInterval) {
         // No roam targets → remove any existing walkers (the early return left them floating forever).
         let want = boardTargets.isEmpty ? 0 : min(n, Self.maxWanderers)

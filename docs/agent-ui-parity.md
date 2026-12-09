@@ -163,7 +163,7 @@ means no tool does it, on purpose — the reason is given.
 | View ▸ Volatility Galaxy | `set_galaxy` | view |
 | View ▸ 3D View | `set_view_3d`, `camera_set_projection` | view |
 | View ▸ Paradigm Hue | `set_paradigm_hue`, `list_paradigms` | view |
-| View ▸ Little Developers ✨ | `set_people` | view |
+| View ▸ Little Developers ✨ · the little-developer button under the render pair (bottom right; on the Blueprint layer it shows the architect) | `set_people` | view |
 | View ▸ Watch Repo for Changes | `set_watch` | change: Verbinal Code's settings |
 | View ▸ Show Inspector | `set_inspector_visible`, `open_ui` "Inspector" | view |
 | View ▸ Show Toolbar, Customize Toolbar…, Enter Full Screen | — the person's window chrome | — |

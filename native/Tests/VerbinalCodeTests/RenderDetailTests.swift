@@ -180,10 +180,14 @@ final class RenderDetailSnapshotTests: XCTestCase {
                 RenderDetailIcon(detail: .detailed).foregroundStyle(.white).frame(width: 64, height: 64)
                 RenderDetailIcon(detail: .optimized).foregroundStyle(.white).frame(width: 64, height: 64)
             }
+            VStack(spacing: 10) {
+                DevnionIcon(presenter: false).foregroundStyle(.white).frame(width: 64, height: 64)
+                DevnionIcon(presenter: true).foregroundStyle(.white).frame(width: 64, height: 64)
+            }
         }
         .padding(20)
         .background(Color(red: 0.12, green: 0.16, blue: 0.24))
-        guard SnapshotHost.renderPNG(panel, size: NSSize(width: 220, height: 300), to: out) != nil
+        guard SnapshotHost.renderPNG(panel, size: NSSize(width: 320, height: 360), to: out) != nil
         else { throw XCTSkip("host cannot rasterize a bitmap") }
         print("[snapshot] \(out)")
     }
@@ -301,5 +305,29 @@ final class DistrictTintTests: XCTestCase {
         let d2 = Glossary.dominantDistricts(deep)
         XCTAssertTrue(d2.contains("third_party/blink/web_tests"), "\(d2)")
         XCTAssertEqual(Glossary.districtKey(ofFile: "third_party/blink/web_tests/fast/x.html", splitting: d2), "third_party/blink/web_tests/fast")
+    }
+}
+
+
+/// The little-developer button: on/off is one setting, and off sends every devnion home at once.
+@MainActor
+final class DevnionToggleTests: XCTestCase {
+    func testTurningDevnionsOffClearsTheBoardAtOnce() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        renderer.spawnTestPerson(at: SIMD3(0, 0, 0), yaw: 0, now: 0)
+        XCTAssertTrue(renderer.hasDevnions)
+        renderer.peopleEnabled = false
+        XCTAssertFalse(renderer.hasDevnions, "off means off: no devnion lingers until the next rebuild")
+    }
+
+    func testTheButtonAndTheMenuAreOneSetting() {
+        let m = AppModel(defaults: ephemeralDefaults("devnion-toggle"))
+        XCTAssertTrue(m.showPeople)
+        m.setShowPeople(false)
+        XCTAssertFalse(BoardToggle.people.get(m), "the View menu row reads the same setting the panel button writes")
+        XCTAssertTrue(AppActions(model: m).setPeople(true).contains("little developers"))
+        XCTAssertTrue(m.showPeople)
     }
 }

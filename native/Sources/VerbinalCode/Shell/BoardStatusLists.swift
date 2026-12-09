@@ -357,9 +357,12 @@ struct BoardViewportToolbar: View {
                 // in its tooltip what it costs and gives.
                 RenderDetailButtons(model: model)
 
+                // 3. The little developers: walk the code (or, on the Blueprint layer, point at the plan) — on / off.
+                DevnionToggle(model: model)
+
                 Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
 
-                // 3. Quick Zoom In / Zoom Out — crisp dolly companion for trackpads & mice
+                // 4. Quick Zoom In / Zoom Out — crisp dolly companion for trackpads & mice
                 VStack(spacing: 1) {
                     ViewportStripButton(height: 26) { model.zoomCamera(stepIn: true) } label: {
                         Image(systemName: "plus")
@@ -382,7 +385,7 @@ struct BoardViewportToolbar: View {
 
                 Rectangle().fill(Color.white.opacity(0.12)).frame(width: 24, height: 1)
 
-                // 4. Center & Fit (QA4-05) — emergency exit framing everything from the active projection angle
+                // 5. Center & Fit (QA4-05) — emergency exit framing everything from the active projection angle
                 ViewportStripButton(height: CenterFitButton.size) { model.fitWhatIsShown() } label: {
                     Image(systemName: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left")
                         .font(.system(size: 13, weight: .semibold))
@@ -420,6 +423,68 @@ private struct RenderDetailButtons: View {
                 .pointable("board.render.\(d.rawValue)")
             }
         }
+    }
+}
+
+/// The devnion toggle: one of our little developers, lit while they walk the board. On the Blueprint layer the figure is
+/// the architect with the pointer stick — the devnions that layer gets.
+private struct DevnionToggle: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let on = model.showPeople
+        let presenter = model.blueprintLayer == .blueprint && model.blueprint != nil
+        let who = presenter ? "Architects point at the plan" : "Little developers walk the code"
+        ViewportStripButton(height: 28, active: on) { model.setShowPeople(!on) } label: {
+            DevnionIcon(presenter: presenter)
+                .foregroundStyle(on ? Color.cyan : Color.white.opacity(0.55))
+                .frame(width: 15, height: 15)
+        }
+        .help(on ? "\(who) — on (click to send them home)" : "\(who) — off (click to let them in)")
+        .accessibilityLabel(presenter ? "Architects" : "Little developers")
+        .accessibilityValue(on ? "on" : "off")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .pointable("board.people")
+    }
+}
+
+/// Our little developer, drawn (SF Symbols has no minifig): the boxy head with its glasses, the hoodie, two stubby legs
+/// and an open laptop held at the chest — or, for the Blueprint layer, the architect: a cap, and an arm raised with a stick.
+struct DevnionIcon: View {
+    let presenter: Bool
+    var body: some View { DevnionShape(presenter: presenter).fill() }
+}
+
+/// One path: the figure's pieces united, the details (glasses, the laptop's screen edge) cut out of it.
+struct DevnionShape: Shape {
+    let presenter: Bool
+
+    func path(in rect: CGRect) -> Path {
+        func r(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> CGRect {
+            CGRect(x: rect.minX + x0 * rect.width, y: rect.minY + y0 * rect.height,
+                   width: (x1 - x0) * rect.width, height: (y1 - y0) * rect.height)
+        }
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height) }
+        let k = min(rect.width, rect.height)
+        func rounded(_ c: CGRect, _ rad: CGFloat) -> Path { Path(roundedRect: c, cornerRadius: rad * k) }
+        let top: CGFloat = presenter ? 0.10 : 0.04
+        var body = rounded(r(0.30, top, 0.70, top + 0.34), 0.07)                       // head
+            .union(rounded(r(0.22, 0.44, 0.78, 0.80), 0.06))                            // hoodie
+            .union(Path(r(0.28, 0.80, 0.46, 1.0))).union(Path(r(0.54, 0.80, 0.72, 1.0)))   // legs
+        var cut = Path(r(0.34, top + 0.13, 0.66, top + 0.19))                            // the glasses band
+        if presenter {
+            body = body.union(rounded(r(0.28, 0.02, 0.72, 0.13), 0.05)).union(Path(r(0.20, 0.10, 0.82, 0.14)))   // cap + brim
+            var arm = Path(); arm.move(to: pt(0.70, 0.48)); arm.addLine(to: pt(0.89, 0.31))
+            var stick = Path(); stick.move(to: pt(0.87, 0.33)); stick.addLine(to: pt(0.99, 0.01))
+            body = body.union(arm.strokedPath(StrokeStyle(lineWidth: 0.11 * k, lineCap: .round)))
+                       .union(stick.strokedPath(StrokeStyle(lineWidth: 0.065 * k, lineCap: .round)))
+        } else {
+            // The open laptop: its screen inset into the hoodie (a cut edge around it) over a keyboard wider than the dev.
+            body = body.union(rounded(r(0.12, 0.70, 0.88, 0.77), 0.025))
+            cut = cut.union(Path(r(0.27, 0.49, 0.73, 0.70)).subtracting(Path(r(0.31, 0.53, 0.69, 0.66))))
+            cut = cut.union(Path(r(0.12, 0.665, 0.88, 0.70)))   // the hinge gap between screen and keyboard
+        }
+        return body.subtracting(cut)
     }
 }
 

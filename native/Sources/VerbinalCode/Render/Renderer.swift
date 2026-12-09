@@ -141,7 +141,11 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let sky: SkyPass                     // full-screen atmosphere gradient drawn behind the scene
     private let dust: DustPass                   // floating motes — atmosphere + scale in the void
     private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
-    var peopleEnabled = true                    // mirrors AppModel.showPeople (set by BoardViewport)
+    /// Whether any devnion is on the board right now (walkers or pop-ins).
+    var hasDevnions: Bool { people.hasPeople }
+    var peopleEnabled = true {                  // mirrors AppModel.showPeople (set by BoardViewport)
+        didSet { if !peopleEnabled, oldValue { people.removeAll() } }   // off means off: walkers and pop-ins go at once
+    }
     private var lastActivity = CACurrentMediaTime()    // scene change / camera move → resets the idle clock
     private var keepWalkersUntil: CFTimeInterval = 0    // an MCP read keeps walkers around briefly
     private var lastCamPose = SIMD4<Float>(repeating: .greatestFiniteMagnitude)   // detect camera movement (az/el/dist/ortho)
