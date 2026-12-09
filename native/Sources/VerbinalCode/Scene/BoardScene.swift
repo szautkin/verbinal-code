@@ -396,7 +396,7 @@ enum BoardScene {
                 // A user SHAPE mark replaces the striped box with that solid shape (stripes only exist on
                 // the prism) — the "custom shapes for files" the Edit/Mark UIs offer. Default stays striped.
                 if fr.shape != .prism {
-                    let c = fileColorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
+                    let c = fileColorOverride ?? Glossary.fileDistrictColor(file.path)
                     var (inst, mn, mx) = shapeInstance(in: fileRect, height: h, shape: fr.shape, color: c,
                                                        rough: fr.roughness, metal: fr.metalness, originY: elevation)
                     if fileColorOverride != nil { inst.chroma = 1 }
@@ -867,7 +867,7 @@ enum BoardScene {
         let funcs = functions.sorted { $0.startLine < $1.startLine }   // source order, left→right
 
         if funcs.isEmpty || inner.w <= 0.01 {
-            let c = colorOverride ?? Glossary.districtColor(String(file.path.prefix(while: { $0 != "/" })))
+            let c = colorOverride ?? Glossary.fileDistrictColor(file.path)
             let (inst, _, _) = fileBox(in: fileRect, height: height, color: c, rough: rough, metal: metal, originY: originY)
             addPick(.prism, addInstance(.prism, inst), mn, mx, .file(file.path), 1)
             return

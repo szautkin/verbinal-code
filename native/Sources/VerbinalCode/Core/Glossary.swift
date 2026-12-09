@@ -95,12 +95,23 @@ enum Glossary {
         return String(s.prefix(5)).uppercased()
     }
 
-    // File-level view: tint each file box by its top-level directory (district).
+    // File-level view: tint each file box by its district (`districtKey(ofFile:)`).
     static let districtPalette: [SIMD3<Float>] = [
         SIMD3<Float>(0.40, 0.52, 0.74), SIMD3<Float>(0.62, 0.66, 0.72), SIMD3<Float>(0.45, 0.66, 0.62),
         SIMD3<Float>(0.72, 0.60, 0.46), SIMD3<Float>(0.58, 0.52, 0.70), SIMD3<Float>(0.70, 0.55, 0.55),
         SIMD3<Float>(0.52, 0.62, 0.48),
     ]
+    /// The district a file is tinted by: its folder two levels deep (`third_party/blink`), so the neighbourhoods inside
+    /// a big island each wear their own colour — tinting by the top folder painted a 254,893-file island one flat grey.
+    /// A file one level deep takes its top folder; a file at the root, its own name (as before).
+    static func districtKey(ofFile path: String) -> Substring {
+        guard let first = path.firstIndex(of: "/") else { return Substring(path) }
+        let rest = path[path.index(after: first)...]
+        guard let second = rest.firstIndex(of: "/") else { return path[..<first] }
+        return path[..<second]
+    }
+    static func fileDistrictColor(_ path: String) -> SIMD3<Float> { districtColor(String(districtKey(ofFile: path))) }
+
     static func districtColor(_ name: String) -> SIMD3<Float> {
         var h: UInt64 = 1469598103934665603
         for b in name.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }

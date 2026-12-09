@@ -24,20 +24,46 @@ struct LayoutSeed {
     /// The island offsets for the common case — islands mode, no user slabs / pins / zones — or nil.
     let islandOffsets: [String: SIMD2<Float>]?
 
+    /// The steps `build` reports through `onStep` (each finished one: done of `steps`).
+    static let steps = 4
+
+    /// The three independent branches — the noise-adjusted list and its treemap, the folder islands, the Files tree —
+    /// run side by side (they were in series: ~2 s of a 500k-file load spent waiting); the island offsets need the
+    /// first two and come last.
     static func build(repo: RepoModel, excludedDirs: Set<String>, includedDirs: Set<String>,
                       noiseDisplay: NoiseDisplay, islands: Bool, opened: Set<String> = [],
-                      skipPerFileLayout: Bool = false) -> LayoutSeed {
+                      skipPerFileLayout: Bool = false, onStep: (@Sendable (Int, Int) -> Void)? = nil) -> LayoutSeed {
         let analysis = AppModel.analysisRepo(of: repo, excludedDirs: excludedDirs, includedDirs: includedDirs)
-        let display = AppModel.displayRepo(of: analysis, noise: noiseDisplay)
-        let treemap: GlobalTreemap? = skipPerFileLayout ? nil : GlobalTreemap(repo: display)
-        let structural = BaseClustering.structural(files: analysis.files.map { (path: $0.path, weight: $0.loc) })
-        let partition = opened.isEmpty ? structural
-            : BaseClustering.openFolders(structural, opened: opened, weight: AppModel.locByPath(analysis))
+        final class Results: @unchecked Sendable {   // each slot written by exactly one branch, read after the join
+            var display: RepoModel?; var treemap: GlobalTreemap?; var partition: (BasePartition, BasePartition)?
+            var tree: [FileTreeNode] = []
+            let lock = NSLock(); var done = 0
+            func step(_ onStep: (@Sendable (Int, Int) -> Void)?) { lock.lock(); done += 1; let d = done; lock.unlock(); onStep?(d, LayoutSeed.steps) }
+        }
+        let out = Results()
+        DispatchQueue.concurrentPerform(iterations: 3) { branch in
+            switch branch {
+            case 0:
+                let display = AppModel.displayRepo(of: analysis, noise: noiseDisplay)
+                out.display = display
+                out.treemap = skipPerFileLayout ? nil : GlobalTreemap(repo: display)
+            case 1:
+                let structural = BaseClustering.structural(files: analysis.files.map { (path: $0.path, weight: $0.loc) })
+                let partition = opened.isEmpty ? structural
+                    : BaseClustering.openFolders(structural, opened: opened, weight: AppModel.locByPath(analysis))
+                out.partition = (structural, partition)
+            default:
+                out.tree = FileTree.buildForUI(from: repo.files)
+            }
+            out.step(onStep)
+        }
+        let display = out.display!, treemap = out.treemap, (structural, partition) = out.partition!
         let offsets: [String: SIMD2<Float>]? = (islands && !skipPerFileLayout && treemap != nil)
             ? BoardLayout.baseFileOffsets(repo: display, baseByFile: partition.baseByFile, slabZones: [:], centers: treemap!.centers)
             : nil
+        out.step(onStep)
         return LayoutSeed(files: repo.files, excludedDirs: excludedDirs, includedDirs: includedDirs,
-                          noiseDisplay: noiseDisplay, tree: FileTree.buildForUI(from: repo.files), displayRepo: display,
+                          noiseDisplay: noiseDisplay, tree: out.tree, displayRepo: display,
                           globalTreemap: treemap, structural: structural, opened: opened, partition: partition,
                           islandOffsets: offsets)
     }

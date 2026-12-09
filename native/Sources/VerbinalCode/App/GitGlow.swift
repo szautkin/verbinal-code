@@ -22,6 +22,8 @@ extension AppModel {
             if !gitWorking.isEmpty { gitWorking = .empty }
             return
         }
+        if gitRefreshInFlight { gitRefreshAgain = true; return }   // one git at a time; this ask runs right after it
+        gitRefreshInFlight = true
         gitRefreshGeneration += 1
         let generation = gitRefreshGeneration, functions = functionsByFile
         Task.detached(priority: .utility) { [weak self] in
@@ -31,6 +33,8 @@ extension AppModel {
     }
 
     private func applyGitWorking(_ state: GitWorkingState, generation: Int, root: String) {
+        gitRefreshInFlight = false
+        if gitRefreshAgain { gitRefreshAgain = false; refreshGitWorking() }   // something changed while git ran
         guard generation == gitRefreshGeneration, repo?.root == root else { return }
         if gitWorking != state { gitWorking = state }
     }

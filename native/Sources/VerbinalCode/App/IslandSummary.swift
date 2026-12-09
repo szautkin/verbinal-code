@@ -71,8 +71,10 @@ extension AppModel {
     func islandSummary(_ key: String) -> IslandSummary? {
         guard islandKeys.contains(key), let repo = displayRepo ?? self.repo else { return nil }
         let byFile = basesMode ? effectivePartition.keyByFile : [:]
-        let mine = repo.files.filter { (basesMode ? byFile[$0.path] : ParadigmClassifier.module(of: $0.path)) == key }
-        let paths = Set(mine.map(\.path))
+        // Membership answered by the partition map, not a set of the island's paths (254,893 of them on Chromium).
+        let bases = basesMode
+        func inIsland(_ p: String) -> Bool { (bases ? byFile[p] : ParadigmClassifier.module(of: p)) == key }
+        let mine = repo.files.filter { inIsland($0.path) }
         let slab = overlay.slabs.first { $0.id == key }
         let base = basePartition.bases.first { $0.id == key }
 
@@ -90,19 +92,28 @@ extension AppModel {
         // Landmarks: the files the most calls or imports touch, then the biggest.
         var degree: [String: Int] = [:]
         for e in directedFileEdges {
-            if paths.contains(e.from) { degree[e.from, default: 0] += max(1, e.w) }
-            if paths.contains(e.to) { degree[e.to, default: 0] += max(1, e.w) }
+            if inIsland(e.from) { degree[e.from, default: 0] += max(1, e.w) }
+            if inIsland(e.to) { degree[e.to, default: 0] += max(1, e.w) }
         }
-        let landmarks = mine.sorted { (-(degree[$0.path] ?? 0), -$0.loc, $0.path) < (-(degree[$1.path] ?? 0), -$1.loc, $1.path) }
-            .prefix(3).map { IslandSummary.Landmark(path: $0.path, links: degree[$0.path] ?? 0, loc: $0.loc) }
+        // The first three by (most links, biggest, path) — one pass instead of sorting the whole island.
+        func before(_ a: FileEntry, _ b: FileEntry) -> Bool {
+            (-(degree[a.path] ?? 0), -a.loc, a.path) < (-(degree[b.path] ?? 0), -b.loc, b.path)
+        }
+        var top: [FileEntry] = []
+        for f in mine where top.count < 3 || before(f, top[top.count - 1]) {
+            let at = top.firstIndex { before(f, $0) } ?? top.count
+            top.insert(f, at: at)
+            if top.count > 3 { top.removeLast() }
+        }
+        let landmarks = top.map { IslandSummary.Landmark(path: $0.path, links: degree[$0.path] ?? 0, loc: $0.loc) }
 
         var git: [GitChange: Int] = [:]
-        for (p, c) in gitWorking.files where paths.contains(p) { git[c, default: 0] += 1 }
+        for (p, c) in gitWorking.files where inIsland(p) { git[c, default: 0] += 1 }
         let breaks = ruleBreaks()
         // Cycles among its OWN files: the call graph cut to the edges inside the island (a loop through a neighbour is
         // the links' business, not this island's).
         let inside = effectiveCallEdges.filter { e in
-            SymbolID.file(of: e.fromID).map(paths.contains) == true && SymbolID.file(of: e.toID).map(paths.contains) == true
+            SymbolID.file(of: e.fromID).map(inIsland) == true && SymbolID.file(of: e.toID).map(inIsland) == true
         }
         let cycles = CycleDetection.fileCycles(callEdges: inside).count
 
@@ -120,7 +131,7 @@ extension AppModel {
             purpose: overlay.baseCaptions[key].flatMap { $0.isEmpty ? nil : $0 }, why: why,
             files: mine.count, functions: mine.reduce(0) { $0 + (functionsByFile[$1.path]?.count ?? 0) }, loc: mine.reduce(0) { $0 + $1.loc },
             git: git, breaksOut: breaks.filter { $0.from == key }.count, breaksIn: breaks.filter { $0.to == key }.count,
-            cycles: cycles, landmarks: Array(landmarks), inbound: inbound, outbound: outbound)
+            cycles: cycles, landmarks: landmarks, inbound: inbound, outbound: outbound)
     }
 }
 

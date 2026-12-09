@@ -60,4 +60,15 @@ final class BuildProgressTests: XCTestCase {
         let f = BP(phase: .linking, done: 0, total: 0).fraction
         XCTAssertFalse(f.isNaN); XCTAssertEqual(f, 0.5, accuracy: 0.0001)
     }
+
+    /// A federation's load after reading: laying out, then building the city — climbing, and never past done.
+    func testAFederationsLoadClimbsThroughLayoutAndBuild() {
+        let read = BP(phase: .reading, done: 100, total: 100).fraction
+        let layStart = BP(phase: .laying, done: 0, total: 4).fraction, layEnd = BP(phase: .laying, done: 4, total: 4).fraction
+        let build = BP(phase: .building, done: 0, total: 1).fraction
+        XCTAssertLessThanOrEqual(read, layStart)
+        XCTAssertLessThan(layStart, layEnd)
+        XCTAssertLessThanOrEqual(layEnd, build)
+        XCTAssertLessThan(build, 1.0, "the city is still on its way")
+    }
 }

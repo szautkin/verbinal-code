@@ -156,6 +156,10 @@ final class AppModel: ObservableObject {
             case linking   = "Resolving call graph"
             case effects   = "Classifying I/O"
             case composing = "Composing board"
+            // A federation's load after reading (no eager analysis there): its layout, then its city. Without these the
+            // bar sat at "Reading repository, 506,924 of 506,924" for the 5 s of layout and said nothing for the build.
+            case laying    = "Laying out files"
+            case building  = "Building the city"
         }
         var phase: Phase
         var done: Int = 0
@@ -176,6 +180,8 @@ final class AppModel: ObservableObject {
             case .linking:   return (0.50, 0.85)
             case .effects:   return linkingSkipped ? (0.50, 0.97) : (0.85, 0.97)
             case .composing: return (0.97, 1.00)
+            case .laying:    return (0.06, 0.80)
+            case .building:  return (0.80, 0.98)
             }
         }
         var fraction: Double {
@@ -194,6 +200,15 @@ final class AppModel: ObservableObject {
     /// actor from several places (the loader's worker threads hop per slice; the analyzer awaits per slice),
     /// so two can land out of order — and a bar that stutters backwards reads as broken even when the work
     /// behind it is fine. A superseded load's beats are dropped outright.
+    /// Set while "Building the city" is up: the scene version the load landed at; a board applied past it is the city.
+    var awaitingCityAfterVersion: Int?
+    /// The viewport applied a board built for `version` — if it is the loaded city, the build bar goes.
+    func cityLanded(version: Int) {
+        guard let v = awaitingCityAfterVersion, version > v, buildProgress?.phase == .building else { return }
+        awaitingCityAfterVersion = nil
+        buildProgress = nil
+    }
+
     func publishProgress(_ p: BuildProgress, gen: Int) {
         guard gen == loadGen else { return }
         if let current = buildProgress, p.fraction < current.fraction { return }
@@ -1041,7 +1056,7 @@ final class AppModel: ObservableObject {
     var drawnBoardGeometry: (version: Int, bounds: [String: Rect], centers: [String: SIMD3<Float>])?
     var islandSummaryMemo = KeyedMemo<IslandSummaryKey, IslandSummary?>()   // the island card, re-drawn every frame it follows the camera (D2)
     /// The card asks every frame (QA4-04); keyed on what the reaches read (files, islands, imports), not every look change.
-    struct IslandReachesKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey; let bases: Bool }
+    struct IslandReachesKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey; let bases: Bool; let tiers: Set<Tier> }
     var islandReachesMemo = KeyedMemo<IslandReachesKey, [String: IslandSeparation.Reach]>()
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
@@ -1066,6 +1081,9 @@ final class AppModel: ObservableObject {
     @Published var gitGlow: GitGlowStyle = .default { didSet { if gitGlow != oldValue { gitGlow.save(defaults) } } }
     var gitRefreshWork: DispatchWorkItem?
     var gitRefreshGeneration = 0
+    /// Single flight: `git status` over a 500k-file checkout takes seconds — a refresh asked for while one runs waits for
+    /// it and runs once after (three ran at once on Chromium's load, contending for the same index).
+    var gitRefreshInFlight = false, gitRefreshAgain = false
     /// What travels along the shown step's hops, named at each arc's top (BoardLabelsOverlay).
     @Published var flowLabelAnchors: [BoardLabelAnchor] = []
     @Published var boardLabelPlates: [BoardLabels.Plate] = []   // the plates that can hide an underground name
@@ -1253,20 +1271,23 @@ final class AppModel: ObservableObject {
     /// Kept per board version (tier visibility bumps it too).
     func islandReaches() -> [String: IslandSeparation.Reach] {
         islandReachesMemo.value(for: IslandReachesKey(inputs: layoutInputs, partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
-                                                      bases: basesMode)) { computeIslandReaches() }
+                                                      bases: basesMode, tiers: visibleTiers)) { computeIslandReaches() }
     }
+    /// One pass: an island's reach needs only its tallest file and whether any of its files imports (shown packages).
+    /// (Grouping every file into per-island arrays first cost 0.7 s of main actor on a 500k-file load.)
     private func computeIslandReaches() -> [String: IslandSeparation.Reach] {
         guard let repo = displayRepo else { return [:] }
         let byFile = basesMode ? effectivePartition.keyByFile : [:]
-        var filesOf: [String: [(path: String, loc: Int)]] = [:]
+        let checkImports = visibleTiers.contains(.underground) && !importsByFile.isEmpty
+        var tallest: [String: Int] = [:], withPackages = Set<String>()
         for f in repo.files {
             guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
-            filesOf[k, default: []].append((f.path, f.loc))
+            tallest[k] = max(tallest[k] ?? 0, f.loc)
+            if checkImports, !(importsByFile[f.path] ?? []).isEmpty { withPackages.insert(k) }
         }
-        let pk = islandsWithPackages(filesOf)
-        return Dictionary(uniqueKeysWithValues: filesOf.map {
-            ($0.key, IslandSeparation.reach(fileLOCs: $0.value.map(\.loc), packages: pk.contains($0.key)))
-        })
+        var out: [String: IslandSeparation.Reach] = [:]
+        for (k, loc) in tallest { out[k] = IslandSeparation.reach(fileLOCs: [loc], packages: withPackages.contains(k)) }
+        return out
     }
 
     /// Placed slabs that collide at their drawn size and height (C2) — allowed, but never silent: tool answers name
@@ -1981,10 +2002,13 @@ final class AppModel: ObservableObject {
         if usesStructuralPartition { structuralMemo.seed(key, seed.structural) }
         guard seed.opened == openedFolders else { return true }   // the folder partition is adopted; the opened one recomputes
         if usesStructuralPartition { federationPartitionMemo.seed(federationKey, seed.partition) }
-        // The island offsets assume islands mode with no user slabs / pins / zones — the same inputs the key reads.
+        // The island offsets assume islands mode with no slabs / pins / zones IN FORCE — read from the key itself, so a
+        // blueprint's slabs, inactive in the Code layer, no longer throw away a valid layout (Chromium: the whole repo
+        // was laid out a second time after every load, the city waiting behind a placeholder board).
+        let offsetsKey = modeOffsetsKey
         if let offsets = seed.islandOffsets, basesMode, !galaxyMode, usesStructuralPartition,
-           overlay.slabs.isEmpty, overlay.basePins.isEmpty {
-            modeOffsetsMemo.seed(modeOffsetsKey, offsets)
+           offsetsKey.slabs.isEmpty, offsetsKey.slabZones.isEmpty, offsetsKey.basePins.isEmpty {
+            modeOffsetsMemo.seed(offsetsKey, offsets)
         }
         return true
     }
@@ -2498,10 +2522,14 @@ final class AppModel: ObservableObject {
             // A federation's layout, computed HERE rather than on the main actor once the repo lands (6.1 s there on
             // Chromium). `setRepo` adopts it only if the repo's settings match the ones captured above.
             var seed: LayoutSeed?
-            if let model = r?.model, model.files.count > threshold, !Task.isCancelled {
-                seed = LayoutSeed.build(repo: model, excludedDirs: excluded, includedDirs: included,
+            if let loaded = r?.model, loaded.files.count > threshold, !Task.isCancelled {
+                let beat: @Sendable (Int, Int) -> Void = { done, of in
+                    Task { @MainActor in model?.publishProgress(BuildProgress(phase: .laying, done: done, total: of), gen: gen) }
+                }
+                beat(0, LayoutSeed.steps)
+                seed = LayoutSeed.build(repo: loaded, excludedDirs: excluded, includedDirs: included,
                                         noiseDisplay: noise, islands: islands, opened: opened,
-                                        skipPerFileLayout: skipPerFile)
+                                        skipPerFileLayout: skipPerFile, onStep: beat)
             }
             await self?.finishLoading(r, root: root, gen: gen, interactive: interactive, seed: seed)
         }
@@ -2518,7 +2546,14 @@ final class AppModel: ObservableObject {
         if let r {
             Logger(subsystem: "com.codebg.Verbinal.apps.code", category: "load").notice(
                 "opened \((root as NSString).lastPathComponent, privacy: .private): \(r.model.files.count) files via \(r.viaWalk ? "walk" : "git", privacy: .public)")
+            let landedAt = sceneVersion
             setRepo(r.model, seed: seed)
+            // A federation drawn in Detailed still has its whole city to build (off the main actor, seconds on Chromium):
+            // say so until the board that holds it lands (`cityLanded`), instead of an empty bar over the preview.
+            if seed != nil, r.model.files.count > Self.aggregateAboveFiles, renderDetail == .detailed {
+                buildProgress = BuildProgress(phase: .building, done: 0, total: 1)
+                awaitingCityAfterVersion = landedAt
+            }
             AppEvents.shared.post("Opened \((root as NSString).lastPathComponent): \(r.model.files.count) files", tag: "repoOpened")
             // Be straight about what's on screen: a git-less walk shows the folder (no history/
             // change-tracking), and a truncated load shows only the first slice of a huge folder.

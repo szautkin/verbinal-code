@@ -1533,6 +1533,7 @@ struct BoardViewport: NSViewRepresentable {
         // The islands as drawn — `islandGeometry` (list_islands, the island card, set_island) reads them instead of
         // building the board a second time on the main actor.
         AppModel.shared.drawnBoardGeometry = (coord.appliedVersion, board.plateBounds, board.plateCenters)
+        AppModel.shared.cityLanded(version: coord.appliedVersion)   // "Building the city" ends with the city on screen
         if animate { AppModel.shared.animateNextReveal = false }
         // Auto-frame a blueprint when it first populates (0 → N), re-arranges, or toggles C4 detail; and on every
         // incremental addition, smoothly ease out if any part/container stepped outside the screen viewport.
