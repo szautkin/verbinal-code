@@ -131,3 +131,50 @@ World ──click──▶ Island (focused) ──double-click / Dissect──�
 - **D3 — The Both layer.** Presenters on blueprint parts and developers on code islands at the same time? Or presenters only in the Blueprint layer (your note: "blueprint mode only")? I'd go with **Blueprint layer only**, to match your note.
 - **D4 — Focus stops selecting the island's files.** It's a behavioural change (click, `focus_base`), and it removes the 250k-file selection that drowned big islands. "Show files" stays one click away. OK?
 - **D5 — Double-click on an island becomes "Dissect".** Today it only re-selects. OK?
+
+---
+
+## Status — 2026-12-08: all six phases shipped (local commits, not pushed)
+
+| Phase | Commit | What shipped |
+|---|---|---|
+| 1 | `05a2155` | Devnion toggle under the render pair (drawn `DevnionIcon`; the Blueprint layer shows the architect). |
+| 2 | `f7ea547` | The architect: hard-hat cap, raised pointer stick with a glowing tip; Blueprint layer only (D3); stands on parts and points. |
+| 3 | `2f9ea74` | Focus is a fit, not a selection (D4); `FocusPath` + breadcrumb; Esc / B / ‹ step out; `step_out`, `get_current_view.focus`. |
+| 4 | `0698543` | Dissect (double-click, D5; card; menu; Return; `dissect_island`): the island is the stage, opens in place, reads on demand. Explode (off until asked, D2) re-packs each district on its own plate. |
+| 5 | `833152d` | Districts are things: pieces and big-island footprints pick, hover-outline, focus (breadcrumb panel: numbers + landmarks), dissect recursively; `list_districts`, `focus_district`. |
+| 6 | (this) | Validated on Chromium (both modes) and verbinal-code; fixes below. Captures + run logs: `qa_reports/2026-12-08-dissect/`. |
+
+**Where the build differs from the plan.**
+- *Isolate*: the rest of the world **recedes to grey** (packages and sky beams fold), rather than folding away entirely: its slabs stay as context.
+- *Explode* draws no slab for the exploded island: the pieces are the island. An emptied slab only showed the water's quad fighting its top face.
+- A folder holding ≥ 90% of an island is split into its own folders (verbinal-code's `native/Sources` → Shell, Render, MCP…); one at 83% (blink in third_party) stays the hub.
+- The district card is a panel under the breadcrumb (numbers, git changes, three landmark files). **Not done:** links in and out *within* the island.
+
+**Measured on Chromium, Show all (main-thread wait = MCP round trip; floor ≈ 55 ms).**
+- Detailed:
+  - before the Phase 6 fixes: dissect 1.86 s, focus blink 1.2 s, a 4.4 s wait after going into web_tests;
+  - after: dissect 0.26 s, focus 0.27 s, every other step at the floor.
+  - One ~1.9 s stall remains, once, when blink's on-demand read lands. It's the existing cost of any federation read landing: links are re-bundled and the partition re-applied on the main actor.
+- Optimized: every step 54–165 ms.
+- GPU:
+  - Optimized: 2.9–9.5 ms;
+  - Detailed: 8.7–17.4 ms (the densest district close-ups exceed the 10 ms target: the receded world is still drawn).
+- verbinal-code: every step 51–75 ms; GPU 3.4–7.8 ms.
+
+**Phase 6 fixes.**
+- The pinned card's per-frame scan of 500k picks.
+- The Slabs panel sorting 254k paths, and rebuilding the code graph for a row icon, on every render.
+- 500k UserDefaults reads in `computeIslandReaches`.
+- `islandFiles` listed twice and uncached.
+- A district read under one already being read.
+- A district read's re-classification, now done off the main actor.
+- Labels narrowed to the focused district.
+- The island card unpinned inside a district.
+- The progress bar centred on the layer switch.
+- Honest answers for folders with nothing to take apart.
+
+**Next, if wanted.**
+- Cull (not just grey) the receded world in Detailed.
+- Move the federation's link re-bundle off the main actor.
+- District card links in and out.

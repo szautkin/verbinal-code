@@ -189,6 +189,10 @@ struct ContentView: View {
                     .onChange(of: model.focusPath.first?.island) { _, island in
                         if let island { pinnedPlate = island; pinnedFile = nil } else if pinnedPlate != nil { pinnedPlate = nil }
                     }
+                    // Inside a district the breadcrumb's panel speaks for it; the island's card would cover it.
+                    .onChange(of: model.focusedDistrict) { _, d in
+                        if d != nil { pinnedPlate = nil } else if let island = model.focusPath.first?.island { pinnedPlate = island }
+                    }
                 GeometryReader { chromeGeo in
                     let boardW = max(chromeGeo.size.width, 480)
                     let mapMode = BoardChromeLayout.minimapMode(boardWidth: boardW,
@@ -222,6 +226,7 @@ struct ContentView: View {
                         }
                         if model.blueprint != nil, model.codeFlow == nil {
                             VStack(spacing: 8) {
+                                dockBuildProgress   // on the dock's centre line, right above it
                                 BlueprintWiringBanner(model: model)
                                 BlueprintLabelPrompt(model: model)
                                 ShapeDock(model: model, maxWidth: dockMaxW, compactControls: compactDock)   // adaptive scrollable ribbon — never overflows or squishes the minimap
@@ -462,7 +467,10 @@ struct ContentView: View {
         // While THIS island is being dragged, anchor to the LIVE dragged centre so the card + tether track it in
         // real time; otherwise the static build position (focusPoint).
         let live = (id == model.activePlateModule) ? model.livePlateDragCenter : nil
-        guard let world = live ?? model.boardRenderProxy?.focusPoint(forID: id) else { return nil }
+        // The board's own island centres first: a scan of every pick, every frame, for an exploded island (no slab pick
+        // to stop at) cost most of the main actor on Chromium.
+        guard let world = live ?? model.drawnBoardGeometry?.centers[id].map({ SIMD3($0.x, $0.y - 1.5, $0.z) })
+                ?? model.boardRenderProxy?.focusPoint(forID: id) else { return nil }
         return projectWorldToScreen(world, viewProjection: cam.viewProjection(aspect: Float(size.width / size.height)),
                                     screenSize: size)
     }
@@ -584,34 +592,46 @@ struct ContentView: View {
     }
 
     // Slim build-progress bar (load → analyze → compose); fades out as the board assembles in.
+    /// The build's progress, bottom centre. With the blueprint dock on the board (in the Code view, the Blueprint · Both ·
+    /// Code picker) it stands in the dock's own stack instead (`dockBuildProgress`), right above it on the same centre
+    /// line — the dock is centred between the minimap and the bottom-right panel, not on the board, so a bar centred on
+    /// the board sat off to one side of it.
     @ViewBuilder private var buildProgressBar: some View {
-        if let bp = model.buildProgress {
+        if let bp = model.buildProgress, !dockShown {
             VStack {
                 Spacer()
-                HStack(spacing: 10) {
-                    if bp.isIndeterminate {
-                        ProgressView().controlSize(.small).scaleEffect(0.7)
-                    } else {
-                        ProgressView(value: bp.fraction).progressViewStyle(.linear).frame(width: 190)
-                            .animation(.easeOut(duration: 0.2), value: bp.fraction)
-                    }
-                    Text(progressLabel(bp))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.black.opacity(0.5), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+                buildProgressCapsule(bp)
             }
-            // Above the blueprint dock when it is on the board (in the Code view it is the Blueprint · Both · Code picker,
-            // at the same bottom-centre spot): the two overlapped while a repository loaded.
-            .padding(.bottom, model.blueprint != nil && model.codeFlow == nil
-                     ? Self.boardBottomInset + (model.blueprintDockFrame?.height ?? 40) + 10 : 18)
+            .padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .transition(.opacity)
             .allowsHitTesting(false)
         }
+    }
+    private var dockShown: Bool { model.blueprint != nil && model.codeFlow == nil }
+    @ViewBuilder private var dockBuildProgress: some View {
+        if let bp = model.buildProgress {
+            buildProgressCapsule(bp).transition(.opacity).allowsHitTesting(false)
+        }
+    }
+    private func buildProgressCapsule(_ bp: AppModel.BuildProgress) -> some View {
+        HStack(spacing: 10) {
+            if bp.isIndeterminate {
+                ProgressView().controlSize(.small).scaleEffect(0.7)
+            } else {
+                ProgressView(value: bp.fraction).progressViewStyle(.linear).frame(width: 190)
+                    .animation(.easeOut(duration: 0.2), value: bp.fraction)
+            }
+            Text(progressLabel(bp))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .contentTransition(.identity)   // a new phase replaces the words; a cross-fade overprinted two of them
+                .transaction { $0.animation = nil }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.black.opacity(0.5), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
     }
 
     private func progressLabel(_ bp: AppModel.BuildProgress) -> String {

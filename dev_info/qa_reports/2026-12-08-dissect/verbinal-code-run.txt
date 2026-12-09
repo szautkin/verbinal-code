@@ -1,0 +1,42 @@
+island: base:native/Sources Sources 262
+detailed-0-world.png: gpu 5 drawn 6552 detailed 160 | main wait max 58 mean 55 ms | focus: World
+  focus: 56 ms — focused Sources (262 files) — flying to frame the island (allow ~1s); files: true selects its files, step_out goes back
+detailed-1-focused.png: gpu 7.7 drawn 3558 detailed 136 | main wait max 59 mean 55 ms | focus: Sources
+  dissect: 60 ms — dissected Sources (262 files); step_out puts it back together
+detailed-2-dissected.png: gpu 8 drawn 3558 detailed 136 | main wait max 60 mean 58 ms | focus: Sources✂
+  districts: [('Shell', 65), ('Render', 34), ('MCP', 33), ('App', 26), ('Core', 23), ('UIPointer', 21)]
+  focus district: 56 ms — focused Shell (65 files) on Sources; step_out goes back
+detailed-3-district.png: gpu 7.3 drawn 3558 detailed 136 | main wait max 60 mean 57 ms | focus: Sources✂ › Shell
+  deeper: 59 ms — no files under native/Sources/VerbinalCode/Shell/·files on base:native/Sources — see list_districts
+detailed-4-deeper.png: gpu 6.9 drawn 3558 detailed 136 | main wait max 60 mean 54 ms | focus: Sources✂ › Shell
+  explode: 58 ms — Sources is dissected, its districts apart
+detailed-5-exploded.png: gpu 7.8 drawn 4543 detailed 299 | main wait max 60 mean 57 ms | focus: Sources✂
+  district apart: 60 ms — took Shell apart into its folders; step_out puts it back
+detailed-6-district-apart.png: gpu 7.1 drawn 4543 detailed 299 | main wait max 59 mean 56 ms | focus: Sources✂ › Shell✂
+  step_out 0: 54 ms — put Shell back together
+  step_out 1: 60 ms — back to Sources
+  step_out 2: 50 ms — put Sources back together
+  step_out 3: 51 ms — back to the world
+  step_out 4: 58 ms — already at the world
+detailed-7-back.png: gpu 5.6 drawn 6552 detailed 160 | main wait max 58 mean 55 ms | focus: World
+optimized-0-world.png: gpu 4.1 drawn 6552 detailed 21 | main wait max 60 mean 57 ms | focus: World
+  focus: 59 ms — focused Sources (262 files) — flying to frame the island (allow ~1s); files: true selects its files, step_out goes back
+optimized-1-focused.png: gpu 3.9 drawn 3558 detailed 17 | main wait max 60 mean 56 ms | focus: Sources
+  dissect: 51 ms — dissected Sources (262 files); step_out puts it back together
+optimized-2-dissected.png: gpu 3.9 drawn 3558 detailed 17 | main wait max 60 mean 57 ms | focus: Sources✂
+  districts: [('Shell', 65), ('Render', 34), ('MCP', 33), ('App', 26), ('Core', 23), ('UIPointer', 21)]
+  focus district: 60 ms — focused Shell (65 files) on Sources; step_out goes back
+optimized-3-district.png: gpu 3.6 drawn 3558 detailed 17 | main wait max 59 mean 55 ms | focus: Sources✂ › Shell
+  deeper: 54 ms — no files under native/Sources/VerbinalCode/Shell/·files on base:native/Sources — see list_districts
+optimized-4-deeper.png: gpu 3.7 drawn 3558 detailed 17 | main wait max 60 mean 58 ms | focus: Sources✂ › Shell
+  explode: 58 ms — Sources is dissected, its districts apart
+optimized-5-exploded.png: gpu 4.2 drawn 4543 detailed 73 | main wait max 60 mean 59 ms | focus: Sources✂
+  district apart: 60 ms — took Shell apart into its folders; step_out puts it back
+optimized-6-district-apart.png: gpu 4.2 drawn 4543 detailed 73 | main wait max 60 mean 57 ms | focus: Sources✂ › Shell✂
+  step_out 0: 59 ms — put Shell back together
+  step_out 1: 60 ms — back to Sources
+  step_out 2: 53 ms — put Sources back together
+  step_out 3: 60 ms — back to the world
+  step_out 4: 55 ms — already at the world
+optimized-7-back.png: gpu 4.7 drawn 6552 detailed 21 | main wait max 59 mean 56 ms | focus: World
+worst MCP round trip 175 ms

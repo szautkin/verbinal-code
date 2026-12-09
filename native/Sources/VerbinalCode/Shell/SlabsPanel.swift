@@ -469,15 +469,16 @@ private struct IslandFiles: View {
     private static let cap = 60
 
     var body: some View {
-        let paths = model.effectivePartition.keyByFile.compactMap { $0.value == key ? $0.key : nil }.sorted()
+        let preview = model.islandFilePreview(key, cap: Self.cap)   // kept per assignment: never the whole island per render
+        let paths = preview.paths
         VStack(alignment: .leading, spacing: 0) {
             if paths.isEmpty {
                 Text("No files on this island yet.").font(.cadCaption).foregroundStyle(.secondary).padding(.vertical, 2)
             } else {
-                ForEach(paths.prefix(Self.cap), id: \.self) { path in
+                ForEach(paths, id: \.self) { path in
                     let id = NodeID.file(path)
                     HStack(spacing: 6) {
-                        Image(systemName: model.codeGraph.node(id)?.kind.glyphName ?? "doc")
+                        Image(systemName: NodeKind.file.glyphName)   // a file row (asking the code graph rebuilt it on 500k files)
                             .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)
                         Text((path as NSString).lastPathComponent).font(.cadCaption).lineLimit(1)
                         Spacer(minLength: 4)
@@ -486,8 +487,8 @@ private struct IslandFiles: View {
                     .padding(.vertical, 1)
                     .onTapGesture { model.openNodeInCode(id) }
                 }
-                if paths.count > Self.cap {
-                    Text("…and \(paths.count - Self.cap) more").font(.cadCaption).foregroundStyle(.secondary).padding(.top, 1)
+                if preview.total > paths.count {
+                    Text("…and \((preview.total - paths.count).formatted()) more").font(.cadCaption).foregroundStyle(.secondary).padding(.top, 1)
                 }
             }
         }

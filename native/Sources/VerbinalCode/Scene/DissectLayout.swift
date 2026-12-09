@@ -52,6 +52,23 @@ enum DissectLayout {
         of.reserveCapacity(paths.count)
         var count: [String: Int] = [:]
         for p in paths { let d = district(p); of[p] = d; count[d, default: 0] += 1 }
+        // One folder holding nearly all of it (native/Sources: VerbinalCode 261 of 262) would explode into one piece and
+        // a speck: its own folders are the districts then, beside the small ones. (Chromium's blink, 83% of third_party,
+        // stays one district — it is the hub its neighbours ring.)
+        for _ in 0..<4 {
+            guard let (big, n) = count.max(by: { $0.value < $1.value }), n * 10 >= paths.count * 9,
+                  !big.hasSuffix("·files"), !big.hasSuffix("·rest") else { break }
+            let depth = big.split(separator: "/").count
+            var split: [String: Int] = [:]
+            for (p, d) in of where d == big {
+                let f = folders(of: p)
+                let child = f.count > depth ? big + "/" + f[depth] : big + "/·files"
+                of[p] = child; split[child, default: 0] += 1
+            }
+            count[big] = nil
+            count.merge(split) { $0 + $1 }
+            if split.count == 1, let only = split.keys.first, only.hasSuffix("·files") { break }
+        }
         guard count.count > maxPieces else { return of }
         let keep = Set(count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
                            .prefix(maxPieces - 1).map(\.key))
@@ -64,7 +81,7 @@ enum DissectLayout {
 
     /// What a piece's label says: its folder's own name; the leftovers say how many folders they hold.
     static func name(ofPiece key: String, folders: Int) -> String {
-        if key.hasSuffix("/·rest") || key == "·rest" { return "\(folders) small folders" }
+        if key.hasSuffix("/·rest") || key == "·rest" { return folders > 0 ? "\(folders) small folders" : "small folders" }
         if key.hasSuffix("/·files") || key == "·files" { return "loose files" }
         return key.split(separator: "/").last.map(String.init) ?? key
     }

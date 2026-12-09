@@ -99,8 +99,14 @@ extension AppModel {
     @discardableResult
     func dissectDistrict(island: String, path: String) -> String {
         focusDistrict(island: island, path: path)
-        guard let i = focusPath.lastIndex(where: { $0.path == path }), !focusPath[i].dissected else {
-            return "\(DissectLayout.name(ofPiece: path, folders: 0)) is apart"
+        let name = DissectLayout.name(ofPiece: path, folders: 0)
+        guard let i = focusPath.lastIndex(where: { $0.path == path }), !focusPath[i].dissected else { return "\(name) is apart" }
+        // Only what has folders of its own comes apart; say so rather than claim it did (and keep it whole).
+        let pieces = Set(DissectLayout.districts(of: districtFiles(island: island, path: path).map(\.path)).values)
+        guard pieces.count > 1 else {
+            let n = focusPath[i].summary?.files ?? 0
+            flashInfo("\(name) has no folders to take apart — its \(n.formatted()) files are all in it")
+            return "\(name) has no folders to take apart — its \(n.formatted()) files are all in it; focused it"
         }
         focusPath[i].dissectPose = boardCamera?.currentPose
         focusPath[i].dissected = true
@@ -140,11 +146,18 @@ extension AppModel {
     }
 
     /// The districts of a folder on an island (`path` nil: the island's own) — what `list_districts` answers.
-    func districts(island: String, path: String?) -> [(path: String, name: String, files: Int, loc: Int)] {
+    /// The files of `island` inside folder `path` (nil: all of it).
+    func districtFiles(island: String, path: String?) -> [FileEntry] {
         let keyOf = baseKeyByFile
-        let all = ((displayRepo ?? repo)?.files ?? []).filter { f in
+        return ((displayRepo ?? repo)?.files ?? []).filter { f in
             keyOf[f.path] == island && (path.map { f.path.hasPrefix($0 + "/") } ?? true)
         }
+    }
+
+    /// The districts of a folder on an island (`path` nil: the island's own) — what `list_districts` answers. Includes
+    /// the groups that are not folders (`…/·files`, `…/·rest`): callers that offer them as places leave those out.
+    func districts(island: String, path: String?) -> [(path: String, name: String, files: Int, loc: Int)] {
+        let all = districtFiles(island: island, path: path)
         let of = DissectLayout.districts(of: all.map(\.path))
         var acc: [String: (Int, Int)] = [:]
         for f in all { if let d = of[f.path] { acc[d, default: (0, 0)].0 += 1; acc[d, default: (0, 0)].1 += f.loc } }

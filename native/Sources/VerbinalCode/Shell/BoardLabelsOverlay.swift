@@ -40,7 +40,8 @@ struct BoardLabelsOverlay: View {
     var body: some View {
         let lit = Self.stepIslands(model)
         let focusedSlab = hoveredBase ?? pinnedPlate ?? model.activePlateModule
-        let staged = BoardLabels.onStage(model.boardLabelAnchors, island: model.dissectedIsland, footprint: model.stageFootprint)
+        let staged = BoardLabels.onStage(model.boardLabelAnchors, island: model.dissectedIsland, footprint: model.stageFootprint,
+                                         district: model.focusedDistrict)
         let rawNames = model.showBoardNames ? Self.stepFirst(BoardLabels.spotlit(staged, files: model.codeFlow?.spotlight), lit) : []
         let names = Self.visibleNameAnchors(rawNames,
                                             isBlueprintActive: model.isBlueprintVisible,

@@ -72,6 +72,27 @@ final class AppModel: ObservableObject {
         }
         if let id = dissectedIsland { focusPlate(id, fit: true) }   // re-frame: the pieces take more room (and rebuilds)
     }
+    /// An island's first files in path order and how many it has — the Slabs panel's file list. Kept per assignment: the
+    /// panel's body runs on every model change, and listing a 254,893-file island sorted every time stalled the board.
+    func islandFilePreview(_ island: String, cap: Int) -> (paths: [String], total: Int) {
+        let key = assignmentKey, rv = repoVersion   // a federation's key leaves the file list out: the repo version covers it
+        if islandPreviewCache?.key != key || islandPreviewCache?.repo != rv { islandPreviewCache = (key, rv, [:]) }
+        if let hit = islandPreviewCache?.byIsland[island] { return hit }
+        var first: [String] = []   // the `cap` smallest paths, kept sorted (no sort of the whole island)
+        var total = 0
+        for (path, k) in effectivePartition.keyByFile where k == island {
+            total += 1
+            if first.count < cap || path < first[first.count - 1] {
+                let at = first.firstIndex { path < $0 } ?? first.count
+                first.insert(path, at: at)
+                if first.count > cap { first.removeLast() }
+            }
+        }
+        islandPreviewCache?.byIsland[island] = (first, total)
+        return (first, total)
+    }
+    private var islandPreviewCache: (key: PartitionKey, repo: Int, byIsland: [String: (paths: [String], total: Int)])?
+
     /// A district to fit once the board being built lands (its pieces move when it is taken apart).
     var pendingDistrictFrame: String?
     /// Districts whose files are being read on demand (an island too big to read whole is read district by district).
@@ -1331,11 +1352,12 @@ final class AppModel: ObservableObject {
     /// (Grouping every file into per-island arrays first cost 0.7 s of main actor on a 500k-file load.)
     private func computeIslandReaches() -> [String: IslandSeparation.Reach] {
         guard let repo = displayRepo else { return [:] }
-        let byFile = basesMode ? effectivePartition.keyByFile : [:]
+        let bases = basesMode   // @Persisted: one UserDefaults read, not one per file (500k of them on Chromium)
+        let byFile = bases ? effectivePartition.keyByFile : [:]
         let checkImports = visibleTiers.contains(.underground) && !importsByFile.isEmpty
         var tallest: [String: Int] = [:], withPackages = Set<String>()
         for f in repo.files {
-            guard let k = basesMode ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
+            guard let k = bases ? byFile[f.path] : ParadigmClassifier.module(of: f.path) else { continue }
             tallest[k] = max(tallest[k] ?? 0, f.loc)
             if checkImports, !(importsByFile[f.path] ?? []).isEmpty { withPackages.insert(k) }
         }
@@ -2322,8 +2344,15 @@ final class AppModel: ObservableObject {
         if overlay.slabs.isEmpty, overlay.basePins.isEmpty, let b = basePartition.bases.first(where: { $0.id == id }) {
             return b.files
         }
-        return effectivePartition.keyByFile.compactMap { $0.value == id ? $0.key : nil }.sorted()
+        // Kept per assignment: entering, reading and refreshing an island each asked, and sorting 254k paths is 0.13 s.
+        let key = assignmentKey, rv = repoVersion   // a federation's key leaves the file list out: the repo version covers it
+        if islandFilesCache?.key != key || islandFilesCache?.repo != rv { islandFilesCache = (key, rv, [:]) }
+        if let hit = islandFilesCache?.byIsland[id] { return hit }
+        let files = effectivePartition.keyByFile.compactMap { $0.value == id ? $0.key : nil }.sorted()
+        islandFilesCache?.byIsland[id] = files
+        return files
     }
+    private var islandFilesCache: (key: PartitionKey, repo: Int, byIsland: [String: [String]])?
 
     /// Enter an island: when the whole-repo call graph is gated off, build this island's own (off the main actor).
     /// Idempotent. An island that is itself past the limit is recorded but gets no graph — its scope says so.
@@ -2350,7 +2379,7 @@ final class AppModel: ObservableObject {
         let paths = Set(members)
         let files = (displayRepo ?? r).files.filter { paths.contains($0.path) && functionsByFile[$0.path] == nil }
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else {
-            analyzedIslands.insert(id); buildIslandGraph(id); return
+            analyzedIslands.insert(id); buildIslandGraph(id, knownFiles: members); return   // its members are at hand: don't list 254k again
         }
         let root = contentRoot ?? r.root, gen = loadGen
         islandsBeingRead.insert(id)
@@ -2376,7 +2405,10 @@ final class AppModel: ObservableObject {
     /// A district of an island too big to read whole (past the call-graph limit) is read when it is focused: its own
     /// files, in parallel off the main actor, merged in one assignment per map — then the island's graph over what is read.
     func readDistrictOnDemand(island: String, path: String) {
-        guard usesStructuralPartition, !readDistricts.contains(path), let r = repo else { return }
+        // Once per district — and not under one already read or being read (focusing blink, then blink/web_tests, parsed
+        // the same files twice and the second merge missed the off-main classification).
+        guard usesStructuralPartition, !readDistricts.contains(where: { path == $0 || path.hasPrefix($0 + "/") }),
+              let r = repo else { return }
         let keyOf = baseKeyByFile
         let files = (displayRepo ?? r).files.filter {
             $0.path.hasPrefix(path + "/") && keyOf[$0.path] == island && functionsByFile[$0.path] == nil
@@ -2385,19 +2417,36 @@ final class AppModel: ObservableObject {
         readDistricts.insert(path)   // once per district: a file with no functions stays unread-looking, not re-read
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
         let root = contentRoot ?? r.root, gen = loadGen
+        // The analysis as it stands, so the merge AND the re-classification of every function (0.9 s of main actor on
+        // Chromium when the next build asked for it) happen off the main actor; installed together if nothing else
+        // changed the analysis meanwhile, else merged the ordinary way.
+        let before = (fns: functionsByFile, edges: callEdges, refs: externalRefs, version: analysisVersion)
         districtsBeingRead.insert(path)
         districtAnalysisTasks[path] = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self
             let parsed = Self.parseOnDemand(files, root: root)
+            if Task.isCancelled { return }
+            var fns = before.fns
+            fns.merge(parsed.functions) { _, new in new }
+            let refs = before.refs + parsed.refs
+            let classes = parsed.functions.isEmpty ? nil
+                : ConstructClassifier.classifyAll(functionsByFile: fns, callEdges: before.edges, externalRefs: refs)
             if Task.isCancelled { return }
             await MainActor.run {
                 guard let m = model else { return }
                 m.districtAnalysisTasks[path] = nil
                 m.districtsBeingRead.remove(path)
                 guard gen == m.loadGen else { return }
-                if !parsed.functions.isEmpty { m.functionsByFile.merge(parsed.functions) { _, new in new } }
-                if !parsed.imports.isEmpty { m.importsByFile.merge(parsed.imports) { _, new in new } }
-                if !parsed.refs.isEmpty { m.externalRefs.append(contentsOf: parsed.refs) }
+                if let classes, m.analysisVersion == before.version {
+                    m.functionsByFile = fns
+                    if !parsed.imports.isEmpty { m.importsByFile.merge(parsed.imports) { _, new in new } }
+                    if !parsed.refs.isEmpty { m.externalRefs = refs }
+                    m.classMemo.seed(at: m.analysisVersion, classes)   // imports don't feed it; functions and refs did, above
+                } else {
+                    if !parsed.functions.isEmpty { m.functionsByFile.merge(parsed.functions) { _, new in new } }
+                    if !parsed.imports.isEmpty { m.importsByFile.merge(parsed.imports) { _, new in new } }
+                    if !parsed.refs.isEmpty { m.externalRefs.append(contentsOf: parsed.refs) }
+                }
                 m.sceneVersion += 1
             }
         }
@@ -2443,6 +2492,8 @@ final class AppModel: ObservableObject {
     /// right after a read recomputed it on the main actor (the read's imports bump the analysis it is keyed on).
     private func buildIslandGraph(_ id: String, knownFiles: [String]? = nil) {
         guard islandCallEdges[id] == nil, islandGraphTasks[id] == nil, let r = repo else { return }
+        // Too big for a call graph? Its count says so without listing (and sorting) its files — 254k on Chromium.
+        if knownFiles == nil, let n = onBoardIslandFileCounts[id], Analyzer.skipsCallGraph(fileCount: n, limit: callGraphFileLimit) { return }
         let files = knownFiles ?? islandFiles(id)
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
         let fbf = functionsByFile, cache = contentsByFile, root = contentRoot ?? r.root

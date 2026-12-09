@@ -20,6 +20,14 @@ final class DissectLayoutTests: XCTestCase {
         // One folder holding everything is descended into.
         let deep = DissectLayout.districts(of: ["r/only/p/a.c", "r/only/q/b.c"])
         XCTAssertEqual(Set(deep.values), ["r/only/p", "r/only/q"])
+        // …and one holding nearly all of it (≥ 90%) is too, its small neighbour kept beside its folders.
+        var near = (0..<30).map { "Sources/Main/\(["App", "Render", "Shell"][$0 % 3])/f\($0).swift" }
+        near.append("Sources/TestSupport/t.swift")
+        XCTAssertEqual(Set(DissectLayout.districts(of: near).values),
+                       ["Sources/Main/App", "Sources/Main/Render", "Sources/Main/Shell", "Sources/TestSupport"])
+        // A hub at 80% stays whole.
+        let hub = (0..<8).map { "tp/blink/x\($0).cc" } + ["tp/skia/a.cc", "tp/v8/b.cc"]
+        XCTAssertEqual(Set(DissectLayout.districts(of: hub).values), ["tp/blink", "tp/skia", "tp/v8"])
     }
 
     func testPastTheCapTheSmallestDistrictsTravelTogether() {

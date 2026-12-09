@@ -1266,10 +1266,16 @@ struct AppActions {
         case .key(let k): id = k
         case .error(let why): return why
         }
-        let ds = m.districts(island: id, path: path?.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
-        guard !ds.isEmpty else { return fail("no districts on \(id)\(path.map { " under \($0)" } ?? "") — see list_islands") }
-        let rows: [[String: Any]] = ds.map { ["path": $0.path, "name": $0.name, "files": $0.files, "loc": $0.loc] }
-        return json(["island": id, "path": path ?? "", "districts": rows])
+        let all = m.districts(island: id, path: path?.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        guard !all.isEmpty else { return fail("no files on \(id)\(path.map { " under \($0)" } ?? "") — see list_islands") }
+        // Folders only — the files lying loose in it and the leftover small folders are counted, not offered as places.
+        let pseudo = { (p: String) in p.hasSuffix("·files") || p.hasSuffix("·rest") }
+        let rows: [[String: Any]] = all.filter { !pseudo($0.path) }.map { ["path": $0.path, "name": $0.name, "files": $0.files, "loc": $0.loc] }
+        var out: [String: Any] = ["island": id, "path": path ?? "", "districts": rows]
+        if let loose = all.first(where: { $0.path.hasSuffix("·files") }) { out["loose_files"] = loose.files }
+        if let rest = all.first(where: { $0.path.hasSuffix("·rest") }) { out["in_small_folders"] = rest.files }
+        if rows.isEmpty { out["note"] = "no folders inside — its files are all in it" }
+        return json(out)
     }
 
     /// `focus_district`: a click on a district of the dissected island (its island is dissected first if need be);

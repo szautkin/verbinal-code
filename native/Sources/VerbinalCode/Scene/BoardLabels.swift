@@ -39,13 +39,18 @@ enum BoardLabels {
     /// strength over a dimmed board). Packages and channels are never part of a step's files, so they go too.
     /// Island pills stay: they orient the person (the overlay draws those outside the step fainter).
     /// While an island is dissected, only its own names: its pill, and what lies over its footprint (its pieces too).
-    static func onStage(_ anchors: [BoardLabelAnchor], island: String?, footprint: Rect?) -> [BoardLabelAnchor] {
+    /// …and inside a focused `district`, only the names in it (a district's, a file's), the island's pill above them.
+    static func onStage(_ anchors: [BoardLabelAnchor], island: String?, footprint: Rect?, district: String? = nil) -> [BoardLabelAnchor] {
         guard let island else { return anchors }
         return anchors.filter { a in
             switch a.kind {
             case .container, .flow: return true
             case .island: return (a.id.hasPrefix("island:") ? String(a.id.dropFirst(7)) : a.id) == island
             default:
+                if let d = district {
+                    if a.id.hasPrefix("dir:") { let p = a.id.dropFirst(4); return p == d || p.hasPrefix(d + "/") }
+                    if a.id.hasPrefix("file:") { return a.id.dropFirst(5).hasPrefix(d + "/") }
+                }
                 guard let f = footprint else { return false }
                 return a.point.x >= f.x - 2 && a.point.x <= f.x + f.w + 2 && a.point.z >= f.z - 2 && a.point.z <= f.z + f.d + 2
             }

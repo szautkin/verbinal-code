@@ -136,6 +136,13 @@ final class DistrictFlowTests: XCTestCase {
         XCTAssertNotNil(last["landmarks"] as? [String])
         XCTAssertTrue(a.focusDistrict(d, island: nil, dissect: true).contains("apart"))
         XCTAssertTrue(a.focusDistrict("nowhere/at/all", island: nil, dissect: false).contains("no files"))
+        // A folder with no folders of its own: listed as such, and it doesn't claim to come apart.
+        let leaf = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(a.listDistricts(island, path: "src/app/a").utf8)) as? [String: Any])
+        XCTAssertEqual((leaf["districts"] as? [Any])?.count, 0)
+        XCTAssertEqual(leaf["loose_files"] as? Int, 8)
+        let said = a.focusDistrict("src/app/a", island: island, dissect: true)
+        XCTAssertTrue(said.contains("no folders to take apart"), said)
+        XCTAssertFalse(m.focusPath.last?.dissected ?? true)
     }
 }
 
@@ -148,5 +155,36 @@ final class DistrictStageTests: XCTestCase {
         XCTAssertFalse(Renderer.onStage(.district(island: "base:tp", path: "tp/skia", files: 3), district: "tp/blink"))
         XCTAssertTrue(Renderer.onStage(.base("base:tp"), district: "tp/blink"), "the island's own plate stays")
         XCTAssertTrue(Renderer.onStage(.file("anything"), district: nil))
+    }
+}
+
+@MainActor
+final class DissectScaleFixTests: XCTestCase {
+    /// The Slabs panel's file list: the first files in path order and the count — not the whole island, sorted, per render.
+    func testAnIslandsFilePreviewIsItsFirstFilesAndItsCount() throws {
+        let m = AppModel(defaults: ephemeralDefaults("island-preview"))
+        let paths = (0..<500).map { String(format: "z/f%03d.swift", 499 - $0) }
+        m.setRepo(RepoModel(root: "/virtual-preview", files: paths.map { FileEntry(path: $0, loc: 10, bytes: 100) }), watch: false)
+        m.setBasesMode(true)
+        let island = try XCTUnwrap(m.effectivePartition.keyByFile["z/f000.swift"])
+        let all = m.effectivePartition.keyByFile.filter { $0.value == island }.map(\.key).sorted()
+        let p = m.islandFilePreview(island, cap: 60)
+        XCTAssertEqual(p.total, all.count)
+        XCTAssertEqual(p.paths, Array(all.prefix(60)))
+    }
+
+    func testInsideADistrictOnlyItsNamesStay() {
+        let anchors = [
+            BoardLabelAnchor(id: "island:base:tp", text: "tp", kind: .island, point: .zero, size: 1, weight: 1),
+            BoardLabelAnchor(id: "dir:tp/blink/renderer", text: "renderer", kind: .district, point: .zero, size: 1, weight: 1),
+            BoardLabelAnchor(id: "dir:tp/skia", text: "skia", kind: .district, point: .zero, size: 1, weight: 1),
+            BoardLabelAnchor(id: "file:tp/blink/a.cc", text: "a.cc", kind: .file, point: .zero, size: 1, weight: 1),
+            BoardLabelAnchor(id: "file:tp/skia/b.cc", text: "b.cc", kind: .file, point: .zero, size: 1, weight: 1),
+        ]
+        let box = Rect(x: -10, z: -10, w: 20, d: 20)
+        XCTAssertEqual(BoardLabels.onStage(anchors, island: "base:tp", footprint: box).count, 5)
+        XCTAssertEqual(BoardLabels.onStage(anchors, island: "base:tp", footprint: box, district: "tp/blink").map(\.text),
+                       ["tp", "renderer", "a.cc"])
+        XCTAssertEqual(DissectLayout.name(ofPiece: "tp/·rest", folders: 0), "small folders")
     }
 }
