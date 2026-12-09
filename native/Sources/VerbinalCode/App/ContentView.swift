@@ -90,6 +90,11 @@ struct ContentView: View {
                                       }
                                       return
                                   }
+                                  // Double-click an island: dissect it — it becomes the stage (D5). A blueprint part keeps its own.
+                                  if clicks >= 2, case .base(let id)? = target, BlueprintProjection.nodeID(ofSlab: id) == nil,
+                                     model.basesMode {
+                                      model.dissectIsland(id); return
+                                  }
                                   if clicks >= 2 { model.openInCode(target); return }     // double → show code
                                   if model.shapeEditMode {           // edit mode: single-click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }

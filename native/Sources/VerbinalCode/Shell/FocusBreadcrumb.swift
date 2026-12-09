@@ -13,20 +13,37 @@ struct FocusBreadcrumb: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        if !model.focusPath.isEmpty {
+        let crumbs = model.focusCrumbs
+        if !crumbs.isEmpty {
             HStack(spacing: 4) {
-                segment(depth: 0) { Label("World", systemImage: "globe").labelStyle(.titleAndIcon) }
-                ForEach(Array(model.focusPath.enumerated()), id: \.offset) { i, step in
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.45))
-                        .accessibilityHidden(true)
-                    let current = i == model.focusPath.count - 1
-                    segment(depth: i + 1, current: current) {
+                ForEach(Array(crumbs.enumerated()), id: \.offset) { i, crumb in
+                    if i > 0 {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.45))
+                            .accessibilityHidden(true)
+                    }
+                    segment(i, current: i == crumbs.count - 1, help: help(crumb)) {
                         HStack(spacing: 4) {
-                            if step.level == .district { Image(systemName: "folder") }
-                            Text(step.name).lineLimit(1)
-                            if step.dissected { Image(systemName: "scissors").font(.system(size: 9)).accessibilityLabel("dissected") }
+                            switch crumb.kind {
+                            case .world: Image(systemName: "globe")
+                            case .dissected: Image(systemName: "scissors")
+                            case .district: Image(systemName: "folder")
+                            case .island: EmptyView()
+                            }
+                            Text(crumb.name).lineLimit(1)
                         }
                     }
+                }
+                if let island = model.dissectedIsland {
+                    if model.islandsBeingRead.contains(island) {
+                        HStack(spacing: 4) {
+                            ProgressView().controlSize(.mini)
+                            Text("reading…").foregroundStyle(.white.opacity(0.7))
+                        }
+                        .padding(.leading, 4)
+                        .help("Reading this island's files — its functions and calls arrive when done")
+                        .accessibilityElement(children: .combine)
+                    }
+                    explodeToggle
                 }
                 Text("Esc").font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.5))
@@ -47,13 +64,40 @@ struct FocusBreadcrumb: View {
         }
     }
 
-    @ViewBuilder private func segment<L: View>(depth: Int, current: Bool = false, @ViewBuilder _ label: () -> L) -> some View {
-        Button { model.stepOut(toDepth: depth) } label: {
+    /// Explode: the dissected island's districts apart, each on its own plate — or back together. Lit while apart.
+    private var explodeToggle: some View {
+        let on = model.explodeDissection
+        return Button { model.setExplodeDissection(!on) } label: {
+            Label(on ? "Apart" : "Explode", systemImage: on ? "square.grid.3x3.middle.filled" : "square.grid.3x3")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(on ? Color.cyan : Color.white.opacity(0.85))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(on ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 6)
+        .help(on ? "Put the districts back together" : "Explode — set each district out on its own plate")
+        .accessibilityLabel("Explode districts").accessibilityValue(on ? "on" : "off")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .pointable("board.breadcrumb.explode")
+    }
+
+    private func help(_ c: FocusStep.Crumb) -> String {
+        switch c.kind {
+        case .world: return "Back to the whole world"
+        case .island: return "Back to the island, put together"
+        case .dissected: return "Back to the dissected island"
+        case .district: return "Back to this district"
+        }
+    }
+
+    @ViewBuilder private func segment<L: View>(_ i: Int, current: Bool, help: String, @ViewBuilder _ label: () -> L) -> some View {
+        Button { model.goToCrumb(i) } label: {
             label().foregroundStyle(current ? Color.cyan : Color.white.opacity(0.85))
         }
         .buttonStyle(.plain)
         .disabled(current)
-        .help(current ? "You are here" : "Back to this level")
-        .pointable("board.breadcrumb.\(depth)")
+        .help(current ? "You are here" : help)
+        .pointable("board.breadcrumb.\(i)")
     }
 }

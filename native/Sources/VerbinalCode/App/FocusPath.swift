@@ -18,6 +18,12 @@ struct FocusStep: Equatable {
     let name: String
     var dissected = false       // the island is the stage (Phase 4)
     let returnPose: Camera.Pose?
+    var dissectPose: Camera.Pose? = nil   // where the camera was when it was dissected (putting it back flies there)
+    var openedForDissect = false          // dissecting opened it (a super-shape / bare slab): putting it back closes it
+
+    /// What the breadcrumb shows, outermost first — the world, the island, "Dissected" while it is, then each district.
+    /// Every crumb is one step out from the one after it, so clicking crumb `i` of `n` steps out `n - 1 - i` times.
+    struct Crumb: Equatable { enum Kind { case world, island, dissected, district }; let kind: Kind; let name: String }
 }
 
 extension AppModel {
@@ -35,10 +41,83 @@ extension AppModel {
         focusPath = [FocusStep(level: .island, island: id, path: nil, name: islandDisplayName(id), returnPose: worldPose)]
     }
 
-    /// Step out one level (Esc, `step_out`): back to the island from a district, back to the world from an island — the
-    /// camera flies to where that level was entered. Returns what happened, in words.
+    /// The island dissected now — the stage (the renderer recedes the rest) — or nil.
+    var dissectedIsland: String? { focusPath.first.flatMap { $0.dissected ? $0.island : nil } }
+    /// The island the build draws taken apart (Dissect ▸ Explode), or nil.
+    var explodedIslandForBuild: String? { explodeDissection ? dissectedIsland : nil }
+
+    /// Dissect an island — double-click it, its card's or context menu's Dissect, Return on a focused island,
+    /// `dissect_island`: it becomes the stage. The rest of the world recedes, the island opens in place (in Optimized its
+    /// super-shapes give way to buildings: the detail goes where you look), a federation reads its files on demand, and
+    /// the camera fits it. `explode` takes it apart into its districts (or puts them back) — off until asked (D2).
+    @discardableResult
+    func dissectIsland(_ id: String, explode: Bool? = nil) -> String {
+        if focusPath.first?.island != id { focusIsland(id) }
+        while focusPath.count > 1 { focusPath.removeLast() }   // from a district: the island is the stage again
+        let name = islandDisplayName(id)
+        if focusPath[0].dissected {
+            if let explode { setExplodeDissection(explode) }
+            return explodeDissection ? "\(name) is dissected, its districts apart" : "\(name) is dissected"
+        }
+        focusPath[0].dissectPose = boardCamera?.currentPose
+        focusPath[0].dissected = true
+        focusPath[0].openedForDissect = openIslandForDissect(id)
+        explodeDissection = explode ?? false
+        enterIsland(id)                 // a federation reads this island's files now (its functions, its calls)
+        focusPlate(id, fit: true)       // fit it — and rebuild, so the stage, the detail and the pieces land together
+        let files = onBoardIslandFileCounts[id] ?? 0   // memoized per board version
+        var said = "dissected \(name) (\(files.formatted()) files)"
+        if islandsBeingRead.contains(id) { said += " — reading its files" }
+        if explodeDissection { said += ", its districts apart" }
+        return said + "; step_out puts it back together"
+    }
+
+    /// Put a dissected island back together: the world returns, the island closes again if dissecting opened it, the
+    /// pieces go back, and the camera flies back to where it was dissected. It stays focused.
+    private func undissect() {
+        guard var step = focusPath.first, step.dissected else { return }
+        while focusPath.count > 1 { focusPath.removeLast() }
+        step.dissected = false
+        explodeDissection = false
+        if step.openedForDissect { closeIslandAfterDissect(step.island) }
+        step.openedForDissect = false
+        let pose = step.dissectPose
+        step.dissectPose = nil
+        focusPath[0] = step
+        sceneVersion += 1
+        flyBack(to: pose)
+    }
+
+    /// Return on the board: one level in — a focused island is dissected. false: nothing to go into (the key is free).
+    func stepIn() -> Bool {
+        guard let step = focusPath.last, step.level == .island, !step.dissected, basesMode else { return false }
+        dissectIsland(step.island)
+        return true
+    }
+
+    /// The breadcrumb's crumbs (FocusStep.Crumb).
+    var focusCrumbs: [FocusStep.Crumb] {
+        guard let first = focusPath.first else { return [] }
+        var out: [FocusStep.Crumb] = [.init(kind: .world, name: "World"), .init(kind: .island, name: first.name)]
+        if first.dissected { out.append(.init(kind: .dissected, name: "Dissected")) }
+        for d in focusPath.dropFirst() { out.append(.init(kind: .district, name: d.name)) }
+        return out
+    }
+    /// Go to crumb `i`: step out until it is the last one.
+    func goToCrumb(_ i: Int) {
+        let n = focusCrumbs.count
+        guard i >= 0, i < n - 1 else { return }
+        for _ in 0..<(n - 1 - i) { stepOut() }
+    }
+
+    /// Step out one level (Esc, `step_out`): back to the island from a district, back together from dissected, back to
+    /// the world from an island — the camera flies to where that level was entered. Returns what happened, in words.
     @discardableResult
     func stepOut() -> String {
+        if focusPath.count == 1, focusPath[0].dissected {
+            undissect()
+            return "put \(focusPath[0].name) back together"
+        }
         guard let leaving = focusPath.popLast() else { return "already at the world" }
         if let outer = focusPath.last {
             focusPlate(outer.island, fit: false)
@@ -60,10 +139,8 @@ extension AppModel {
         if cam.backStack.last == pose { cam.goBack(now: now) } else { cam.flyTo(pose, now: now) }
     }
 
-    /// Step out to the breadcrumb segment at `depth` (0 = the world).
-    func stepOut(toDepth depth: Int) {
-        while focusPath.count > max(0, depth) { stepOut() }
-    }
+    /// Step out all the way to the world.
+    func stepOutToWorld() { while !focusPath.isEmpty { stepOut() } }
 
     /// Esc on the board: a tool mode or a gesture in progress is cancelled first, as always; otherwise a focus steps out
     /// one level; at the world it clears the selection.
@@ -79,6 +156,10 @@ extension AppModel {
         focusPath.map { s in
             var d: [String: Any] = ["level": s.level.rawValue, "island": s.island, "name": s.name, "dissected": s.dissected]
             if let p = s.path { d["path"] = p }
+            if s.dissected {
+                d["exploded"] = explodeDissection
+                if islandsBeingRead.contains(s.island) { d["reading"] = true }
+            }
             return d
         }
     }

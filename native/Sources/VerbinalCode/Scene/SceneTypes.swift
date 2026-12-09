@@ -142,6 +142,8 @@ struct BoardBuildRequest {
     /// are UNKNOWN, not absent — so in the function view their files still stand as file buildings instead of the flat
     /// "no functions" floor tile (Chromium's whole board read as a grey plain in the default view).
     var unreadIslands: Set<String> = []
+    /// Dissect ▸ Explode: this island is drawn taken apart into its districts (DissectLayout). Layout only.
+    var explodeIsland: String? = nil
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var waterNames: Bool = true                          // letter island names on the water — only where there IS water under them (B2)
@@ -225,6 +227,8 @@ struct BuiltBoard {
     var plateBounds: [String: Rect] = [:]              // module → plate footprint; the live drag uses the SAME
                                                        // territory the build rotates/moves, so nothing freezes
     var plateGlows: [PlateGlow] = []                   // a soft glow-pool under each plate (anchors floating plates)
+    var pieces: [DissectPiece] = []                    // an exploded island's districts, each on its own plate
+    var explodedBounds: [String: Rect] = [:]           // an exploded island's whole footprint (its pieces too) — the fit
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
 }

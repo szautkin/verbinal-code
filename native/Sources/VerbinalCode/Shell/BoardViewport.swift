@@ -235,6 +235,7 @@ struct BoardViewport: NSViewRepresentable {
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
             view.onEscape = { AppModel.shared.escapePressed() }                       // Esc → cancel a mode, else step out of a focus, else clear
             view.onBack = { AppModel.shared.navigateBack() }                          // B → the same way back as the toolbar's ‹
+            view.onReturn = { AppModel.shared.stepIn() }                              // Return → one level in (dissect)
             view.onMoveCancel = { [weak coord = context.coordinator] in coord?.cancelLivePreviews() }         // Esc / sky-release mid-move → tear down the live plate/glyph preview
             // RTS move-command: right-click a destination island while files are selected → re-home them there,
             // no pixel-precise drag. Returns true (consumed → skip the menu) only when it actually moved files;
@@ -431,6 +432,7 @@ struct BoardViewport: NSViewRepresentable {
             // A walk-through step keeps its own files lit; the rest fades (B3) — a cut under Reduce Motion.
             r.spotlightCuts = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             r.setSpotlight(m.codeFlow?.spotlight)
+            r.setIsolation(m.dissectedIsland)   // dissect: the island is the stage, the rest recedes (the same ease)
         }
         // Focus: the selected file/function's links go bold+bright; everything else dims.
         let flowOnly = m.flowOnlyLinks
@@ -623,10 +625,14 @@ struct BoardViewport: NSViewRepresentable {
         // beams up to its sky anchors (`.external` → the heavens) — ARE the three-strata grammar, local to each
         // plate, not the blob; they stay. So declutter trims only the call-arc tangle (toggle: declutterBaseLinks).
         let hidden = Self.hiddenAmbientKinds(hiddenLinkKinds)
-        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
+        let stage = AppModel.shared.dissectedIsland
+        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)|\(stage ?? "")"
         if coord.appliedLinkSig == sig { return }
         coord.appliedLinkSig = sig
-        if let dev = coord.device { coord.edgePass?.setSegments(Self.ambientLinks(coord, show: showLinks, hidden: hidden), device: dev) }
+        var links = Self.ambientLinks(coord, show: showLinks, hidden: hidden)
+        // Dissected: the links inside the island stay; those out to the receding world go with it.
+        if let stage, let box = coord.renderer?.islandExtent(stage) { links = Self.links(links, within: box) }
+        if let dev = coord.device { coord.edgePass?.setSegments(links, device: dev) }
     }
 
     /// The link kinds the ambient pass leaves out: the per-kind toggles plus the islands-mode declutter (`.calls`).
@@ -638,6 +644,13 @@ struct BoardViewport: NSViewRepresentable {
 
     /// The ambient links as drawn — visible kinds, density-attenuated (LinkDensity). ONE source for the steady board
     /// and a live plate drag, so a drag never re-shows (or re-brightens) what the board had quieted.
+    /// The segments with both ends over `box` (in plan view, a little slack) — a dissected island's own links.
+    nonisolated static func links(_ segs: [LineSeg], within box: (min: SIMD3<Float>, max: SIMD3<Float>)) -> [LineSeg] {
+        func over(_ p: SIMD3<Float>) -> Bool {
+            p.x >= box.min.x - 1 && p.x <= box.max.x + 1 && p.z >= box.min.z - 1 && p.z <= box.max.z + 1
+        }
+        return segs.filter { over($0.a) && over($0.b) }
+    }
     @MainActor static func ambientLinks(_ coord: Coordinator, show: Bool, hidden: Set<LinkKind>) -> [LineSeg] {
         guard show else { return [] }
         return LinkDensity.attenuate(LinkKind.allCases.filter { !hidden.contains($0) }.flatMap { coord.segmentsByKind[$0] ?? [] })
@@ -1155,7 +1168,24 @@ struct BoardViewport: NSViewRepresentable {
         } else if let mod = module {
             let header = menu.addItem(withTitle: "Plate “\(m.islandDisplayName(mod))”", action: nil, keyEquivalent: "")
             header.isEnabled = false
-            menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.focusPlate(mod) })
+            if m.basesMode {   // an island: the click's focus (a fit + the breadcrumb)
+                menu.addItem(ClosureMenuItem("Focus", checked: m.focusPath.first?.island == mod) { m.focusIsland(mod) })
+            } else {           // a plates/galaxy module plate: select it, as before
+                menu.addItem(ClosureMenuItem("Select / focus", checked: m.activePlateModule == mod) { m.focusPlate(mod) })
+            }
+            if m.basesMode, mod.hasPrefix("base:") || mod.hasPrefix("slab:") {
+                // Dissect (double-click): the island becomes the stage; Explode sets its districts apart (D2: on request).
+                let dissected = m.dissectedIsland == mod
+                if dissected {
+                    menu.addItem(ClosureMenuItem("Explode Districts", checked: m.explodeDissection) {
+                        m.setExplodeDissection(!m.explodeDissection)
+                    })
+                    menu.addItem(ClosureMenuItem("Put “\(m.islandDisplayName(mod))” Back Together") { m.stepOut() })
+                } else {
+                    menu.addItem(ClosureMenuItem("Dissect “\(m.islandDisplayName(mod))”") { m.dissectIsland(mod) })
+                    menu.addItem(ClosureMenuItem("Dissect and Explode") { m.dissectIsland(mod, explode: true) })
+                }
+            }
             if m.basesMode {
                 let isCollapsed = m.collapsedBasesForBuild.contains(mod)
                 menu.addItem(ClosureMenuItem(isCollapsed ? "Expand Island (Show Files)" : "Collapse Island (District Overview)") {
@@ -1470,6 +1500,7 @@ struct BoardViewport: NSViewRepresentable {
         request.waterNames = AppModel.shared.waterNames   // names pills by default; lettering on the water when asked (B2)
         request.blueprintShells = AppModel.shared.blueprintShellsForBuild   // planned parts with no code yet: ghosts (R2)
         request.unreadIslands = pureBP ? [] : m.unreadIslandsForBuild          // unknown functions ≠ no functions
+        request.explodeIsland = pureBP ? nil : m.explodedIslandForBuild        // dissect ▸ explode: its districts apart
         request.blueprintPlatforms = AppModel.shared.blueprintPlatformsForBuild   // high-level architectural districts (C4 L1/L2)
         if pureBP || useStreamFast {
             // Pure Blueprint AND O(islands) Game-World Streamed builds touch ~34 slabs + ~120 cached clusters (< 1 ms).
@@ -1507,7 +1538,11 @@ struct BoardViewport: NSViewRepresentable {
     /// The board's own code labels — landmark files, packages, channels and the districts (big folders) — pure, so the
     /// build queue makes them with the board.
     nonisolated static func codeLabels(_ board: BuiltBoard, islandRoots: Set<String>) -> [BoardLabelAnchor] {
-        let districts = BoardLabels.districtAnchors(from: board, islandRoots: islandRoots)
+        var districts = BoardLabels.districtAnchors(from: board, islandRoots: islandRoots)
+        // An exploded island's pieces are named on their own plates; a district of the same folder would say it twice.
+        let pieceKeys = Set(board.pieces.map { "dir:" + $0.key })
+        districts.removeAll { pieceKeys.contains($0.id) }
+        districts += BoardLabels.pieceAnchors(board.pieces)
         let rest = BoardLabels.anchors(from: board)
         return (districts + rest).sorted { ($0.kind, -$0.weight, $0.id) < ($1.kind, -$1.weight, $1.id) }
     }
@@ -1530,6 +1565,8 @@ struct BoardViewport: NSViewRepresentable {
     private func applyBuiltBoard(_ board: BuiltBoard, prepared: PreparedScene? = nil, labels: [BoardLabelAnchor]? = nil,
                                  islandInfo: [String: BoardLabels.IslandInfo]? = nil, to coord: Coordinator) {
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
+        let footprint = AppModel.shared.dissectedIsland.flatMap { board.explodedBounds[$0] ?? board.plateBounds[$0] }
+        if AppModel.shared.stageFootprint != footprint { AppModel.shared.stageFootprint = footprint }
         // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
         if AppModel.shared.pendingPlateRecenter {
@@ -1538,7 +1575,7 @@ struct BoardViewport: NSViewRepresentable {
             AppModel.shared.pendingPlateRecenterFit = false
             let nowT = CACurrentMediaTime()
             if let f = AppModel.shared.activePlateModule, let c = board.plateCenters[f] {
-                if fit, let cam = coord.camera, let rect = board.plateBounds[f] {
+                if fit, let cam = coord.camera, let rect = board.explodedBounds[f] ?? board.plateBounds[f] {   // an exploded island: all its pieces
                     // The island-commit beat (MCP focus_base): fly target AND distance so the island fills
                     // the shot. Envelope = the plate footprint + glyph headroom, fitted vertically-balanced
                     // at the current view angle and the real viewport aspect (same fit as the load framing).

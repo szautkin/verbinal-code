@@ -183,7 +183,7 @@ enum ToolClass: Equatable, Sendable {
             "set_view_mode", "set_panel_tab", "show_info", "hide_info", "set_link_visibility", "set_tier_visibility",
             "set_move_mode", "set_rotate_mode", "set_edit_mode", "set_people", "set_plates", "set_galaxy",
             "set_noise_display", "set_background", "set_material", "set_lighting", "set_light_param", "reset_lights",
-            "set_plate_shape", "focus_plate", "select_group", "set_base_collapsed", "collapse_all_bases", "focus_base", "step_out",
+            "set_plate_shape", "focus_plate", "select_group", "set_base_collapsed", "collapse_all_bases", "focus_base", "step_out", "dissect_island",
             "highlight_commit", "clear_commit_highlight", "view_repo_at_commit", "return_to_live", "set_bases",
             "cluster_into_bases", "reanalyze", "set_view_3d", "set_blueprint_detail",
         ])

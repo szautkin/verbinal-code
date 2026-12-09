@@ -1254,8 +1254,22 @@ struct AppActions {
     }
     /// Focus a base island (the Bases-panel tap): pop it, frame the camera on it, and select its files.
     /// `id` is a base id from list_bases. Only meaningful in the bases/archipelago layout.
-    /// `step_out`: Esc's MCP form — out of a district to its island, out of an island to the world.
+    /// `step_out`: Esc's MCP form — out of a district to its island, a dissected island back together, out of an island
+    /// to the world.
     func stepOut() -> String { m.stepOut() }
+
+    /// `dissect_island`: the island double-click — it becomes the stage (the rest recedes, it opens in place, a
+    /// federation reads it); `explode` takes it apart into its districts, or puts them back.
+    func dissectIsland(_ ref: String, explode: Bool?) -> String {
+        let id: String
+        switch resolveIslandKey(ref) {
+        case .key(let k): id = k
+        case .error(let why): return why
+        }
+        guard m.basePartition.bases.contains(where: { $0.id == id }) || m.overlay.slabs.contains(where: { $0.id == id })
+        else { return fail("unknown island \(id) — see list_islands") }
+        return m.dissectIsland(id, explode: explode)
+    }
 
     func focusBase(_ ref: String, selectFiles: Bool = false) -> String {
         // Accept ANY island reference — an auto BASE or a user SLAB, by id or unique name (the shared

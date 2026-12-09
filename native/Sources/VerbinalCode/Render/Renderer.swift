@@ -447,9 +447,29 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     func setSpotlight(_ files: Set<String>?) {
         guard files != spotlight else { return }
         spotlight = files
-        spotTarget = files == nil ? 0 : 1
+        spotTarget = (files != nil || isolated != nil) ? 1 : 0
         if spotlightCuts { spotAmount = spotTarget }
         applySpotlight()
+    }
+
+    /// Dissect: one island is the stage — everything else recedes to grey and what hangs off it (packages below,
+    /// channels above) folds away, eased like a walk-through's spotlight (which wins while one runs). nil: the world.
+    private(set) var isolated: String?
+    func setIsolation(_ island: String?) {
+        guard island != isolated else { return }
+        isolated = island
+        spotTarget = (spotlight != nil || island != nil) ? 1 : 0
+        if spotlightCuts { spotAmount = spotTarget }
+        applySpotlight()
+    }
+
+    /// The picks of one island, as a box (its plate, its pieces, its buildings) — nil when it isn't on the board.
+    func islandExtent(_ key: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude), mx = -mn, any = false
+        for (i, e) in picks.enumerated() where i < pickIsland.count && pickIsland[i] == key {
+            mn = simd_min(mn, e.mn); mx = simd_max(mx, e.mx); any = true
+        }
+        return any ? (mn, mx) : nil
     }
 
     /// Whether pick `e` is outside the spotlight `files`.
@@ -492,6 +512,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             }
             for (i, e) in picks.enumerated() where Self.folds(e.target, island: i < pickIsland.count ? pickIsland[i] : nil, stepIslands: lit) {
                 fold.insert(i)
+            }
+        } else if let stage = isolated {
+            let lit: Set<String> = [stage]
+            for (i, e) in picks.enumerated() {
+                let island = i < pickIsland.count ? pickIsland[i] : nil
+                if island != stage { next.insert(i) }
+                if Self.folds(e.target, island: island, stepIslands: lit) { fold.insert(i) }
             }
         } else if spotAmount > 0.001 {
             next = spotOut; fold = folded
@@ -1144,7 +1171,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if spotAmount != spotTarget {   // the spotlight eases the same way; once fully off, its marks come off too
             spotAmount = spotlightCuts ? spotTarget : spotAmount + (spotTarget - spotAmount) * Float(1 - exp(-8 * dt))
             if abs(spotAmount - spotTarget) < 0.002 { spotAmount = spotTarget }
-            if spotAmount == 0, spotlight == nil, !spotOut.isEmpty || !folded.isEmpty { applySpotlight() }
+            if spotAmount == 0, spotlight == nil, isolated == nil, !spotOut.isEmpty || !folded.isEmpty { applySpotlight() }
         }
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)

@@ -60,6 +60,15 @@ final class AppModel: ObservableObject {
     @Published var focusPath: [FocusStep] = []
     /// The breadcrumb's frame on screen (labels keep clear of it).
     @Published var focusBreadcrumbFrame: CGRect?
+    /// Dissect ▸ Explode: the dissected island's districts drawn apart, each on its own plate (D2: off until asked).
+    /// The dissected island's footprint on the board as drawn (with its pieces, when apart) — whose names stay up.
+    @Published var stageFootprint: Rect?
+    @Published var explodeDissection = false   // set through setExplodeDissection (it re-frames) — or by dissect itself
+    func setExplodeDissection(_ on: Bool) {
+        guard on != explodeDissection else { return }
+        explodeDissection = on
+        if let id = dissectedIsland { focusPlate(id, fit: true) }   // re-frame: the pieces take more room (and rebuilds)
+    }
     /// Non-nil when the Metal board could NOT be brought up (no GPU / renderer init threw) — the single
     /// observable signal a headless or old-GPU host degrades through, instead of `fatalError` crashing the
     /// whole app. `BoardViewport` shows a placeholder error panel and sets this; the UI can surface it.
@@ -1373,6 +1382,24 @@ final class AppModel: ObservableObject {
         } else {
             collapsedBases.remove(base)
         }
+        sceneVersion += 1
+    }
+    /// Dissect opens its island IN PLACE for as long as it is the stage — never into folder islands, which re-lays out
+    /// the whole world — and puts it back as it was afterwards. true: it was closed (a super-shape, a bare slab) and is
+    /// open now, so stepping out closes it again.
+    func openIslandForDissect(_ id: String) -> Bool {
+        if autoAggregating {
+            guard !expandedBases.contains(id) else { return false }
+            expandedBases.insert(id)
+        } else {
+            guard collapsedBases.contains(id) else { return false }
+            collapsedBases.remove(id)
+        }
+        sceneVersion += 1
+        return true
+    }
+    func closeIslandAfterDissect(_ id: String) {
+        if autoAggregating { expandedBases.remove(id) } else { collapsedBases.insert(id) }
         sceneVersion += 1
     }
     func collapseAllBases(_ on: Bool) {

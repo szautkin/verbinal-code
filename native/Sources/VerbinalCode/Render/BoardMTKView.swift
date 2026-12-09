@@ -48,6 +48,7 @@ final class BoardMTKView: MTKView {
     var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
     var onBack: (() -> Bool)?                                       // B → step out of a focus, else the camera's back
+    var onReturn: (() -> Bool)?                                     // Return → go one level in (dissect the focused island)
     var onMoveCancel: (() -> Void)?                                 // a live plate/slab move ended without a commit (Esc, or release over the sky) → tear the preview down
     var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
     var onFrameView: (() -> Void)?                                  // F key → frame the current selection (or the home framing if nothing's selected)
@@ -424,6 +425,7 @@ final class BoardMTKView: MTKView {
         if event.keyCode == 51 || event.keyCode == 117 {   // ⌫ / ⌦ — the standard Delete (C1)
             delete(nil); return
         }
+        if event.keyCode == 36 || event.keyCode == 76, onReturn?() == true { return }   // Return: dissect the focused island
         if event.keyCode == 53 {   // Escape → cancel any in-progress gesture + clear all selection/mode state
             resizing = false; moveStartGround = nil; rotateStart = nil; marqueeStart = nil; raiseStart = nil; raiseIsland = nil
             fileDragArmed = false; fileDragging = false; fileDragStart = nil; slabMoving = false

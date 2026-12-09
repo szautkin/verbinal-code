@@ -160,6 +160,7 @@ vertex VOut vspeck(uint vid [[vertex_id]],
     float3 ex = abs(m[0].xyz), ey = abs(m[1].xyz), ez = abs(m[2].xyz);
     float3 e = 0.5 * (ex + ey + ez);
     float rad = 0.5 * (length(m[0].xyz) + max(length(m[1].xyz), length(m[2].xyz))) * 0.5 * u.lod.x;
+    if ((inst.flags & 0x200u) != 0u && u.spotlight.x > 0.0) rad *= max(1.0 - u.spotlight.x, 0.0);   // folds like its mesh
     float3 right = normalize(float3(u.viewProj[0][0], u.viewProj[1][0], u.viewProj[2][0]));
     float3 up = normalize(float3(u.viewProj[0][1], u.viewProj[1][1], u.viewProj[2][1]));
     float2 k = float2((vid & 1u) != 0u ? 1.0 : -1.0, (vid & 2u) != 0u ? 1.0 : -1.0);

@@ -224,6 +224,14 @@ struct IslandCard: View {
         HStack(spacing: 10) {
             Button("Focus") { model.focusIsland(key) }
                 .help("Frame this island")
+            if model.dissectedIsland == key {
+                Toggle("Explode", isOn: Binding(get: { model.explodeDissection }, set: { model.setExplodeDissection($0) }))
+                    .toggleStyle(.button)
+                    .help("Set each district out on its own plate — or back together")
+            } else {
+                Button("Dissect") { model.dissectIsland(key) }
+                    .help("Make this island the stage: the rest recedes and it opens up (double-click, or Return)")
+            }
             Button("Show files") { model.selection = Set(model.filesOnIsland(key).map(NodeID.file)) }
                 .help("Select its \(s.files) files — the selection pill lists them")
             Button(explaining ? "Less" : "Explain") { withAnimation(.easeOut(duration: 0.15)) { explaining.toggle() } }

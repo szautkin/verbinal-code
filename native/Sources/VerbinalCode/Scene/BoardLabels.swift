@@ -38,6 +38,20 @@ enum BoardLabels {
     /// glyph would pull the eye back to what the step dims (pass-2 capture: Timer, Storage, Console / Log at full
     /// strength over a dimmed board). Packages and channels are never part of a step's files, so they go too.
     /// Island pills stay: they orient the person (the overlay draws those outside the step fainter).
+    /// While an island is dissected, only its own names: its pill, and what lies over its footprint (its pieces too).
+    static func onStage(_ anchors: [BoardLabelAnchor], island: String?, footprint: Rect?) -> [BoardLabelAnchor] {
+        guard let island else { return anchors }
+        return anchors.filter { a in
+            switch a.kind {
+            case .container, .flow: return true
+            case .island: return (a.id.hasPrefix("island:") ? String(a.id.dropFirst(7)) : a.id) == island
+            default:
+                guard let f = footprint else { return false }
+                return a.point.x >= f.x - 2 && a.point.x <= f.x + f.w + 2 && a.point.z >= f.z - 2 && a.point.z <= f.z + f.d + 2
+            }
+        }
+    }
+
     static func spotlit(_ anchors: [BoardLabelAnchor], files: Set<String>?) -> [BoardLabelAnchor] {
         guard let files else { return anchors }
         return anchors.filter { $0.kind == .container || $0.kind == .flow || $0.kind == .island || ($0.kind == .file && files.contains(String($0.id.dropFirst(5)))) }
@@ -135,6 +149,15 @@ enum BoardLabels {
     /// the middle of its buildings and sized by their extent — so the overlay names it once it is big on screen (120 pt):
     /// the island first, its districts as you come closer, its files closer still. Folders that are islands themselves
     /// (`islandRoots`) are already named. Pure, and cheap enough per file for the board build queue (not the main actor).
+    /// An exploded island's pieces (Dissect ▸ Explode), each named over its own plate — whatever the island's size: the
+    /// pieces are what the person asked to see apart.
+    static func pieceAnchors(_ pieces: [DissectPiece]) -> [BoardLabelAnchor] {
+        pieces.map { p in
+            BoardLabelAnchor(id: "dir:" + p.key, text: p.name, kind: .district, point: SIMD3(p.center.x, p.top + 0.4, p.center.y),
+                             size: 2 * p.radius, weight: Float(p.files), detail: "\(p.files.formatted()) files")
+        }
+    }
+
     static func districtAnchors(from board: BuiltBoard, islandRoots: Set<String>, minFaces: Int = 2_000) -> [BoardLabelAnchor] {
         guard board.fileFaces.count >= minFaces else { return [] }
         struct Acc { var n = 0; var mnX = Float.greatestFiniteMagnitude, mxX = -Float.greatestFiniteMagnitude

@@ -109,6 +109,9 @@ enum BoardScene {
         var plateBounds: [String: Rect]     // module → bounding rect of its laid-out files (plate slab)
         var moduleElevation: [String: Float] // module → Y lift, so its plate slab floats with its files
         var plateCenters: [String: SIMD3<Float>] // module → plate world centre (camera re-frames here on select)
+        var pieces: [DissectPiece] = []          // Dissect ▸ Explode: the island's districts, each on its own plate
+        var fileLift: [String: Float] = [:]      // …whose files float with their piece
+        var explodedBounds: [String: Rect] = [:] // …and the whole exploded footprint (the camera's fit)
     }
 
     private static func computeLayout(_ r: BoardBuildRequest) -> LayoutPlan {
@@ -256,8 +259,61 @@ enum BoardScene {
                     }
                 }
             }
+            if let ex = r.explodeIsland, !r.collapsedBases.contains(ex) { explode(ex, r, plan: &plan, unitArea: unit) }
         }
         return plan
+    }
+
+    /// Dissect ▸ Explode: re-lay `island`'s files as pieces — one per district, each disc-packed on its own plate and set
+    /// out around the island (DissectLayout). Files, functions, links and labels all follow their cells.
+    private static func explode(_ island: String, _ r: BoardBuildRequest, plan: inout LayoutPlan, unitArea unit: Float) {
+        guard let plate = plan.plateBounds[island] else { return }
+        var files: [(path: String, loc: Int)] = []
+        var at: [String: SIMD2<Float>] = [:]
+        for (fe, raw) in plan.fileCells where (r.baseOf[fe.path] ?? ParadigmClassifier.module(of: fe.path)) == island {
+            files.append((fe.path, fe.loc))
+            let rect = plan.discRects[fe.path]
+                ?? r.offsets[fe.path].map { Rect(x: raw.x + $0.x, z: raw.z + $0.y, w: raw.w, d: raw.d) } ?? raw
+            at[fe.path] = SIMD2(rect.centerX, rect.centerZ)
+        }
+        guard files.count > 1 else { return }
+        let districtOf = DissectLayout.districts(of: files.map(\.path))
+        var groups: [String: [(path: String, loc: Int)]] = [:]
+        for f in files { groups[districtOf[f.path] ?? "·files", default: []].append(f) }
+        guard groups.count > 1 else { return }
+        let c = SIMD2<Float>(plate.centerX, plate.centerZ)
+        var specs: [(key: String, radius: Float, files: Int, angle: Float?)] = []
+        for k in groups.keys.sorted() {
+            let fs = groups[k]!
+            var m = SIMD2<Float>.zero
+            for f in fs { m += at[f.path] ?? c }
+            let d = m / Float(fs.count) - c
+            // A district that lay all over the island (a small island packs by size, not folder) has no direction.
+            specs.append((k, discPlateRadius(fs, unitArea: unit), fs.count, simd_length(d) > plate.w * 0.04 ? atan2(d.y, d.x) : nil))
+        }
+        let gap = max(1.5, (specs.map(\.radius).max() ?? 1) * 0.25)
+        let centers = DissectLayout.arrange(specs, center: c, gap: gap)
+        let top = (plan.moduleElevation[island] ?? 0) + DissectLayout.lift
+        var bounds = plate
+        for spec in specs {
+            guard let pc = centers[spec.key], let fs = groups[spec.key] else { continue }
+            for (p, rr) in discPack(fs, center: pc, radius: discContentRadius(fs, unitArea: unit), unitArea: unit) {
+                plan.discRects[p] = rr
+                plan.fileLift[p] = DissectLayout.lift
+            }
+            var folders = 0   // the leftovers' label counts the folders they hold
+            if spec.key.hasSuffix("·rest") {
+                let parent = spec.key.split(separator: "/").dropLast().joined(separator: "/")
+                folders = Set(fs.compactMap { f -> Substring? in
+                    let comps = (parent.isEmpty ? Substring(f.path) : f.path.dropFirst(parent.count + 1)).split(separator: "/")
+                    return comps.count > 1 ? comps[0] : nil
+                }).count
+            }
+            plan.pieces.append(DissectPiece(island: island, key: spec.key, name: DissectLayout.name(ofPiece: spec.key, folders: folders),
+                                            files: fs.count, center: pc, radius: spec.radius, top: top))
+            bounds = unionRect(bounds, Rect(x: pc.x - spec.radius, z: pc.y - spec.radius, w: 2 * spec.radius, d: 2 * spec.radius))
+        }
+        plan.explodedBounds[island] = bounds
     }
 
     /// The mutable accumulators (and the add/emit helpers over them) shared across the tier-emit phases and
@@ -361,7 +417,9 @@ enum BoardScene {
                               packageLabels: packageLabels,
                               plateCenters: outCenters,
                               plateBounds: outBounds,
-                              plateGlows: plateGlows)
+                              plateGlows: plateGlows,
+                              pieces: layout.pieces,
+                              explodedBounds: layout.explodedBounds)
         }
     }
 
@@ -388,7 +446,7 @@ enum BoardScene {
             let fileRect = layout.discRects[file.path] ?? r.offsets[file.path].map {   // round plates: disc-packed cell
                 Rect(x: rawRect.x + $0.x, z: rawRect.z + $0.y, w: rawRect.w, d: rawRect.d)
             } ?? rawRect
-            let elevation = r.elevations[file.path] ?? 0
+            let elevation = (r.elevations[file.path] ?? 0) + (layout.fileLift[file.path] ?? 0)   // an exploded piece floats
             s.fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
 
             // A file whose functions are unknown — its island not read yet, or source in a language the extractor doesn't
@@ -502,9 +560,12 @@ enum BoardScene {
                            horizonBases: r.streamingSelection?.horizonIslands ?? [],
                            waterNames: r.waterNames,
                            tilted: Set(r.rotations.filter { $0.value.act(SIMD3<Float>(0, 1, 0)).y < 0.999 }.keys),
-                           ghostSlabs: Set(r.blueprintShells.keys),
+                           ghostSlabs: Set(r.blueprintShells.keys), bare: Set(layout.explodedBounds.keys),
                            addInstance: s.addInstance, addPick: s.addBackdropPick,
                            plateGlows: &s.plateGlows, packageLabels: &s.packageLabels)
+        }
+        if !layout.pieces.isEmpty {
+            emitPieces(layout.pieces, shape: layout.shapeOf(layout.pieces[0].island).shapeClass, into: s)
         }
         emitBlueprintPlatforms(r.blueprintPlatforms, addInstance: s.addInstance,
                                addPick: s.addPick, addBackdropPick: s.addBackdropPick, plateGlows: &s.plateGlows)
@@ -1092,6 +1153,25 @@ enum BoardScene {
         return focused ? lightened * 1.15 : lightened * (userColored ? 1.05 : 0.90)
     }
     static let platePad: Float = 0.7          // slab footprint padding beyond its packed files
+
+    /// Dissect ▸ Explode: each piece stands on its own plate — the island's shape, tinted its district's colour, a little
+    /// thinner than an island's — with a soft pool of light under it. It picks as its island (a backdrop: buildings win).
+    private static func emitPieces(_ pieces: [DissectPiece], shape cls: ShapeClass, into s: BuildState) {
+        for piece in pieces {
+            let tint = slabPlateTint(Glossary.districtColor(piece.key), focused: false, userColored: false)
+            let thick = plateThickness * 0.7
+            let d = 2 * piece.radius + 2 * platePad
+            let scale = SIMD3<Float>(d, thick, d)
+            let model = translationMatrix(SIMD3<Float>(piece.center.x, piece.top - thick, piece.center.y)) * scaleMatrix(scale)
+            let local = s.addInstance(cls, GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
+                                                       roughness: 0.85, metalness: 0))
+            s.addBackdropPick(cls, local, SIMD3<Float>(piece.center.x - d / 2, piece.top - 0.02, piece.center.y - d / 2),
+                              SIMD3<Float>(piece.center.x + d / 2, piece.top + 0.12, piece.center.y + d / 2), .base(piece.island))
+            let gc = Glossary.districtColor(piece.key) * 0.2
+            s.plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(piece.center.x, piece.top - thick - 0.15, piece.center.y, d * 0.42),
+                                          color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))
+        }
+    }
     /// Blueprint Mode (R2/R16): a planned part with no code yet stands on its slab as its role's silhouette, drawn as a
     /// ghost (flags 0x400; 0x800 while an assistant builds it) — the hologram of what is meant to stand there. It picks
     /// as its island, so a click opens the island's card and a drag carries it with the slab.
@@ -1287,14 +1367,16 @@ enum BoardScene {
                                        hubBases: Set<String> = [], dimmedBases: Set<String> = [],
                                        horizonBases: Set<String> = [],
                                        waterNames: Bool = true, tilted: Set<String> = [],
-                                       ghostSlabs: Set<String> = [],
+                                       ghostSlabs: Set<String> = [], bare: Set<String> = [],
                                        addInstance: (ShapeClass, GPUInstance) -> Int,
                                        addPick: (ShapeClass, Int, SIMD3<Float>, SIMD3<Float>, HoverTarget, Int) -> Void,
                                        plateGlows: inout [PlateGlow], packageLabels: inout [PackageLabel]) {
         func slabColor(_ mod: String) -> SIMD3<Float> { plateColors[mod] ?? Glossary.districtColor(mod) }
         var moduleRepFile: [String: String] = [:]   // plate key → a file in it (the slab's pick target)
         for f in repo.files { let mm = plateKeyOf(f.path); if moduleRepFile[mm] == nil { moduleRepFile[mm] = f.path } }
-        for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) where !mod.hasPrefix("container:") {
+        // `bare`: an exploded island — its pieces, each on its own plate, ARE the island; an emptied slab under them
+        // would only show the water's quad fighting its top face.
+        for (mod, b) in plateBounds.sorted(by: { $0.key < $1.key }) where !mod.hasPrefix("container:") && !bare.contains(mod) {
             let pad: Float = Self.platePad
             let rect = Rect(x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad)
             let focused = focusedModule == mod
