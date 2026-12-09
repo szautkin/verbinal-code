@@ -209,7 +209,10 @@ struct MinimapView: View {
 
     private func interactiveMap(side: CGFloat) -> some View {
         let proj = MinimapProjection.fit(islands: model.minimapIslands.map(\.rect), side: side)
-        let active = model.activePlateModule
+        // Dissected: the stage is the island lit; the rest is folded away on the board, so here only an outline (the map
+        // still says where things are — a press there moves the view, and stepping out brings them back).
+        let stage = model.dissectedIsland
+        let active = stage ?? model.activePlateModule
         let stream = model.streamingSelection
         let accent = Color(red: 0.3, green: 0.95, blue: 0.8)
         return Canvas { g, _ in
@@ -218,7 +221,9 @@ struct MinimapView: View {
                 let path = Path(roundedRect: r, cornerRadius: min(4, r.width * 0.25))
                 let isActive = isle.key == active
                 let isContainer = BlueprintProjection.containerID(ofKey: isle.key) != nil
-                if isContainer {
+                if let stage, isle.key != stage {
+                    g.stroke(path, with: .color(.white.opacity(0.16)), lineWidth: 0.8)
+                } else if isContainer {
                     g.fill(path, with: .color(isActive ? accent.opacity(0.24) : .white.opacity(0.08)))
                     g.stroke(path, with: .color(isActive ? accent : .white.opacity(0.32)), lineWidth: 1.2)
                 } else if let stream {

@@ -418,7 +418,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             advanceMorph(now: morphStart)   // seat matched picks at their OLD spot before the first frame shows
         }
         applyGitCodes()   // a fresh board carries no git state of its own: put the glow back on it
-        spotOut = []; folded = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about (and fold)
+        spotOut = []; folded = []; offStage = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about (fold, off stage)
     }
 
     /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
@@ -452,8 +452,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         applySpotlight()
     }
 
-    /// Dissect: one island is the stage — everything else recedes to grey and what hangs off it (packages below,
-    /// channels above) folds away, eased like a walk-through's spotlight (which wins while one runs). nil: the world.
+    /// Dissect: one island is the stage. Every other island folds away (plate, buildings, packages, channels — bit
+    /// 0x1000) on the spotlight's ease and, once folded, is culled from every draw list: the GPU spends nothing on a
+    /// world the person stepped out of (Chromium: half a million buildings off stage). What hangs off the stage island
+    /// stays. A walk-through's spotlight wins while one runs. nil: the world, unfolding back on the same ease.
     private(set) var isolated: String?
     /// …and, focused inside it, a district: its siblings recede too.
     private(set) var isolatedDistrict: String?
@@ -517,6 +519,16 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
     static let foldBit: UInt32 = 0x200
+    /// Off the stage (dissect): another island's plate, buildings, packages and channels. Folds like `foldBit`, and once
+    /// the spotlight is all the way up the cull leaves it out of every list (`GPUCullParams.offStage`).
+    static let offStageBit: UInt32 = 0x1000
+    private var offStage: Set<Int> = []   // pick indices on another island than the dissected one
+    /// The dissected island's picks, as a box (XZ min, max) — where devnions may walk while it is the stage.
+    private(set) var stageBox: (min: SIMD2<Float>, max: SIMD2<Float>)?
+    /// Whether the world off the stage is folded all the way, so the cull drops it (its instances cost nothing).
+    var offStageCulled: Bool { !offStage.isEmpty && spotAmount >= 1 }
+    /// How many picks are off the stage now (tests, the MCP scene report).
+    var offStageCount: Int { offStage.count }
     /// Bits a pick's instances carry from the build and keep through every state write (a blueprint ghost: 0x400,
     /// building: 0x800) — `writeFlag` rewrites the whole word, so without this a hover would turn a ghost solid.
     private var keepBits: [Int: UInt32] = [:]
@@ -524,7 +536,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     private func applySpotlight() {
         // While fading out, keep the marks so the fade is visible; they clear when the amount reaches 0 (advance).
-        var next = Set<Int>(), fold = Set<Int>()
+        var next = Set<Int>(), fold = Set<Int>(), away = Set<Int>()
+        var box: (min: SIMD2<Float>, max: SIMD2<Float>)?
         if let files = spotlight {
             for (i, e) in picks.enumerated() where Self.isOutside(e.target, of: files) { next.insert(i) }
             var lit = Set<String>()   // the step's islands: those holding its files
@@ -538,18 +551,23 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 fold.insert(i)
             }
         } else if let stage = isolated {
-            let lit: Set<String> = [stage]
+            var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
             for (i, e) in picks.enumerated() {
                 let island = i < pickIsland.count ? pickIsland[i] : nil
-                if island != stage || !Self.onStage(e.target, district: isolatedDistrict) { next.insert(i) }
-                if Self.folds(e.target, island: island, stepIslands: lit) { fold.insert(i) }
+                if island != stage { next.insert(i); away.insert(i); continue }   // another island: off the stage
+                lo = simd_min(lo, SIMD2(e.mn.x, e.mn.z)); hi = simd_max(hi, SIMD2(e.mx.x, e.mx.z))
+                if !Self.onStage(e.target, district: isolatedDistrict) { next.insert(i) }   // a sibling district recedes
             }
+            if lo.x <= hi.x { box = (lo, hi) }
         } else if spotAmount > 0.001 {
-            next = spotOut; fold = folded
+            next = spotOut; fold = folded; away = offStage   // fading back: keep the marks so the unfold shows
         }
         let changed = next.symmetricDifference(spotOut).union(fold.symmetricDifference(folded))
-        spotOut = next; folded = fold
-        picker.hidden = fold   // a folded thing can't be hovered or clicked
+            .union(away.symmetricDifference(offStage))
+        spotOut = next; folded = fold; offStage = away
+        stageBox = box
+        people.setStage(isolated, box: stageBox)   // devnions walk only where something is drawn
+        picker.hidden = fold.union(away)   // a folded thing can't be hovered or clicked
         for i in changed where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
     }
 
@@ -783,15 +801,17 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// The box of everything drawn now — made with the scene (off-main); only a spotlight's folds need a pass, and that
     /// one reads the boxes in place instead of copying half a million picks (`pickBoxes`) to union them.
     func shownBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-        guard !folded.isEmpty else { return sceneBounds }
+        guard !folded.isEmpty || !offStage.isEmpty else { return sceneBounds }
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
-        for i in aabbs.indices where !folded.contains(i) { lo = simd_min(lo, aabbs[i].0); hi = simd_max(hi, aabbs[i].1) }
+        for i in aabbs.indices where !folded.contains(i) && !offStage.contains(i) {
+            lo = simd_min(lo, aabbs[i].0); hi = simd_max(hi, aabbs[i].1)
+        }
         return lo.x <= hi.x ? (lo, hi) : nil
     }
     private var sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
 
     func pickBoxes() -> [BoardPickBox] {
-        picks.indices.filter { !folded.contains($0) }.map { i in   // folded away under a spotlight: not on the board now
+        picks.indices.filter { !folded.contains($0) && !offStage.contains($0) }.map { i in   // folded away / off the stage: not on the board now
             BoardPickBox(mn: picks[i].mn, mx: picks[i].mx, target: picks[i].target,
                          island: i < pickIsland.count ? pickIsland[i] : nil)
         }
@@ -813,6 +833,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func writeFlag(_ state: UInt32, at gi: Int) {
         var value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
         if folded.contains(gi) { value |= Self.foldBit }                         // …and so does the fold (C3)
+        if offStage.contains(gi) { value |= Self.offStageBit }                   // …and dissect's off-stage world
         value |= keepBits[gi] ?? 0
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
@@ -1195,7 +1216,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if spotAmount != spotTarget {   // the spotlight eases the same way; once fully off, its marks come off too
             spotAmount = spotlightCuts ? spotTarget : spotAmount + (spotTarget - spotAmount) * Float(1 - exp(-8 * dt))
             if abs(spotAmount - spotTarget) < 0.002 { spotAmount = spotTarget }
-            if spotAmount == 0, spotlight == nil, isolated == nil, !spotOut.isEmpty || !folded.isEmpty { applySpotlight() }
+            if spotAmount == 0, spotlight == nil, isolated == nil, !spotOut.isEmpty || !folded.isEmpty || !offStage.isEmpty { applySpotlight() }
+            if !folded.isEmpty || !offStage.isEmpty { auxDirty = true }   // folding geometry: its shadow and depth follow
         }
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
@@ -1740,6 +1762,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if light { p.views.2 = GPUCullView(viewProj: lightViewProj, heightPx: Float(RenderConfig.shadowSize), minPx: 0.5) }
         p.yInflate = frameTime < riseDuration + 0.6 ? riseHeight : 0
         p.speckPx = lodMeshes ? speckPx : 0   // the differential test draws every glyph as a mesh
+        p.offStage = offStageCulled ? 1 : 0   // dissect: the folded world leaves every list
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
         enc.label = "cull"
         enc.setComputePipelineState(context.cullPipeline)

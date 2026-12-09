@@ -146,7 +146,7 @@ World ──click──▶ Island (focused) ──double-click / Dissect──�
 | 6 | (this) | Validated on Chromium (both modes) and verbinal-code; fixes below. Captures + run logs: `qa_reports/2026-12-08-dissect/`. |
 
 **Where the build differs from the plan.**
-- *Isolate*: the rest of the world **recedes to grey** (packages and sky beams fold), rather than folding away entirely: its slabs stay as context.
+- *Isolate*: shipped first as "the rest recedes to grey"; since 2026-12-09 (follow-up below) the rest of the world **folds away and is not drawn**.
 - *Explode* draws no slab for the exploded island: the pieces are the island. An emptied slab only showed the water's quad fighting its top face.
 - A folder holding ≥ 90% of an island is split into its own folders (verbinal-code's `native/Sources` → Shell, Render, MCP…); one at 83% (blink in third_party) stays the hub.
 - The district card is a panel under the breadcrumb (numbers, git changes, three landmark files). **Not done:** links in and out *within* the island.
@@ -159,7 +159,7 @@ World ──click──▶ Island (focused) ──double-click / Dissect──�
 - Optimized: every step 54–165 ms.
 - GPU:
   - Optimized: 2.9–9.5 ms;
-  - Detailed: 8.7–17.4 ms (the densest district close-ups exceed the 10 ms target: the receded world is still drawn).
+  - Detailed: 8.7–17.4 ms (the densest district close-ups exceed the 10 ms target; the receded world was still drawn — no longer, see the 2026-12-09 follow-up).
 - verbinal-code: every step 51–75 ms; GPU 3.4–7.8 ms.
 
 **Phase 6 fixes.**
@@ -175,6 +175,44 @@ World ──click──▶ Island (focused) ──double-click / Dissect──�
 - Honest answers for folders with nothing to take apart.
 
 **Next, if wanted.**
-- Cull (not just grey) the receded world in Detailed.
+- ~~Cull (not just grey) the receded world in Detailed.~~ Done 2026-12-09, below.
 - Move the federation's link re-bundle off the main actor.
 - District card links in and out.
+
+## Follow-up 2026-12-09 — the rest of the world off the stage
+
+The user asked: when we dissect and explode a slab, can the other slabs stop being drawn, to offload the system?
+
+**What it does.**
+- Dissecting an island takes every other island off the stage:
+  - its plate, buildings, packages and sky channels **fold away** on the spotlight's ease (the same fold packages already used, now bit `0x1000`);
+  - once folded, `cull_instances` leaves them out of **every** list: camera, shadow map and floor reflection (`GPUCullParams.offStage`).
+- Stepping out unfolds the world on the same ease. Under Reduce Motion it cuts.
+- A focused district's sibling districts still recede to grey: they are the stage's own context, not the world.
+- What isn't an instance goes the same way, all from one footprint, `Renderer.stageBox` (no second scan of the picks):
+  - the ground shadow under each plate;
+  - the amber collision rings;
+  - painted names (an island's own by owner, the rest by where they are painted);
+  - slab outlines;
+  - links.
+- Devnions walk only on the stage (`PeopleSystem.setStage`). Walkers elsewhere leave; an assistant's read off the stage sends no one into the void.
+- Pick, hover, fit and `pickBoxes` skip the off-stage world.
+- The minimap keeps the whole map: the stage is lit, the rest is an outline only.
+
+**Why not rebuild the board without the other islands?** A rebuild costs seconds on Chromium and loses the instant way back. The fold + cull is free to enter and leave; only the instance memory stays.
+
+**Measured.**
+- `HugeWorldRenderProbeTests.testDissectedStageBudgets`: Chromium's real board, offscreen 1600×1000, every pass. World on vs off the stage, interleaved A B A B, median of 10.
+  - A mid-size island (`tools`) with the big ones behind it: **2–4× less GPU**.
+    - Framed low: 7.8 → 2.3, 9.3 → 2.5, 5.2 → 2.4, 3.9 → 2.1 ms.
+    - Close-ups: 5.4 → 3.5, 7.2 → 4.6, 6.3 → 4.5 ms.
+  - third_party (half of Chromium, so the stage is the cost): framed low 27.7 → 22.0, 26.2 → 21.0, 31.2 → 24.9, 24.1 → 20.6 ms. Its close-ups had nothing else in view: unchanged.
+  - Part of the saving shows with the **same** count on camera (253,526 → 253,525): the world was still drawn into the shadow map and the reflection.
+- Live (`dissect.py`, Detailed, instances the camera draws):
+  - district 290,042 → 253,535;
+  - web_tests 325,920 → 293,693;
+  - exploded 322,805 → 293,712;
+  - blink apart 303,458 → 275,314;
+  - back at the world: 543,485 both times.
+- Live GPU ms aren't comparable across runs: another Verbinal (a Debug build from Xcode) shared the GPU during this one.
+- Captures (before/after) and the run: `qa_reports/2026-12-09-offstage/`.

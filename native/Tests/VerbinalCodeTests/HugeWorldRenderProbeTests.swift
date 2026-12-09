@@ -162,4 +162,79 @@ final class HugeWorldRenderProbeTests: XCTestCase {
             }
         }
     }
+
+    /// Dissect's offload (VERBINAL_SCALE_REPO): the biggest island as the stage, at its framing and close up from four
+    /// sides (the rest of the world behind it). Each pose is drawn with the world on (the old grey costs the same) and
+    /// with it off the stage, interleaved, so whatever else loads the GPU loads both alike.
+    @MainActor
+    func testDissectedStageBudgets() throws {
+        guard let root = ProcessInfo.processInfo.environment["VERBINAL_SCALE_REPO"],
+              FileManager.default.fileExists(atPath: root) else {
+            throw XCTSkip("set VERBINAL_SCALE_REPO=<repo path> to run the huge-world probe")
+        }
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        guard let repo = RepoLoader.loadOutcome(root: root, maxFiles: 10_000_000)?.model else { XCTFail("no repo"); return }
+        let part = BaseClustering.structural(files: repo.files.map { (path: $0.path, weight: $0.loc) })
+        let tree = GlobalTreemap(repo: repo)
+        let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: part.baseByFile, centers: tree.centers) ?? [:]
+        let board = BoardScene.build(BoardBuildRequest(
+            repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [],
+            legend: .default, offsets: offsets, visibleTiers: [.surface], paradigmHue: false,
+            platesActive: true, baseOf: part.baseByFile, collapsedBases: [], mode: .file, globalTreemap: tree))
+        // The biggest island (Chromium's third_party: the stage is most of the cost), and a mid-size one with the big
+        // ones in view behind it — the case the offload is for.
+        let ranked = board.plateBounds.filter { $0.key.hasPrefix("base:") }.sorted { $0.value.w * $0.value.d > $1.value.w * $1.value.d }
+        guard !ranked.isEmpty else { XCTFail("no island"); return }
+        let stages = [ranked[0], ranked[min(8, ranked.count - 1)]]
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        renderer.peopleEnabled = false
+        renderer.spotlightCuts = true
+        renderer.setScene(board, animate: false)
+        let w = 1600, h = 1000
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RenderConfig.drawableFormat, width: w, height: h, mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .private
+        guard let tex = device.makeTexture(descriptor: desc) else { XCTFail("no texture"); return }
+        let size = CGSize(width: w, height: h)
+        func frames(_ stage: String?) -> (ms: [Double], drawn: Int) {
+            renderer.setIsolation(stage)
+            renderer.renderFrameForTest(into: tex, size: size)   // warm (and the fold cut)
+            let ms = (0..<5).map { _ in renderer.renderFrameForTest(into: tex, size: size) }
+            let n = renderer.cullCounts()
+            return (ms, (n[.near] ?? 0) + (n[.far] ?? 0) + (n[.speck] ?? 0))
+        }
+        func fit(_ mn: SIMD2<Float>, _ mx: SIMD2<Float>, azimuth: Float, elevation: Float) {
+            camera.azimuth = azimuth; camera.elevation = elevation
+            let p = camera.fitPose(boxMin: SIMD3(mn.x, 0, mn.y), boxMax: SIMD3(mx.x, 6, mx.y), around: SIMD3((mn.x + mx.x) / 2, 0, (mn.y + mx.y) / 2),
+                                   aspect: Float(w) / Float(h), floor: 10)
+            camera.target = p.target; camera.distance = p.distance; camera.targetDistance = p.distance
+        }
+        print("[stage] \(renderer.pickBoxes().count) picks on the board")
+        for big in stages {
+        let r = big.value
+        let island = (SIMD2(r.x, r.z), SIMD2(r.x + r.w, r.z + r.d))
+        let corner = (SIMD2(r.x + r.w * 0.4, r.z + r.d * 0.4), SIMD2(r.x + r.w * 0.6, r.z + r.d * 0.6))
+        var poses: [(String, () -> Void)] = [("\(big.key) framed", { fit(island.0, island.1, azimuth: 0.7, elevation: 0.6) })]
+        for k in 0..<4 {
+            let az = Float(k) * .pi / 2 + 0.3
+            poses.append(("framed low, azimuth \(String(format: "%.1f", az))", { fit(island.0, island.1, azimuth: az, elevation: 0.3) }))
+            poses.append(("close-up, azimuth \(String(format: "%.1f", az))", { fit(corner.0, corner.1, azimuth: az, elevation: 0.35) }))
+        }
+        for (label, pose) in poses {
+            pose()
+            var world: [Double] = [], staged: [Double] = []
+            var drawnWorld = 0, drawnStaged = 0
+            for _ in 0..<2 {   // A B A B
+                let a = frames(nil); world += a.ms; drawnWorld = a.drawn
+                let b = frames(big.key); staged += b.ms; drawnStaged = b.drawn
+            }
+            world.sort(); staged.sort()
+            print(String(format: "[stage] %-32@ world drawn %7d  GPU median %5.1f ms  |  off stage drawn %7d  GPU median %5.1f ms",
+                         label as NSString, drawnWorld, world[world.count / 2], drawnStaged, staged[staged.count / 2]))
+            XCTAssertLessThanOrEqual(drawnStaged, drawnWorld)
+        }
+        }
+        renderer.setIsolation(nil)
+    }
 }

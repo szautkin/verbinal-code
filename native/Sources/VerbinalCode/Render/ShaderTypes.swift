@@ -119,5 +119,5 @@ struct GPUCullParams {
     var count: UInt32 = 0
     var yInflate: Float = 0
     var speckPx: Float = 1     // camera: below this bounding radius (px) a building is drawn as a speck
-    var pad1: UInt32 = 0
+    var offStage: UInt32 = 0   // 1: instances flagged off the stage (dissect, bit 0x1000) are culled from every list
 }

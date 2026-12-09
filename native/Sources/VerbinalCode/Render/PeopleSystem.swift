@@ -167,6 +167,7 @@ final class PeopleSystem {
     func setBoardTargets(_ t: BoardTargets) {
         boardTargets = t.centers; boardHalf = t.half; boardY = t.y; boardModule = t.module
         parts = t.parts
+        restage()
     }
     private var parts = BoardTargets.Table()
 
@@ -176,11 +177,55 @@ final class PeopleSystem {
         guard on != architectMode else { return }
         architectMode = on
         people.removeAll { $0.kind == .walker }
+        restage()
     }
 
-    /// The walk table walkers use now: the plan's parts for architects, the code's boxes for developers.
-    private var table: BoardTargets.Table {
+    /// The walk table walkers use now: the plan's parts for architects, the code's boxes for developers — only those
+    /// on the stage while an island is dissected.
+    private var table: BoardTargets.Table { stagedTable ?? fullTable }
+    private var fullTable: BoardTargets.Table {
         architectMode ? parts : BoardTargets.Table(centers: boardTargets, half: boardHalf, y: boardY, module: boardModule)
+    }
+
+    // MARK: the stage (dissect)
+
+    /// Dissect: the rest of the world isn't drawn, so a devnion there would walk on air. While `key` is the stage,
+    /// developers walk only on that island, architects only on the plan's parts inside `box` (theirs are keyed by
+    /// platform, not island); those elsewhere leave. nil: the whole board again.
+    func setStage(_ key: String?, box: (min: SIMD2<Float>, max: SIMD2<Float>)?) {
+        let box = key == nil ? nil : box
+        guard key != stageKey || box?.min != stageBox?.min || box?.max != stageBox?.max else { return }
+        stageKey = key; stageBox = box
+        restage()
+    }
+    private var stageKey: String?
+    private var stageBox: (min: SIMD2<Float>, max: SIMD2<Float>)?
+    private var stagedTable: BoardTargets.Table?   // nil: no stage — the full table
+
+    private func inStage(_ c: SIMD2<Float>) -> Bool {
+        guard let b = stageBox else { return false }
+        return c.x >= b.min.x && c.x <= b.max.x && c.y >= b.min.y && c.y <= b.max.y
+    }
+    private func onStage(module: String, at c: SIMD2<Float>, architect: Bool) -> Bool {
+        guard let key = stageKey else { return true }
+        return architect ? inStage(c) : module == key
+    }
+
+    /// Re-derive the staged walk table (at most `maxBoardTargets` entries) and send off whoever stands off the stage.
+    private func restage() {
+        guard stageKey != nil else { stagedTable = nil; return }
+        let all = fullTable
+        var t = BoardTargets.Table()
+        for i in all.centers.indices where onStage(module: all.module[i], at: all.centers[i], architect: architectMode) {
+            t.centers.append(all.centers[i]); t.half.append(all.half[i]); t.y.append(all.y[i]); t.module.append(all.module[i])
+        }
+        stagedTable = t
+        people.removeAll { p in
+            switch p.kind {
+            case .walker: return !onStage(module: p.module, at: p.pos, architect: p.architect)
+            case .popIn: return !inStage(p.pos)
+            }
+        }
     }
 
     // MARK: pop-ins (transient, on a file change)
@@ -203,6 +248,7 @@ final class PeopleSystem {
         for (path, face) in board.fileFaces where pos[path] == nil {
             pos[path] = (SIMD2(face.center.x, face.center.z), 0.5, face.center.y)
         }
+        if stageKey != nil { pos = pos.filter { inStage($0.value.c) } }   // dissect: a change off the stage shows no one
         for i in 0..<n {
             let path = files[i * files.count / n]
             guard let target = pos[path] else { continue }
@@ -240,6 +286,7 @@ final class PeopleSystem {
     /// Send a walker to inspect the file/function box nearest `boxCenter` (the MCP "agent is reading X"
     /// pointer): reuse the closest walker (any state — a redirect is fine), or add one. It dwells longer there.
     func walkerVisit(boxCenter: SIMD2<Float>, half: Float, y: Float, module: String, now: CFTimeInterval) {
+        if stageKey != nil, !inStage(boxCenter) { return }   // dissect: off the stage nothing is drawn to walk to
         let t = table
         let module = t.centers.indices.min { simd_distance(t.centers[$0], boxCenter) < simd_distance(t.centers[$1], boxCenter) }
             .map { t.module[$0] } ?? module   // the island the box stands on (same key as every other target)

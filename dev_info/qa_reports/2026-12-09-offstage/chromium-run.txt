@@ -1,0 +1,41 @@
+detailed-0-world.png: gpu 13.4 drawn 502943 detailed 48 | main wait max 60 mean 58 ms | focus: World
+  focus: 58 ms — focused third_party (254,893 files) — flying to frame the island (allow ~1s); files: true selects its files, step_out goes back
+detailed-1-focused.png: gpu 14.7 drawn 253560 detailed 2 | main wait max 60 mean 56 ms | focus: third_party
+  dissect: 337 ms — dissected third_party (254,893 files); step_out puts it back together
+detailed-2-dissected.png: gpu 17.5 drawn 253535 detailed 1 | main wait max 60 mean 58 ms | focus: third_party✂
+  districts: [('blink', 212241), ('rust', 13255), ('protobuf', 3508), ('grpc', 2941), ('google-closure-library', 2388), ('mediapipe', 2175)]
+  focus district: 285 ms — focused blink (212,241 files) on third_party; step_out goes back
+detailed-3-district.png: gpu 21.4 drawn 253535 detailed 1 | main wait max 2138 mean 403 ms | focus: third_party✂ › blink
+  deeper: 176 ms — focused web_tests (188,885 files) on third_party; step_out goes back
+detailed-4-deeper.png: gpu 27.3 drawn 293693 detailed 113 | main wait max 60 mean 56 ms | focus: third_party✂ › blink › web_tests
+  explode: 58 ms — third_party is dissected, its districts apart
+detailed-5-exploded.png: gpu 18.6 drawn 293712 detailed 140 | main wait max 60 mean 55 ms | focus: third_party✂
+  district apart: 865 ms — took blink apart into its folders; step_out puts it back
+detailed-6-district-apart.png: gpu 28.8 drawn 275314 detailed 137 | main wait max 60 mean 56 ms | focus: third_party✂ › blink✂
+  step_out 0: 57 ms — put blink back together
+  step_out 1: 59 ms — back to third_party
+  step_out 2: 52 ms — put third_party back together
+  step_out 3: 56 ms — back to the world
+  step_out 4: 56 ms — already at the world
+detailed-7-back.png: gpu 13.8 drawn 543485 detailed 68 | main wait max 59 mean 55 ms | focus: World
+optimized-0-world.png: gpu 0.6 drawn 92 detailed 34 | main wait max 58 mean 57 ms | focus: World
+  focus: 58 ms — focused third_party (254,893 files) — flying to frame the island (allow ~1s); files: true selects its files, step_out goes back
+optimized-1-focused.png: gpu 0.8 drawn 14 detailed 11 | main wait max 58 mean 54 ms | focus: third_party
+  dissect: 60 ms — dissected third_party (254,893 files); step_out puts it back together
+optimized-2-dissected.png: gpu 7 drawn 293693 detailed 9 | main wait max 60 mean 57 ms | focus: third_party✂
+  districts: [('blink', 212241), ('rust', 13255), ('protobuf', 3508), ('grpc', 2941), ('google-closure-library', 2388), ('mediapipe', 2175)]
+  focus district: 174 ms — focused blink (212,241 files) on third_party; step_out goes back
+optimized-3-district.png: gpu 7.2 drawn 293693 detailed 9 | main wait max 60 mean 58 ms | focus: third_party✂ › blink
+  deeper: 160 ms — focused web_tests (188,885 files) on third_party; step_out goes back
+optimized-4-deeper.png: gpu 7.7 drawn 293693 detailed 9 | main wait max 59 mean 58 ms | focus: third_party✂ › blink › web_tests
+  explode: 54 ms — third_party is dissected, its districts apart
+optimized-5-exploded.png: gpu 8.1 drawn 293712 detailed 21 | main wait max 60 mean 57 ms | focus: third_party✂
+  district apart: 810 ms — took blink apart into its folders; step_out puts it back
+optimized-6-district-apart.png: gpu 8.7 drawn 275314 detailed 20 | main wait max 60 mean 56 ms | focus: third_party✂ › blink✂
+  step_out 0: 60 ms — put blink back together
+  step_out 1: 60 ms — back to third_party
+  step_out 2: 60 ms — put third_party back together
+  step_out 3: 60 ms — back to the world
+  step_out 4: 56 ms — already at the world
+optimized-7-back.png: gpu 2.7 drawn 92 detailed 34 | main wait max 60 mean 58 ms | focus: World
+worst MCP round trip 2138 ms

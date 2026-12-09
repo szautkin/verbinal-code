@@ -92,8 +92,7 @@ struct BoardViewport: NSViewRepresentable {
                 coord.labelsFlipped = want
                 coord.packageDecals = Self.packageDecals(from: coord.packageLabelSource,
                                                          cache: coord.textureCache, flipped: want)
-                let spotlit = AppModel.shared.foldsOtherIslands
-                let all = (spotlit ? coord.packageDecals.filter { !$0.underground } : coord.packageDecals) + coord.sprayDecals
+                let all = Self.composedDecals(coord)
                 coord.decalPass?.setDecals(all)
                 coord.currentDecals = all
             }
@@ -492,6 +491,7 @@ struct BoardViewport: NSViewRepresentable {
         // Only rebuild outlines/links/decals/flow when the 3D Metal board matches `version`, so outlines and wires
         // never jump ahead of the rendered meshes during an async Code/Both rebuild (zero stale-frame tear).
         if coord.appliedVersion == version {
+            rebuildStageOverlays(coord)
             rebuildGroupOutlines(coord)
             rebuildVisibleLinks(coord)
             rebuildDecals(coord)
@@ -637,13 +637,13 @@ struct BoardViewport: NSViewRepresentable {
         // beams up to its sky anchors (`.external` → the heavens) — ARE the three-strata grammar, local to each
         // plate, not the blob; they stay. So declutter trims only the call-arc tangle (toggle: declutterBaseLinks).
         let hidden = Self.hiddenAmbientKinds(hiddenLinkKinds)
-        let stage = AppModel.shared.dissectedIsland
-        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)|\(stage ?? "")"
+        let stage = Self.stageRect(coord)
+        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)|" + Self.stageSig(stage)
         if coord.appliedLinkSig == sig { return }
         coord.appliedLinkSig = sig
         var links = Self.ambientLinks(coord, show: showLinks, hidden: hidden)
-        // Dissected: the links inside the island stay; those out to the receding world go with it.
-        if let stage, let box = coord.renderer?.islandExtent(stage) { links = Self.links(links, within: box) }
+        // Dissected: the links inside the island stay; those out to the folded-away world go with it.
+        if let stage { links = links.filter { Self.over(SIMD2($0.a.x, $0.a.z), stage) && Self.over(SIMD2($0.b.x, $0.b.z), stage) } }
         if let dev = coord.device { coord.edgePass?.setSegments(links, device: dev) }
     }
 
@@ -681,10 +681,48 @@ struct BoardViewport: NSViewRepresentable {
 
     /// The segments with both ends over `box` (in plan view, a little slack) — a dissected island's own links.
     nonisolated static func links(_ segs: [LineSeg], within box: (min: SIMD3<Float>, max: SIMD3<Float>)) -> [LineSeg] {
-        func over(_ p: SIMD3<Float>) -> Bool {
-            p.x >= box.min.x - 1 && p.x <= box.max.x + 1 && p.z >= box.min.z - 1 && p.z <= box.max.z + 1
+        let r = (min: SIMD2(box.min.x, box.min.z), max: SIMD2(box.max.x, box.max.z))
+        return segs.filter { over(SIMD2($0.a.x, $0.a.z), r) && over(SIMD2($0.b.x, $0.b.z), r) }
+    }
+
+    // MARK: the stage (dissect) — what of the separate overlays stays while the rest of the world is folded away
+
+    typealias StageRect = (min: SIMD2<Float>, max: SIMD2<Float>)
+    /// The dissected island's footprint (XZ, its pieces too when exploded) — nil: no island dissected, the whole world.
+    @MainActor static func stageRect(_ coord: Coordinator) -> StageRect? {
+        AppModel.shared.dissectedIsland == nil ? nil : coord.renderer?.stageBox
+    }
+    nonisolated static func stageSig(_ r: StageRect?) -> String { r.map { "\($0.min.x),\($0.min.y),\($0.max.x),\($0.max.y)" } ?? "" }
+    /// Whether ground point `p` (x, z) lies over the stage, a unit of slack around it.
+    nonisolated static func over(_ p: SIMD2<Float>, _ r: StageRect, slack: Float = 1) -> Bool {
+        p.x >= r.min.x - slack && p.x <= r.max.x + slack && p.y >= r.min.y - slack && p.y <= r.max.y + slack
+    }
+    /// The decals that stay with the stage: a name that belongs to an island (its atlas label, its caption) by its
+    /// owner — an atlas label lies on the water beside its island, outside any footprint test; the rest (package
+    /// names, spray tags) by where they are painted. A name left over a folded-away island would hang in the air.
+    nonisolated static func staged(_ decals: [DecalPass.Decal], stage: String?, rect: StageRect?) -> [DecalPass.Decal] {
+        guard let stage, let rect else { return decals }
+        return decals.filter { d in
+            if let owner = d.owner { return owner == stage }
+            let t = d.model.columns.3
+            return over(SIMD2(t.x, t.z), rect)
         }
-        return segs.filter { over($0.a) && over($0.b) }
+    }
+
+    /// Dissected: the per-plate overlays that aren't instances leave with their islands — the ground shadow under each
+    /// plate (a dark disc where an island was reads as a hole) and the amber collision rings. Only when the stage or
+    /// the board changes.
+    private func rebuildStageOverlays(_ coord: Coordinator) {
+        let stage = AppModel.shared.dissectedIsland
+        let rect = Self.stageRect(coord)
+        let sig = "\(stage ?? "")|\(version)|" + Self.stageSig(rect)
+        guard coord.appliedStageSig != sig, let dev = coord.device else { return }
+        coord.appliedStageSig = sig
+        let glows = coord.plateGlow?.glows ?? []
+        coord.contactShadow?.setShadows(rect.map { r in glows.filter { Self.over(SIMD2($0.posRadius.x, $0.posRadius.z), r) } } ?? glows,
+                                        device: dev)
+        coord.collisionRings?.setSegments(coord.collisionRingSegs.filter { stage == nil || $0.key == stage }
+                                            .sorted { $0.key < $1.key }.flatMap(\.value), device: dev)
     }
     @MainActor static func ambientLinks(_ coord: Coordinator, show: Bool, hidden: Set<LinkKind>) -> [LineSeg] {
         guard show else { return [] }
@@ -766,7 +804,7 @@ struct BoardViewport: NSViewRepresentable {
         let shellSig = shells.sorted(by: { $0.key < $1.key }).map { "\($0.key):\($0.value.building):\($0.value.shape.rawValue):\(Int($0.value.scale * 100)):\(Int($0.value.color.x * 255)),\(Int($0.value.color.y * 255)),\(Int($0.value.color.z * 255))" }.joined(separator: ",")
         let platSig = platforms.map { "\($0.id):\($0.collapsed):\($0.shape.rawValue):\(Int($0.scale * 100)):\(Int($0.color.x * 255)),\(Int($0.color.y * 255)),\(Int($0.color.z * 255)):\(Int($0.minX)):\(Int($0.maxX)):\(Int($0.minZ)):\(Int($0.maxZ))" }.joined(separator: ",")
         let sig = groups.map { "\($0.id):\($0.color):\($0.memberIDs.sorted().joined(separator: ","))" }
-            .joined(separator: ";") + "#\(version)#\(shellSig)#\(platSig)"
+            .joined(separator: ";") + "#\(version)#\(shellSig)#\(platSig)#" + Self.stageSig(Self.stageRect(coord))
         if coord.appliedGroupsSig == sig { return }
         coord.appliedGroupsSig = sig
         var owned: [(owner: String, seg: LineSeg)] = []
@@ -804,6 +842,9 @@ struct BoardViewport: NSViewRepresentable {
                     owned += Self.ring(center: SIMD3(g.center.x, g.center.y + 0.04, g.center.z), radius: radius, color: col).map { (key, $0) }
                 }
             }
+        }
+        if let stage = Self.stageRect(coord) {   // dissected: an outline over a folded-away island would hang in the air
+            owned = owned.filter { Self.over(SIMD2($0.seg.a.x, $0.seg.a.z), stage) && Self.over(SIMD2($0.seg.b.x, $0.seg.b.z), stage) }
         }
         coord.currentGroupEdges = owned
         if let dev = coord.device { coord.groupEdges?.setSegments(owned.map(\.seg), device: dev) }
@@ -1437,12 +1478,21 @@ struct BoardViewport: NSViewRepresentable {
         }
     }
 
+    /// The decals as painted now: the package names (not while a walk-through folds the packages, C3) and the spray
+    /// tags — only the stage's while an island is dissected.
+    @MainActor static func composedDecals(_ coord: Coordinator) -> [DecalPass.Decal] {
+        let spotlit = AppModel.shared.foldsOtherIslands
+        let all = (spotlit ? coord.packageDecals.filter { !$0.underground } : coord.packageDecals) + coord.sprayDecals
+        return staged(all, stage: AppModel.shared.dissectedIsland, rect: stageRect(coord))
+    }
+
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
     // current board's file faces, with textures from the cache.
     private func rebuildDecals(_ coord: Coordinator) {
         // Under a walk-through's spotlight the packages fold away (C3) — and their names with them.
         let spotlit = AppModel.shared.foldsOtherIslands
         let sig = sprays.map { "\($0.key)=\($0.value.text)/\($0.value.colorIndex)" }.sorted().joined(separator: ";") + (spotlit ? "|spot" : "")
+            + "|" + (AppModel.shared.dissectedIsland ?? "") + "|" + Self.stageSig(Self.stageRect(coord))
         if coord.appliedSpraysSig == sig { return }
         coord.appliedSpraysSig = sig
 
@@ -1456,7 +1506,7 @@ struct BoardViewport: NSViewRepresentable {
             sprayDecals.append(DecalPass.Decal(model: model, texture: tex))
         }
         coord.sprayDecals = sprayDecals
-        let decals = (spotlit ? coord.packageDecals.filter { !$0.underground } : coord.packageDecals) + sprayDecals
+        let decals = Self.composedDecals(coord)
         coord.decalPass?.setDecals(decals)
         coord.currentDecals = decals   // cached so a live plate drag can rubber-band the captions
     }
@@ -1754,14 +1804,15 @@ struct BoardViewport: NSViewRepresentable {
         coord.appliedFlowSig = ""
         rebuildFlow(coord)
         // Placed islands that collide are allowed, but never silent (C2): an amber ring round each, on its plate.
-        if let dev = coord.device {
-            let hit = Set(AppModel.shared.placedCollisions().flatMap { [$0.a, $0.b] })
-            coord.collisionRings?.setSegments(hit.sorted().flatMap { key -> [LineSeg] in
-                guard let c = board.plateCenters[key] else { return [] }
-                let r = board.plateBounds[key].map { max($0.w, $0.d) / 2 } ?? 4
-                return Self.ring(center: SIMD3(c.x, c.y - 1.2, c.z), radius: r + BoardScene.platePad + 0.4, color: SIMD3<Float>(1.0, 0.62, 0.12))
-            }, device: dev)
-        }
+        // Kept per island: while one is dissected only its own ring shows (`rebuildStageOverlays` pushes them).
+        let hit = Set(AppModel.shared.placedCollisions().flatMap { [$0.a, $0.b] })
+        coord.collisionRingSegs = Dictionary(uniqueKeysWithValues: hit.compactMap { key -> (String, [LineSeg])? in
+            guard let c = board.plateCenters[key] else { return nil }
+            let r = board.plateBounds[key].map { max($0.w, $0.d) / 2 } ?? 4
+            return (key, Self.ring(center: SIMD3(c.x, c.y - 1.2, c.z), radius: r + BoardScene.platePad + 0.4, color: SIMD3<Float>(1.0, 0.62, 0.12)))
+        })
+        coord.appliedStageSig = nil   // the stage's overlays again, against this board
+        rebuildStageOverlays(coord)
         AppModel.shared.livePlateDragCenter = nil   // rebuild landed → focusPoint(id) is now the moved position; the card hands off from the held drag-centre to it with no jump
         // The board a walk-through step shows is in: frame the step now, against it (X-4) — next turn, outside the update.
         AppModel.shared.boardAppliedVersion = coord.appliedVersion
@@ -1880,6 +1931,8 @@ struct BoardViewport: NSViewRepresentable {
         var appliedGroupsSig: String?
         var segmentsByKind: [LinkKind: [LineSeg]] = [:]
         var appliedLinkSig: String?
+        var appliedStageSig: String?                  // the stage's overlays (dissect) as last pushed
+        var collisionRingSegs: [String: [LineSeg]] = [:]   // amber rings of colliding placed islands, by island
         var appliedSpraysSig: String?
         var appliedVersion = -1
         var buildingVersion = -1            // version whose BoardScene.build is running off-main (-1 = none)
