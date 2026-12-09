@@ -717,7 +717,7 @@ enum BoardScene {
             // only one plate is ever active during a drag, and plates are spatially separated.)
             let a = plate(seg.a.x, seg.a.z).map { plateRidePoint($0.R, seg.a) } ?? seg.a
             let b = plate(seg.b.x, seg.b.z).map { plateRidePoint($0.R, seg.b) } ?? seg.b
-            return LineSeg(a: a, b: b, color: seg.color)
+            return LineSeg(a: a, b: b, color: seg.color, joinsNext: seg.joinsNext)
         }
         for i in s.segments.indices { s.segments[i] = rotSeg(s.segments[i]) }
         for key in s.linksBySelectable.keys { s.linksBySelectable[key] = s.linksBySelectable[key]?.map(rotSeg) }
@@ -1637,12 +1637,14 @@ enum BoardScene {
                 let aa = a + off, bb = b + off
                 let ctrl = (aa + bb) * 0.5 + ctrlLift
                 var prev = aa
+                var strand: [LineSeg] = []
                 for sIdx in 1...steps {                  // quadratic bezier arc over the gap
                     let t = Float(sIdx) / Float(steps), omt = 1 - Float(sIdx) / Float(steps)
                     let p = omt * omt * aa + 2 * omt * t * ctrl + t * t * bb
-                    segments.append(LineSeg(a: prev, b: p, color: strandColor))
+                    strand.append(LineSeg(a: prev, b: p, color: strandColor))
                     prev = p
                 }
+                segments.append(contentsOf: strand.joined())
             }
         }
     }
@@ -1666,16 +1668,14 @@ enum BoardScene {
             let dim = c * 0.5
             let hot = (c * 0.72 + SIMD3<Float>(1, 1, 1) * 0.28) * 1.5   // HDR whitened tip — bright but won't bloom into a sun
             let n = 10                                                  // smoother beam
-            for i in 0..<n {
+            let beam = (0..<n).map { i -> LineSeg in
                 let t0 = Float(i) / Float(n), t1 = Float(i + 1) / Float(n)
-                let a = from + (end - from) * t0
-                let b = from + (end - from) * t1
-                let seg = LineSeg(a: a, b: b, color: dim + (hot - dim) * ((t0 + t1) * 0.5))
-                segments.append(seg)
-                // A beam belongs to BOTH ends: it glows when its channel OR its file/function is selected.
-                linksBySelectable["ch:\(channel.rawValue)", default: []].append(seg)
-                linksBySelectable[key, default: []].append(seg)
-            }
+                return LineSeg(a: from + (end - from) * t0, b: from + (end - from) * t1, color: dim + (hot - dim) * ((t0 + t1) * 0.5))
+            }.joined()
+            segments.append(contentsOf: beam)
+            // A beam belongs to BOTH ends: it glows when its channel OR its file/function is selected.
+            linksBySelectable["ch:\(channel.rawValue)", default: []].append(contentsOf: beam)
+            linksBySelectable[key, default: []].append(contentsOf: beam)
         }
         // Shared file/function beam dispatch — the only difference between the per-plate + global branches is
         // where a (module, channel) pair's anchor lives, resolved by `anchorFor`.
@@ -1821,7 +1821,7 @@ enum BoardScene {
             let t = (Float(i) + 0.5) / Float(steps)
             segs.append(LineSeg(a: pts[i], b: pts[i + 1], color: from + (to - from) * t))
         }
-        return segs
+        return segs.joined()
     }
 
     // A cross-plate flow routed via a common floor: drop straight down from `a`, travel the floor as a
@@ -1833,6 +1833,7 @@ enum BoardScene {
         var segs: [LineSeg] = [LineSeg(a: a, b: aFloor, color: from)]
         segs.append(contentsOf: arc(aFloor, bFloor, from: from, to: to))
         segs.append(LineSeg(a: bFloor, b: b, color: to))
+        segs = segs.joined()   // down, across, up: one line
         return segs
     }
 }

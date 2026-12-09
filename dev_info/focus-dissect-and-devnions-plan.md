@@ -216,3 +216,30 @@ The user asked: when we dissect and explode a slab, can the other slabs stop bei
   - back at the world: 543,485 both times.
 - Live GPU ms aren't comparable across runs: another Verbinal (a Debug build from Xcode) shared the GPU during this one.
 - Captures (before/after) and the run: `qa_reports/2026-12-09-offstage/`.
+
+### Follow-up 2 (same day) — every connection, and the architects' size
+
+The user saw strings trailing a dissected island when moving it, asked whether every connection had been considered, and
+asked for Blueprint devnions in the code layer's proportion and one devnion icon for both layers.
+
+**Not every connection had been considered.**
+- The live drag re-took ALL links and ground shadows when it began, so the world's links rode back in, stretched.
+- A selected file's beams were never limited to the stage.
+- Drag snapping lined up with islands no longer drawn.
+- And clipping a link piece by piece left the near half of every link to a folded island hanging over the stage.
+
+**Fixed by rule, not by producer.**
+- Every line overlay that is plain geometry clips itself to the stage (`EdgePass.clip`, set in one place, `rebuildStageOverlays`): links, selection beams, cycle cages, walk-through arcs and beads, district and selection outlines, drag guides.
+- A live drag of the stage clips to where it was ∪ where it is (`GroundRect.carried`), so its own lines ride along.
+- A link is judged WHOLE: `LineSeg.joinsNext` marks the pieces of one line. The arc, floor-routed, strand, beam and walk-through producers set it; ride, rotation and dimming keep it.
+- Owned overlays (collision rings, slab outlines, painted names) go by their island's key.
+- Ground shadows come from one `stagedGlows`, the drag's included.
+- Snapping sees only the stage.
+- Checked on Chromium: the dissected island moved with a file selected. The before/after captures are `chromium-moved-dissected-{before,after}.jpg`.
+
+**Architects.**
+- They stood on TOP of each part's hologram. The ghost's pick runs from its base up, and the walk table read its top. Now they stand at the foot.
+- They were developer-sized (1.7) beside ~10-high holograms. Now they are `PeopleSystem.partShare` (0.6) of the median part, as a developer comes to about half of the buildings the eye reads. Matched by eye on side-by-side renders (`architect-at-a-part.jpg`, `developer-among-buildings.jpg`).
+- Their stride, arrival radius and stand-off scale with them.
+- The bottom-right toggle shows the developer on every layer. Its tooltip still says who walks (architects on the Blueprint layer). The 3D figures stay distinct.
+

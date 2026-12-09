@@ -523,8 +523,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// the spotlight is all the way up the cull leaves it out of every list (`GPUCullParams.offStage`).
     static let offStageBit: UInt32 = 0x1000
     private var offStage: Set<Int> = []   // pick indices on another island than the dissected one
-    /// The dissected island's picks, as a box (XZ min, max) — where devnions may walk while it is the stage.
-    private(set) var stageBox: (min: SIMD2<Float>, max: SIMD2<Float>)?
+    /// The dissected island's picks, as a ground rect — where devnions walk and what overlays clip to while it is the stage.
+    private(set) var stageBox: GroundRect?
     /// Whether the world off the stage is folded all the way, so the cull drops it (its instances cost nothing).
     var offStageCulled: Bool { !offStage.isEmpty && spotAmount >= 1 }
     /// How many picks are off the stage now (tests, the MCP scene report).
@@ -537,7 +537,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func applySpotlight() {
         // While fading out, keep the marks so the fade is visible; they clear when the amount reaches 0 (advance).
         var next = Set<Int>(), fold = Set<Int>(), away = Set<Int>()
-        var box: (min: SIMD2<Float>, max: SIMD2<Float>)?
+        var box: GroundRect?
         if let files = spotlight {
             for (i, e) in picks.enumerated() where Self.isOutside(e.target, of: files) { next.insert(i) }
             var lit = Set<String>()   // the step's islands: those holding its files
@@ -558,7 +558,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 lo = simd_min(lo, SIMD2(e.mn.x, e.mn.z)); hi = simd_max(hi, SIMD2(e.mx.x, e.mx.z))
                 if !Self.onStage(e.target, district: isolatedDistrict) { next.insert(i) }   // a sibling district recedes
             }
-            if lo.x <= hi.x { box = (lo, hi) }
+            if lo.x <= hi.x { box = GroundRect(min: lo, max: hi) }
         } else if spotAmount > 0.001 {
             next = spotOut; fold = folded; away = offStage   // fading back: keep the marks so the unfold shows
         }

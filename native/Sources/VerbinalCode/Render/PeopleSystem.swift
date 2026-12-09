@@ -35,6 +35,7 @@ final class PeopleSystem {
         var gait: Float = 0
         var lastTick: CFTimeInterval = 0
         var architect = false                  // the Blueprint layer's devnion: pointer stick, stands on a part pointing
+        var size: Float = PeopleSystem.developerHeight   // how tall it stands (world units): a developer's, or an architect's to its parts
     }
 
     private let vertexBuffer: MTLBuffer
@@ -76,7 +77,7 @@ final class PeopleSystem {
     /// World height of a rest-pose minifig. File boxes start at `Glossary.minFileHeight` (1.4); at 0.45 they
     /// vanished from orbit. 1.7 reads as a chunky minifig among the smallest buildings, still dwarfed by
     /// the 8u max files.
-    private let figureHeight: Float = 1.7
+    private let figureHeight: Float = PeopleSystem.developerHeight
     private let walkSpeed: Float = 2.4              // world units / sec — motion is what the eye catches
     private let arriveRadius: Float = 0.85
 
@@ -116,6 +117,8 @@ final class PeopleSystem {
         /// The plan's parts (blueprint slabs) — where architects stand and point. `module` is the part's container
         /// (its foundation platform), so they walk across a platform and hop only between platforms.
         var parts = Table()
+        /// How tall an architect stands: to the plan's parts as a developer stands to the code's buildings.
+        var architectHeight: Float = PeopleSystem.developerHeight
         struct Table: Sendable {
             var centers: [SIMD2<Float>] = []
             var half: [Float] = []
@@ -151,25 +154,50 @@ final class PeopleSystem {
             t.module.append(own.flatMap { board.plateBounds[$0] != nil ? $0 : nil } ?? island(c))
         }
         let containers = plates.filter { $0.key.hasPrefix("container:") }
+        var tall: [Float] = []
         for p in board.picks {
             guard case .base(let id) = p.target, BlueprintProjection.nodeID(ofSlab: id) != nil else { continue }
             let c = SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5)
             let home = containers.first { c.x >= $0.rect.x && c.x <= $0.rect.x + $0.rect.w && c.y >= $0.rect.z && c.y <= $0.rect.z + $0.rect.d }
+            let h = p.mx.y - p.mn.y
             t.parts.centers.append(c)
             t.parts.half.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
-            t.parts.y.append(p.mx.y - 0.12)        // the part's slab top (its pick spans −0.02…+0.12 about it)
+            // Where its feet go: a part's ghost (the Blueprint layer) picks from its base up — stand at the base, not on
+            // top of the hologram; a slab's pick spans −0.02…+0.12 about its top face.
+            t.parts.y.append(h > 0.5 ? p.mn.y : p.mx.y - 0.12)
             t.parts.module.append(home?.key ?? id)
+            if h > 0.5 { tall.append(h) }
         }
+        t.architectHeight = architectHeight(partHeights: tall)
         return t
+    }
+
+    /// A developer is this tall (world units): a chunky minifig among the smallest buildings (`Glossary.minFileHeight`
+    /// 1.4), dwarfed by the tallest (8).
+    nonisolated static let developerHeight: Float = 1.7
+    /// How much of a part's height an architect stands. Beside the code, a developer comes to about half of the
+    /// buildings the eye reads (the skyline is 2–4 high; most files sit on the 1.4 floor), so an architect comes to about
+    /// half of its part — a part's hologram is ~10 high, six developers tall, and a developer-sized architect beside it
+    /// was a speck. Matched by eye, side by side (`ArchitectScaleTests` writes both renders).
+    nonisolated static let partShare: Float = 0.6
+    /// An architect stands to the plan's parts as a developer to the code's buildings: `partShare` of a typical part's
+    /// height (the median ghost). Never smaller than a developer; never taller than a tall part's share.
+    nonisolated static func architectHeight(partHeights: [Float]) -> Float {
+        guard !partHeights.isEmpty else { return developerHeight }
+        let median = partHeights.sorted()[partHeights.count / 2]
+        return min(max(median * partShare, developerHeight), 16)
     }
 
     func setBoardTargets(_ board: BuiltBoard) { setBoardTargets(Self.targets(of: board)) }
     func setBoardTargets(_ t: BoardTargets) {
         boardTargets = t.centers; boardHalf = t.half; boardY = t.y; boardModule = t.module
         parts = t.parts
+        architectHeight = t.architectHeight
+        for i in people.indices where people[i].architect { people[i].size = architectHeight }   // the plan changed size
         restage()
     }
     private var parts = BoardTargets.Table()
+    private(set) var architectHeight: Float = PeopleSystem.developerHeight
 
     /// Switch who walks: architects on the plan's parts (Blueprint layer) or developers on the code. The walkers on
     /// the board leave and the right kind comes on (the next `setWanderers`).
@@ -192,20 +220,17 @@ final class PeopleSystem {
     /// Dissect: the rest of the world isn't drawn, so a devnion there would walk on air. While `key` is the stage,
     /// developers walk only on that island, architects only on the plan's parts inside `box` (theirs are keyed by
     /// platform, not island); those elsewhere leave. nil: the whole board again.
-    func setStage(_ key: String?, box: (min: SIMD2<Float>, max: SIMD2<Float>)?) {
+    func setStage(_ key: String?, box: GroundRect?) {
         let box = key == nil ? nil : box
-        guard key != stageKey || box?.min != stageBox?.min || box?.max != stageBox?.max else { return }
+        guard key != stageKey || box != stageBox else { return }
         stageKey = key; stageBox = box
         restage()
     }
     private var stageKey: String?
-    private var stageBox: (min: SIMD2<Float>, max: SIMD2<Float>)?
+    private var stageBox: GroundRect?
     private var stagedTable: BoardTargets.Table?   // nil: no stage — the full table
 
-    private func inStage(_ c: SIMD2<Float>) -> Bool {
-        guard let b = stageBox else { return false }
-        return c.x >= b.min.x && c.x <= b.max.x && c.y >= b.min.y && c.y <= b.max.y
-    }
+    private func inStage(_ c: SIMD2<Float>) -> Bool { stageBox?.contains(c) ?? false }
     private func onStage(module: String, at c: SIMD2<Float>, architect: Bool) -> Bool {
         guard let key = stageKey else { return true }
         return architect ? inStage(c) : module == key
@@ -312,6 +337,7 @@ final class PeopleSystem {
                        birth: now, phase: seed * 6.0, lifetime: 1e7, seed: seed,
                        module: t.module.isEmpty ? "" : t.module[si], lastTick: now)
         w.architect = architectMode
+        w.size = architectMode ? architectHeight : figureHeight
         if let t = target { retarget(&w, to: t.c, half: t.half, y: t.y, module: t.module, now: now, dwell: 6) }
         else { pickNextTarget(&w, now: now) }
         people.append(w)
@@ -335,7 +361,7 @@ final class PeopleSystem {
         let seed = Float.random(in: 0..<1, using: &rng)
         // A developer stands street-side by a file box; an architect stands ON the part's slab, near its rim, so it
         // points at the part with its stick (and doesn't stand in mid-air beside a floating slab).
-        let (stand, _) = w.architect ? standOn(part: boxCenter, half: half, seed: seed)
+        let (stand, _) = w.architect ? standOn(part: boxCenter, half: half, size: w.size, seed: seed)
                                      : standSpot(beside: boxCenter, half: half, seed: seed)
         if module != w.module {
             // Another island: HOP — fade out here, appear beside the box there (the birth fade replays). Walking
@@ -363,17 +389,18 @@ final class PeopleSystem {
             w.groundY += (w.targetY - w.groundY) * min(1, dt * 2.5)   // ease feet onto the target plate's surface
             let to = w.target - w.pos
             let dist = simd_length(to)
-            if dist < arriveRadius {
+            let stride = w.size / figureHeight   // a bigger figure takes bigger steps: the same gait, to scale
+            if dist < arriveRadius * stride {
                 w.state = .inspecting
                 w.groundY = w.targetY                                 // settle exactly on the plate
                 w.dwellUntil = max(w.dwellUntil, now + 2.0)
                 let look = w.lookAt - w.pos
                 if simd_length(look) > 0.001 { w.yaw = atan2(look.x, look.y) }   // face the box
             } else {
-                let step = to / dist * (walkSpeed * dt)
+                let step = to / dist * (walkSpeed * stride * dt)
                 w.pos += step
                 w.yaw = atan2(step.x, step.y)             // face movement
-                w.walkPhase += simd_length(step) * 16.0   // step cadence ∝ distance
+                w.walkPhase += simd_length(step) * 16.0 / stride   // step cadence ∝ distance, in its own strides
             }
         case .inspecting:
             w.gait += (0.0 - w.gait) * min(1, dt * 6)
@@ -389,7 +416,6 @@ final class PeopleSystem {
         // Write straight into the shared ring buffer — no per-frame throwaway array/closure (this runs at
         // 60 Hz whenever any devnion exists). Mirrors writeUniforms.
         let dst = buf.contents().bindMemory(to: PersonInstance.self, capacity: maxPeople)
-        let scale = scaleMatrix(SIMD3(repeating: figureHeight))
         // Developers first, then architects: each run draws with its own mesh.
         var k = 0
         for pass in [false, true] {
@@ -397,7 +423,7 @@ final class PeopleSystem {
             for p in people.prefix(n) where p.architect == pass {
                 let t = translationMatrix(SIMD3(p.pos.x, p.groundY, p.pos.y))   // stand ON the plate, not the y=0 void
                 let r = Self.rotationY(p.yaw)
-                dst[k] = PersonInstance(model: t * r * scale, skin: p.skin, cloth: p.cloth, glow: p.glow,
+                dst[k] = PersonInstance(model: t * r * scaleMatrix(SIMD3(repeating: p.size)), skin: p.skin, cloth: p.cloth, glow: p.glow,
                                         age: Float(now - p.birth), phase: p.phase, lifetime: p.lifetime, seed: p.seed,
                                         gait: p.gait, walkPhase: p.walkPhase, kind: p.architect ? 1 : 0)
                 k += 1
@@ -451,6 +477,7 @@ final class PeopleSystem {
         guard people.indices.contains(i) else { return SIMD3(0, 0, 1) }
         let m = Self.rotationY(people[i].yaw) * SIMD4<Float>(0, 0, 1, 0); return simd_normalize(SIMD3(m.x, m.y, m.z))
     }
+    func spawnedSize(_ i: Int) -> Float { people.indices.contains(i) ? people[i].size : 0 }
     func spawnedPhase(_ i: Int) -> Float { people.indices.contains(i) ? people[i].phase : 0 }
     var walkerCountForTest: Int { walkerCount }
     var architectCountForTest: Int { people.lazy.filter(\.architect).count }
@@ -467,6 +494,7 @@ final class PeopleSystem {
                        skin: Self.skins[0], cloth: Self.cloths[0], glow: Self.glows[0],
                        birth: now, phase: 0.3, lifetime: 5.0, seed: 0.5)
         p.gait = gait; p.walkPhase = walkPhase; p.architect = architect
+        p.size = architect ? architectHeight : figureHeight
         people = [p]
     }
 
@@ -485,9 +513,10 @@ final class PeopleSystem {
     }
 
     /// A spot on a part's slab, inside its rim (≈ 70% out from the middle), and the yaw to face the middle.
-    private func standOn(part center: SIMD2<Float>, half: Float, seed: Float) -> (SIMD2<Float>, Float) {
+    /// On the part's base near its rim (not in mid-air beside a floating part), facing it to point.
+    private func standOn(part center: SIMD2<Float>, half: Float, size: Float, seed: Float) -> (SIMD2<Float>, Float) {
         let ang = seed * 2 * .pi
-        let stand = center + SIMD2(sin(ang), cos(ang)) * max(half * 0.70, 0.6)
+        let stand = center + SIMD2(sin(ang), cos(ang)) * max(half * 0.85, size * 0.35)
         let toPart = center - stand
         return (stand, atan2(toPart.x, toPart.y))
     }

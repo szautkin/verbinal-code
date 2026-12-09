@@ -14,6 +14,26 @@ func projectWorldToScreen(_ world: SIMD3<Float>, viewProjection vp: simd_float4x
     return CGPoint(x: x, y: y)
 }
 
+/// A rectangle on the ground (x, z). While an island is dissected it is the stage's footprint: what devnions walk on and
+/// what every overlay clips to, so nothing is drawn over the world that folded away.
+struct GroundRect: Equatable, Sendable {
+    var min: SIMD2<Float>
+    var max: SIMD2<Float>
+    func contains(_ p: SIMD2<Float>, slack: Float = 0) -> Bool {
+        p.x >= min.x - slack && p.x <= max.x + slack && p.y >= min.y - slack && p.y <= max.y + slack
+    }
+    func contains(_ p: SIMD3<Float>, slack: Float = 0) -> Bool { contains(SIMD2(p.x, p.z), slack: slack) }
+    /// Where the rect is after `xf` moves (and turns) it: the box round its four corners, carried.
+    func carried(by xf: simd_float4x4) -> GroundRect {
+        var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        for c in [min, max, SIMD2(min.x, max.y), SIMD2(max.x, min.y)] {
+            let p = xf * SIMD4<Float>(c.x, 0, c.y, 1)
+            lo = simd_min(lo, SIMD2(p.x, p.z)); hi = simd_max(hi, SIMD2(p.x, p.z))
+        }
+        return GroundRect(min: lo, max: hi)
+    }
+}
+
 // Right-handed matrix helpers with Metal's clip space (depth 0...1, y up).
 
 func translationMatrix(_ t: SIMD3<Float>) -> simd_float4x4 {

@@ -426,8 +426,9 @@ private struct RenderDetailButtons: View {
     }
 }
 
-/// The devnion toggle: one of our little developers, lit while they walk the board. On the Blueprint layer the figure is
-/// the architect with the pointer stick — the devnions that layer gets.
+/// The devnion toggle: one of our little developers, lit while they walk the board. One control, one icon on every layer
+/// (it always means "the devnions"); the tooltip says who walks this layer — on the Blueprint layer, the architects
+/// with their pointer sticks.
 private struct DevnionToggle: View {
     @ObservedObject var model: AppModel
 
@@ -436,12 +437,12 @@ private struct DevnionToggle: View {
         let presenter = model.blueprintLayer == .blueprint && model.blueprint != nil
         let who = presenter ? "Architects point at the plan" : "Little developers walk the code"
         ViewportStripButton(height: 28, active: on) { model.setShowPeople(!on) } label: {
-            DevnionIcon(presenter: presenter)
+            DevnionIcon()
                 .foregroundStyle(on ? Color.cyan : Color.white.opacity(0.55))
                 .frame(width: 15, height: 15)
         }
         .help(on ? "\(who) — on (click to send them home)" : "\(who) — off (click to let them in)")
-        .accessibilityLabel(presenter ? "Architects" : "Little developers")
+        .accessibilityLabel("Little developers")
         .accessibilityValue(on ? "on" : "off")
         .accessibilityAddTraits(on ? .isSelected : [])
         .pointable("board.people")
@@ -449,41 +450,29 @@ private struct DevnionToggle: View {
 }
 
 /// Our little developer, drawn (SF Symbols has no minifig): the boxy head with its glasses, the hoodie, two stubby legs
-/// and an open laptop held at the chest — or, for the Blueprint layer, the architect: a cap, and an arm raised with a stick.
+/// and an open laptop held at the chest.
 struct DevnionIcon: View {
-    let presenter: Bool
-    var body: some View { DevnionShape(presenter: presenter).fill() }
+    var body: some View { DevnionShape().fill() }
 }
 
 /// One path: the figure's pieces united, the details (glasses, the laptop's screen edge) cut out of it.
 struct DevnionShape: Shape {
-    let presenter: Bool
-
     func path(in rect: CGRect) -> Path {
         func r(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> CGRect {
             CGRect(x: rect.minX + x0 * rect.width, y: rect.minY + y0 * rect.height,
                    width: (x1 - x0) * rect.width, height: (y1 - y0) * rect.height)
         }
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height) }
         let k = min(rect.width, rect.height)
         func rounded(_ c: CGRect, _ rad: CGFloat) -> Path { Path(roundedRect: c, cornerRadius: rad * k) }
-        let top: CGFloat = presenter ? 0.10 : 0.04
+        let top: CGFloat = 0.04
         var body = rounded(r(0.30, top, 0.70, top + 0.34), 0.07)                       // head
             .union(rounded(r(0.22, 0.44, 0.78, 0.80), 0.06))                            // hoodie
             .union(Path(r(0.28, 0.80, 0.46, 1.0))).union(Path(r(0.54, 0.80, 0.72, 1.0)))   // legs
         var cut = Path(r(0.34, top + 0.13, 0.66, top + 0.19))                            // the glasses band
-        if presenter {
-            body = body.union(rounded(r(0.28, 0.02, 0.72, 0.13), 0.05)).union(Path(r(0.20, 0.10, 0.82, 0.14)))   // cap + brim
-            var arm = Path(); arm.move(to: pt(0.70, 0.48)); arm.addLine(to: pt(0.89, 0.31))
-            var stick = Path(); stick.move(to: pt(0.87, 0.33)); stick.addLine(to: pt(0.99, 0.01))
-            body = body.union(arm.strokedPath(StrokeStyle(lineWidth: 0.11 * k, lineCap: .round)))
-                       .union(stick.strokedPath(StrokeStyle(lineWidth: 0.065 * k, lineCap: .round)))
-        } else {
-            // The open laptop: its screen inset into the hoodie (a cut edge around it) over a keyboard wider than the dev.
-            body = body.union(rounded(r(0.12, 0.70, 0.88, 0.77), 0.025))
-            cut = cut.union(Path(r(0.27, 0.49, 0.73, 0.70)).subtracting(Path(r(0.31, 0.53, 0.69, 0.66))))
-            cut = cut.union(Path(r(0.12, 0.665, 0.88, 0.70)))   // the hinge gap between screen and keyboard
-        }
+        // The open laptop: its screen inset into the hoodie (a cut edge around it) over a keyboard wider than the dev.
+        body = body.union(rounded(r(0.12, 0.70, 0.88, 0.77), 0.025))
+        cut = cut.union(Path(r(0.27, 0.49, 0.73, 0.70)).subtracting(Path(r(0.31, 0.53, 0.69, 0.66))))
+        cut = cut.union(Path(r(0.12, 0.665, 0.88, 0.70)))   // the hinge gap between screen and keyboard
         return body.subtracting(cut)
     }
 }

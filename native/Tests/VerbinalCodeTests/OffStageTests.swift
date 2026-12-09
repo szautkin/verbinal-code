@@ -110,7 +110,7 @@ final class OffStageOverlayTests: XCTestCase {
         func at(_ x: Float, _ z: Float, owner: String? = nil) -> DecalPass.Decal {
             DecalPass.Decal(model: translationMatrix(SIMD3(x, 0, z)), texture: tex, owner: owner)
         }
-        let rect: BoardViewport.StageRect = (SIMD2(0, 0), SIMD2(10, 10))
+        let rect = GroundRect(min: SIMD2(0, 0), max: SIMD2(10, 10))
         let all = [at(5, 5), at(50, 5), at(30, 30, owner: "base:a"), at(5, 5, owner: "base:b")]
         let kept = BoardViewport.staged(all, stage: "base:a", rect: rect)
         XCTAssertEqual(kept.count, 2, "the spray on the stage and the stage's own atlas label (on the water beside it)")
@@ -119,10 +119,106 @@ final class OffStageOverlayTests: XCTestCase {
         XCTAssertEqual(BoardViewport.staged(all, stage: nil, rect: nil).count, 4, "no stage: the world's")
     }
 
-    func testOverTheStageHasAUnitOfSlack() {
-        let r: BoardViewport.StageRect = (SIMD2(0, 0), SIMD2(10, 10))
-        XCTAssertTrue(BoardViewport.over(SIMD2(10.5, -0.5), r))
-        XCTAssertFalse(BoardViewport.over(SIMD2(12, 5), r))
+    func testAGroundRectHasSlackAndRidesAMove() {
+        let r = GroundRect(min: SIMD2(0, 0), max: SIMD2(10, 10))
+        XCTAssertTrue(r.contains(SIMD2<Float>(10.5, -0.5), slack: 1))
+        XCTAssertFalse(r.contains(SIMD2<Float>(12, 5), slack: 1))
+        XCTAssertTrue(r.contains(SIMD3<Float>(5, 40, 5)), "height doesn't matter: a beam up to the stage's sky is over it")
+        let moved = r.carried(by: translationMatrix(SIMD3(30, 2, -5)))
+        XCTAssertEqual(moved, GroundRect(min: SIMD2(30, -5), max: SIMD2(40, 5)))
+        let turned = r.carried(by: plateTransform(delta: .zero, rotation: simd_quatf(angle: .pi / 4, axis: SIMD3(0, 1, 0)),
+                                                  center: SIMD3(5, 0, 5)))
+        XCTAssertGreaterThan(turned.max.x - turned.min.x, 14, "turned 45°: the box round its corners is wider")
+    }
+
+    /// Every line overlay clips itself: a link out to a folded-away island goes, whoever made it (the steady board, a
+    /// live drag's rubber-band, a selection's beams), and dragging the stage keeps its own lines while they ride.
+    func testALinePassDrawsOnlyWhatLiesOverTheStage() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let pass = try EdgePass(device: device, colorFormat: RenderConfig.hdrFormat, depthFormat: RenderConfig.depthFormat)
+        let stage = GroundRect(min: SIMD2(0, 0), max: SIMD2(10, 10))
+        let inside = LineSeg(a: SIMD3(2, 1, 2), b: SIMD3(8, 30, 8), color: .one)       // a file to the stage's own sky
+        let out = LineSeg(a: SIMD3(5, 1, 5), b: SIMD3(80, 1, 5), color: .one)          // to an island that folded away
+        let away = LineSeg(a: SIMD3(70, 1, 0), b: SIMD3(90, 1, 0), color: .one)        // between two islands off the stage
+        pass.setSegments([inside, out, away], device: device)
+        XCTAssertEqual(pass.shown.count, 3, "no stage: the world's")
+        pass.setClip([stage], device: device)
+        XCTAssertEqual(pass.shown.count, 1, "dissected: only the line over the stage")
+        XCTAssertEqual(pass.shown.first?.b, inside.b)
+
+        // A live drag of the stage 30 to the right: its lines ride, the clip is where it was and where it is.
+        let xf = translationMatrix(SIMD3(30, 0, 0))
+        func ride(_ p: SIMD3<Float>) -> SIMD3<Float> { stage.contains(p, slack: 1) ? p + SIMD3(30, 0, 0) : p }
+        pass.setClip([stage, stage.carried(by: xf)], device: device, redraw: false)
+        XCTAssertEqual(pass.shown.count, 1, "the clip waits for the drag's own redraw")
+        pass.setSegments([inside, out, away].map { LineSeg(a: ride($0.a), b: ride($0.b), color: $0.color) }, device: device)
+        XCTAssertEqual(pass.shown.count, 1, "the stage's line rides along; the stretched one out to the world does not show")
+        XCTAssertEqual(pass.shown.first?.a.x ?? 0, 32, accuracy: 0.001)
+
+        pass.setClip([], device: device)
+        XCTAssertEqual(pass.shown.count, 3, "stepping out: every line again, from what was given")
+    }
+}
+
+/// A link is a dozen pieces: the clip keeps or drops it WHOLE. Clipping piece by piece left the near half of every link
+/// out to a folded-away island hanging over the stage — the "strings" seen moving a dissected island on Chromium.
+final class WholeLineClipTests: XCTestCase {
+    private func arc(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> [LineSeg] {
+        let pts = (0...12).map { i -> SIMD3<Float> in let t = Float(i) / 12; return a + (b - a) * t + SIMD3(0, 4 * t * (1 - t), 0) }
+        return zip(pts, pts.dropFirst()).map { LineSeg(a: $0, b: $1, color: .one) }.joined()
+    }
+
+    func testALinkOutToAFoldedIslandGoesWholeAndOneOnTheStageStaysWhole() {
+        let stage = [GroundRect(min: SIMD2(0, 0), max: SIMD2(10, 10))]
+        let out = arc(SIMD3(5, 1, 5), SIMD3(60, 1, 5))     // its first pieces lie over the stage
+        let home = arc(SIMD3(1, 1, 1), SIMD3(9, 1, 9))
+        let tick = LineSeg(a: SIMD3(2, 0, 2), b: SIMD3(2, 1, 2), color: .one)   // a piece on its own
+        XCTAssertTrue(out.dropLast().allSatisfy(\.joinsNext) && !out.last!.joinsNext)
+        XCTAssertGreaterThan(out.filter { stage[0].contains($0.a, slack: 1) && stage[0].contains($0.b, slack: 1) }.count, 0,
+                             "piece by piece, the near half would have stayed")
+        let kept = EdgePass.clipped(out + home + [tick], to: stage, slack: 1)
+        XCTAssertEqual(kept.count, home.count + 1, "the link out goes whole; the one at home and the lone piece stay")
+        XCTAssertEqual(EdgePass.clipped(home + out, to: stage, slack: 1).count, home.count, "order doesn't matter")
+    }
+
+    func testACopyThatMovesOrDimsAPieceKeepsItJoined() {
+        let line = arc(SIMD3(0, 0, 0), SIMD3(4, 0, 0))
+        let foot = PlateFootprint(minX: -1, maxX: 5, minZ: -1, maxZ: 1)
+        XCTAssertEqual(line.map { PlateRide.segment($0, in: foot, by: translationMatrix(SIMD3(3, 0, 0))).joinsNext }, line.map(\.joinsNext))
+        let dense = Array(repeating: line, count: 300).flatMap { $0 }   // past the density budget: every piece is dimmed
+        XCTAssertEqual(LinkDensity.attenuate(dense).map(\.joinsNext), dense.map(\.joinsNext))
+    }
+
+    /// On a real board: dissect one island and no piece of a link across to the other survives the clip.
+    func testOnABoardNoPieceOfACrossingLinkSurvives() throws {
+        let files = (0..<20).map { FileEntry(path: ($0 < 10 ? "a/" : "b/") + "f\($0).swift", loc: 60, bytes: 2000) }
+        let baseOf = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0.path.hasPrefix("a/") ? "base:a" : "base:b") })
+        let apart = Dictionary(uniqueKeysWithValues: files.filter { $0.path.hasPrefix("b/") }.map { ($0.path, SIMD2<Float>(60, 0)) })
+        let edges = (0..<10).flatMap { i in [CallEdge(fromID: "a/f\(i).swift#run", toID: "b/f\(i + 10).swift#go"),
+                                           CallEdge(fromID: "a/f\(i).swift#run", toID: "a/f\((i + 1) % 10).swift#go")] }
+        let board = BoardScene.build(BoardBuildRequest(
+            repo: RepoModel(root: "/virtual-whole-line", files: files), functionsByFile: [:], importsByFile: [:],
+            callEdges: edges, externalRefs: [], legend: .default, offsets: apart, visibleTiers: [.surface],
+            paradigmHue: false, platesActive: true, baseOf: baseOf, collapsedBases: [], mode: .file))
+        let all = board.segmentsByKind.values.flatMap { $0 }
+        var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        for (i, p) in board.picks.enumerated() where i < board.pickIsland.count && board.pickIsland[i] == "base:a" {
+            lo = simd_min(lo, SIMD2(p.mn.x, p.mn.z)); hi = simd_max(hi, SIMD2(p.mx.x, p.mx.z))
+        }
+        let stage = GroundRect(min: lo, max: hi)
+        // The lines of the board, as runs of joined pieces.
+        var lines: [[LineSeg]] = [], run: [LineSeg] = []
+        for s in all { run.append(s); if !s.joinsNext { lines.append(run); run = [] } }
+        let crossing = lines.filter { $0.contains { !stage.contains($0.a, slack: 1) || !stage.contains($0.b, slack: 1) } }
+        XCTAssertGreaterThan(crossing.count, 0, "links run across to the other island")
+        XCTAssertTrue(crossing.contains { $0.contains { stage.contains($0.a, slack: 1) && stage.contains($0.b, slack: 1) } },
+                      "…and some of their pieces lie over the stage")
+        let kept = EdgePass.clipped(all, to: [stage], slack: 1)
+        let keptPoints = Set(kept.map { "\($0.a)\($0.b)" })
+        for line in crossing {
+            XCTAssertFalse(line.contains { keptPoints.contains("\($0.a)\($0.b)") }, "no piece of a crossing link is left over the stage")
+        }
+        XCTAssertGreaterThan(kept.count, 0, "the links at home stay")
     }
 }
 
@@ -146,7 +242,7 @@ final class OffStagePeopleTests: XCTestCase {
         let p = try people()
         p.setWanderers(6, now: 0)
         XCTAssertEqual(p.walkerCountForTest, 6)
-        p.setStage("base:a", box: (SIMD2(-1, -1), SIMD2(10, 4)))
+        p.setStage("base:a", box: GroundRect(min: SIMD2(-1, -1), max: SIMD2(10, 4)))
         p.setWanderers(6, now: 0.1)   // the frame tops them back up — on the stage
         XCTAssertEqual(p.walkerCountForTest, 6)
         for k in 1...40 { p.update(now: 0.1 + Double(k) * 0.25) }
@@ -170,7 +266,7 @@ final class OffStagePeopleTests: XCTestCase {
 
     func testAnIslandWithNoBoxesOnTheStageHasNoWalkers() throws {
         let p = try people()
-        p.setStage("base:none", box: (SIMD2(500, 500), SIMD2(510, 510)))
+        p.setStage("base:none", box: GroundRect(min: SIMD2(500, 500), max: SIMD2(510, 510)))
         p.setWanderers(6, now: 0)
         XCTAssertEqual(p.walkerCountForTest, 0)
     }

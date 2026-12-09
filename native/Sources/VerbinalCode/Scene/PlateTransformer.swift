@@ -52,7 +52,7 @@ enum PlateRide {
     static func segment(_ s: LineSeg, in foot: PlateFootprint, by m: simd_float4x4) -> LineSeg {
         let a = foot.contains(s.a.x, s.a.z) ? plateRidePoint(m, s.a) : s.a
         let b = foot.contains(s.b.x, s.b.z) ? plateRidePoint(m, s.b) : s.b
-        return LineSeg(a: a, b: b, color: s.color)
+        return LineSeg(a: a, b: b, color: s.color, joinsNext: s.joinsNext)
     }
     /// A flat ground disc (glow) rides POSITION ONLY (the radius `w` is preserved).
     static func glow(_ g: PlateGlow, in foot: PlateFootprint, by m: simd_float4x4) -> PlateGlow {

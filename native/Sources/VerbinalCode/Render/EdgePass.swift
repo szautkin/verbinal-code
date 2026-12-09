@@ -142,10 +142,53 @@ final class EdgePass: ScenePass {
         self.depthState = ds
     }
 
-    /// Rebuild ribbon geometry for the given segments. Each segment becomes a quad of
+    // MARK: the stage clip (dissect)
+
+    /// While an island is dissected, only a line lying over the stage is drawn — both ends over one of these rects
+    /// (with `clipSlack`). A line out to a folded-away island, or over where one was, would hang in the air. The clip
+    /// lives HERE, on the pass, so no producer of lines has to remember it (the live-drag rubber-band, a selection's
+    /// beams and a new overlay alike). Empty: no clip. A live drag of the stage clips to where it was and where it is.
+    private(set) var clip: [GroundRect] = []
+    var clipSlack: Float = 1
+    private var given: [LineSeg] = []          // the segments as last set, before the clip
+    /// What the pass draws now (after the clip).
+    private(set) var shown: [LineSeg] = []
+
+    /// `redraw` false: the clip applies from the next `setSegments` (a live drag sets both every frame — no double work;
+    /// a pass it doesn't re-set keeps what it showed, which lay over the stage before the drag).
+    func setClip(_ rects: [GroundRect], device: MTLDevice, redraw: Bool = true) {
+        guard rects != clip else { return }
+        clip = rects
+        if redraw { upload(Self.clipped(given, to: rects, slack: clipSlack)) }
+    }
+
+    /// The lines of `segments` lying wholly over `rects` (all of them when there are none). A line is a run of pieces
+    /// that join (`LineSeg.joinsNext`): it stays or goes WHOLE — clipping piece by piece left the near half of a link
+    /// out to a folded-away island hanging in the air.
+    nonisolated static func clipped(_ segments: [LineSeg], to rects: [GroundRect], slack: Float) -> [LineSeg] {
+        guard !rects.isEmpty else { return segments }
+        func over(_ p: SIMD3<Float>) -> Bool { rects.contains { $0.contains(p, slack: slack) } }
+        var out: [LineSeg] = []
+        out.reserveCapacity(segments.count)
+        var start = 0
+        for i in segments.indices where !segments[i].joinsNext || i == segments.count - 1 {
+            let line = segments[start...i]
+            if line.allSatisfy({ over($0.a) && over($0.b) }) { out.append(contentsOf: line) }
+            start = i + 1
+        }
+        return out
+    }
+
+    /// Rebuild ribbon geometry for the given segments (those the stage clip keeps). Each segment becomes a quad of
     /// 4 `EdgeVertex` (endpoints `a`/`b`, each with side `±1`) plus 6 indices forming
     /// two triangles. `dirSide.xyz` is `b - a` for all four vertices. Empty input clears.
     func setSegments(_ segments: [LineSeg], device: MTLDevice) {
+        given = segments
+        upload(Self.clipped(segments, to: clip, slack: clipSlack))
+    }
+
+    private func upload(_ segments: [LineSeg]) {
+        shown = segments
         guard !segments.isEmpty else {
             vertexBuf.set([EdgeVertex]())
             indexBuf.set([UInt32]())

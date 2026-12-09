@@ -79,7 +79,7 @@ enum FlowPaths {
     static func track(_ p: FlowHopPath) -> [LineSeg] {
         zip(p.points, p.points.dropFirst()).enumerated().compactMap { i, ab in
             p.dashed && i % 2 == 1 ? nil : LineSeg(a: ab.0, b: ab.1, color: p.color)
-        }
+        }.joined()   // one hop, one line (dashes and all)
     }
 
     /// The point `f` (0…1) of the way along a polyline, by length.

@@ -56,6 +56,20 @@ struct LineSeg {
     let a: SIMD3<Float>
     let b: SIMD3<Float>
     let color: SIMD3<Float>
+    /// This piece and the next are one line (an arc is a dozen pieces): what judges a line — the stage clip — keeps or
+    /// drops it whole, never leaving the near half of a link hanging in the air. A copy that moves or tints a piece
+    /// keeps it.
+    var joinsNext = false
+}
+
+extension Array where Element == LineSeg {
+    /// These pieces as ONE line: each joins the next.
+    func joined() -> [LineSeg] {
+        var out = self
+        for i in out.indices.dropLast() { out[i].joinsNext = true }
+        if let last = out.indices.last { out[last].joinsNext = false }
+        return out
+    }
 }
 
 // The three kinds of links, so they can be toggled independently for declutter.

@@ -31,7 +31,7 @@ enum LinkDensity {
             let shared = max(ends[key(s.a)] ?? 1, ends[key(s.b)] ?? 1) - 1   // a joint of one arc (2) counts as 1
             let fan = shared > 1 ? max(floor, 1 / Float(shared).squareRoot()) : 1
             let k = fan * global
-            return k == 1 ? s : LineSeg(a: s.a, b: s.b, color: s.color * k)
+            return k == 1 ? s : LineSeg(a: s.a, b: s.b, color: s.color * k, joinsNext: s.joinsNext)
         }
     }
 

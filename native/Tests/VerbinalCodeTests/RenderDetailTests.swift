@@ -181,8 +181,7 @@ final class RenderDetailSnapshotTests: XCTestCase {
                 RenderDetailIcon(detail: .optimized).foregroundStyle(.white).frame(width: 64, height: 64)
             }
             VStack(spacing: 10) {
-                DevnionIcon(presenter: false).foregroundStyle(.white).frame(width: 64, height: 64)
-                DevnionIcon(presenter: true).foregroundStyle(.white).frame(width: 64, height: 64)
+                DevnionIcon().foregroundStyle(.white).frame(width: 64, height: 64)
             }
         }
         .padding(20)

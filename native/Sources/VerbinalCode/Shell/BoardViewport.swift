@@ -637,13 +637,11 @@ struct BoardViewport: NSViewRepresentable {
         // beams up to its sky anchors (`.external` → the heavens) — ARE the three-strata grammar, local to each
         // plate, not the blob; they stay. So declutter trims only the call-arc tangle (toggle: declutterBaseLinks).
         let hidden = Self.hiddenAmbientKinds(hiddenLinkKinds)
-        let stage = Self.stageRect(coord)
-        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)|" + Self.stageSig(stage)
+        let sig = "\(showLinks)|" + hidden.map { $0.rawValue }.sorted().joined(separator: ",") + "|\(version)"
         if coord.appliedLinkSig == sig { return }
         coord.appliedLinkSig = sig
-        var links = Self.ambientLinks(coord, show: showLinks, hidden: hidden)
-        // Dissected: the links inside the island stay; those out to the folded-away world go with it.
-        if let stage { links = links.filter { Self.over(SIMD2($0.a.x, $0.a.z), stage) && Self.over(SIMD2($0.b.x, $0.b.z), stage) } }
+        // Dissected, the links out to the folded-away world don't show: the pass clips to the stage (`EdgePass.clip`).
+        let links = Self.ambientLinks(coord, show: showLinks, hidden: hidden)
         if let dev = coord.device { coord.edgePass?.setSegments(links, device: dev) }
     }
 
@@ -681,46 +679,54 @@ struct BoardViewport: NSViewRepresentable {
 
     /// The segments with both ends over `box` (in plan view, a little slack) — a dissected island's own links.
     nonisolated static func links(_ segs: [LineSeg], within box: (min: SIMD3<Float>, max: SIMD3<Float>)) -> [LineSeg] {
-        let r = (min: SIMD2(box.min.x, box.min.z), max: SIMD2(box.max.x, box.max.z))
-        return segs.filter { over(SIMD2($0.a.x, $0.a.z), r) && over(SIMD2($0.b.x, $0.b.z), r) }
+        EdgePass.clipped(segs, to: [GroundRect(min: SIMD2(box.min.x, box.min.z), max: SIMD2(box.max.x, box.max.z))], slack: 1)
     }
 
-    // MARK: the stage (dissect) — what of the separate overlays stays while the rest of the world is folded away
+    // MARK: the stage (dissect) — nothing is drawn over the world that folded away
+    //
+    // Two rules, one place each. Every line overlay that is plain geometry (links, a selection's beams, cycle cages,
+    // walk-through arcs and beads, district and selection outlines, drag guides) clips itself to the stage
+    // (`EdgePass.clip`), set here. What belongs to an island by name — its ground shadow, its collision ring, its slab
+    // outlines, its painted names — is kept or dropped by that name where it is made.
 
-    typealias StageRect = (min: SIMD2<Float>, max: SIMD2<Float>)
-    /// The dissected island's footprint (XZ, its pieces too when exploded) — nil: no island dissected, the whole world.
-    @MainActor static func stageRect(_ coord: Coordinator) -> StageRect? {
+    /// The dissected island's footprint (its pieces too when exploded) — nil: no island dissected, the whole world.
+    @MainActor static func stageRect(_ coord: Coordinator) -> GroundRect? {
         AppModel.shared.dissectedIsland == nil ? nil : coord.renderer?.stageBox
     }
-    nonisolated static func stageSig(_ r: StageRect?) -> String { r.map { "\($0.min.x),\($0.min.y),\($0.max.x),\($0.max.y)" } ?? "" }
-    /// Whether ground point `p` (x, z) lies over the stage, a unit of slack around it.
-    nonisolated static func over(_ p: SIMD2<Float>, _ r: StageRect, slack: Float = 1) -> Bool {
-        p.x >= r.min.x - slack && p.x <= r.max.x + slack && p.y >= r.min.y - slack && p.y <= r.max.y + slack
+    nonisolated static func stageSig(_ r: GroundRect?) -> String { r.map { "\($0.min.x),\($0.min.y),\($0.max.x),\($0.max.y)" } ?? "" }
+    /// The line passes that clip to the stage: every one that is plain geometry. (Collision rings and slab outlines
+    /// are an island's by name and may reach past its plate: they are kept by owner instead.)
+    @MainActor static func clippedLinePasses(_ coord: Coordinator) -> [EdgePass] {
+        [coord.edgePass, coord.selectionEdges, coord.cycleHighlight, coord.flowTrack, coord.flowBeads,
+         coord.districtOutline, coord.selectionOutline].compactMap { $0 }
     }
     /// The decals that stay with the stage: a name that belongs to an island (its atlas label, its caption) by its
     /// owner — an atlas label lies on the water beside its island, outside any footprint test; the rest (package
     /// names, spray tags) by where they are painted. A name left over a folded-away island would hang in the air.
-    nonisolated static func staged(_ decals: [DecalPass.Decal], stage: String?, rect: StageRect?) -> [DecalPass.Decal] {
+    nonisolated static func staged(_ decals: [DecalPass.Decal], stage: String?, rect: GroundRect?) -> [DecalPass.Decal] {
         guard let stage, let rect else { return decals }
         return decals.filter { d in
             if let owner = d.owner { return owner == stage }
-            let t = d.model.columns.3
-            return over(SIMD2(t.x, t.z), rect)
+            return rect.contains(SIMD3(d.model.columns.3.x, 0, d.model.columns.3.z), slack: 1)
         }
     }
+    /// The plates' ground shadows the stage keeps: its own (a dark disc where a folded island was reads as a hole).
+    @MainActor static func stagedGlows(_ coord: Coordinator) -> [PlateGlow] {
+        let glows = coord.plateGlow?.glows ?? []
+        guard let r = stageRect(coord) else { return glows }
+        return glows.filter { r.contains(SIMD2($0.posRadius.x, $0.posRadius.z), slack: 1) }
+    }
 
-    /// Dissected: the per-plate overlays that aren't instances leave with their islands — the ground shadow under each
-    /// plate (a dark disc where an island was reads as a hole) and the amber collision rings. Only when the stage or
-    /// the board changes.
+    /// Dissected: clip every line pass to the stage, and drop the ground shadows and collision rings of the islands
+    /// that folded away. Only when the stage or the board changes.
     private func rebuildStageOverlays(_ coord: Coordinator) {
         let stage = AppModel.shared.dissectedIsland
         let rect = Self.stageRect(coord)
         let sig = "\(stage ?? "")|\(version)|" + Self.stageSig(rect)
         guard coord.appliedStageSig != sig, let dev = coord.device else { return }
         coord.appliedStageSig = sig
-        let glows = coord.plateGlow?.glows ?? []
-        coord.contactShadow?.setShadows(rect.map { r in glows.filter { Self.over(SIMD2($0.posRadius.x, $0.posRadius.z), r) } } ?? glows,
-                                        device: dev)
+        for pass in Self.clippedLinePasses(coord) { pass.setClip(rect.map { [$0] } ?? [], device: dev) }
+        coord.contactShadow?.setShadows(Self.stagedGlows(coord), device: dev)
         coord.collisionRings?.setSegments(coord.collisionRingSegs.filter { stage == nil || $0.key == stage }
                                             .sorted { $0.key < $1.key }.flatMap(\.value), device: dev)
     }
@@ -804,7 +810,7 @@ struct BoardViewport: NSViewRepresentable {
         let shellSig = shells.sorted(by: { $0.key < $1.key }).map { "\($0.key):\($0.value.building):\($0.value.shape.rawValue):\(Int($0.value.scale * 100)):\(Int($0.value.color.x * 255)),\(Int($0.value.color.y * 255)),\(Int($0.value.color.z * 255))" }.joined(separator: ",")
         let platSig = platforms.map { "\($0.id):\($0.collapsed):\($0.shape.rawValue):\(Int($0.scale * 100)):\(Int($0.color.x * 255)),\(Int($0.color.y * 255)),\(Int($0.color.z * 255)):\(Int($0.minX)):\(Int($0.maxX)):\(Int($0.minZ)):\(Int($0.maxZ))" }.joined(separator: ",")
         let sig = groups.map { "\($0.id):\($0.color):\($0.memberIDs.sorted().joined(separator: ","))" }
-            .joined(separator: ";") + "#\(version)#\(shellSig)#\(platSig)#" + Self.stageSig(Self.stageRect(coord))
+            .joined(separator: ";") + "#\(version)#\(shellSig)#\(platSig)#\(m.dissectedIsland ?? "")#" + Self.stageSig(Self.stageRect(coord))
         if coord.appliedGroupsSig == sig { return }
         coord.appliedGroupsSig = sig
         var owned: [(owner: String, seg: LineSeg)] = []
@@ -843,8 +849,8 @@ struct BoardViewport: NSViewRepresentable {
                 }
             }
         }
-        if let stage = Self.stageRect(coord) {   // dissected: an outline over a folded-away island would hang in the air
-            owned = owned.filter { Self.over(SIMD2($0.seg.a.x, $0.seg.a.z), stage) && Self.over(SIMD2($0.seg.b.x, $0.seg.b.z), stage) }
+        if let key = m.dissectedIsland, let stage = Self.stageRect(coord) {   // an outline over a folded-away island would hang in the air
+            owned = owned.filter { $0.owner == key || (stage.contains($0.seg.a, slack: 1) && stage.contains($0.seg.b, slack: 1)) }
         }
         coord.currentGroupEdges = owned
         if let dev = coord.device { coord.groupEdges?.setSegments(owned.map(\.seg), device: dev) }
@@ -879,7 +885,8 @@ struct BoardViewport: NSViewRepresentable {
         var guides: [LineSeg] = []
         var alignedNames: [String] = []
         if snap, !rotation.isMeaningfulRotation, coord.platePreviewActive || committed {
-            let geo = m.islandGeometry()
+            let stageKey = m.dissectedIsland   // dissected: line up with nothing that folded away
+            let geo = m.islandGeometry().filter { stageKey == nil || $0.key == stageKey }
             var others = geo.filter { !mods.contains($0.key) }.map { (name: m.islandDisplayName($0.key), center: $0.value.center) }
             let raise = rawDelta.y != 0
             if raise, let me = mods.first, let mine = geo[me] {
@@ -946,7 +953,7 @@ struct BoardViewport: NSViewRepresentable {
             // call-arcs mid-drag (a bright burst) that then "disappeared" on rebuild.
             coord.previewBaseLinks = Self.ambientLinks(coord, show: m.showLinks, hidden: Self.hiddenAmbientKinds(m.hiddenLinkKinds))
             coord.previewBaseDecals = coord.currentDecals
-            coord.previewBaseGlows = coord.plateGlow?.glows
+            coord.previewBaseGlows = Self.stagedGlows(coord)
             coord.previewBaseSelLinks = Self.selectionLinks(coord, coord.appliedSelectionID, flowOnly: coord.appliedFlowOnly)
             coord.previewBaseGroupEdges = coord.currentGroupEdges
             coord.previewBaseBoardAnchors = m.boardLabelAnchors
@@ -968,9 +975,13 @@ struct BoardViewport: NSViewRepresentable {
         m.liveDragReadout = dragSubject + String(format: "x %.1f · y %.1f · z %.1f", at.x, at.y, at.z)
             + (alignedNames.isEmpty ? "" : " · lined up with " + alignedNames.map { "“\($0)”" }.joined(separator: ", "))
             + (dragSubject.isEmpty && mods.count > 1 ? " · \(mods.count) islands" : "")
+        let xf = plateTransform(delta: delta, rotation: rotation, center: renderer.previewCenter)
+        // Dissected and moving the stage: the lines clip to where it was and where it is now — they ride it.
+        if let key = m.dissectedIsland, mods.contains(key), let stage = Self.stageRect(coord), let dev = coord.device {
+            for pass in Self.clippedLinePasses(coord) { pass.setClip([stage, stage.carried(by: xf)], device: dev, redraw: false) }
+        }
         if let dev = coord.device { coord.selectionOutline?.setSegments(guides, device: dev) }
         guard let b = renderer.previewBounds else { return true }
-        let xf = plateTransform(delta: delta, rotation: rotation, center: renderer.previewCenter)
         // The SAME padded footprint the renderer gathered the plate's instances by (and the build rotates by)
         // — so every overlay rides the plate by the SSOT membership test, not a fourth hand-copied one.
         let foot = PlateFootprint(minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ)
@@ -986,7 +997,8 @@ struct BoardViewport: NSViewRepresentable {
         if let base = coord.previewBaseGroupEdges, let dev = coord.device {   // explicit-ownership riding: rectangular container trim corners + child halo rings move 100% cleanly
             coord.groupEdges?.setSegments(base.map { entry in
                 guard movingSet.contains(entry.owner) else { return entry.seg }
-                return LineSeg(a: plateRidePoint(xf, entry.seg.a), b: plateRidePoint(xf, entry.seg.b), color: entry.seg.color)
+                return LineSeg(a: plateRidePoint(xf, entry.seg.a), b: plateRidePoint(xf, entry.seg.b), color: entry.seg.color,
+                               joinsNext: entry.seg.joinsNext)
             }, device: dev)
         }
         if let base = coord.previewBaseDecals {
