@@ -304,10 +304,11 @@ final class AppModel: ObservableObject {
     /// key on each call — by the key, the hidden-island counts and `list_islands`, on every SwiftUI render — which on
     /// Show all Chromium (506,924 files) was 200–500 ms per render of the board (sampled live).
     var onBoardIslandKeys: Set<String> { Set(onBoardIslandFileCounts.keys) }
-    var onBoardIslandFileCountsMemo = Memoized<[String: Int]>()
+    struct IslandCountsKey: Equatable { let inputs: LayoutInputs; let assignment: PartitionKey }
+    var onBoardIslandFileCountsMemo = KeyedMemo<IslandCountsKey, [String: Int]>()
     /// Files per island on the board, once per board version (the hidden-file counts summed every file on each render).
     var onBoardIslandFileCounts: [String: Int] {
-        onBoardIslandFileCountsMemo.value(at: sceneVersion) {
+        onBoardIslandFileCountsMemo.value(for: IslandCountsKey(inputs: layoutInputs, assignment: assignmentKey)) {
             var c: [String: Int] = [:]
             for k in effectivePartition.keyByFile.values { c[k, default: 0] += 1 }
             return c
@@ -885,6 +886,15 @@ final class AppModel: ObservableObject {
         )
     }
 
+    /// The key for what depends only on WHICH island each file stands on. On a federation that is the folder structure
+    /// plus slabs and pins — the analysis changes it only through rule slabs (matched against the graph). Reading one
+    /// island of Chromium bumped `analysisVersion` and re-walked 500k files for offsets, heights and counts that hadn't moved.
+    var assignmentKey: PartitionKey {
+        var k = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
+        if usesStructuralPartition, !k.slabs.contains(where: { !($0.rule?.isEmpty ?? true) }) { k.analysisVersion = 0 }
+        return k
+    }
+
     func ruleBreaksKey() -> RuleBreaksKey {
         var names: [String: String] = [:]
         for s in overlay.slabs where s.enabled { names[s.id] = s.name }
@@ -1160,8 +1170,15 @@ final class AppModel: ObservableObject {
         return onBoardIslandKeys.subtracting(analyzedIslands)
     }
 
+    struct DimmedKey: Equatable { let partition: PartitionKey; let inputs: LayoutInputs; let read: Set<String> }
+    private var dimmedMemo = KeyedMemo<DimmedKey, Set<String>>()
+    /// Asked on every build request: memoized per analysis and per set of read islands (it walks every file).
     var dimmedBasesForBuild: Set<String> {
         guard basesMode else { return [] }
+        return dimmedMemo.value(for: DimmedKey(partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
+                                               inputs: layoutInputs, read: analyzedIslands)) { computeDimmedBases() }
+    }
+    private func computeDimmedBases() -> Set<String> {
         // An island nobody has read is not "non-code" — its functions are unknown; only a read island can be dimmed.
         let unread = unreadIslandsForBuild
         let readBases = basePartition.bases.filter { !unread.contains($0.id) }
@@ -1169,7 +1186,10 @@ final class AppModel: ObservableObject {
         let locByFile = Dictionary((repo?.files ?? []).map { ($0.path, $0.loc) }, uniquingKeysWith: { a, _ in a })
         var out = Set<String>()
         for b in readBases {
-            let codeLOC = b.files.reduce(0) { $0 + ((functionsByFile[$1]?.isEmpty == false) ? (locByFile[$1] ?? 0) : 0) }
+            // Code = a file with functions, or source the extractor can't read (C++ is code, not docs).
+            let codeLOC = b.files.reduce(0) {
+                $0 + ((functionsByFile[$1]?.isEmpty == false || FunctionExtractor.isUnreadSource($1)) ? (locByFile[$1] ?? 0) : 0)
+            }
             if Float(codeLOC) < 0.2 * Float(max(b.loc, 1)) { out.insert(b.id) }
         }
         return out
@@ -2274,7 +2294,8 @@ final class AppModel: ObservableObject {
     /// island past the call-graph gate opens into its folders instead (`setBaseCollapsed`), so this stays bounded.
     private func analyzeIslandOnDemand(_ id: String) {
         guard islandAnalysisTasks[id] == nil, let r = repo else { return }
-        let paths = Set(islandFiles(id))
+        let members = islandFiles(id)
+        let paths = Set(members)
         let files = (displayRepo ?? r).files.filter { paths.contains($0.path) && functionsByFile[$0.path] == nil }
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else {
             analyzedIslands.insert(id); buildIslandGraph(id); return
@@ -2295,7 +2316,7 @@ final class AppModel: ObservableObject {
                 if !parsed.imports.isEmpty { m.importsByFile.merge(parsed.imports) { _, new in new } }
                 if !parsed.refs.isEmpty { m.externalRefs.append(contentsOf: parsed.refs) }
                 m.sceneVersion += 1
-                if m.enteredIslands.contains(id) { m.buildIslandGraph(id) }
+                if m.enteredIslands.contains(id) { m.buildIslandGraph(id, knownFiles: members) }
             }
         }
     }
@@ -2334,9 +2355,11 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    private func buildIslandGraph(_ id: String) {
+    /// `knownFiles`: the island's files when the caller already has them (an on-demand read) — asking the partition again
+    /// right after a read recomputed it on the main actor (the read's imports bump the analysis it is keyed on).
+    private func buildIslandGraph(_ id: String, knownFiles: [String]? = nil) {
         guard islandCallEdges[id] == nil, islandGraphTasks[id] == nil, let r = repo else { return }
-        let files = islandFiles(id)
+        let files = knownFiles ?? islandFiles(id)
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
         let fbf = functionsByFile, cache = contentsByFile, root = contentRoot ?? r.root
         let version = analysisVersion
@@ -3705,7 +3728,7 @@ final class AppModel: ObservableObject {
     }
     private var fileOffsetsKey: FileOffsetsKey {
         FileOffsetsKey(mode: modeOffsetsKey, groups: overlay.groups, plateOffsets: overlay.plateOffsets,
-                       partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode))
+                       partition: assignmentKey)
     }
     private var memberOffsetsMemo = KeyedMemo<FileOffsetsKey, [String: SIMD2<Float>]>()
 

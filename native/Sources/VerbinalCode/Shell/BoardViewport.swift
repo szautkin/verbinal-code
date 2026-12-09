@@ -1370,6 +1370,13 @@ struct BoardViewport: NSViewRepresentable {
 
     private static let buildQueue = DispatchQueue(label: "verbinal.board.build", qos: .userInitiated)   // serial: one build at a time
 
+    /// Release `tables` on a background queue a moment from now — after the main actor has dropped its own references,
+    /// so the last release (half a million picks, faces and instances on a huge repo) happens there, not on the main actor.
+    nonisolated static func retire<T>(_ tables: T) {
+        nonisolated(unsafe) let held = tables
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) { withExtendedLifetime(held) {} }
+    }
+
     private func applyScene(to coord: Coordinator) {
         if coord.appliedVersion == version { return }
         let v = version
@@ -1384,7 +1391,9 @@ struct BoardViewport: NSViewRepresentable {
             let prepared = coord.pendingPrepared, labels = coord.pendingLabels
             coord.pendingBoard = nil; coord.pendingPrepared = nil; coord.pendingLabels = nil
             coord.pendingBoardVersion = -1; coord.appliedVersion = v
-            applyBuiltBoard(board, prepared: prepared, labels: labels, to: coord); return
+            applyBuiltBoard(board, prepared: prepared, labels: labels, to: coord)
+            Self.retire((board, prepared))   // the board's own tables: whatever the renderer didn't keep is freed off-main
+            return
         }
         if let sk = skeleton {                       // Tier 0: the preview is already built — apply it as is
             coord.buildingVersion = -1                 // and drop any build still running for the previous repo
@@ -1467,7 +1476,10 @@ struct BoardViewport: NSViewRepresentable {
             let prepared = device.map { PreparedScene.make(board, device: $0) }
             let labels = Self.codeLabels(board, islandRoots: islandRoots)
             DispatchQueue.main.async {
-                guard coord.buildingVersion == v else { return }   // a newer version superseded this build → drop
+                guard coord.buildingVersion == v else {   // a newer version superseded this build → drop it — off the main
+                    Self.retire((board, prepared, labels))   // actor: freeing a dropped 500k-building board here cost 260 ms
+                    return
+                }
                 coord.buildingVersion = -1
                 coord.pendingBoard = board; coord.pendingPrepared = prepared; coord.pendingLabels = labels
                 coord.pendingBoardVersion = v
@@ -1557,6 +1569,7 @@ struct BoardViewport: NSViewRepresentable {
             coord.renderer?.spawnPeople(forFiles: AppModel.shared.lastChangedFiles, in: board)
             AppModel.shared.lastChangedFiles = []
         }
+        Self.retire((coord.linksBySelectable, coord.fileFaces))   // the outgoing board's tables go off-main
         coord.linksBySelectable = board.linksBySelectable
         coord.fileFaces = board.fileFaces
         // Feed the minimap the full geography: when spatial streaming is active, source all islands from the
