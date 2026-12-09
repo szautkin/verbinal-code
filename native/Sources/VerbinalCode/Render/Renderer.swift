@@ -455,12 +455,21 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Dissect: one island is the stage — everything else recedes to grey and what hangs off it (packages below,
     /// channels above) folds away, eased like a walk-through's spotlight (which wins while one runs). nil: the world.
     private(set) var isolated: String?
-    func setIsolation(_ island: String?) {
-        guard island != isolated else { return }
-        isolated = island
+    /// …and, focused inside it, a district: its siblings recede too.
+    private(set) var isolatedDistrict: String?
+    func setIsolation(_ island: String?, district: String? = nil) {
+        let district = island == nil ? nil : district
+        guard island != isolated || district != isolatedDistrict else { return }
+        isolated = island; isolatedDistrict = district
         spotTarget = (spotlight != nil || island != nil) ? 1 : 0
         if spotlightCuts { spotAmount = spotTarget }
         applySpotlight()
+    }
+
+    /// A district's pick (dissect): its box, and whether it is a piece's round plate (vs a neighbourhood's footprint).
+    func districtOutline(_ path: String) -> (min: SIMD3<Float>, max: SIMD3<Float>, round: Bool)? {
+        for e in picks { if case .district(_, let p, _) = e.target, p == path { return (e.mn, e.mx, e.count > 0) } }
+        return nil
     }
 
     /// The picks of one island, as a box (its plate, its pieces, its buildings) — nil when it isn't on the board.
@@ -480,6 +489,21 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         case .package, .channel: return true
         case .base: return false
         case .cluster(_, let p, _, _, _, _): return !files.contains { $0 == p || $0.hasPrefix(p + "/") }
+        case .district(_, let p, _): return !files.contains { $0.hasPrefix(p + "/") }
+        }
+    }
+
+    /// Whether pick `target` is on the stage: `district` nil — anything of the island; else what lies in that folder
+    /// (the island's own plate, packages and channels stay: they are the island's, not a neighbour's).
+    nonisolated static func onStage(_ target: HoverTarget, district: String?) -> Bool {
+        guard let d = district else { return true }
+        func under(_ p: String) -> Bool { p.hasPrefix(d + "/") }
+        switch target {
+        case .file(let p): return under(p)
+        case .function(let f): return under(f.filePath)
+        case .district(_, let p, _): return p == d || under(p)
+        case .cluster(_, let p, _, _, _, _): return p == d || under(p) || d.hasPrefix(p + "/")
+        case .base, .package, .channel: return true
         }
     }
 
@@ -517,7 +541,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             let lit: Set<String> = [stage]
             for (i, e) in picks.enumerated() {
                 let island = i < pickIsland.count ? pickIsland[i] : nil
-                if island != stage { next.insert(i) }
+                if island != stage || !Self.onStage(e.target, district: isolatedDistrict) { next.insert(i) }
                 if Self.folds(e.target, island: island, stepIslands: lit) { fold.insert(i) }
             }
         } else if spotAmount > 0.001 {

@@ -9,6 +9,9 @@ enum HoverTarget {
     case base(String)                                               // a whole base island's octagon slab (base id) — bases/archipelago layout
     /// Sculptural Super-Shape representing a grouped folder/subsystem of many files on an island slab.
     case cluster(island: String, path: String, fileCount: Int, loc: Int, role: String, canSubdivide: Bool)
+    /// A district (a folder inside an island) on a dissected island: an exploded piece's plate, or the footprint of a
+    /// neighbourhood on a big island. A backdrop: its buildings win.
+    case district(island: String, path: String, files: Int)
 
     // Stable identity for hover coalescing.
     var hoverID: String {
@@ -19,6 +22,7 @@ enum HoverTarget {
         case .channel(let c):                   return "ch:\(c.rawValue)"
         case .base(let id):                     return id          // already "base:…"
         case .cluster(let i, let p, _, _, _, _): return "cluster:\(i)|\(p)"
+        case .district(let i, let p, _):        return "district:\(i)|\(p)"
         }
     }
 }
@@ -144,6 +148,11 @@ struct BoardBuildRequest {
     var unreadIslands: Set<String> = []
     /// Dissect ▸ Explode: this island is drawn taken apart into its districts (DissectLayout). Layout only.
     var explodeIsland: String? = nil
+    /// …and these of its districts (each inside the one before) taken apart in turn.
+    var explodeChain: [String] = []
+    /// The dissected island, and the folder on it (`""`: the whole island) whose districts are pickable as footprints —
+    /// where they are compact neighbourhoods (a big island's packing) rather than pieces on their own plates.
+    var districtPicks: (island: String, scope: String)? = nil
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var waterNames: Bool = true                          // letter island names on the water — only where there IS water under them (B2)

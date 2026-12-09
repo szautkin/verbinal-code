@@ -265,7 +265,8 @@ enum BoardScene {
     }
 
     /// Dissect ▸ Explode: re-lay `island`'s files as pieces — one per district, each disc-packed on its own plate and set
-    /// out around the island (DissectLayout). Files, functions, links and labels all follow their cells.
+    /// out around the island (DissectLayout); a district on `r.explodeChain` is itself taken apart, and so on down. Files,
+    /// functions, links and labels all follow their cells.
     private static func explode(_ island: String, _ r: BoardBuildRequest, plan: inout LayoutPlan, unitArea unit: Float) {
         guard let plate = plan.plateBounds[island] else { return }
         var files: [(path: String, loc: Int)] = []
@@ -277,43 +278,77 @@ enum BoardScene {
             at[fe.path] = SIMD2(rect.centerX, rect.centerZ)
         }
         guard files.count > 1 else { return }
-        let districtOf = DissectLayout.districts(of: files.map(\.path))
-        var groups: [String: [(path: String, loc: Int)]] = [:]
-        for f in files { groups[districtOf[f.path] ?? "·files", default: []].append(f) }
-        guard groups.count > 1 else { return }
-        let c = SIMD2<Float>(plate.centerX, plate.centerZ)
-        var specs: [(key: String, radius: Float, files: Int, angle: Float?)] = []
-        for k in groups.keys.sorted() {
-            let fs = groups[k]!
-            var m = SIMD2<Float>.zero
-            for f in fs { m += at[f.path] ?? c }
-            let d = m / Float(fs.count) - c
-            // A district that lay all over the island (a small island packs by size, not folder) has no direction.
-            specs.append((k, discPlateRadius(fs, unitArea: unit), fs.count, simd_length(d) > plate.w * 0.04 ? atan2(d.y, d.x) : nil))
-        }
-        let gap = max(1.5, (specs.map(\.radius).max() ?? 1) * 0.25)
-        let centers = DissectLayout.arrange(specs, center: c, gap: gap)
-        let top = (plan.moduleElevation[island] ?? 0) + DissectLayout.lift
+        let root = pieceTree(files, key: island, chain: r.explodeChain[...], at: at, unit: unit)
+        guard !root.children.isEmpty else { return }
+        let base = plan.moduleElevation[island] ?? 0
         var bounds = plate
-        for spec in specs {
-            guard let pc = centers[spec.key], let fs = groups[spec.key] else { continue }
-            for (p, rr) in discPack(fs, center: pc, radius: discContentRadius(fs, unitArea: unit), unitArea: unit) {
+        func place(_ node: PieceNode, _ center: SIMD2<Float>, _ level: Int) {
+            guard node.children.isEmpty else {
+                for (child, rel) in node.children { place(child, center + rel, level + 1) }
+                return
+            }
+            let lift = DissectLayout.lift * Float(level)
+            for (p, rr) in discPack(node.files, center: center, radius: discContentRadius(node.files, unitArea: unit), unitArea: unit) {
                 plan.discRects[p] = rr
-                plan.fileLift[p] = DissectLayout.lift
+                plan.fileLift[p] = lift
             }
             var folders = 0   // the leftovers' label counts the folders they hold
-            if spec.key.hasSuffix("·rest") {
-                let parent = spec.key.split(separator: "/").dropLast().joined(separator: "/")
-                folders = Set(fs.compactMap { f -> Substring? in
+            if node.key.hasSuffix("·rest") {
+                let parent = node.key.split(separator: "/").dropLast().joined(separator: "/")
+                folders = Set(node.files.compactMap { f -> Substring? in
                     let comps = (parent.isEmpty ? Substring(f.path) : f.path.dropFirst(parent.count + 1)).split(separator: "/")
                     return comps.count > 1 ? comps[0] : nil
                 }).count
             }
-            plan.pieces.append(DissectPiece(island: island, key: spec.key, name: DissectLayout.name(ofPiece: spec.key, folders: folders),
-                                            files: fs.count, center: pc, radius: spec.radius, top: top))
-            bounds = unionRect(bounds, Rect(x: pc.x - spec.radius, z: pc.y - spec.radius, w: 2 * spec.radius, d: 2 * spec.radius))
+            plan.pieces.append(DissectPiece(island: island, key: node.key, name: DissectLayout.name(ofPiece: node.key, folders: folders),
+                                            files: node.files.count, center: center, radius: node.radius, top: base + lift))
+            bounds = unionRect(bounds, Rect(x: center.x - node.radius, z: center.y - node.radius, w: 2 * node.radius, d: 2 * node.radius))
         }
+        place(root, SIMD2(plate.centerX, plate.centerZ), 0)
+        plan.pieces.sort { $0.key < $1.key }
         plan.explodedBounds[island] = bounds
+    }
+
+    /// One node of an exploded island: a leaf is a piece (its files packed on its own plate); an inner node is a district
+    /// taken apart, its children ringed around its middle (`rel` from it). `radius`: the room it needs.
+    private struct PieceNode {
+        let key: String
+        let files: [(path: String, loc: Int)]
+        let radius: Float
+        var children: [(PieceNode, SIMD2<Float>)] = []
+    }
+
+    /// `files` (all of `key`) taken apart into their districts, the one on `chain`'s head taken apart in turn.
+    private static func pieceTree(_ files: [(path: String, loc: Int)], key: String, chain: ArraySlice<String>,
+                                  at: [String: SIMD2<Float>], unit: Float) -> PieceNode {
+        let leaf = PieceNode(key: key, files: files, radius: discPlateRadius(files, unitArea: unit))
+        let districtOf = DissectLayout.districts(of: files.map(\.path))
+        var groups: [String: [(path: String, loc: Int)]] = [:]
+        for f in files { groups[districtOf[f.path] ?? "·files", default: []].append(f) }
+        guard groups.count > 1 else { return leaf }
+        var mid = SIMD2<Float>.zero
+        for f in files { mid += at[f.path] ?? .zero }
+        mid /= Float(files.count)
+        let spread = sqrt(files.reduce(Float(0)) { $0 + simd_length_squared((at[$1.path] ?? mid) - mid) } / Float(files.count))
+        var children: [String: PieceNode] = [:]
+        var specs: [(key: String, radius: Float, files: Int, angle: Float?)] = []
+        for k in groups.keys.sorted() {
+            let fs = groups[k]!
+            let child = chain.first == k ? pieceTree(fs, key: k, chain: chain.dropFirst(), at: at, unit: unit)
+                                         : PieceNode(key: k, files: fs, radius: discPlateRadius(fs, unitArea: unit))
+            children[k] = child
+            var m = SIMD2<Float>.zero
+            for f in fs { m += at[f.path] ?? mid }
+            let d = m / Float(fs.count) - mid
+            // A district that lay all over its parent (a small island packs by size, not folder) has no direction.
+            specs.append((k, child.radius, fs.count, simd_length(d) > spread * 0.15 ? atan2(d.y, d.x) : nil))
+        }
+        let gap = max(1.5, (specs.map(\.radius).max() ?? 1) * 0.25)
+        let rel = DissectLayout.arrange(specs, center: .zero, gap: gap)
+        var node = PieceNode(key: key, files: files,
+                             radius: specs.map { simd_length(rel[$0.key] ?? .zero) + $0.radius }.max() ?? leaf.radius)
+        node.children = specs.compactMap { sp in children[sp.key].map { ($0, rel[sp.key] ?? .zero) } }
+        return node
     }
 
     /// The mutable accumulators (and the add/emit helpers over them) shared across the tier-emit phases and
@@ -377,6 +412,7 @@ enum BoardScene {
                 case .function(let f): return plateKeyOf(f.filePath)
                 case .base(let id):    return id
                 case .cluster(let island, _, _, _, _, _): return island
+                case .district(let island, _, _): return island
                 case .package, .channel:
                     let c = (p.mn + p.mx) * 0.5
                     let holding = sortedBounds.filter { PlateFootprint(rect: $0.value).contains(c.x, c.z) }.map(\.key)
@@ -567,6 +603,7 @@ enum BoardScene {
         if !layout.pieces.isEmpty {
             emitPieces(layout.pieces, shape: layout.shapeOf(layout.pieces[0].island).shapeClass, into: s)
         }
+        if let dp = r.districtPicks { emitDistrictFootprints(island: dp.island, scope: dp.scope, r, layout, into: s) }
         emitBlueprintPlatforms(r.blueprintPlatforms, addInstance: s.addInstance,
                                addPick: s.addPick, addBackdropPick: s.addBackdropPick, plateGlows: &s.plateGlows)
         emitBlueprintShells(r.blueprintShells, plateBounds: layout.plateBounds, moduleElevation: layout.moduleElevation,
@@ -1154,6 +1191,37 @@ enum BoardScene {
     }
     static let platePad: Float = 0.7          // slab footprint padding beyond its packed files
 
+    /// The districts of `scope` (a folder on the dissected `island`; `""`: all of it) as pickable footprints — a box over
+    /// each one's files, a hair above the plate so it wins over the island's slab, owning no instances (hovering it draws
+    /// its outline instead). Only where they are compact: a big packing (> districtPackAbove files) keeps each folder
+    /// together; a small one packs by size and spreads every folder over the whole disc.
+    private static func emitDistrictFootprints(island: String, scope: String, _ r: BoardBuildRequest, _ layout: LayoutPlan,
+                                               into s: BuildState) {
+        var paths: [String] = []
+        var box: [String: (mn: SIMD3<Float>, mx: SIMD3<Float>)] = [:]
+        var cells: [(String, Rect, Float)] = []
+        for (fe, raw) in layout.fileCells where (r.baseOf[fe.path] ?? ParadigmClassifier.module(of: fe.path)) == island
+                                                && (scope.isEmpty || fe.path.hasPrefix(scope + "/")) {
+            let rect = layout.discRects[fe.path]
+                ?? r.offsets[fe.path].map { Rect(x: raw.x + $0.x, z: raw.z + $0.y, w: raw.w, d: raw.d) } ?? raw
+            cells.append((fe.path, rect, (r.elevations[fe.path] ?? 0) + (layout.fileLift[fe.path] ?? 0)))
+            paths.append(fe.path)
+        }
+        guard paths.count > districtPackAbove else { return }
+        let of = DissectLayout.districts(of: paths)
+        var count: [String: Int] = [:]
+        for (p, rect, y) in cells {
+            guard let d = of[p], !d.hasSuffix("·rest"), !d.hasSuffix("·files") else { continue }
+            let mn = SIMD3<Float>(rect.x, y - 0.02, rect.z), mx = SIMD3<Float>(rect.x + rect.w, y + 0.14, rect.z + rect.d)
+            box[d] = box[d].map { (simd_min($0.mn, mn), simd_max($0.mx, mx)) } ?? (mn, mx)
+            count[d, default: 0] += 1
+        }
+        for d in box.keys.sorted() {
+            let b = box[d]!
+            s.addBackdropPick(.prism, 0, b.mn, b.mx, .district(island: island, path: d, files: count[d] ?? 0), 0)
+        }
+    }
+
     /// Dissect ▸ Explode: each piece stands on its own plate — the island's shape, tinted its district's colour, a little
     /// thinner than an island's — with a soft pool of light under it. It picks as its island (a backdrop: buildings win).
     private static func emitPieces(_ pieces: [DissectPiece], shape cls: ShapeClass, into s: BuildState) {
@@ -1165,8 +1233,11 @@ enum BoardScene {
             let model = translationMatrix(SIMD3<Float>(piece.center.x, piece.top - thick, piece.center.y)) * scaleMatrix(scale)
             let local = s.addInstance(cls, GPUInstance(model: model, color: SIMD4<Float>(tint.x, tint.y, tint.z, 1),
                                                        roughness: 0.85, metalness: 0))
+            // A piece is its district (click focuses it, double-click takes it apart); the leftovers are just the island's.
+            let pseudo = piece.key.hasSuffix("·rest") || piece.key.hasSuffix("·files")
             s.addBackdropPick(cls, local, SIMD3<Float>(piece.center.x - d / 2, piece.top - 0.02, piece.center.y - d / 2),
-                              SIMD3<Float>(piece.center.x + d / 2, piece.top + 0.12, piece.center.y + d / 2), .base(piece.island))
+                              SIMD3<Float>(piece.center.x + d / 2, piece.top + 0.12, piece.center.y + d / 2),
+                              pseudo ? .base(piece.island) : .district(island: piece.island, path: piece.key, files: piece.files))
             let gc = Glossary.districtColor(piece.key) * 0.2
             s.plateGlows.append(PlateGlow(posRadius: SIMD4<Float>(piece.center.x, piece.top - thick - 0.15, piece.center.y, d * 0.42),
                                           color: SIMD4<Float>(gc.x, gc.y, gc.z, 1)))

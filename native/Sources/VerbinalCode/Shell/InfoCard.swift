@@ -52,6 +52,18 @@ struct InfoCard: View {
     }
 
     // Semantic Cluster Super-Shape on a large-repo island slab.
+    /// A district of a dissected island: its folder, its size, and what a click and a double-click do.
+    static func forDistrict(path: String, files: Int, focused: Bool, dissected: Bool) -> InfoCard {
+        let name = DissectLayout.name(ofPiece: path, folders: 0)
+        let hint = dissected ? "Its folders are apart · Esc puts them back"
+            : focused ? "Double-click to take it apart · Esc steps out"
+            : "Click to focus · double-click to take it apart"
+        let c = Glossary.districtColor(path)
+        return InfoCard(icon: "folder", title: path.hasSuffix("·rest") ? name : path, tag: "DISTRICT",
+                        tagColor: Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z)),
+                        detail: "\(files.formatted()) files\n\(hint)")
+    }
+
     static func forCluster(path: String, fileCount: Int, loc: Int, role: String, canSubdivide: Bool) -> InfoCard {
         let name = path.hasSuffix("/·other") || path == "·other" ? "Other Subsystems" : (path as NSString).lastPathComponent
         let style = CodeClusterLayout.classify(folderName: name)

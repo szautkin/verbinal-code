@@ -1258,6 +1258,39 @@ struct AppActions {
     /// to the world.
     func stepOut() -> String { m.stepOut() }
 
+    /// `list_districts`: an island's districts (or a district's own), biggest first — what the dissected island's pieces
+    /// and neighbourhoods are.
+    func listDistricts(_ ref: String, path: String?) -> String {
+        let id: String
+        switch resolveIslandKey(ref) {
+        case .key(let k): id = k
+        case .error(let why): return why
+        }
+        let ds = m.districts(island: id, path: path?.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        guard !ds.isEmpty else { return fail("no districts on \(id)\(path.map { " under \($0)" } ?? "") — see list_islands") }
+        let rows: [[String: Any]] = ds.map { ["path": $0.path, "name": $0.name, "files": $0.files, "loc": $0.loc] }
+        return json(["island": id, "path": path ?? "", "districts": rows])
+    }
+
+    /// `focus_district`: a click on a district of the dissected island (its island is dissected first if need be);
+    /// `dissect` takes it apart into its own folders, as a double-click does.
+    func focusDistrict(_ path: String, island ref: String?, dissect: Bool) -> String {
+        let path = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let island: String
+        if let ref {
+            switch resolveIslandKey(ref) {
+            case .key(let k): island = k
+            case .error(let why): return why
+            }
+        } else if let k = m.baseKeyByFile.first(where: { $0.key.hasPrefix(path + "/") })?.value {
+            island = m.dissectedIsland.flatMap { d in m.baseKeyByFile.contains { $0.key.hasPrefix(path + "/") && $0.value == d } ? d : nil } ?? k
+        } else {
+            return fail("no files under \(path) — see list_districts")
+        }
+        guard m.districtSummary(island: island, path: path).files > 0 else { return fail("no files under \(path) on \(island) — see list_districts") }
+        return dissect ? m.dissectDistrict(island: island, path: path) : m.focusDistrict(island: island, path: path)
+    }
+
     /// `dissect_island`: the island double-click — it becomes the stage (the rest recedes, it opens in place, a
     /// federation reads it); `explode` takes it apart into its districts, or puts them back.
     func dissectIsland(_ ref: String, explode: Bool?) -> String {

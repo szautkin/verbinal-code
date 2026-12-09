@@ -105,6 +105,8 @@ struct BoardViewport: NSViewRepresentable {
             groupEdges.halfWidth = 0.04; groupEdges.brightness = 1.3   // tinted group footprint outlines
             let selectionOutline = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             selectionOutline.halfWidth = 0.07; selectionOutline.brightness = 2.6   // RTS-style selection marker
+            let districtOutline = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
+            districtOutline.halfWidth = 0.06; districtOutline.brightness = 1.9     // a district hovered / focused (dissect)
             let cycleHighlight = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)
             let collisionRings = try EdgePass(device: device, colorFormat: hdr, depthFormat: depth)   // placed islands that collide (C2)
             cycleHighlight.halfWidth = 0.06; cycleHighlight.brightness = 2.4       // diagnostics: magenta dependency-cycle cages
@@ -124,7 +126,7 @@ struct BoardViewport: NSViewRepresentable {
             // shadow is the deliberate INVERSE: a subtractive dark disc that grounds each plate. (plateGlow is
             // still built/wired so the drag rubber-band keeps compiling; just not rendered.)
             _ = plateGlow
-            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, cycleHighlight, collisionRings, flowTrack, flowBeads, selectionOutline])
+            renderer.setOverlays([baseplate, contactShadow, regions, groupEdges, decals, edges, selectionEdges, cycleHighlight, collisionRings, flowTrack, flowBeads, districtOutline, selectionOutline])
             view.delegate = renderer
             renderer.mtkView(view, drawableSizeWillChange: view.drawableSize)
 
@@ -139,7 +141,7 @@ struct BoardViewport: NSViewRepresentable {
                    stack.first.map({ NodeID.of($0) != NodeID.of(interactive) }) ?? true {
                     stack.removeAll { NodeID.of($0) == NodeID.of(interactive) }
                     stack.insert(interactive, at: 0)
-                } else if stack.allSatisfy({ if case .base = $0 { return true } else { return false } }),
+                } else if stack.allSatisfy({ switch $0 { case .base, .district: return true; default: return false } }),
                           let near = renderer.pickNear(origin: origin, dir: dir, inflate: 0.3) {
                     stack.insert(near, at: 0)
                 }
@@ -154,6 +156,7 @@ struct BoardViewport: NSViewRepresentable {
                     case .package(let m, _, _): name = m
                     case .channel(let c):   name = c.rawValue
                     case .cluster(_, let p, _, _, _, _): name = (p as NSString).lastPathComponent
+                    case .district(_, let p, _): name = DissectLayout.name(ofPiece: p, folders: 0)
                     }
                     AppModel.shared.flashInfo("Selected \(name) (\(idx + 1)/\(stack.count) in this stack) — click again for the one behind")
                 }
@@ -171,19 +174,26 @@ struct BoardViewport: NSViewRepresentable {
                 }
             }
             let hover = onHover
+            let coordForHover = context.coordinator
             view.onHoverRay = { [weak renderer] origin, dir, size in
                 if let info = renderer?.hoverInfo(origin: origin, dir: dir, viewSize: size) {
                     renderer?.setHover(id: NodeID.of(info.target))   // instant rim on what's under the cursor
+                    if case .district(_, let p, _) = info.target { Self.outlineDistricts(coordForHover, hovered: p) }
+                    else if coordForHover.hoveredDistrict != nil { Self.outlineDistricts(coordForHover, hovered: nil) }
                     hover(info.target, info.point)
                     let m = AppModel.shared
                     return m.moveFilesMode ? m.pickArmsFileDrag(info.target) : (m.islandPlateUnder(info.target) != nil)
                 } else {
                     renderer?.setHover(id: nil)
+                    if coordForHover.hoveredDistrict != nil { Self.outlineDistricts(coordForHover, hovered: nil) }
                     hover(nil, .zero)
                     return false
                 }
             }
-            view.onHoverExit = { [weak renderer] in renderer?.setHover(id: nil); hover(nil, .zero) }
+            view.onHoverExit = { [weak renderer] in
+                renderer?.setHover(id: nil); hover(nil, .zero)
+                if coordForHover.hoveredDistrict != nil { Self.outlineDistricts(coordForHover, hovered: nil) }
+            }
             let cameraMove = onCameraMove
             view.onCameraMove = {
                 AppModel.shared.syncCameraProjectionFromCamera()
@@ -341,6 +351,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.selectionEdges = selectionEdges
             context.coordinator.groupEdges = groupEdges
             context.coordinator.selectionOutline = selectionOutline
+            context.coordinator.districtOutline = districtOutline
             context.coordinator.cycleHighlight = cycleHighlight
             context.coordinator.flowTrack = flowTrack
             context.coordinator.flowBeads = flowBeads
@@ -432,8 +443,9 @@ struct BoardViewport: NSViewRepresentable {
             // A walk-through step keeps its own files lit; the rest fades (B3) — a cut under Reduce Motion.
             r.spotlightCuts = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             r.setSpotlight(m.codeFlow?.spotlight)
-            r.setIsolation(m.dissectedIsland)   // dissect: the island is the stage, the rest recedes (the same ease)
+            r.setIsolation(m.dissectedIsland, district: m.focusedDistrict)   // dissect: the stage; the rest recedes (the same ease)
         }
+        Self.outlineDistricts(coord, hovered: coord.hoveredDistrict)   // the focused district keeps its outline
         // Focus: the selected file/function's links go bold+bright; everything else dims.
         let flowOnly = m.flowOnlyLinks
         if coord.appliedSelectionID != selectedID || coord.appliedFlowOnly != flowOnly {
@@ -644,6 +656,29 @@ struct BoardViewport: NSViewRepresentable {
 
     /// The ambient links as drawn — visible kinds, density-attenuated (LinkDensity). ONE source for the steady board
     /// and a live plate drag, so a drag never re-shows (or re-brightens) what the board had quieted.
+    /// Outline the district under the cursor and the one focused (dissect): a ring round a piece's plate, a rectangle
+    /// round a neighbourhood's footprint. Only when either changes (or the board does) — a hover moves every frame.
+    @MainActor static func outlineDistricts(_ coord: Coordinator, hovered: String?) {
+        coord.hoveredDistrict = hovered
+        let focused = AppModel.shared.focusedDistrict
+        let sig = "\(focused ?? "")|\(hovered ?? "")|\(coord.appliedVersion)"
+        guard sig != coord.districtOutlineSig, let r = coord.renderer, let dev = coord.device else { return }
+        coord.districtOutlineSig = sig
+        var segs: [LineSeg] = []
+        for (path, color) in [(focused, SIMD3<Float>(0.35, 0.9, 1.0)), (hovered == focused ? nil : hovered, SIMD3<Float>(0.85, 0.9, 1.0))] {
+            guard let path, let o = r.districtOutline(path) else { continue }
+            let y = o.max.y + 0.03
+            if o.round {
+                let c = SIMD3<Float>((o.min.x + o.max.x) / 2, y, (o.min.z + o.max.z) / 2)
+                segs += ring(center: c, radius: (o.max.x - o.min.x) / 2, color: color, segments: 64)
+            } else {
+                let p = [SIMD3(o.min.x, y, o.min.z), SIMD3(o.max.x, y, o.min.z), SIMD3(o.max.x, y, o.max.z), SIMD3(o.min.x, y, o.max.z)]
+                for i in 0..<4 { segs.append(LineSeg(a: p[i], b: p[(i + 1) % 4], color: color)) }
+            }
+        }
+        coord.districtOutline?.setSegments(segs, device: dev)
+    }
+
     /// The segments with both ends over `box` (in plan view, a little slack) — a dissected island's own links.
     nonisolated static func links(_ segs: [LineSeg], within box: (min: SIMD3<Float>, max: SIMD3<Float>)) -> [LineSeg] {
         func over(_ p: SIMD3<Float>) -> Bool {
@@ -1005,8 +1040,22 @@ struct BoardViewport: NSViewRepresentable {
             case .package(let mod, _, _): module = mod
             case .base(let id):          module = id          // bases layout: the plate key IS the base id
             case .cluster(let island, _, _, _, _, _): module = island
+            case .district(let island, _, _): module = island
             case .channel:               break
             }
+        }
+        // A district of a dissected island: focus it, take it apart, or put it back.
+        if case .district(let island, let path, let files) = target {
+            let name = DissectLayout.name(ofPiece: path, folders: 0)
+            let header = menu.addItem(withTitle: "District “\(name)” (\(files.formatted()) files)", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(ClosureMenuItem("Focus", checked: m.focusPath.last?.path == path) { m.focusDistrict(island: island, path: path) })
+            if m.focusPath.contains(where: { $0.path == path && $0.dissected }) {
+                menu.addItem(ClosureMenuItem("Put “\(name)” Back Together") { m.focusDistrict(island: island, path: path); m.stepOut() })
+            } else {
+                menu.addItem(ClosureMenuItem("Dissect “\(name)”") { m.dissectDistrict(island: island, path: path) })
+            }
+            menu.addItem(.separator())
         }
         if let mod = module, let cid = BlueprintProjection.containerID(ofKey: mod), let c = m.blueprint?.container(cid) {
             let header = menu.addItem(withTitle: "Foundation “\(c.name)”", action: nil, keyEquivalent: "")
@@ -1501,6 +1550,8 @@ struct BoardViewport: NSViewRepresentable {
         request.blueprintShells = AppModel.shared.blueprintShellsForBuild   // planned parts with no code yet: ghosts (R2)
         request.unreadIslands = pureBP ? [] : m.unreadIslandsForBuild          // unknown functions ≠ no functions
         request.explodeIsland = pureBP ? nil : m.explodedIslandForBuild        // dissect ▸ explode: its districts apart
+        request.explodeChain = pureBP ? [] : m.explodeChainForBuild            // …and the districts taken apart in turn
+        request.districtPicks = pureBP ? nil : m.districtPicksForBuild         // a dissected island's neighbourhoods: pickable
         request.blueprintPlatforms = AppModel.shared.blueprintPlatformsForBuild   // high-level architectural districts (C4 L1/L2)
         if pureBP || useStreamFast {
             // Pure Blueprint AND O(islands) Game-World Streamed builds touch ~34 slabs + ~120 cached clusters (< 1 ms).
@@ -1605,6 +1656,15 @@ struct BoardViewport: NSViewRepresentable {
         } else {
             coord.renderer?.setScene(board, animate: animate, morph: !animate)
         }
+        // A district focused or taken apart while this board was being built: fit it where it landed.
+        if let p = AppModel.shared.pendingDistrictFrame, let box = coord.renderer?.focusBox(forID: NodeID.dir(p)), let cam = coord.camera {
+            AppModel.shared.pendingDistrictFrame = nil
+            let vs = AppModel.shared.boardView?.bounds.size
+            let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
+            let pose = cam.elementFramePose(boxMin: box.mn, boxMax: box.mx + SIMD3(0, 4, 0), aspect: aspect)
+            cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.55, now: CACurrentMediaTime())
+        }
+        coord.districtOutlineSig = nil   // re-outline against the rebuilt picks
         // The islands as drawn — `islandGeometry` (list_islands, the island card, set_island) reads them instead of
         // building the board a second time on the main actor.
         AppModel.shared.drawnBoardGeometry = (coord.appliedVersion, board.plateBounds, board.plateCenters)
@@ -1784,6 +1844,9 @@ struct BoardViewport: NSViewRepresentable {
         var selectionEdges: EdgePass?
         var groupEdges: EdgePass?
         var selectionOutline: EdgePass?
+        var districtOutline: EdgePass?
+        var hoveredDistrict: String?        // the district under the cursor (dissect): outlined
+        var districtOutlineSig: String?
         var cycleHighlight: EdgePass?
         var collisionRings: EdgePass?
         var appliedCycles: Set<String> = []

@@ -81,10 +81,11 @@ final class DissectLayoutTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(p.center.x - p.radius, box.x - 0.01)
             XCTAssertLessThanOrEqual(p.center.x + p.radius, box.x + box.w + 0.01)
         }
-        // Each piece is a pickable plate of its island — the island's own slab is gone (the pieces are the island) — and named.
-        let plates = { (b: BuiltBoard) in b.picks.filter { if case .base("base:src") = $0.target { return $0.backdrop } else { return false } } }
-        XCTAssertEqual(plates(apart).count, apart.pieces.count)
-        XCTAssertEqual(plates(whole).count, 1)
+        // Each piece is a pickable plate — its district's — and the island's own slab is gone (the pieces are the island).
+        let slab = { (b: BuiltBoard) in b.picks.filter { if case .base("base:src") = $0.target { return $0.backdrop } else { return false } } }
+        XCTAssertEqual(slab(apart).count, 0)
+        XCTAssertEqual(slab(whole).count, 1)
+        XCTAssertEqual(apart.picks.filter { if case .district = $0.target { return $0.count == 1 } else { return false } }.count, apart.pieces.count)
         let names = BoardLabels.pieceAnchors(apart.pieces).map(\.text)
         XCTAssertEqual(Set(names), ["render", "scene", "app", "mcp"])
     }
@@ -202,7 +203,10 @@ final class DissectSnapshotTests: XCTestCase {
         renderer.setOverlays([baseplate])
         var files: [FileEntry] = []
         for (k, dir) in ["render", "scene", "app", "mcp", "shell", "core"].enumerated() {
-            for i in 0..<(10 + k * 6) { files.append(FileEntry(path: "src/\(dir)/f\(i).swift", loc: 30 + (i * 37 + k * 11) % 400, bytes: 4000)) }
+            for i in 0..<(10 + k * 6) {
+                let sub = dir == "render" ? ["passes/", "geometry/", "shaders/", ""][i % 4] : ""
+                files.append(FileEntry(path: "src/\(dir)/\(sub)f\(i).swift", loc: 30 + (i * 37 + k * 11) % 400, bytes: 4000))
+            }
         }
         files += (0..<40).map { FileEntry(path: "other/o\($0).swift", loc: 50 + ($0 * 23) % 300, bytes: 3000) }
         let baseOf = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0.path.hasPrefix("src/") ? "base:src" : "base:other") })
@@ -212,14 +216,15 @@ final class DissectSnapshotTests: XCTestCase {
         desc.usage = [.renderTarget, .shaderRead]; desc.storageMode = .shared
         let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
         renderer.spotlightCuts = true
-        for (name, explode) in [("whole", false), ("apart", true)] {
+        for (name, explode, chain) in [("whole", false, [String]()), ("apart", true, []), ("district", true, ["src/render"])] {
             var r = BoardBuildRequest(repo: RepoModel(root: "/virtual-dissect-art", files: files), functionsByFile: [:], importsByFile: [:],
                                       callEdges: [], externalRefs: [], legend: .default, offsets: away, visibleTiers: [.surface],
                                       paradigmHue: false, platesActive: true, baseOf: baseOf, collapsedBases: [], mode: .file)
             r.explodeIsland = explode ? "base:src" : nil
+            r.explodeChain = chain
             let board = BoardScene.build(r)
             renderer.setScene(board)
-            renderer.setIsolation("base:src")
+            renderer.setIsolation("base:src", district: chain.last)
             let box = try XCTUnwrap(board.explodedBounds["base:src"] ?? board.plateBounds["base:src"])
             let c = SIMD3<Float>(box.centerX, 0, box.centerZ)
             camera.elevation = 0.75; camera.azimuth = 0.6

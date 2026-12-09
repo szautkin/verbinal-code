@@ -49,6 +49,8 @@ extension AppActions {
                 occluders.append(.init(min: b.mn, max: b.mx, name: "the \(c.displayName) sky channel"))
             case .cluster(_, let p, _, _, _, _):
                 occluders.append(.init(min: b.mn, max: b.mx, name: (p as NSString).lastPathComponent))
+            case .district:   // a footprint on a dissected island (its pieces' plates are thin): never in the way
+                break
             }
         }
         return (StepView.samples(tops), occluders)

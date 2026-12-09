@@ -31,6 +31,7 @@ enum NodeID {
         case .channel(let c):                   return channel(c)
         case .base(let id):                     return id          // base ids are already canonical ("base:…")
         case .cluster(let i, let p, _, _, _, _): return cluster(island: i, path: p)
+        case .district(_, let p, _):            return dir(p)      // a district is its folder
         }
     }
 

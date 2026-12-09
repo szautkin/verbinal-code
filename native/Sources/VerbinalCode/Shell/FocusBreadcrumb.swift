@@ -13,9 +13,65 @@ struct FocusBreadcrumb: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        if !model.focusCrumbs.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                bar
+                if let step = model.focusPath.last, step.level == .district, let sum = step.summary {
+                    districtPanel(step, sum).transition(.opacity)
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.focusBreadcrumbFrame = $0 }
+            .onDisappear { model.focusBreadcrumbFrame = nil }
+        }
+    }
+
+    /// The focused district's numbers and its landmarks — each a click from its code (NN/g #6: recognition, not recall).
+    private func districtPanel(_ step: FocusStep, _ sum: DistrictSummary) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(step.path ?? step.name).font(.system(size: 11, weight: .semibold, design: .monospaced)).lineLimit(1)
+                    .truncationMode(.head)
+                if let p = step.path, model.districtsBeingRead.contains(p) {
+                    ProgressView().controlSize(.mini)
+                    Text("reading…").foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            HStack(spacing: 8) {
+                Text("\(sum.files.formatted()) files")
+                Text("\(Self.lines(sum.loc)) lines")
+                if sum.changed > 0 { Text("\(sum.changed.formatted()) changed").foregroundStyle(Color.orange) }
+            }
+            .foregroundStyle(.white.opacity(0.75))
+            if !sum.landmarks.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "building.2").foregroundStyle(.white.opacity(0.5)).accessibilityHidden(true)
+                    ForEach(sum.landmarks, id: \.self) { path in
+                        Button((path as NSString).lastPathComponent) { model.openNodeInCode(NodeID.file(path)) }
+                            .buttonStyle(.plain).foregroundStyle(Color.cyan)
+                            .help("Open \(path) — one of its biggest files")
+                            .pointable("board.breadcrumb.landmark")
+                    }
+                }
+            }
+            Text(step.dissected ? "Its folders are apart — Esc puts them back"
+                 : "Click a neighbourhood to go in · double-click to take it apart · Esc steps out")
+                .foregroundStyle(.white.opacity(0.45))
+        }
+        .font(.system(size: 11, design: .rounded))
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.12)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("District \(step.name)")
+    }
+
+    static func lines(_ n: Int) -> String {
+        n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1_000_000) : n >= 10_000 ? String(format: "%.0fk", Double(n) / 1_000) : n.formatted()
+    }
+
+    private var bar: some View {
         let crumbs = model.focusCrumbs
-        if !crumbs.isEmpty {
-            HStack(spacing: 4) {
+        return HStack(spacing: 4) {
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { i, crumb in
                     if i > 0 {
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.45))
@@ -25,11 +81,11 @@ struct FocusBreadcrumb: View {
                         HStack(spacing: 4) {
                             switch crumb.kind {
                             case .world: Image(systemName: "globe")
-                            case .dissected: Image(systemName: "scissors")
+                            case .dissected: Image(systemName: "scissors").accessibilityLabel("taken apart")
                             case .district: Image(systemName: "folder")
                             case .island: EmptyView()
                             }
-                            Text(crumb.name).lineLimit(1)
+                            if !crumb.name.isEmpty { Text(crumb.name).lineLimit(1) }
                         }
                     }
                 }
@@ -57,11 +113,8 @@ struct FocusBreadcrumb: View {
             .background(.black.opacity(0.62), in: Capsule())
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.15)))
             .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.focusBreadcrumbFrame = $0 }
-            .onDisappear { model.focusBreadcrumbFrame = nil }
             .pointableArea("board.breadcrumb", label: "Where you are")
             .transition(.opacity)
-        }
     }
 
     /// Explode: the dissected island's districts apart, each on its own plate — or back together. Lit while apart.
@@ -86,7 +139,7 @@ struct FocusBreadcrumb: View {
         switch c.kind {
         case .world: return "Back to the whole world"
         case .island: return "Back to the island, put together"
-        case .dissected: return "Back to the dissected island"
+        case .dissected: return "Back to it, taken apart"
         case .district: return "Back to this district"
         }
     }

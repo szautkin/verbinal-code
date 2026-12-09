@@ -67,8 +67,15 @@ final class AppModel: ObservableObject {
     func setExplodeDissection(_ on: Bool) {
         guard on != explodeDissection else { return }
         explodeDissection = on
+        if !on {   // together again: no district can stay apart, nor focused on a piece that is gone
+            while focusPath.count > 1 { focusPath.removeLast() }
+        }
         if let id = dissectedIsland { focusPlate(id, fit: true) }   // re-frame: the pieces take more room (and rebuilds)
     }
+    /// A district to fit once the board being built lands (its pieces move when it is taken apart).
+    var pendingDistrictFrame: String?
+    /// Districts whose files are being read on demand (an island too big to read whole is read district by district).
+    @Published private(set) var districtsBeingRead: Set<String> = []
     /// Non-nil when the Metal board could NOT be brought up (no GPU / renderer init threw) — the single
     /// observable signal a headless or old-GPU host degrades through, instead of `fatalError` crashing the
     /// whole app. `BoardViewport` shows a placeholder error panel and sets this; the UI can surface it.
@@ -2366,6 +2373,38 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A district of an island too big to read whole (past the call-graph limit) is read when it is focused: its own
+    /// files, in parallel off the main actor, merged in one assignment per map — then the island's graph over what is read.
+    func readDistrictOnDemand(island: String, path: String) {
+        guard usesStructuralPartition, !readDistricts.contains(path), let r = repo else { return }
+        let keyOf = baseKeyByFile
+        let files = (displayRepo ?? r).files.filter {
+            $0.path.hasPrefix(path + "/") && keyOf[$0.path] == island && functionsByFile[$0.path] == nil
+                && FunctionExtractor.handles(path: $0.path)
+        }
+        readDistricts.insert(path)   // once per district: a file with no functions stays unread-looking, not re-read
+        guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
+        let root = contentRoot ?? r.root, gen = loadGen
+        districtsBeingRead.insert(path)
+        districtAnalysisTasks[path] = Task.detached(priority: .userInitiated) { [weak self] in
+            let model = self
+            let parsed = Self.parseOnDemand(files, root: root)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                guard let m = model else { return }
+                m.districtAnalysisTasks[path] = nil
+                m.districtsBeingRead.remove(path)
+                guard gen == m.loadGen else { return }
+                if !parsed.functions.isEmpty { m.functionsByFile.merge(parsed.functions) { _, new in new } }
+                if !parsed.imports.isEmpty { m.importsByFile.merge(parsed.imports) { _, new in new } }
+                if !parsed.refs.isEmpty { m.externalRefs.append(contentsOf: parsed.refs) }
+                m.sceneVersion += 1
+            }
+        }
+    }
+    private var districtAnalysisTasks: [String: Task<Void, Never>] = [:]
+    private var readDistricts: Set<String> = []
+
     /// What one on-demand parse yields: each file's functions and imports, and the outside-world calls inside them.
     struct OnDemandParse: Sendable {
         var functions: [String: [FunctionSymbol]] = [:]
@@ -3410,7 +3449,7 @@ final class AppModel: ObservableObject {
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
         focusPath = []
-        commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; ungroupedClusters = []; analyzedClusterPrefixes = []; analyzedIslands = []; for t in islandAnalysisTasks.values { t.cancel() }; islandAnalysisTasks = [:]; islandsBeingRead = []; streamingSelection = nil; islandClusterCache.removeAll(); islandClusterCachePartition = nil; userExplicitBlueprintLayer = false; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
+        commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; ungroupedClusters = []; analyzedClusterPrefixes = []; analyzedIslands = []; for t in islandAnalysisTasks.values { t.cancel() }; islandAnalysisTasks = [:]; islandsBeingRead = []; for t in districtAnalysisTasks.values { t.cancel() }; districtAnalysisTasks = [:]; districtsBeingRead = []; readDistricts = []; streamingSelection = nil; islandClusterCache.removeAll(); islandClusterCachePartition = nil; userExplicitBlueprintLayer = false; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         skeleton = nil
         leaveAllIslands()
         openedFolders = []
@@ -3684,6 +3723,7 @@ final class AppModel: ObservableObject {
         case .file(let p):      return effectivePartition.keyByFile[p]        // the island that file sits on
         case .function(let f):  return effectivePartition.keyByFile[f.filePath]
         case .cluster(let island, _, _, _, _, _): return island
+        case .district(let island, _, _): return island                       // a piece / neighbourhood of an island
         case .package, .channel: return nil
         }
     }
@@ -4105,6 +4145,18 @@ final class AppModel: ObservableObject {
             }
             return
         }
+        // A district of the dissected island: a click focuses it (⇧/⌘ adds its files, as an island's).
+        if case .district(let island, let path, _) = target {
+            if additive {
+                let keyOf = effectivePartition.keyByFile
+                selection.formUnion(((displayRepo ?? repo)?.files ?? []).compactMap {
+                    $0.path.hasPrefix(path + "/") && keyOf[$0.path] == island ? NodeID.file($0.path) : nil
+                })
+            } else {
+                focusDistrict(island: island, path: path)
+            }
+            return
+        }
         // Arm the plate under this pick for a Move-drag (only while a plate/galaxy layout is showing).
         if platesEnabled || galaxyMode {
             switch target {
@@ -4112,7 +4164,7 @@ final class AppModel: ObservableObject {
             case .function(let f):      activePlateModule = ParadigmClassifier.module(of: f.filePath)
             case .package(let m, _, _): activePlateModule = m
             case .cluster(let island, _, _, _, _, _): activePlateModule = island
-            case .channel, .base:       break
+            case .channel, .base, .district: break
             }
         } else { activePlateModule = nil }
         let id = NodeID.of(target)
@@ -4129,6 +4181,7 @@ final class AppModel: ObservableObject {
         case .channel(let c):        selectedFocusID = "ch:\(c.rawValue)"
         case .base(let id):          selectedFocusID = id     // unreachable (handled above); keeps the switch exhaustive
         case .cluster(let i, let p, _, _, _, _): selectedFocusID = NodeID.cluster(island: i, path: p)
+        case .district(_, let p, _): selectedFocusID = NodeID.dir(p)   // unreachable (handled above)
         }
     }
 

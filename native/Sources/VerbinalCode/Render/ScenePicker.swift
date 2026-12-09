@@ -368,6 +368,7 @@ struct ScenePicker {
             case .channel(let c):       match = "ch:\(c.rawValue)" == id
             case .base(let bid):        match = bid == id          // a base island's slab (bases layout)
             case .cluster(let i, let p, _, _, _, _): match = NodeID.cluster(island: i, path: p) == id
+            case .district(_, let p, _): match = NodeID.dir(p) == id   // a dissected island's district: frame it
             }
             if match { return (e.mn, e.mx) }
         }

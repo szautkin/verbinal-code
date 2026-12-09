@@ -95,6 +95,10 @@ struct ContentView: View {
                                      model.basesMode {
                                       model.dissectIsland(id); return
                                   }
+                                  // …and a district of a dissected island: take it apart into its own folders.
+                                  if clicks >= 2, case .district(let island, let path, _)? = target {
+                                      model.dissectDistrict(island: island, path: path); return
+                                  }
                                   if clicks >= 2 { model.openInCode(target); return }     // double → show code
                                   if model.shapeEditMode {           // edit mode: single-click a shape to restyle it
                                       if let et = editTargetFor(target) { editTarget = et }
@@ -571,6 +575,9 @@ struct ContentView: View {
             InfoCard.forChannel(c)
         case .cluster(_, let path, let count, let loc, let role, let canSubdivide):
             InfoCard.forCluster(path: path, fileCount: count, loc: loc, role: role, canSubdivide: canSubdivide)
+        case .district(_, let path, let files):
+            InfoCard.forDistrict(path: path, files: files, focused: model.focusPath.last?.path == path,
+                                 dissected: model.focusPath.contains { $0.path == path && $0.dissected })
         case .base:
             EmptyView()   // base islands use the 3-D-anchored, island-tracking `baseCard` overlay, not a cursor card
         }
