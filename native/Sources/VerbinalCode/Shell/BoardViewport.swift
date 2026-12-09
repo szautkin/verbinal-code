@@ -1405,7 +1405,7 @@ struct BoardViewport: NSViewRepresentable {
         if let sk = skeleton {                       // Tier 0: the preview is already built — apply it as is
             coord.buildingVersion = -1                 // and drop any build still running for the previous repo
             coord.appliedVersion = v
-            applyBuiltBoard(sk.board, to: coord)
+            applyBuiltBoard(sk.board, islandInfo: Self.previewPillInfo(sk), to: coord)
             return
         }
         if coord.buildingVersion == v { return }   // a build for this version is already in flight
@@ -1509,8 +1509,19 @@ struct BoardViewport: NSViewRepresentable {
         Set(AppModel.shared.onBoardIslandKeys.compactMap { $0.hasPrefix("base:") ? String($0.dropFirst(5)) : nil })
     }
 
+    /// The Tier 0 preview's own pills: its islands' names and real file counts from git's index (its sizes are bytes, so
+    /// no line count) — the pills of the board on screen before it told the old, capped numbers over the new islands.
+    static func previewPillInfo(_ sk: RepoSkeleton) -> [String: BoardLabels.IslandInfo] {
+        var out: [String: BoardLabels.IslandInfo] = [:]
+        for b in sk.partition.bases {
+            out[b.id] = .init(name: b.name.isEmpty ? b.id : b.name, files: b.files.count, loc: 0,
+                              color: Glossary.districtColor(b.id), statusDetail: "\(b.files.count.formatted()) files · reading…")
+        }
+        return out
+    }
+
     private func applyBuiltBoard(_ board: BuiltBoard, prepared: PreparedScene? = nil, labels: [BoardLabelAnchor]? = nil,
-                                 to coord: Coordinator) {
+                                 islandInfo: [String: BoardLabels.IslandInfo]? = nil, to coord: Coordinator) {
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
         // Plate selection changed → re-centre the camera's orbit on the selected plate (or back to the
         // scene centroid on deselect), once. Watcher/layout rebuilds don't set the flag, so they never yank.
@@ -1597,7 +1608,7 @@ struct BoardViewport: NSViewRepresentable {
         // horizon discs don't flood the viewport with overlapping pills or slow down 60 Hz SwiftUI layout.
         let allowedLabelKeys: Set<String>? = AppModel.shared.streamingSelection?.activeIslands
         let names = AppModel.shared.blueprintContainerLabelAnchors
-            + BoardLabels.islandAnchors(from: board, info: AppModel.shared.islandPillInfo(), allowedKeys: allowedLabelKeys)
+            + BoardLabels.islandAnchors(from: board, info: islandInfo ?? AppModel.shared.islandPillInfo(), allowedKeys: allowedLabelKeys)
             + (labels ?? Self.codeLabels(board, islandRoots: Self.islandRootFolders()))
         if AppModel.shared.boardLabelAnchors != names { AppModel.shared.boardLabelAnchors = names }
         let plates = BoardLabels.plates(from: board)

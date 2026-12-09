@@ -245,6 +245,18 @@ final class UnreadIslandTests: XCTestCase {
 
 /// The Tier 0 preview has no picks; its framing box comes from its islands' plates, not a fixed 26-unit fallback.
 final class PreviewFramingTests: XCTestCase {
+    /// The preview names its own islands with their real file counts (from git's index), not the capped board's.
+    func testThePreviewsPillsCountItsOwnFiles() {
+        var entries: [(path: String, size: Int)] = []
+        for (dir, n) in [("chrome", 300), ("net", 120), ("base", 40)] { for i in 0..<n { entries.append(("\(dir)/f\(i).cc", 2_000)) } }
+        for d in 0..<30 { entries.append(("top\(d)/x.cc", 500)) }   // enough top-level folders to keep folders as islands
+        let sk = RepoSkeleton.build(root: "/virtual-preview", entries: entries)
+        let info = BoardViewport.previewPillInfo(sk)
+        let chrome = sk.partition.bases.first { $0.files.contains("chrome/f0.cc") }
+        XCTAssertEqual(info[chrome?.id ?? ""]?.files, 300)
+        XCTAssertEqual(info[chrome?.id ?? ""]?.statusDetail, "300 files · reading…")
+    }
+
     func testAPicklessPreviewIsFramedByItsPlates() {
         var b = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
         b.plateBounds = ["base:a": Rect(x: -120, z: -80, w: 60, d: 60), "base:b": Rect(x: 90, z: 100, w: 30, d: 30)]
