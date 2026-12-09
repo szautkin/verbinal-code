@@ -10,7 +10,10 @@ import simd
 enum PersonMesh {
 
     // Body-part tags (mirror the comment in ShaderTypes.PersonVertex).
-    private enum Part: Float { case head = 0, torso = 1, leftHand = 2, rightHand = 3, legs = 4, laptop = 5, screen = 6, glasses = 7 }
+    private enum Part: Float {
+        case head = 0, torso = 1, leftHand = 2, rightHand = 3, legs = 4, laptop = 5, screen = 6, glasses = 7
+        case pointer = 8, cap = 9, pointerTip = 10   // the architect (Blueprint layer) — appended, the rest keep their tags
+    }
 
     private struct Builder {
         var vertices: [PersonVertex] = []
@@ -74,4 +77,43 @@ enum PersonMesh {
 
     /// Local-space bounds of the rest-pose mesh (for tests / fitting). Feet at y=0; laptop reaches +z.
     static let bounds = (min: SIMD3<Float>(-0.18, 0.0, -0.12), max: SIMD3<Float>(0.18, 0.98, 0.34))
+
+    /// The ARCHITECT — the Blueprint layer's devnion: the same body, no laptop; a hard-hat cap, the left arm at the side
+    /// and the right arm raised forward holding a long pointer stick with a glowing tip (it points at the part it stands
+    /// by; the shader taps it). Same conventions: feet at y=0, facing +Z.
+    static func makePresenter() -> (vertices: [PersonVertex], indices: [UInt16]) {
+        var b = Builder()
+        b.box(SIMD3(-0.15, 0.0, -0.07), SIMD3(-0.02, 0.34, 0.07), .legs)
+        b.box(SIMD3( 0.02, 0.0, -0.07), SIMD3( 0.15, 0.34, 0.07), .legs)
+        b.box(SIMD3(-0.18, 0.34, -0.11), SIMD3(0.18, 0.70, 0.11), .torso)
+        b.box(SIMD3(-0.13, 0.70, -0.12), SIMD3(0.13, 0.98, 0.12), .head)
+        b.box(SIMD3(-0.105, 0.850, 0.118), SIMD3(0.105, 0.876, 0.142), .glasses)
+        // Hard-hat cap: a crown over the head and a brim out front.
+        b.box(SIMD3(-0.14, 0.96, -0.13), SIMD3(0.14, 1.06, 0.13), .cap)
+        b.box(SIMD3(-0.15, 0.955, -0.02), SIMD3(0.15, 0.985, 0.21), .cap)
+        // Left arm hanging at the side.
+        b.box(SIMD3(-0.25, 0.40, -0.05), SIMD3(-0.18, 0.67, 0.05), .leftHand)
+        // Right arm raised forward from the shoulder, the stick held out further and higher, its tip glowing.
+        let shoulder = Self.presenterShoulder
+        // Out to the side as well as forward and up, so the stick never crosses the face: it points past the figure.
+        func frame(_ dir: SIMD3<Float>) -> (x: SIMD3<Float>, y: SIMD3<Float>, z: SIMD3<Float>) {
+            let y = simd_normalize(dir)
+            let x = simd_normalize(simd_cross(y, SIMD3<Float>(0, 0, 1)) == .zero ? SIMD3<Float>(1, 0, 0) : simd_cross(y, SIMD3<Float>(0, 0, 1)))
+            return (x, y, simd_normalize(simd_cross(x, y)))
+        }
+        let arm = frame(SIMD3<Float>(0.40, 0.72, 0.55))
+        b.box(SIMD3(-0.035, 0, -0.035), SIMD3(0.035, 0.30, 0.035), .rightHand,
+              origin: shoulder, bx: arm.x, by: arm.y, bz: arm.z)
+        let hand = shoulder + arm.y * 0.30
+        let stick = frame(SIMD3<Float>(0.28, 0.78, 0.56))
+        b.box(SIMD3(-0.013, 0, -0.013), SIMD3(0.013, 0.56, 0.013), .pointer,
+              origin: hand, bx: stick.x, by: stick.y, bz: stick.z)
+        b.box(SIMD3(-0.024, 0.56, -0.024), SIMD3(0.024, 0.62, 0.024), .pointerTip,
+              origin: hand, bx: stick.x, by: stick.y, bz: stick.z)
+        return (b.vertices, b.indices)
+    }
+    /// The raised arm's pivot (the shader taps the stick about it, and lowers it while walking).
+    static let presenterShoulder = SIMD3<Float>(0.21, 0.64, 0.0)
+    /// The architect's rest-pose bounds: the stick reaches well ahead of the body, up past the cap.
+    static let presenterBounds = (min: SIMD3<Float>(-0.25, 0.0, -0.13), max: SIMD3<Float>(0.62, 1.50, 0.70))
 }

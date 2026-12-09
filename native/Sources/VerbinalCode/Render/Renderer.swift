@@ -143,6 +143,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private let people: PeopleSystem            // "devnion" minifigs: pop-ins on change + idle/agent walkers
     /// Whether any devnion is on the board right now (walkers or pop-ins).
     var hasDevnions: Bool { people.hasPeople }
+    /// The Blueprint layer is up: the walkers are architects with pointer sticks, standing on the plan's parts.
+    func setArchitectMode(_ on: Bool) { people.setArchitectMode(on) }
+    var architectCount: Int { people.architectCountForTest }
     var peopleEnabled = true {                  // mirrors AppModel.showPeople (set by BoardViewport)
         didSet { if !peopleEnabled, oldValue { people.removeAll() } }   // off means off: walkers and pop-ins go at once
     }
@@ -343,8 +346,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     /// Test seam for the offscreen art-review: one figure at a known open spot (gait>0 = walking pose).
-    func spawnTestPerson(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0) {
-        people.spawnOne(at: pos, yaw: yaw, now: now, gait: gait, walkPhase: walkPhase)
+    func spawnTestPerson(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0,
+                         architect: Bool = false) {
+        people.spawnOne(at: pos, yaw: yaw, now: now, gait: gait, walkPhase: walkPhase, architect: architect)
     }
 
     // MARK: scene

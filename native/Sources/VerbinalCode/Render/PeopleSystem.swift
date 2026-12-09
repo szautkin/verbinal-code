@@ -34,9 +34,22 @@ final class PeopleSystem {
         var walkPhase: Float = 0
         var gait: Float = 0
         var lastTick: CFTimeInterval = 0
+        var architect = false                  // the Blueprint layer's devnion: pointer stick, stands on a part pointing
     }
 
     private let vertexBuffer: MTLBuffer
+
+    private let architectVertexBuffer: MTLBuffer
+
+    private let architectIndexBuffer: MTLBuffer
+
+    private let architectIndexCount: Int
+
+    /// The Blueprint layer is up: every walker is an architect, roaming the plan's parts (D3 — that layer only).
+
+    private(set) var architectMode = false
+
+    private var currentArchitectStart = 0   // instances [0, start) are developers, [start, count) architects
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
     private let maxPeople = 12
@@ -72,14 +85,18 @@ final class PeopleSystem {
 
     init?(device: MTLDevice, ringSize: Int, rng: any RandomNumberGenerator = SystemRandomNumberGenerator()) {
         self.rng = rng
-        let mesh = PersonMesh.make()
-        guard let vb = device.makeBuffer(bytes: mesh.vertices,
-                                         length: MemoryLayout<PersonVertex>.stride * mesh.vertices.count,
-                                         options: .storageModeShared),
-              let ib = device.makeBuffer(bytes: mesh.indices,
-                                         length: MemoryLayout<UInt16>.stride * mesh.indices.count,
-                                         options: .storageModeShared) else { return nil }
-        vertexBuffer = vb; indexBuffer = ib; indexCount = mesh.indices.count
+        func upload(_ mesh: (vertices: [PersonVertex], indices: [UInt16])) -> (MTLBuffer, MTLBuffer, Int)? {
+            guard let vb = device.makeBuffer(bytes: mesh.vertices,
+                                             length: MemoryLayout<PersonVertex>.stride * mesh.vertices.count,
+                                             options: .storageModeShared),
+                  let ib = device.makeBuffer(bytes: mesh.indices,
+                                             length: MemoryLayout<UInt16>.stride * mesh.indices.count,
+                                             options: .storageModeShared) else { return nil }
+            return (vb, ib, mesh.indices.count)
+        }
+        guard let dev = upload(PersonMesh.make()), let arch = upload(PersonMesh.makePresenter()) else { return nil }
+        (vertexBuffer, indexBuffer, indexCount) = dev
+        (architectVertexBuffer, architectIndexBuffer, architectIndexCount) = arch
         for _ in 0..<max(1, ringSize) {
             guard let b = device.makeBuffer(length: MemoryLayout<PersonInstance>.stride * maxPeople,
                                             options: .storageModeShared) else { return nil }
@@ -96,6 +113,15 @@ final class PeopleSystem {
         var half: [Float] = []
         var y: [Float] = []
         var module: [String] = []
+        /// The plan's parts (blueprint slabs) — where architects stand and point. `module` is the part's container
+        /// (its foundation platform), so they walk across a platform and hop only between platforms.
+        var parts = Table()
+        struct Table: Sendable {
+            var centers: [SIMD2<Float>] = []
+            var half: [Float] = []
+            var y: [Float] = []
+            var module: [String] = []
+        }
     }
     /// A handful of devnions never need half a million destinations: past this many glyphs the table is an even sample
     /// (every k-th), so a walker's retarget — a scan of its island's entries — stays a fraction of a millisecond.
@@ -124,12 +150,37 @@ final class PeopleSystem {
             t.y.append(p.mn.y)     // the box's base = the slab top it sits on → where a devnion's feet go
             t.module.append(own.flatMap { board.plateBounds[$0] != nil ? $0 : nil } ?? island(c))
         }
+        let containers = plates.filter { $0.key.hasPrefix("container:") }
+        for p in board.picks {
+            guard case .base(let id) = p.target, BlueprintProjection.nodeID(ofSlab: id) != nil else { continue }
+            let c = SIMD2<Float>((p.mn.x + p.mx.x) * 0.5, (p.mn.z + p.mx.z) * 0.5)
+            let home = containers.first { c.x >= $0.rect.x && c.x <= $0.rect.x + $0.rect.w && c.y >= $0.rect.z && c.y <= $0.rect.z + $0.rect.d }
+            t.parts.centers.append(c)
+            t.parts.half.append(max(p.mx.x - p.mn.x, p.mx.z - p.mn.z) * 0.5)
+            t.parts.y.append(p.mx.y - 0.12)        // the part's slab top (its pick spans −0.02…+0.12 about it)
+            t.parts.module.append(home?.key ?? id)
+        }
         return t
     }
 
     func setBoardTargets(_ board: BuiltBoard) { setBoardTargets(Self.targets(of: board)) }
     func setBoardTargets(_ t: BoardTargets) {
         boardTargets = t.centers; boardHalf = t.half; boardY = t.y; boardModule = t.module
+        parts = t.parts
+    }
+    private var parts = BoardTargets.Table()
+
+    /// Switch who walks: architects on the plan's parts (Blueprint layer) or developers on the code. The walkers on
+    /// the board leave and the right kind comes on (the next `setWanderers`).
+    func setArchitectMode(_ on: Bool) {
+        guard on != architectMode else { return }
+        architectMode = on
+        people.removeAll { $0.kind == .walker }
+    }
+
+    /// The walk table walkers use now: the plan's parts for architects, the code's boxes for developers.
+    private var table: BoardTargets.Table {
+        architectMode ? parts : BoardTargets.Table(centers: boardTargets, half: boardHalf, y: boardY, module: boardModule)
     }
 
     // MARK: pop-ins (transient, on a file change)
@@ -174,7 +225,7 @@ final class PeopleSystem {
 
     func setWanderers(_ n: Int, now: CFTimeInterval) {
         // No roam targets → remove any existing walkers (the early return left them floating forever).
-        let want = boardTargets.isEmpty ? 0 : min(n, Self.maxWanderers)
+        let want = table.centers.isEmpty ? 0 : min(n, Self.maxWanderers, architectMode ? max(1, parts.centers.count / 2) : Self.maxWanderers)
         var have = walkerCount
         while have < want, people.count < maxPeople { addWalker(now: now, target: nil); have += 1 }
         if have > want {
@@ -189,8 +240,9 @@ final class PeopleSystem {
     /// Send a walker to inspect the file/function box nearest `boxCenter` (the MCP "agent is reading X"
     /// pointer): reuse the closest walker (any state — a redirect is fine), or add one. It dwells longer there.
     func walkerVisit(boxCenter: SIMD2<Float>, half: Float, y: Float, module: String, now: CFTimeInterval) {
-        let module = boardTargets.indices.min { simd_distance(boardTargets[$0], boxCenter) < simd_distance(boardTargets[$1], boxCenter) }
-            .map { boardModule[$0] } ?? module   // the island the box stands on (same key as every other target)
+        let t = table
+        let module = t.centers.indices.min { simd_distance(t.centers[$0], boxCenter) < simd_distance(t.centers[$1], boxCenter) }
+            .map { t.module[$0] } ?? module   // the island the box stands on (same key as every other target)
         if let i = people.indices.filter({ people[$0].kind == .walker })
             .min(by: { simd_distance(people[$0].pos, boxCenter) < simd_distance(people[$1].pos, boxCenter) }) {
             retarget(&people[i], to: boxCenter, half: half, y: y, module: module, now: now, dwell: 6)
@@ -202,35 +254,42 @@ final class PeopleSystem {
     private func addWalker(now: CFTimeInterval, target: (c: SIMD2<Float>, half: Float, y: Float, module: String)?) {
         let seed = Float.random(in: 0..<1, using: &rng)
         // start STANDING ON a random box (on its plate, at its elevation) — never popping in at the y=0 origin
-        let si = boardTargets.isEmpty ? 0 : Int.random(in: 0..<boardTargets.count, using: &rng)
-        let start = boardTargets.isEmpty ? SIMD2<Float>(0, 0) : boardTargets[si]
-        var w = Person(kind: .walker, pos: start, groundY: boardY.isEmpty ? 0 : boardY[si],
+        let t = table
+        let si = t.centers.isEmpty ? 0 : Int.random(in: 0..<t.centers.count, using: &rng)
+        let start = t.centers.isEmpty ? SIMD2<Float>(0, 0) : t.centers[si]
+        var w = Person(kind: .walker, pos: start, groundY: t.y.isEmpty ? 0 : t.y[si],
                        yaw: Float.random(in: 0..<(2 * .pi), using: &rng),
                        skin: Self.skins[Int(seed * 997) % Self.skins.count],
                        cloth: Self.cloths[Int(seed * 131) % Self.cloths.count],
                        glow: Self.glows[Int(seed * 17) % Self.glows.count],
                        birth: now, phase: seed * 6.0, lifetime: 1e7, seed: seed,
-                       module: boardModule.isEmpty ? "" : boardModule[si], lastTick: now)
+                       module: t.module.isEmpty ? "" : t.module[si], lastTick: now)
+        w.architect = architectMode
         if let t = target { retarget(&w, to: t.c, half: t.half, y: t.y, module: t.module, now: now, dwell: 6) }
         else { pickNextTarget(&w, now: now) }
         people.append(w)
     }
 
     private func pickNextTarget(_ w: inout Person, now: CFTimeInterval) {
-        guard !boardTargets.isEmpty else { return }
+        let t = table
+        guard !t.centers.isEmpty else { return }
         // Roam WITHIN the walker's own plate (same module) so it never strolls across the empty void
-        // between floating plates. Fall back to any box only if that plate has no targets.
-        let same = boardModule.indices.filter { boardModule[$0] == w.module }
-        let pool = same.isEmpty ? Array(boardTargets.indices) : same
+        // between floating plates. Fall back to any box only if that plate has no targets. An architect, alone on its
+        // platform's only part, goes to another platform's part (a hop) instead of pointing at the same one forever.
+        let same = t.module.indices.filter { t.module[$0] == w.module }
+        let pool = (same.isEmpty || (w.architect && same.count < 2)) ? Array(t.centers.indices) : same
         let i = pool[Int.random(in: 0..<pool.count, using: &rng)]
-        retarget(&w, to: boardTargets[i], half: boardHalf[i], y: boardY[i], module: boardModule[i],
-                 now: now, dwell: Double.random(in: 2.0...4.0, using: &rng))
+        retarget(&w, to: t.centers[i], half: t.half[i], y: t.y[i], module: t.module[i],
+                 now: now, dwell: w.architect ? Double.random(in: 3.5...6.0, using: &rng) : Double.random(in: 2.0...4.0, using: &rng))
     }
 
     private func retarget(_ w: inout Person, to boxCenter: SIMD2<Float>, half: Float, y: Float, module: String,
                           now: CFTimeInterval, dwell: Double) {
         let seed = Float.random(in: 0..<1, using: &rng)
-        let (stand, _) = standSpot(beside: boxCenter, half: half, seed: seed)
+        // A developer stands street-side by a file box; an architect stands ON the part's slab, near its rim, so it
+        // points at the part with its stick (and doesn't stand in mid-air beside a floating slab).
+        let (stand, _) = w.architect ? standOn(part: boxCenter, half: half, seed: seed)
+                                     : standSpot(beside: boxCenter, half: half, seed: seed)
         if module != w.module {
             // Another island: HOP — fade out here, appear beside the box there (the birth fade replays). Walking
             // would cross the water at plate height: the devnion floating in mid-air between islands (QA-12).
@@ -284,16 +343,21 @@ final class PeopleSystem {
         // 60 Hz whenever any devnion exists). Mirrors writeUniforms.
         let dst = buf.contents().bindMemory(to: PersonInstance.self, capacity: maxPeople)
         let scale = scaleMatrix(SIMD3(repeating: figureHeight))
-        for i in 0..<n {
-            let p = people[i]
-            let t = translationMatrix(SIMD3(p.pos.x, p.groundY, p.pos.y))   // stand ON the plate, not the y=0 void
-            let r = Self.rotationY(p.yaw)
-            dst[i] = PersonInstance(model: t * r * scale, skin: p.skin, cloth: p.cloth, glow: p.glow,
-                                    age: Float(now - p.birth), phase: p.phase, lifetime: p.lifetime, seed: p.seed,
-                                    gait: p.gait, walkPhase: p.walkPhase)
+        // Developers first, then architects: each run draws with its own mesh.
+        var k = 0
+        for pass in [false, true] {
+            if pass { currentArchitectStart = k }
+            for p in people.prefix(n) where p.architect == pass {
+                let t = translationMatrix(SIMD3(p.pos.x, p.groundY, p.pos.y))   // stand ON the plate, not the y=0 void
+                let r = Self.rotationY(p.yaw)
+                dst[k] = PersonInstance(model: t * r * scale, skin: p.skin, cloth: p.cloth, glow: p.glow,
+                                        age: Float(now - p.birth), phase: p.phase, lifetime: p.lifetime, seed: p.seed,
+                                        gait: p.gait, walkPhase: p.walkPhase, kind: p.architect ? 1 : 0)
+                k += 1
+            }
         }
         currentBuffer = buf
-        currentCount = n
+        currentCount = k
     }
 
     func encodeShadow(into enc: MTLRenderCommandEncoder, uniformBuffer ubuf: MTLBuffer,
@@ -317,8 +381,17 @@ final class PeopleSystem {
         enc.setVertexBuffer(ubuf, offset: 0, index: 2)
     }
     private func drawAll(_ enc: MTLRenderCommandEncoder) {
-        enc.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16,
-                                  indexBuffer: indexBuffer, indexBufferOffset: 0, instanceCount: currentCount)
+        let devs = currentArchitectStart, archs = currentCount - currentArchitectStart
+        if devs > 0 {
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16,
+                                      indexBuffer: indexBuffer, indexBufferOffset: 0, instanceCount: devs)
+        }
+        if archs > 0, let buf = currentBuffer {
+            enc.setVertexBuffer(architectVertexBuffer, offset: 0, index: 0)
+            enc.setVertexBuffer(buf, offset: devs * MemoryLayout<PersonInstance>.stride, index: 1)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: architectIndexCount, indexType: .uint16,
+                                      indexBuffer: architectIndexBuffer, indexBufferOffset: 0, instanceCount: archs)
+        }
     }
 
     // MARK: test seams (range-guarded so a stale/empty index returns a neutral value, never traps)
@@ -333,13 +406,20 @@ final class PeopleSystem {
     }
     func spawnedPhase(_ i: Int) -> Float { people.indices.contains(i) ? people[i].phase : 0 }
     var walkerCountForTest: Int { walkerCount }
+    var architectCountForTest: Int { people.lazy.filter(\.architect).count }
+    /// Where walker `i` is headed (its stand spot) — tests check an architect stands on a part.
+    func walkerTarget(_ i: Int) -> SIMD2<Float>? {
+        let walkers = people.filter { $0.kind == .walker }
+        return walkers.indices.contains(i) ? walkers[i].target : nil
+    }
     func walkerGait(_ i: Int) -> Float { people.indices.contains(i) ? people[i].gait : 0 }
     /// Place exactly one figure at a known position + facing for the offscreen art-review.
-    func spawnOne(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0) {
+    func spawnOne(at pos: SIMD3<Float>, yaw: Float, now: CFTimeInterval, gait: Float = 0, walkPhase: Float = 0,
+                  architect: Bool = false) {
         var p = Person(kind: .popIn, pos: SIMD2(pos.x, pos.z), groundY: pos.y, yaw: yaw,
                        skin: Self.skins[0], cloth: Self.cloths[0], glow: Self.glows[0],
                        birth: now, phase: 0.3, lifetime: 5.0, seed: 0.5)
-        p.gait = gait; p.walkPhase = walkPhase
+        p.gait = gait; p.walkPhase = walkPhase; p.architect = architect
         people = [p]
     }
 
@@ -355,6 +435,14 @@ final class PeopleSystem {
         let stand = center + dir * (half + figureHeight * 0.55)   // street-side, not hugging the box
         let toBox = center - stand
         return (stand, atan2(toBox.x, toBox.y))
+    }
+
+    /// A spot on a part's slab, inside its rim (≈ 70% out from the middle), and the yaw to face the middle.
+    private func standOn(part center: SIMD2<Float>, half: Float, seed: Float) -> (SIMD2<Float>, Float) {
+        let ang = seed * 2 * .pi
+        let stand = center + SIMD2(sin(ang), cos(ang)) * max(half * 0.70, 0.6)
+        let toPart = center - stand
+        return (stand, atan2(toPart.x, toPart.y))
     }
 
     static func rotationY(_ a: Float) -> simd_float4x4 {

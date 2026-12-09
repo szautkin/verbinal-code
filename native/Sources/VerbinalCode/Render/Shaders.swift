@@ -438,7 +438,7 @@ struct PersonInstance {
     float4x4 model;          // ground placement, faces the file, base scale (~1.7u)
     float4 skin; float4 cloth; float4 glow;
     float age; float phase; float lifetime; float seed;
-    float gait; float walkPhase; float pad0; float pad1;
+    float gait; float walkPhase; float kind; float pad1;   // kind: 0 developer · 1 architect
 };
 static_assert(sizeof(PersonInstance) == \(MemoryLayout<PersonInstance>.stride), "PersonInstance layout drift");
 static_assert(sizeof(PersonVertexIn) == \(MemoryLayout<PersonVertex>.stride), "PersonVertex layout drift");
@@ -469,8 +469,19 @@ static inline void personAnim(PersonVertexIn v, PersonInstance inst,
     float3 p = v.position;
     float3 n = v.normal;
 
-    if (pid == 2 || pid == 3) p.y += idle * 0.012 * sin(t * 9.0 + (pid == 2 ? 0.0 : PI));  // hands tap (typing, damped when walking)
-    if (pid == 0 || pid == 7) p.y += 0.010 * sin(t * 2.0);                                 // head/glasses bob
+    bool architect = inst.kind > 0.5;
+    if (!architect && (pid == 2 || pid == 3)) p.y += idle * 0.012 * sin(t * 9.0 + (pid == 2 ? 0.0 : PI));  // hands tap (typing, damped when walking)
+    if (pid == 0 || pid == 7 || pid == 9) p.y += 0.010 * sin(t * 2.0);                     // head/glasses/cap bob
+    // The architect's pointer: the raised arm, the stick and its tip turn about the shoulder — two quick taps every few
+    // seconds while standing at a part, and the stick held low while walking.
+    if (architect && (pid == 3 || pid == 8 || pid == 10)) {
+        float tap = pow(max(0.0, sin(t * 3.1)), 8.0) * 0.16 * idle;
+        float a = tap + g * 0.95;
+        float3 q = p - float3(0.21, 0.64, 0.0);
+        float c = cos(a), s2 = sin(a);
+        p = float3(0.21, 0.64, 0.0) + float3(q.x, q.y * c - q.z * s2, q.y * s2 + q.z * c);
+        n = float3(n.x, n.y * c - n.z * s2, n.y * s2 + n.z * c);
+    }
 
     // Walk cycle: the two legs swing fore-aft about the hip, out of phase (told apart by x-sign).
     if (pid == 4 && g > 0.001) {
@@ -514,6 +525,10 @@ vertex PVOut person_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     else if (pid == 1 || pid == 4)             { albedo = inst.cloth.rgb;         rough = 0.85; metal = 0.0; }   // hoodie + legs
     else if (pid == 7)                         { albedo = float3(0.04,0.04,0.06); rough = 0.25; metal = 0.2; }   // glasses
     else if (pid == 5)                         { albedo = float3(0.62,0.64,0.68); rough = 0.32; metal = 0.75; }  // laptop lid
+    else if (pid == 8)                         { albedo = float3(0.36,0.25,0.15); rough = 0.55; metal = 0.0; }   // pointer stick (wood)
+    else if (pid == 9)                         { albedo = float3(0.98,0.80,0.22); rough = 0.38; metal = 0.0; }   // hard-hat cap
+    else if (pid == 10)                        { albedo = float3(0.05,0.05,0.06); rough = 0.25; metal = 0.0;
+                                                 emissive = inst.glow.rgb * (1.2 + 0.4 * sin(inst.age * 3.0)); } // the stick's glowing tip
     else                                       { albedo = float3(0.02,0.03,0.04); rough = 0.20; metal = 0.0; emissive = inst.glow.rgb; } // screen
 
     PVOut o;
@@ -524,7 +539,7 @@ vertex PVOut person_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.roughness = rough;
     o.metalness = metal;
     o.emissive = emissive;
-    o.screenGlow = inst.glow.rgb;
+    o.screenGlow = inst.glow.rgb * (inst.kind > 0.5 ? 0.35 : 1.0);   // no screen to light an architect's face
     o.alpha = alpha;
     return o;
 }

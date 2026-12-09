@@ -13,6 +13,7 @@ struct PersonVertex {           // stride 48 (16-aligned), matches MSL `PersonVe
     var position: SIMD3<Float>
     var normal: SIMD3<Float>
     var part: Float             // 0 head · 1 torso · 2 leftHand · 3 rightHand · 4 legs · 5 laptopBase · 6 screen · 7 glasses
+                                // · 8 pointer stick · 9 cap · 10 pointer tip (the architect)
 }
 
 struct PersonInstance {         // stride 144, matches MSL `PersonInstance` (see the trailing pad)
@@ -26,7 +27,7 @@ struct PersonInstance {         // stride 144, matches MSL `PersonInstance` (see
     var seed: Float = 0         // small per-figure variation
     var gait: Float = 0         // 0 = idle/typing, 1 = walking (blends the leg-swing in)
     var walkPhase: Float = 0    // step-cycle phase, CPU-advanced by distance walked
-    var pad0: Float = 0
+    var kind: Float = 0         // 0 = the developer (laptop), 1 = the architect (pointer stick) — was pad0
     var pad1: Float = 0         // → stride 144 (9×16)
 }
 

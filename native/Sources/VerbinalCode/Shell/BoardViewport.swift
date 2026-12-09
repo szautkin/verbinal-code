@@ -412,6 +412,8 @@ struct BoardViewport: NSViewRepresentable {
         // Render detail (cathedral / house): the renderer's half — resolution, screen-space effects, LOD — is a push too.
         context.coordinator.renderer?.apply(AppModel.shared.renderDetail)
         context.coordinator.renderer?.peopleEnabled = AppModel.shared.showPeople   // the panel toggle acts at once, no rebuild
+        // The Blueprint layer's devnions are architects pointing at the plan (D3: that layer only).
+        context.coordinator.renderer?.setArchitectMode(AppModel.shared.blueprintLayer == .blueprint && AppModel.shared.blueprint != nil)
         if context.coordinator.renderer?.onSustainedHeavyFrames == nil {
             context.coordinator.renderer?.onSustainedHeavyFrames = { ms in AppModel.shared.suggestOptimized(gpuMs: ms) }
         }

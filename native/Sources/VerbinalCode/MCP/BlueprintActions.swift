@@ -230,6 +230,7 @@ extension AppActions {
         let i: Int
         switch part(g, a["id"] as? String ?? "") { case .success(let x): i = x; case .failure(let e): return fail("nothing changed — " + e.description) }
         var n = g.nodes[i]
+        noteReading(BlueprintProjection.slabID(n.id))   // an architect walks over to the part being changed
         if let name = a["name"] as? String {
             guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return fail("nothing changed — a part needs a name") }
             n.name = name
@@ -529,6 +530,7 @@ extension AppActions {
         guard m.repo != nil else { return fail("no repo loaded") }
         guard let g = m.blueprint else { return fail("there is no blueprint") }
         let c = BlueprintCompileContext(g, catalog: m.shapeCatalog)
+        noteReading(BlueprintProjection.slabID(nodeId))   // an assistant takes up a part: an architect points at it
         guard let p = PlanCompiler.packet(nodeId, c) else {
             let near = Suggest.nearest(nodeId, in: g.nodes.map(\.id)).map { " (did you mean “\($0)”?)" } ?? ""
             return fail("no part “\(nodeId)”\(near) — get_build_plan lists them in order")
