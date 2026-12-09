@@ -138,6 +138,10 @@ struct BoardBuildRequest {
                                                          // shows only its bare octagon slab + links (overview level).
     var hubBases: Set<String> = []                       // clustering-flagged hubs → quiet visual primacy (the code heart)
     var dimmedBases: Set<String> = []                    // non-code islands (docs/static) → desaturated supporting terrain
+    /// Islands whose files have not been read yet (a federation parses an island when it is entered): their functions
+    /// are UNKNOWN, not absent — so in the function view their files still stand as file buildings instead of the flat
+    /// "no functions" floor tile (Chromium's whole board read as a grey plain in the default view).
+    var unreadIslands: Set<String> = []
     var focusedModule: String? = nil                     // selected plate → it pops, the others mute (dim & desaturate)
     var rotations: [String: simd_quatf] = [:]            // module → world-space tumble quaternion (yaw/pitch/roll)
     var waterNames: Bool = true                          // letter island names on the water — only where there IS water under them (B2)

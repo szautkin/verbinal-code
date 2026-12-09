@@ -1446,6 +1446,7 @@ struct BoardViewport: NSViewRepresentable {
             plateElevations: m.plateElevationsForBuild)
         request.waterNames = AppModel.shared.waterNames   // names pills by default; lettering on the water when asked (B2)
         request.blueprintShells = AppModel.shared.blueprintShellsForBuild   // planned parts with no code yet: ghosts (R2)
+        request.unreadIslands = pureBP ? [] : m.unreadIslandsForBuild          // unknown functions ≠ no functions
         request.blueprintPlatforms = AppModel.shared.blueprintPlatformsForBuild   // high-level architectural districts (C4 L1/L2)
         if pureBP || useStreamFast {
             // Pure Blueprint AND O(islands) Game-World Streamed builds touch ~34 slabs + ~120 cached clusters (< 1 ms).

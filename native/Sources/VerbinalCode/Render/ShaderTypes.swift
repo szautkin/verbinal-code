@@ -83,6 +83,8 @@ struct GPUUniforms {
     var spotlight: SIMD4<Float> = .zero
     // Skipped (appended, QA2-06): the colour of files git ignores changes to (linear rgb) + w = shown.
     var gitSkipped: SIMD4<Float> = .zero
+    // Level of detail (appended): x = how big a speck is drawn relative to its box (coverage of a district from afar).
+    var lod: SIMD4<Float> = SIMD4<Float>(1, 0, 0, 0)
 }
 
 /// One view the GPU culls against (MSL `CullView`): its six clip planes, the row that gives clip w, how many pixels a

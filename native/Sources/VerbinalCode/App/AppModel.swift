@@ -1154,11 +1154,21 @@ final class AppModel: ObservableObject {
     /// extracted function. Their plates desaturate toward grey so behavior-bearing terrain stays the star —
     /// tests/examples ARE code and keep full color. (Before analysis lands this dims everything briefly;
     /// the world "waking up" in color when functions arrive is the honest render of what we know.)
+    /// A federation's islands whose files have not been parsed yet (`analyzeIslandOnDemand` reads one when entered).
+    var unreadIslandsForBuild: Set<String> {
+        guard usesStructuralPartition else { return [] }
+        return onBoardIslandKeys.subtracting(analyzedIslands)
+    }
+
     var dimmedBasesForBuild: Set<String> {
         guard basesMode else { return [] }
+        // An island nobody has read is not "non-code" — its functions are unknown; only a read island can be dimmed.
+        let unread = unreadIslandsForBuild
+        let readBases = basePartition.bases.filter { !unread.contains($0.id) }
+        guard !readBases.isEmpty else { return [] }
         let locByFile = Dictionary((repo?.files ?? []).map { ($0.path, $0.loc) }, uniquingKeysWith: { a, _ in a })
         var out = Set<String>()
-        for b in basePartition.bases {
+        for b in readBases {
             let codeLOC = b.files.reduce(0) { $0 + ((functionsByFile[$1]?.isEmpty == false) ? (locByFile[$1] ?? 0) : 0) }
             if Float(codeLOC) < 0.2 * Float(max(b.loc, 1)) { out.insert(b.id) }
         }
@@ -2254,7 +2264,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Islands of a federation whose files were parsed on demand (`analyze` skips a federation's eager whole-repo parse).
-    private var analyzedIslands: Set<String> = []
+    private(set) var analyzedIslands: Set<String> = []
     private var islandAnalysisTasks: [String: Task<Void, Never>] = [:]
     /// Islands whose files are being parsed right now (the Bases panel and MCP can say "reading…").
     @Published private(set) var islandsBeingRead: Set<String> = []

@@ -159,7 +159,7 @@ vertex VOut vspeck(uint vid [[vertex_id]],
     float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;
     float3 ex = abs(m[0].xyz), ey = abs(m[1].xyz), ez = abs(m[2].xyz);
     float3 e = 0.5 * (ex + ey + ez);
-    float rad = 0.5 * (length(m[0].xyz) + max(length(m[1].xyz), length(m[2].xyz))) * 0.5;
+    float rad = 0.5 * (length(m[0].xyz) + max(length(m[1].xyz), length(m[2].xyz))) * 0.5 * u.lod.x;
     float3 right = normalize(float3(u.viewProj[0][0], u.viewProj[1][0], u.viewProj[2][0]));
     float3 up = normalize(float3(u.viewProj[0][1], u.viewProj[1][1], u.viewProj[2][1]));
     float2 k = float2((vid & 1u) != 0u ? 1.0 : -1.0, (vid & 2u) != 0u ? 1.0 : -1.0);
@@ -219,7 +219,10 @@ kernel void cull_instances(device const Instance* insts [[buffer(0)]],
         if (p.views[0].enabled != 0u && inView(p.views[0], c, e, r, px)) {
             // Near: the detailed mesh. Far: the plain box. Under a pixel: a speck — a 4-vertex screen-facing quad (point
             // splatting), so a district seen from afar keeps its grain of buildings instead of turning into a bare plate.
-            if (px >= p.views[0].lodPx) want[0] = true; else if (px >= p.speckPx) want[1] = true; else want[2] = true;
+            // The detail is the chamfer, 6% of the FOOTPRINT: a tall thin tower's sphere is big on screen but its bevel
+            // isn't — so the mesh is chosen by the footprint's size there (96k needless detailed towers on Chromium).
+            float footPx = px * min(e.x, e.z) / max(r, 1e-4);
+            if (footPx >= p.views[0].lodPx) want[0] = true; else if (px >= p.speckPx) want[1] = true; else want[2] = true;
         }
         if (p.views[1].enabled != 0u && inView(p.views[1], c, e, r, px)) want[3] = true;
         // A building the camera sees in detail casts its shadow with the detailed mesh too: the plain box encloses the
@@ -374,7 +377,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     rgb = applyFocusDim(rgb, in.worldPos, u);              // smooth dim of the unselected plates
     // Interaction highlight — a VALUE in the low byte, not a bitmask (states are mutually exclusive per instance):
     //   1 = selected · 2 = drop-target island · 3 = dragged glyph, valid drop · 4 = dragged glyph, will snap back
-    //   · 5 = hovered (cursor is on it).
+    //   · 5 = hovered (cursor is on it) · 6 = command flash · 7 = selected as part of a BIG selection (a whole island).
     uint state = in.flags & 0xFFu;
     if (state == 1u) {
         // SELECTION: a cyan Fresnel RIM (edge-light) so it reads on a bright/emissive box as well as a dark one —
@@ -401,6 +404,12 @@ fragment float4 fmain(VOut in [[stage_in]],
         // cyan selection (additive rim only, no fill tint) so sweeping the board reads as a whisper, not a glow.
         float rim = pow(1.0 - ndv, 3.0);
         rgb += float3(0.9, 0.98, 1.0) * rim * 0.5;
+    } else if (state == 7u) {
+        // A BIG selection (a whole island's files — 254,893 on Chromium's third_party): every building with its own rim
+        // painted the island solid cyan and hid what was selected. A cool haze instead: the selection reads as a region,
+        // and each building keeps its own colour and form.
+        float3 c = float3(0.25, 1.0, 0.85);
+        rgb = mix(rgb, rgb * float3(0.86, 1.06, 1.04), 0.6) + c * 0.05;
     } else if (state == 6u) {
         // COMMAND-FLASH ("order landed"): a real PULSE — a bright pop decaying over ~0.6s with two quick
         // throbs riding the ease-out — not the drop-target's steady green. Phase = scene time − flash start.
@@ -415,7 +424,7 @@ fragment float4 fmain(VOut in [[stage_in]],
         float3 c = pow(max(in.color.rgb, 0.0), 2.2);
         float breath = (in.flags & 0x800u) != 0u ? 0.7 + 0.3 * sin(u.params0.x * 2.4) : 1.0;
         rgb = rgb * 0.25 + c * (0.35 + ghostRim * 2.2) * breath;
-        if (state == 1u) rgb += float3(0.25, 1.0, 0.85) * (0.15 + ghostRim * 0.6);   // selected: the cyan rim still shows
+        if (state == 1u || state == 7u) rgb += float3(0.25, 1.0, 0.85) * (0.15 + ghostRim * 0.6);   // selected: the cyan rim still shows
     }
     rgb = applyFog(rgb, in.worldPos, u);                      // atmospheric perspective
     rgb = mix(u.skyGround.rgb, rgb, in.reveal);   // fade in toward the sky bottom (uniform is linear)

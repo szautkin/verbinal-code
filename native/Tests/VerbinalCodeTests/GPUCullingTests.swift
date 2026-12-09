@@ -112,4 +112,35 @@ final class GPUCullingTests: XCTestCase {
         XCTAssertGreaterThan(close[.near] ?? 0, 0, "close buildings show their chamfered edges")
         print("[cull] wide near \(wide[.near] ?? 0) far \(wide[.far] ?? 0) light \(wide[.lightFar] ?? 0) · close near \(close[.near] ?? 0) far \(close[.far] ?? 0) mirror \(close[.mirror] ?? 0) light \(close[.lightNear] ?? 0)+\(close[.lightFar] ?? 0)")
     }
+
+    /// A whole island selected (thousands of glyphs) is a haze over the region, not a rim per building that paints it
+    /// solid cyan; a small selection keeps its crisp rim.
+    func testABigSelectionIsAHazeNotAWallOfRims() throws {
+        let (renderer, camera, device) = try setUpRenderer()
+        camera.target = SIMD3(0, 0, 0); camera.distance = 60; camera.targetDistance = 60; camera.azimuth = 0.7; camera.elevation = 0.6
+        let all = Set((0..<40).flatMap { gx in (0..<40).map { gz in NodeID.file("f\(gx)_\(gz)") } })
+        let plain = try pixels(renderer, device)
+        renderer.bulkSelectionGlyphs = 1_000
+        renderer.setSelection(all)
+        XCTAssertEqual(renderer.flagsForTest(pick: 0).map { $0 & 0xFF }, 7, "a big selection is written as the haze")
+        let haze = try pixels(renderer, device)
+        renderer.bulkSelectionGlyphs = 10_000
+        renderer.setSelection([]); renderer.setSelection(all)
+        XCTAssertEqual(renderer.flagsForTest(pick: 0).map { $0 & 0xFF }, 1)
+        let rims = try pixels(renderer, device)
+        func cyanShift(_ a: [UInt8]) -> Double {   // mean (g+b)/2 − r over the frame, against the unselected frame
+            var sum = 0.0
+            for i in stride(from: 0, to: a.count, by: 4) {
+                sum += (Double(a[i]) + Double(a[i + 1])) / 2 - Double(a[i + 2]) - ((Double(plain[i]) + Double(plain[i + 1])) / 2 - Double(plain[i + 2]))
+            }
+            return sum / Double(a.count / 4)
+        }
+        XCTAssertGreaterThan(cyanShift(haze), 0.5, "the haze still says selected")
+        XCTAssertLessThan(cyanShift(haze), cyanShift(rims) * 0.5, "…at well under half the rims' cyan")
+        // Shrinking back under the line restores the rim on what stays selected.
+        renderer.bulkSelectionGlyphs = 1_000
+        renderer.setSelection(all)
+        renderer.setSelection([NodeID.file("f0_0")])
+        XCTAssertEqual(renderer.flagsForTest(pick: 0).map { $0 & 0xFF }, 1)
+    }
 }

@@ -386,7 +386,10 @@ enum BoardScene {
             let elevation = r.elevations[file.path] ?? 0
             s.fileCenter[file.path] = SIMD3<Float>(fileRect.centerX, elevation, fileRect.centerZ)
 
-            if r.mode == .file {
+            // A file whose functions are unknown (its island not read yet) stands as its file building in either view.
+            let functionsUnknown = r.mode != .file && !r.unreadIslands.isEmpty && r.functionsByFile[file.path] == nil
+                && r.unreadIslands.contains(r.baseOf[file.path] ?? ParadigmClassifier.module(of: file.path))
+            if r.mode == .file || functionsUnknown {
                 // File-level: one box per file (height ∝ LOC), striped VERTICALLY by its FUNCTIONS
                 // (kind-colored, width ∝ LOC) — functions collapsed into the file cube. No
                 // functions ⇒ a solid district-tinted box.

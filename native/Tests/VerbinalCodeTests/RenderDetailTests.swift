@@ -220,3 +220,23 @@ final class DistrictPackTests: XCTestCase {
         XCTAssertLessThan(simd_length(SIMD2(sp[biggest]!.centerX, sp[biggest]!.centerZ)), R * 0.2)
     }
 }
+
+/// Unknown functions are not "no functions": in the function view a file whose island hasn't been read stands as its
+/// file building (Chromium in the default view was a grey plain of floor tiles), and drops to the tile once read.
+final class UnreadIslandTests: XCTestCase {
+    func testAnUnreadIslandsFilesStandAsBuildingsInTheFunctionView() {
+        let files = (0..<20).map { FileEntry(path: "a/f\($0).cc", loc: 400, bytes: 16_000) }
+        let repo = RepoModel(root: "/virtual-unread", files: files)
+        let baseOf = Dictionary(uniqueKeysWithValues: files.map { ($0.path, "base:a") })
+        func tallest(unread: Set<String>) -> Float {
+            var r = BoardBuildRequest(repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [],
+                                      legend: .default, offsets: [:], visibleTiers: [.surface], paradigmHue: false,
+                                      platesActive: true, baseOf: baseOf, collapsedBases: [], mode: .function)
+            r.unreadIslands = unread
+            let b = BoardScene.build(r)
+            return b.picks.filter { if case .file = $0.target { return true } else { return false } }.map { $0.mx.y - $0.mn.y }.max() ?? 0
+        }
+        let unread = tallest(unread: ["base:a"]), read = tallest(unread: [])
+        XCTAssertGreaterThan(unread, read * 3, "unread: a 400-line file is a building (\(unread)), read with no functions: a tile (\(read))")
+    }
+}

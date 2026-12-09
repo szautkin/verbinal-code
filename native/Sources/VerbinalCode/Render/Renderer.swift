@@ -172,6 +172,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     var cullMinPx: Float = 0.02
     /// Bounding radius, in pixels, below which the camera draws a glyph as a speck (one screen-facing quad).
     var speckPx: Float = 1
+    /// How big a speck is drawn relative to its box — >1 lets a far district's buildings cover their ground.
+    var speckScale: Float = 1
     /// Bounding radius, in pixels, above which the camera draws the detailed (chamfered) mesh instead of the plain one.
     var detailPx: Float = 10
     private static let argsRecordBytes = 20   // MTLDrawIndexedPrimitivesIndirectArguments: 5 × UInt32
@@ -639,13 +641,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Glow exactly the instances named by `ids` (canonical NodeIDs), clearing any others — the single
     /// source of selection highlight. Each flag write is one atomic 4-byte store (see `writeFlag`);
     /// diffing against the current set keeps it to only what changed.
+    /// Past this many selected glyphs the selection is drawn as a haze over the region (state 7), not a rim per glyph.
+    var bulkSelectionGlyphs = 2_000
+    /// The flag a selected glyph carries now: the rim (1), or the haze of a big selection (7).
+    private var selectedFlag: UInt32 = 1
+
     func setSelection(_ ids: Set<String>) {
         var indices = Set<Int>()
         for id in ids { indices.formUnion(picker.indices(forID: id)) }   // ALL copies of a shared node glow
         for i in selectedGlobals.subtracting(indices) { writeFlag(hoverGlobals.contains(i) ? 5 : 0, at: i) }   // a deselect under the cursor falls back to the hover rim
+        let flag: UInt32 = indices.count > bulkSelectionGlyphs ? 7 : 1
+        // Crossing the bulk line restyles what stays selected; otherwise only the newly selected are written.
+        let toWrite = flag == selectedFlag ? indices.subtracting(selectedGlobals) : indices
+        selectedFlag = flag
         // A glyph mid command-flash keeps its green pulse — clearIslandFlash restores its selection flag
-        // when the pulse ends (writing 1 here would stomp a reveal's flash the same frame it started).
-        for i in indices.subtracting(selectedGlobals) where !flashPicks.contains(i) { writeFlag(1, at: i) }
+        // when the pulse ends (writing here would stomp a reveal's flash the same frame it started).
+        for i in toWrite where !flashPicks.contains(i) { writeFlag(flag, at: i) }
         selectedGlobals = indices
     }
 
@@ -735,7 +746,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
     /// What an instance's flag should be with no hover on it — the restore value for `setHover`.
     private func baseFlag(at i: Int) -> UInt32 {
-        if selectedGlobals.contains(i) { return 1 }
+        if selectedGlobals.contains(i) { return selectedFlag }
         if flashPicks.contains(i) { return 6 }
         return 0
     }
@@ -776,7 +787,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         // clearing to 0 left it rimless forever, since setSelection's diff never re-visits it), then the
         // hover rim, then plain.
         for i in flashPicks where i < picks.count {
-            writeFlag(selectedGlobals.contains(i) ? 1 : (hoverGlobals.contains(i) ? 5 : 0), at: i)
+            writeFlag(selectedGlobals.contains(i) ? selectedFlag : (hoverGlobals.contains(i) ? 5 : 0), at: i)
         }
         if !flashPicks.isEmpty { auxDirty = true }
         flashPicks = []; flashEnd = 0
@@ -1680,6 +1691,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                             lightDir: SIMD4<Float>(keyDir.x, keyDir.y, keyDir.z, 0),
                             cameraPos: SIMD4<Float>(camera.eye, 1))
         u.lightViewProj = lightViewProj
+        u.lod = SIMD4<Float>(speckScale, 0, 0, 0)
         // CLEAN STUDIO lighting (per user: "everything should be visible, ambient clean and clear, less
         // shadows"): a soft warm key over a strong, bright hemispheric ambient + lifted ground bounce, so no
         // face crushes to black. The ambient + sky/fog come from the user's chosen BACKGROUND environment.

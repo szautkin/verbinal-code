@@ -115,4 +115,51 @@ final class HugeWorldRenderProbeTests: XCTestCase {
             gpu("close up, main pass only", aux: false, shadow: false)
         }
     }
+
+    /// Look study (VERBINAL_PROBE_OUT=<dir>): Chromium's real board, rendered offscreen at the overview and over
+    /// third_party, at several speck scales — PNGs to compare by eye.
+    @MainActor
+    func testOverviewLook() throws {
+        guard let root = ProcessInfo.processInfo.environment["VERBINAL_SCALE_REPO"],
+              let out = ProcessInfo.processInfo.environment["VERBINAL_PROBE_OUT"] else {
+            throw XCTSkip("set VERBINAL_SCALE_REPO and VERBINAL_PROBE_OUT")
+        }
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        guard let repo = RepoLoader.loadOutcome(root: root, maxFiles: 10_000_000)?.model else { XCTFail("no repo"); return }
+        let part = BaseClustering.structural(files: repo.files.map { (path: $0.path, weight: $0.loc) })
+        let tree = GlobalTreemap(repo: repo)
+        let offsets = BoardLayout.baseFileOffsets(repo: repo, baseByFile: part.baseByFile, centers: tree.centers) ?? [:]
+        let board = BoardScene.build(BoardBuildRequest(
+            repo: repo, functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [],
+            legend: .default, offsets: offsets, visibleTiers: [.surface], paradigmHue: false,
+            platesActive: true, baseOf: part.baseByFile, collapsedBases: [], mode: .file, globalTreemap: tree))
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let camera = Camera()
+        let renderer = try Renderer(context: ctx, camera: camera)
+        renderer.peopleEnabled = false
+        renderer.setScene(board, animate: false)
+        camera.azimuth = 0.7; camera.elevation = 0.5
+        func frame(_ mn: SIMD3<Float>, _ mx: SIMD3<Float>) {
+            let p = camera.fitPose(boxMin: mn, boxMax: mx, around: (mn + mx) * 0.5, aspect: 1.6, margin: 0.85, floor: 6)
+            camera.target = p.target; camera.distance = p.distance; camera.targetDistance = p.distance
+        }
+        let all = board.plateBounds.values.reduce(into: (SIMD2<Float>(repeating: 1e9), SIMD2<Float>(repeating: -1e9))) {
+            $0.0 = simd_min($0.0, SIMD2($1.x, $1.z)); $0.1 = simd_max($0.1, SIMD2($1.x + $1.w, $1.z + $1.d))
+        }
+        let tp = board.plateBounds["base:third_party"] ?? Rect(x: 0, z: 0, w: 10, d: 10)
+        let shots: [(String, () -> Void)] = [
+            ("world", { frame(SIMD3(all.0.x, 0, all.0.y), SIMD3(all.1.x, 1, all.1.y)) }),
+            ("third_party", { frame(SIMD3(tp.x, 0, tp.z), SIMD3(tp.x + tp.w, 1, tp.z + tp.d)) }),
+            ("closer", { frame(SIMD3(tp.x + tp.w * 0.3, 0, tp.z + tp.d * 0.3), SIMD3(tp.x + tp.w * 0.6, 1, tp.z + tp.d * 0.6)) }),
+        ]
+        for (name, pose) in shots {
+            pose()
+            for scale in [Float(1.0), 1.6, 2.2] {
+                renderer.speckScale = scale
+                if let png = renderer.snapshotPNG(width: 1600, height: 1000) {
+                    try png.write(to: URL(fileURLWithPath: out + "/look-\(name)-s\(scale).png"))
+                }
+            }
+        }
+    }
 }
