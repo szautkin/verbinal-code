@@ -242,3 +242,14 @@ final class UnreadIslandTests: XCTestCase {
         XCTAssertGreaterThan(tallest(unread: [], ext: "cc"), read * 3)
     }
 }
+
+/// The Tier 0 preview has no picks; its framing box comes from its islands' plates, not a fixed 26-unit fallback.
+final class PreviewFramingTests: XCTestCase {
+    func testAPicklessPreviewIsFramedByItsPlates() {
+        var b = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])
+        b.plateBounds = ["base:a": Rect(x: -120, z: -80, w: 60, d: 60), "base:b": Rect(x: 90, z: 100, w: 30, d: 30)]
+        let box = BoardViewport.sceneBox(b)
+        XCTAssertLessThanOrEqual(box.min.x, -120); XCTAssertGreaterThanOrEqual(box.max.x, 120)
+        XCTAssertLessThanOrEqual(box.min.z, -80); XCTAssertGreaterThanOrEqual(box.max.z, 130)
+    }
+}

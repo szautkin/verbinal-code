@@ -277,7 +277,9 @@ final class AppModel: ObservableObject {
             if !settingDefaultBlueprintLayer { userExplicitBlueprintLayer = true }
             if blueprintLayer != oldValue {
                 sceneVersion += 1
-                if blueprintLayer != .code { pendingBlueprintAutoFit = true }
+                // Frame what the new layer shows — and from the Blueprint layer to Code too: the camera was framing the
+                // blueprint's raised platforms, not the code (Chromium's code was a speck far below the view).
+                if blueprintLayer != .code || oldValue == .blueprint { pendingBlueprintAutoFit = true }
             }
         }
     }

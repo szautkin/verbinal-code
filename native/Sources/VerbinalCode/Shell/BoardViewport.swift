@@ -1301,6 +1301,13 @@ struct BoardViewport: NSViewRepresentable {
         var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
         var mx = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
         for p in board.picks where p.mx.y > -0.2 { mn = simd_min(mn, p.mn); mx = simd_max(mx, p.mx) }
+        // A board with nothing to pick (the Tier 0 preview drops its picks) is framed by its islands' plates — it fell
+        // back to a fixed 26-unit box, so Show all's 47-island preview opened as a close-up of four plates.
+        if mn.x > mx.x {
+            for r in board.plateBounds.values {
+                mn = simd_min(mn, SIMD3(r.x, 0, r.z)); mx = simd_max(mx, SIMD3(r.x + r.w, 3, r.z + r.d))
+            }
+        }
         guard mn.x <= mx.x else { return (SIMD3<Float>(-13, 0, -13), SIMD3<Float>(13, 3, 13)) }
         let pad = SIMD3<Float>(2.5, 0, 2.5)   // a small ground apron; Y is already exact
         return (mn - pad, mx + pad)
