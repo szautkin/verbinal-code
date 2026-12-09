@@ -85,7 +85,9 @@ final class BoardLabelsTests: XCTestCase {
         let d = BoardLabels.districtAnchors(from: b, islandRoots: ["third_party", "chrome/browser"], minFaces: 100)
         // blink/renderer holds all of blink, skia/src all of skia, browser/ui all of its island: pass-throughs, no new
         // name; tiny is under 30 files; chrome/browser is an island, named by its pill.
-        XCTAssertEqual(Set(d.map(\.id)), ["dir:third_party/blink", "dir:third_party/skia"])
+        // …and deeper districts are named as deep as the tint goes: renderer's core and platform split it 900 / 700.
+        XCTAssertEqual(Set(d.map(\.id)), ["dir:third_party/blink", "dir:third_party/skia",
+                                          "dir:third_party/blink/renderer/core", "dir:third_party/blink/renderer/platform"])
         let blink = try! XCTUnwrap(d.first { $0.id == "dir:third_party/blink" })
         XCTAssertEqual(blink.text, "blink"); XCTAssertEqual(blink.detail, "1,600 files"); XCTAssertEqual(blink.kind, .district)
 

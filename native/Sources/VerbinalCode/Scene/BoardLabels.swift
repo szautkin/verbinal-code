@@ -124,12 +124,14 @@ enum BoardLabels {
     // MARK: districts — the folders inside an island, named by zoom like a map
 
     static let maxDistricts = 400
+    /// How deep districts are named — the same depth the district tint splits a dominant folder to.
+    static let maxDistrictDepth = Glossary.maxTintDepth
     /// A folder is named only if it holds at least this many files…
     static let minDistrictFiles = 30
     /// …and fewer than this share of its parent's (a pass-through folder like `src/` under `pkg/` says nothing new).
     static let passThroughShare = 0.95
 
-    /// One anchor per big folder two and three levels deep (`third_party/blink`, `third_party/blink/renderer`), hung over
+    /// One anchor per big folder two or more levels deep (`third_party/blink`, `third_party/blink/renderer`), hung over
     /// the middle of its buildings and sized by their extent — so the overlay names it once it is big on screen (120 pt):
     /// the island first, its districts as you come closer, its files closer still. Folders that are islands themselves
     /// (`islandRoots`) are already named. Pure, and cheap enough per file for the board build queue (not the main actor).
@@ -148,16 +150,16 @@ enum BoardLabels {
         }
         var parentCount: [Substring: Int] = [:]
         for (path, face) in board.fileFaces {
-            // The first three slashes: depth-1 / depth-2 / depth-3 folder ends (a file must sit INSIDE the folder).
+            // The folder ends down to `maxDistrictDepth` (a file must sit INSIDE the folder): depth 1 is the island's own
+            // folder (counted, not named); depth 2 and deeper are districts — as deep as the tint splits them (Glossary).
             var cuts: [String.Index] = []
             var i = path.startIndex
-            while i < path.endIndex, cuts.count < 3 {
+            while i < path.endIndex, cuts.count < maxDistrictDepth {
                 if path[i] == "/" { cuts.append(i) }
                 i = path.index(after: i)
             }
             if cuts.count >= 1 { parentCount[path[..<cuts[0]], default: 0] += 1 }
-            if cuts.count >= 2 { add(path[..<cuts[1]], face) }
-            if cuts.count >= 3 { add(path[..<cuts[2]], face) }
+            for c in cuts.dropFirst() { add(path[..<c], face) }
         }
         func parent(_ k: Substring) -> Substring? { k.lastIndex(of: "/").map { k[..<$0] } }
         var out: [BoardLabelAnchor] = []
