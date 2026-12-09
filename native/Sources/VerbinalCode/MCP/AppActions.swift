@@ -95,6 +95,7 @@ struct AppActions {
         // archipelago disabled and the world in deep space on the host app).
         d["layout"] = ["bases": m.basesMode, "plates": m.platesEnabled, "galaxy": m.galaxyMode]
         d["render"] = m.renderDetail.rawValue   // the bottom-right cathedral (detailed) / house (optimized)
+        d["focus"] = m.focusDescription          // the drill-down: World › island › district (empty: the world)
         if let f = m.boardRenderProxy?.frameStats() {   // the renderer's own account of its last frames
             d["frame"] = ["gpuMs": (f.gpuMs * 10).rounded() / 10, "worstGpuMs": (f.worstGpuMs * 10).rounded() / 10,
                           "drawn": f.drawn, "detailed": f.detailed, "resident": f.resident,
@@ -1253,7 +1254,10 @@ struct AppActions {
     }
     /// Focus a base island (the Bases-panel tap): pop it, frame the camera on it, and select its files.
     /// `id` is a base id from list_bases. Only meaningful in the bases/archipelago layout.
-    func focusBase(_ ref: String) -> String {
+    /// `step_out`: Esc's MCP form — out of a district to its island, out of an island to the world.
+    func stepOut() -> String { m.stepOut() }
+
+    func focusBase(_ ref: String, selectFiles: Bool = false) -> String {
         // Accept ANY island reference — an auto BASE or a user SLAB, by id or unique name (the shared
         // resolver) — mirroring the GUI's island click (selectPicked .base handles both). A base's files
         // come from the clustering; a slab's from the EFFECTIVE partition.
@@ -1271,9 +1275,13 @@ struct AppActions {
         } else {
             return fail("unknown island \(id) — see list_bases / list_slabs")
         }
-        m.focusPlate(id, fit: true)   // fit: the agent's next capture should show the island FILLING the shot
-        m.selection = Set(files.map { NodeID.file($0) })
-        return "focused \(name) — flying to frame the island (allow ~1s), \(files.count) file(s) selected"
+        m.focusIsland(id)   // the island click: fit (the agent's next capture shows it FILLING the shot), the breadcrumb
+        if selectFiles {
+            m.selection = Set(files.map { NodeID.file($0) })
+            return "focused \(name) — flying to frame the island (allow ~1s), \(files.count) file(s) selected"
+        }
+        return "focused \(name) (\(files.count.formatted()) files) — flying to frame the island (allow ~1s); "
+            + "files: true selects its files, step_out goes back"
     }
 
     private func ruleFrom(_ kind: String?, _ query: String?, _ under: [String]?, _ imports: String?) -> GroupRule? {

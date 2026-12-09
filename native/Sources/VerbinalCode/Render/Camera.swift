@@ -74,7 +74,12 @@ final class Camera {
     }
     private(set) var backStack: [Pose] = []
     private var flyingBack = false
-    private var currentPose: Pose { Pose(target: target, distance: distance, azimuth: azimuth, elevation: elevation) }
+    var currentPose: Pose { Pose(target: target, distance: distance, azimuth: azimuth, elevation: elevation) }
+    /// Fly to a remembered pose (stepping out of a focus flies back to where you entered it).
+    func flyTo(_ pose: Pose, now: Double, duration: Double = 0.45) {
+        flyTo(target: pose.target, distance: pose.distance, azimuth: pose.azimuth, elevation: pose.elevation,
+              duration: duration, now: now)
+    }
     private func pushHistory() {
         guard !flyingBack else { return }
         if backStack.last != currentPose {

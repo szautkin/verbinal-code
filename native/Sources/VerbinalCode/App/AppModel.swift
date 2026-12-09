@@ -55,6 +55,11 @@ final class AppModel: ObservableObject {
     @Published var selectedFunction: FunctionSymbol?
     @Published var selectedFocusID: String?   // file / function / "pkg:X" / "ch:Y" — drives link focus
     @Published var selection: Set<String> = []   // canonical NodeIDs of all selected elements (multi-glow / grouping)
+    /// The drill-down — World › island › district (FocusPath.swift): what the breadcrumb shows, Esc steps out of, and
+    /// get_current_view reports as `focus`. Empty: the world.
+    @Published var focusPath: [FocusStep] = []
+    /// The breadcrumb's frame on screen (labels keep clear of it).
+    @Published var focusBreadcrumbFrame: CGRect?
     /// Non-nil when the Metal board could NOT be brought up (no GPU / renderer init threw) — the single
     /// observable signal a headless or old-GPU host degrades through, instead of `fatalError` crashing the
     /// whole app. `BoardViewport` shows a placeholder error panel and sets this; the UI can surface it.
@@ -560,6 +565,7 @@ final class AppModel: ObservableObject {
     func requestBoardRebuild() { sceneVersion += 1 }
 
     func clearAllInteraction() {
+        focusPath = []
         selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil
         activePlateModule = nil
         moveMode = false; rotateMode = false; resizeMode = false
@@ -2825,7 +2831,13 @@ final class AppModel: ObservableObject {
         }
     }
     /// Fly back through the camera history — B, the toolbar's Back button, Navigate ▸ Back.
-    func navigateBack() { _ = boardCamera?.goBack(now: CACurrentMediaTime()) }
+    /// B / the toolbar's back / Go ▸ Back: inside a focus it steps out one level (so the breadcrumb never says you're
+    /// somewhere the camera has left); at the world it flies the camera back to its spot before the last jump.
+    @discardableResult
+    func navigateBack() -> Bool {
+        if !focusPath.isEmpty { stepOut(); return true }
+        return boardCamera?.goBack(now: CACurrentMediaTime()) ?? false
+    }
 
     /// Select a file and fan out to EVERY surface — editor path, board glow, focus, selection set — so a
     /// Files-tree click and the MCP `select_file` tool behave identically (they both route here). Without
@@ -3370,6 +3382,7 @@ final class AppModel: ObservableObject {
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
+        focusPath = []
         commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; ungroupedClusters = []; analyzedClusterPrefixes = []; analyzedIslands = []; for t in islandAnalysisTasks.values { t.cancel() }; islandAnalysisTasks = [:]; islandsBeingRead = []; streamingSelection = nil; islandClusterCache.removeAll(); islandClusterCachePartition = nil; userExplicitBlueprintLayer = false; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         skeleton = nil
         leaveAllIslands()
@@ -4047,6 +4060,7 @@ final class AppModel: ObservableObject {
     func selectPicked(_ target: HoverTarget?, additive: Bool) {
         guard let target else {
             if !additive {
+                focusPath = []   // clicking the water leaves any focus: back to the world, where you are
                 selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil; activePlateModule = nil
                 moveMode = false; rotateMode = false; resizeMode = false   // clicking empty water cancels tool modes too — no stuck/invisible mode
             }
@@ -4056,14 +4070,11 @@ final class AppModel: ObservableObject {
         // frame it, and select its member files (mirrors AppActions.focusBase). Distinct from per-element
         // selection below, so it returns early.
         if case .base(let id) = target {                        // a base OR a user slab island (same plate-key vocabulary)
-            let ids = Set(effectivePartition.keyByFile.compactMap { $0.value == id ? NodeID.file($0.key) : nil })
             if additive {
-                selection.formUnion(ids)                         // ⇧/⌘ quietly ADDS the island's files — no camera yank, keep the primary focus
+                // ⇧/⌘ quietly ADDS the island's files — no camera yank, keep the primary focus
+                selection.formUnion(effectivePartition.keyByFile.compactMap { $0.value == id ? NodeID.file($0.key) : nil })
             } else {
-                focusPlate(id)                                   // plain click focuses: pop the plate + glide the camera to frame it
-                selection = ids
-                selectedFunction = nil; selectedFocusID = id
-                rightTab = .slabs                                // …and show it IN THE PANEL: its row highlights + expands there
+                focusIsland(id)                                  // plain click FOCUSES: the camera fits it — no mass selection (D4)
             }
             return
         }

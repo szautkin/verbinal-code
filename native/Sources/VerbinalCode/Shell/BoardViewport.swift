@@ -233,7 +233,8 @@ struct BoardViewport: NSViewRepresentable {
                 return renderer?.plateCenter(of: key)
             }
             view.onGrabSlab = { id in AppModel.shared.grabActivePlateForMove(id) }   // active plate = the slab, WITHOUT a mid-drag rebuild (no snap-back)
-            view.onEscape = { AppModel.shared.clearAllInteraction() }                 // Esc → clear selection + active plate + tool modes
+            view.onEscape = { AppModel.shared.escapePressed() }                       // Esc → cancel a mode, else step out of a focus, else clear
+            view.onBack = { AppModel.shared.navigateBack() }                          // B → the same way back as the toolbar's ‹
             view.onMoveCancel = { [weak coord = context.coordinator] in coord?.cancelLivePreviews() }         // Esc / sky-release mid-move → tear down the live plate/glyph preview
             // RTS move-command: right-click a destination island while files are selected → re-home them there,
             // no pixel-precise drag. Returns true (consumed → skip the menu) only when it actually moved files;

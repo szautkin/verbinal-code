@@ -263,7 +263,7 @@ final class MCPActionsCoverageTests: XCTestCase {
         let id = a.createSlab("Z", nil, nil, ["src/alpha"], nil, nil, nil)
             .replacingOccurrences(of: "created slab ", with: "").components(separatedBy: " ").first ?? ""
         XCTAssertTrue(id.hasPrefix("slab:"))
-        let reply = a.focusBase(id)   // a SLAB id — previously rejected as "unknown base"
+        let reply = a.focusBase(id, selectFiles: true)   // a SLAB id — previously rejected as "unknown base"; files on request (D4)
         XCTAssertTrue(reply.contains("file(s) selected"), "focus_base accepts a slab id: \(reply)")
         XCTAssertEqual(m.selection, ["file:src/alpha/a.ts", "file:src/alpha/b.ts"],
                        "the slab's files are selected as canonical file: ids (so move_to_island can re-home them)")

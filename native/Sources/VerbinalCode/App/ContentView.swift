@@ -172,6 +172,14 @@ struct ContentView: View {
                 if model.repo == nil { emptyState }
                 buildProgressBar
                 BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
+                FocusBreadcrumb(model: model)   // "World › island › district": where you are, every way back (Esc)
+                    .padding(.leading, 12).padding(.top, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // The focused island's card stays pinned while you're there — however you got there (click, the
+                    // card's Focus, focus_base) — and goes when you step back out to the world.
+                    .onChange(of: model.focusPath.first?.island) { _, island in
+                        if let island { pinnedPlate = island; pinnedFile = nil } else if pinnedPlate != nil { pinnedPlate = nil }
+                    }
                 GeometryReader { chromeGeo in
                     let boardW = max(chromeGeo.size.width, 480)
                     let mapMode = BoardChromeLayout.minimapMode(boardWidth: boardW,

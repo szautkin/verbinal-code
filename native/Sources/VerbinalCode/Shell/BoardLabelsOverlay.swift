@@ -59,7 +59,8 @@ struct BoardLabelsOverlay: View {
                     let origin = geo.frame(in: .global).origin
                     // The bar, the key, the status column (its stack of pills reaches ~200 pt down on a huge repo — names slid
                     // under the agent's snackbar and the scale banner) and the viewport panel: names keep clear of them all.
-                    let bar = [model.walkThroughBarFrame, model.boardKeyFrame, model.statusColumnFrame, model.fitButtonFrame].compactMap { $0 }
+                    let bar = [model.walkThroughBarFrame, model.boardKeyFrame, model.statusColumnFrame, model.fitButtonFrame,
+                               model.focusBreadcrumbFrame].compactMap { $0 }
                         .map { $0.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -8, dy: -8) }
                     let placed = Self.placed(anchors, plates: model.boardLabelPlates, camera: camera, viewport: geo.size, avoid: bar)
                     ZStack(alignment: .topLeading) {

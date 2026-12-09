@@ -188,7 +188,9 @@ private struct NavCluster: View {
     var body: some View {
         HStack(spacing: 1) {
             Button { model.navigateBack() } label: { Image(systemName: "chevron.backward") }
-                .help(model.repo == nil ? "Back — open a repository first" : "Back — the camera spot before the last jump (B)")
+                .help(model.repo == nil ? "Back — open a repository first"
+                      : model.focusPath.isEmpty ? "Back — the camera spot before the last jump (B)"
+                      : "Back — step out of “\(model.focusPath.last?.name ?? "")” (B or Esc)")
                 .accessibilityLabel("Back")
                 .pointable("toolbar.back")
             Button { model.frameSelectionOrHome() } label: { Image(systemName: "scope") }

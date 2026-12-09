@@ -303,6 +303,7 @@ selected and framed with the island tools (`set_island`, `move_plate`, `camera_f
 | Selection ▸ groups | `create_group`, `add_to_group`, `remove_from_group`, `rename_group`, `delete_group`, `list_groups`, `select_group` | change; read |
 | Selection ▸ notes (add, delete) | `add_note`, `update_note`, `delete_note`, `list_notes` | change: Notes, marks & legend; removal |
 | Bases ▸ the islands, collapse, focus, hide | `list_bases`, `set_base_collapsed`, `collapse_all_bases`, `focus_base`, `set_dir_excluded` | read; view; change |
+| Click an island — focus it (camera fits, others dim, the breadcrumb “World › island”) · the breadcrumb's segments · Esc steps out | `focus_base` (files: true selects its files), `step_out`, `get_current_view` (`focus`) | view; read |
 | Bases ▸ island style | `set_island_style` | change: Layout & islands |
 | Slabs ▸ + Add, a slab's filter (`under`: one folder or several, each a token — ↵ adds, × removes), colour, order, shape and size, delete | `create_slab`, `update_slab`, `set_slab_color`, `set_slab_order`, `set_slab_geometry`, `delete_slab`, `list_slabs` | change: Layout & islands; removal |
 | Slabs ▸ Store layout in repo | `layout_storage` | change: Verbinal Code's settings |

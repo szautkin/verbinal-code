@@ -222,7 +222,7 @@ struct IslandCard: View {
 
     private func actions(_ s: IslandSummary) -> some View {
         HStack(spacing: 10) {
-            Button("Focus") { model.focusPlate(key, fit: true) }
+            Button("Focus") { model.focusIsland(key) }
                 .help("Frame this island")
             Button("Show files") { model.selection = Set(model.filesOnIsland(key).map(NodeID.file)) }
                 .help("Select its \(s.files) files — the selection pill lists them")

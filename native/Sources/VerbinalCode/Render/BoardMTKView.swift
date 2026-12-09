@@ -47,6 +47,7 @@ final class BoardMTKView: MTKView {
     var islandCenterUnder: ((SIMD3<Float>, SIMD3<Float>) -> SIMD3<Float>?)?   // ray → the 3-D centre of the island under it (plate OR any glyph on it) — the ⌃-drag inspect-orbit pivot
     var onGrabSlab: ((String) -> Void)?                             // make that island the active plate before the move
     var onEscape: (() -> Void)?                                     // Esc → clear selection + active plate + tool modes
+    var onBack: (() -> Bool)?                                       // B → step out of a focus, else the camera's back
     var onMoveCancel: (() -> Void)?                                 // a live plate/slab move ended without a commit (Esc, or release over the sky) → tear the preview down
     var onMoveCommand: ((SIMD3<Float>, SIMD3<Float>) -> Bool)?      // RIGHT-CLICK a destination island with files selected → move them there (RTS command); true = consumed (skip menu)
     var onFrameView: (() -> Void)?                                  // F key → frame the current selection (or the home framing if nothing's selected)
@@ -445,7 +446,7 @@ final class BoardMTKView: MTKView {
         switch event.charactersIgnoringModifiers {
         case "p": camera.isOrthographic.toggle(); onCameraMove?()
         case "f": onFrameView?()                                             // frame the selection (or home if none)
-        case "b": if camera.goBack(now: CACurrentMediaTime()) { onCameraMove?() }   // BACK — the camera spot before the last jump
+        case "b": if onBack?() ?? camera.goBack(now: CACurrentMediaTime()) { onCameraMove?() }   // BACK — step out of a focus, else the camera spot before the last jump
         case "w": camera.pan(dx: 0, dy: +panStep); onCameraMove?()           // WASD pans the map
         case "s": camera.pan(dx: 0, dy: -panStep); onCameraMove?()
         case "a": camera.pan(dx: +panStep, dy: 0); onCameraMove?()
