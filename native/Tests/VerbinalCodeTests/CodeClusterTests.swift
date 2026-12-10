@@ -167,8 +167,13 @@ final class CodeClusterTests: XCTestCase {
         XCTAssertNotNil(m.codeClusterConfigForBuild)
         XCTAssertTrue(m.ungroupedClusters.isEmpty)
 
-        // Double-clicking a cluster target ungroups it; regrouping collapses it back cleanly.
+        // Double-clicking a cluster in the simplified world goes INTO its island: the island is the stage, whole and in
+        // detail, the rest of the world gone — never one shape opened in place among simplified islands.
         m.openInCode(.cluster(island: "base:d0", path: "d0/s0", fileCount: 100, loc: 4000, role: "Core", canSubdivide: false))
+        XCTAssertEqual(m.dissectedIsland, "base:d0")
+        XCTAssertTrue(m.ungroupedClusters.isEmpty)
+        // On the stage, a shape still opens and closes in place.
+        m.ungroupCluster(path: "d0/s0", island: "base:d0")
         XCTAssertTrue(m.ungroupedClusters.contains("d0/s0"))
         XCTAssertTrue(m.hasUngroupedClusters(inIsland: "base:d0"))
         XCTAssertFalse(m.hasUngroupedClusters(inIsland: "base:d1"))

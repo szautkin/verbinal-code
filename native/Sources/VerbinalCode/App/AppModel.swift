@@ -1523,6 +1523,14 @@ final class AppModel: ObservableObject {
     // id; sceneVersion-bumping so the board rebuilds. Only honored in bases mode.
     @Published private(set) var collapsedBases: Set<String> = []
     func setBaseCollapsed(_ base: String, _ collapsed: Bool) {
+        // Opening an island in the simplified world makes it the stage (dissect): in detail, alone — the rest of the
+        // world leaves instead of staying simplified around it. One too large to open still splits into its folders.
+        if !collapsed, worldIsSimplified, dissectedIsland != base, BlueprintProjection.nodeID(ofSlab: base) == nil {
+            if autoAggregating, case .tooLarge = callScope(forIsland: base), let dir = openableFolder(ofIsland: base) {
+                openFolder(dir); sceneVersion += 1; return
+            }
+            _ = dissectIsland(base); return
+        }
         if autoAggregating {
             // Everything is collapsed by default here, so the state worth keeping is the set of islands the
             // user opened — otherwise expanding one would be silently undone by the next rebuild.
@@ -1751,6 +1759,9 @@ final class AppModel: ObservableObject {
     /// Called when the camera pans/zooms or jumps via Minimap: re-evaluates the 3-ring streaming window only when
     /// the camera has moved past the hysteresis step (or `force == true`), swapping smoothly with no reveal replay.
     func updateStreamingWindow(focusXZ: SIMD2<Float>, cameraDistance: Float, force: Bool = false) {
+        // An island is the stage: the rest of the world is folded away and not drawn — re-streaming it as the camera
+        // moves round the stage would rebuild a world nobody sees.
+        if dissectedIsland != nil, !force { return }
         guard !isPureBlueprintMode, basesMode, streamsWorld,
               (repo?.files.count ?? 0) > Self.clusterAboveFiles else {
             if streamingSelection != nil { streamingSelection = nil }
@@ -1783,6 +1794,10 @@ final class AppModel: ObservableObject {
     private var analyzedClusterPrefixes: Set<String> = []
     private var clusterAnalysisTask: Task<Void, Never>?
 
+    /// The world is drawn simplified (Optimized: islands as bare slabs and folder shapes). Detail then exists only on
+    /// the stage: going into an island — opening it, opening one of its shapes — dissects it.
+    var worldIsSimplified: Bool { basesMode && (autoAggregating || codeClusterConfigForBuild != nil) }
+
     /// Semantic Cluster Super-Shape config for the current build, or nil for small repos / Pure Blueprint mode.
     var codeClusterConfigForBuild: CodeClusterConfig? {
         guard !isPureBlueprintMode, basesMode, aggregateHugeRepos,
@@ -1803,6 +1818,9 @@ final class AppModel: ObservableObject {
     /// - Leaf clusters (≤ 250 files) reveal individual files & functions, triggering lazy on-demand analysis
     ///   for ONLY those files when in federation mode (keeping RAM flat on 16 GB Macs).
     func ungroupCluster(path: String, island: String? = nil) {
+        // In the simplified world, opening an island's shape IS going into that island: it becomes the stage — the
+        // whole island in detail, the rest of the world gone (never one detailed island among simplified ones).
+        if let island, worldIsSimplified, dissectedIsland != island { _ = dissectIsland(island); return }
         ungroupedClusters.insert(path)
         if let island { activePlateModule = island }
         sceneVersion += 1

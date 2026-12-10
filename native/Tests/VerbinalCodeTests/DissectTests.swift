@@ -244,3 +244,51 @@ final class DissectSnapshotTests: XCTestCase {
         }
     }
 }
+
+/// The simplified world (Optimized: islands as slabs and folder shapes) never shows one island in detail among
+/// simplified ones: going into an island — opening it, opening one of its shapes — makes it the stage, the rest of
+/// the world gone (the user, 2026-12-09: "the whole idea was to remove simplified ones, offload the system, focus on
+/// the selected one").
+@MainActor
+final class DetailOnlyOnTheStageTests: XCTestCase {
+    private func simplified() -> (AppModel, String) {
+        let m = AppModel(defaults: ephemeralDefaults("detail-on-stage"))
+        let paths = (0..<(AppModel.clusterAboveFiles + 400)).map { "d\($0 % 4)/sub\($0 % 7)/f\($0).swift" }
+        m.setRepo(RepoModel(root: "/virtual-detail-on-stage", files: paths.map { FileEntry(path: $0, loc: 30, bytes: 900) }), watch: false)
+        m.setBasesMode(true)
+        m.renderDetail = .optimized
+        return (m, m.basePartition.bases[0].id)
+    }
+
+    func testOpeningAShapeInTheSimplifiedWorldMakesItsIslandTheStage() throws {
+        let (m, id) = simplified()
+        XCTAssertTrue(m.worldIsSimplified)
+        m.ungroupCluster(path: "d0/sub0", island: id)
+        XCTAssertEqual(m.dissectedIsland, id, "into the island: it is the stage")
+        XCTAssertTrue(m.ungroupedClusters.isEmpty, "not one shape opened in place among simplified islands")
+    }
+
+    func testOpeningAnIslandInTheSimplifiedWorldMakesItTheStage() {
+        let (m, id) = simplified()
+        m.setBaseCollapsed(id, false)
+        XCTAssertEqual(m.dissectedIsland, id)
+        m.stepOut(); m.stepOut()
+        XCTAssertNil(m.dissectedIsland, "stepping out: the simplified world again")
+    }
+
+    func testTheDetailedWorldKeepsItsOwnOpenAndClose() {
+        let (m, id) = simplified()
+        m.renderDetail = .detailed
+        XCTAssertFalse(m.worldIsSimplified)
+        m.setBaseCollapsed(id, true); m.setBaseCollapsed(id, false)
+        XCTAssertNil(m.dissectedIsland, "every island is detailed already: opening one is not going into it")
+    }
+
+    func testTheWorldIsNotReStreamedWhileAnIslandIsTheStage() {
+        let (m, id) = simplified()
+        _ = m.dissectIsland(id)
+        let before = m.sceneVersion
+        m.updateStreamingWindow(focusXZ: SIMD2(500, 500), cameraDistance: 30)
+        XCTAssertEqual(m.sceneVersion, before, "panning round the stage rebuilds nothing off it")
+    }
+}
