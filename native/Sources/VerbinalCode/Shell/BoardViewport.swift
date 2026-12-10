@@ -74,8 +74,12 @@ struct BoardViewport: NSViewRepresentable {
                 let m = AppModel.shared
                 m.cameraClock.bump()
                 if let cam, m.worldStreamingEnabled {
-                    m.updateStreamingWindow(focusXZ: SIMD2<Float>(cam.target.x, cam.target.z),
-                                            cameraDistance: cam.distance)
+                    // Detail where the person looks: the islands on screen, nearest first (WorldStreaming.select).
+                    let size = m.boardView?.bounds.size ?? .zero
+                    let aspect = size.height > 1 ? Float(size.width / size.height) : 1.6
+                    m.updateStreamingWindow(focusXZ: SIMD2<Float>(cam.target.x, cam.target.z), cameraDistance: cam.distance,
+                                            eye: cam.eye, forward: cam.target - cam.eye,
+                                            viewProjection: cam.viewProjection(aspect: aspect))
                 }
             }
             // Atlas-label flip: cartographic island names reorient 180° when the camera crosses to the far

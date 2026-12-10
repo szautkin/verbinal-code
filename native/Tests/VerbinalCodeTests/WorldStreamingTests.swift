@@ -26,6 +26,41 @@ final class WorldStreamingTests: XCTestCase {
         return WorldAtlas(entries: entries)
     }
 
+    /// Looking out across the map from low down (the user, 2026-12-09: the slabs right in front of the camera were
+    /// empty, far ones detailed): the detail goes to what looks biggest from the eye — never to islands behind it.
+    func testDetailGoesToWhatLooksBiggestFromTheEyeNotTheOrbitPoint() throws {
+        let atlas = gridAtlas(count: 100)                  // 10 × 10, 20 apart: z from -100 to 80
+        let target = SIMD3<Float>(0, 0, -60)               // the orbit point, far up the screen
+        let eye = SIMD3<Float>(0, 12, 70)                  // low, near the z = 80 edge, looking toward -z
+        let cam = Camera(); cam.isOrthographic = false
+        cam.target = target; cam.distance = simd_length(eye - target)
+        cam.azimuth = atan2(eye.x - target.x, eye.z - target.z); cam.elevation = asin((eye.y - target.y) / cam.distance)
+        let sel = try XCTUnwrap(WorldStreaming.select(atlas: atlas, focusXZ: SIMD2(target.x, target.z), cameraDistance: 130,
+                                                      eye: cam.eye, forward: target - cam.eye,
+                                                      viewProjection: cam.viewProjection(aspect: 1.6)))
+        let byID = atlas.byID
+        // The nearest islands ON SCREEN: 50–70 ahead (z = 60 is 50° below a near-level look — off the bottom edge; z = 80
+        // is behind the eye).
+        let nearest = atlas.entries.filter { $0.center.y <= 20 && $0.center.y >= 0 && abs($0.center.x) <= 20 }.map(\.id)
+        XCTAssertFalse(nearest.isEmpty)
+        for id in nearest { XCTAssertTrue(sel.activeIslands.contains(id), "\(id) is the nearest on screen: it gets detail") }
+        XCTAssertTrue(sel.activeIslands.allSatisfy { (byID[$0]?.center.y ?? 0) < 70 }, "nothing behind the eye")
+        // The orbit-point ranking would have given those front islands nothing.
+        let old = try XCTUnwrap(WorldStreaming.select(atlas: atlas, focusXZ: SIMD2(target.x, target.z), cameraDistance: 130))
+        XCTAssertFalse(nearest.allSatisfy { old.activeIslands.contains($0) })
+    }
+
+    func testTurningTheEyeReStreams() throws {
+        let atlas = gridAtlas(count: 100)
+        let eye = SIMD3<Float>(0, 12, 70), f = SIMD3<Float>(0, -0.2, -1)
+        let sel = try XCTUnwrap(WorldStreaming.select(atlas: atlas, focusXZ: .zero, cameraDistance: 80, eye: eye, forward: f))
+        XCTAssertFalse(WorldStreaming.shouldRestream(focusXZ: .zero, cameraDistance: 80, eye: eye, forward: f, previous: sel))
+        XCTAssertTrue(WorldStreaming.shouldRestream(focusXZ: .zero, cameraDistance: 80, eye: eye, forward: SIMD3(1, -0.2, -0.3),
+                                                    previous: sel), "a turn past 15° re-chooses")
+        XCTAssertTrue(WorldStreaming.shouldRestream(focusXZ: .zero, cameraDistance: 80, eye: eye + SIMD3(40, 0, 0), forward: f,
+                                                    previous: sel), "a move of the eye re-chooses")
+    }
+
     func testSmallWorldBelowThresholdDisablesStreaming() {
         let small = gridAtlas(count: 16)
         XCTAssertNil(WorldStreaming.select(atlas: small, focusXZ: .zero, cameraDistance: 60))

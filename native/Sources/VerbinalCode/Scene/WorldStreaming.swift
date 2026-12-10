@@ -110,6 +110,9 @@ struct StreamingSelection: Equatable, Sendable {
     let anchor: SIMD2<Float>
     let activeRadius: Float
     let macroOverviewOnly: Bool
+    /// Where the eye was and which way it looked when this was chosen (nil: chosen around `anchor` alone).
+    var eye: SIMD3<Float>? = nil
+    var forward: SIMD3<Float>? = nil
 
     var visibleIslands: Set<String> { activeIslands.union(horizonIslands) }
     var culledCount: Int { max(0, totalIslands - activeIslands.count - horizonIslands.count) }
@@ -121,9 +124,18 @@ enum WorldStreaming {
 
     /// Selects the 3-ring streaming window around `focusXZ` (camera target on the XZ plane).
     /// Returns `nil` when streaming is disabled or the world is small enough to render completely.
+    ///
+    /// With the camera's `viewProjection`, Zone 0 is what the person SEES: the islands on screen, nearest in depth
+    /// first (the centre of the screen breaks ties — all of them, in an orthographic view) — not the ones nearest the
+    /// orbit point: looking out across the map, the islands right in front of the camera came out as bare discs while
+    /// far ones had detail (the user, 2026-12-09). Islands off screen keep the orbit-point order behind them (ready
+    /// for a pan). `eye` and `forward` are kept so a turn or a move of the eye re-chooses (`shouldRestream`).
     static func select(atlas: WorldAtlas,
                        focusXZ: SIMD2<Float>,
                        cameraDistance: Float,
+                       eye: SIMD3<Float>? = nil,
+                       forward: SIMD3<Float>? = nil,
+                       viewProjection: simd_float4x4? = nil,
                        previous: StreamingSelection? = nil,
                        pinned: Set<String> = [],
                        config: StreamingConfig = .default) -> StreamingSelection? {
@@ -139,7 +151,10 @@ enum WorldStreaming {
 
         for e in atlas.entries {
             let centerDist = simd_length(e.center - focusXZ)
-            let edgeDist = max(0, centerDist - e.radius)
+            var edgeDist = max(0, centerDist - e.radius)
+            if let vp = viewProjection {
+                edgeDist = screenRank(vp, center: e.center, radius: e.radius, orbitDistance: edgeDist)
+            }
             if pinned.contains(e.id) {
                 active.insert(e.id)
             } else {
@@ -191,18 +206,41 @@ enum WorldStreaming {
                                   totalIslands: atlas.totalIslands,
                                   anchor: focusXZ,
                                   activeRadius: activeR,
-                                  macroOverviewOnly: macroOnly)
+                                  macroOverviewOnly: macroOnly,
+                                  eye: eye, forward: forward)
+    }
+
+    /// An island's place in what the person sees (smaller first). On screen: its depth, a little more toward the edges
+    /// (an orthographic view has one depth: the centre decides). Off screen, or behind the eye: after everything on
+    /// screen, in orbit-point order. The atlas radius only widens "on screen" (it is the island's full footprint, not the
+    /// slab the simplified world draws — dividing by it put far giants ahead of the slabs right in front of the camera).
+    static func screenRank(_ vp: simd_float4x4, center: SIMD2<Float>, radius: Float, orbitDistance: Float) -> Float {
+        let clip = vp * SIMD4<Float>(center.x, 0, center.y, 1)
+        guard clip.w > 1e-4 else { return 1_000_000 + orbitDistance }                    // behind the eye
+        let ndc = SIMD2<Float>(clip.x, clip.y) / clip.w
+        let reach = vp * SIMD4<Float>(center.x + radius, 0, center.y, 1)
+        let margin = reach.w > 1e-4 ? simd_length(SIMD2(reach.x, reach.y) / reach.w - ndc) : 0
+        let limit = 1.05 + min(margin, 1)
+        guard abs(ndc.x) <= limit, abs(ndc.y) <= limit else { return 1_000_000 + orbitDistance }   // off screen
+        return clip.w * (1 + 0.35 * simd_length(ndc))
     }
 
     /// Cheap O(1) gate deciding whether camera movement warrants re-running `select(...)`.
     static func shouldRestream(focusXZ: SIMD2<Float>,
                                cameraDistance: Float,
+                               eye: SIMD3<Float>? = nil,
+                               forward: SIMD3<Float>? = nil,
                                previous: StreamingSelection?,
                                config: StreamingConfig = .default) -> Bool {
         guard let prev = previous else { return true }
         let nowMacro = cameraDistance > max(320, prev.activeRadius * config.macroZoomMultiplier)
         if nowMacro != prev.macroOverviewOnly { return true }
         let step = max(8.0, prev.activeRadius * config.panRestreamFraction)
-        return simd_length(focusXZ - prev.anchor) > step
+        if simd_length(focusXZ - prev.anchor) > step { return true }
+        // What looks biggest changes as the eye moves or turns too — an orbit, a zoom — not only as the target pans.
+        if let eye, let was = prev.eye, simd_length(eye - was) > max(8, cameraDistance * 0.25) { return true }
+        if let f = forward, let was = prev.forward, simd_dot(simd_normalize(f), simd_normalize(was)) < 0.966 { return true }   // > 15°
+        if (eye == nil) != (prev.eye == nil) { return true }
+        return false
     }
 }

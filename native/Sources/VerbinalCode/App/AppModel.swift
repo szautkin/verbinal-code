@@ -1769,7 +1769,8 @@ final class AppModel: ObservableObject {
 
     /// Called when the camera pans/zooms or jumps via Minimap: re-evaluates the 3-ring streaming window only when
     /// the camera has moved past the hysteresis step (or `force == true`), swapping smoothly with no reveal replay.
-    func updateStreamingWindow(focusXZ: SIMD2<Float>, cameraDistance: Float, force: Bool = false) {
+    func updateStreamingWindow(focusXZ: SIMD2<Float>, cameraDistance: Float, eye: SIMD3<Float>? = nil,
+                               forward: SIMD3<Float>? = nil, viewProjection: simd_float4x4? = nil, force: Bool = false) {
         // An island is the stage: the rest of the world is folded away and not drawn — re-streaming it as the camera
         // moves round the stage would rebuild a world nobody sees.
         if dissectedIsland != nil, !force { return }
@@ -1783,12 +1784,12 @@ final class AppModel: ObservableObject {
             if streamingSelection != nil { streamingSelection = nil }
             return
         }
-        if !force, !WorldStreaming.shouldRestream(focusXZ: focusXZ, cameraDistance: cameraDistance,
+        if !force, !WorldStreaming.shouldRestream(focusXZ: focusXZ, cameraDistance: cameraDistance, eye: eye, forward: forward,
                                                   previous: streamingSelection) {
             return
         }
-        let next = WorldStreaming.select(atlas: atlas, focusXZ: focusXZ, cameraDistance: cameraDistance,
-                                         previous: streamingSelection, pinned: streamingPinnedIslands)
+        let next = WorldStreaming.select(atlas: atlas, focusXZ: focusXZ, cameraDistance: cameraDistance, eye: eye, forward: forward,
+                                         viewProjection: viewProjection, previous: streamingSelection, pinned: streamingPinnedIslands)
         let changed = next?.activeIslands != streamingSelection?.activeIslands
             || next?.horizonIslands != streamingSelection?.horizonIslands
             || next?.macroOverviewOnly != streamingSelection?.macroOverviewOnly
