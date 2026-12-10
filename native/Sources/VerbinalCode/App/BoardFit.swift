@@ -42,13 +42,24 @@ extension AppModel {
 
     /// The part of the board a fit should fill: `bounds` less a band along the top as deep as the chrome there (status
     /// column, key) and along the bottom as tall as the chrome there (minimap, bar, fit button).
+    /// A tall narrow strip along a side edge (the viewport toolbar, bottom right) narrows the room from the sides instead:
+    /// a band across the whole board for it left a strip ~190 pt tall to fit into, and every stage landed small (the
+    /// user, 2026-12-10). Symmetric, so what is framed stays in the middle of the board.
     static func framingRect(_ room: (size: CGSize, bounds: CGRect, chrome: [CGRect])) -> CGRect {
-        let h = room.size.height
-        let top = room.chrome.filter { $0.minY < h * 0.3 }.map(\.maxY).max() ?? room.bounds.minY
-        let bottom = room.chrome.filter { $0.maxY > h * 0.7 }.map(\.minY).min() ?? room.bounds.maxY
+        let h = room.size.height, w = room.size.width
+        func isStrip(_ r: CGRect) -> Bool { r.width < w * 0.12 && r.height > 2 * r.width && (r.minX < w * 0.15 || r.maxX > w * 0.85) }
+        let bands = room.chrome.filter { !isStrip($0) }
+        let top = bands.filter { $0.minY < h * 0.3 }.map(\.maxY).max() ?? room.bounds.minY
+        let bottom = bands.filter { $0.maxY > h * 0.7 }.map(\.minY).min() ?? room.bounds.maxY
         let minY = max(room.bounds.minY, top), maxY = min(room.bounds.maxY, bottom)
         guard maxY - minY > 80 else { return room.bounds }   // a board too short for bands: use it all
-        return CGRect(x: room.bounds.minX, y: minY, width: room.bounds.width, height: maxY - minY)
+        var inset: CGFloat = 0
+        for s in room.chrome where isStrip(s) && s.maxY > minY && s.minY < maxY {
+            inset = max(inset, s.midX > w / 2 ? room.bounds.maxX - s.minX : s.maxX - room.bounds.minX)
+        }
+        let width = room.bounds.width - 2 * inset
+        guard width > 120 else { return CGRect(x: room.bounds.minX, y: minY, width: room.bounds.width, height: maxY - minY) }
+        return CGRect(x: room.bounds.minX + inset, y: minY, width: width, height: maxY - minY)
     }
 
     /// The box of what is drawn now — every pickable thing on the board (hidden islands aren't drawn; what the

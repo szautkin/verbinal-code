@@ -384,3 +384,83 @@ final class LooseFilesFoundationTests: XCTestCase {
         XCTAssertEqual(plates(), 0, "one level deeper it goes with the rest")
     }
 }
+
+/// The drill-down keeps its place when the same repository reloads onto a different map (the user, 2026-12-10:
+/// dissected app_list › views at the 6,000-file cap, then Show all — "nothing is here": the path's island wasn't on
+/// the new map). The place travels by folder and is found again on whichever island holds it now.
+@MainActor
+final class KeepThePlaceAcrossAReloadTests: XCTestCase {
+    private func files() -> [FileEntry] {
+        var paths: [String] = []
+        for (dir, n) in [("ash/app_list/views", 9), ("ash/app_list/model", 7), ("ash/wm", 10), ("chrome/browser", 12)] {
+            for i in 0..<n { paths.append("\(dir)/f\(i).cc") }
+        }
+        return paths.map { FileEntry(path: $0, loc: 40 + $0.count, bytes: 1200) }
+    }
+    /// The first map: app_list is an island of its own (a slab over its folder).
+    private func capped() throws -> (AppModel, String) {
+        let m = AppModel(defaults: ephemeralDefaults("keep-place-a-\(UUID().uuidString)"))
+        m.setRepo(RepoModel(root: "/virtual-keep-place", files: files()), watch: false)
+        m.setBasesMode(true)
+        let made = AppActions(model: m).createSlab("app_list", nil, nil, ["ash/app_list"], nil, nil, nil)
+        let island = try XCTUnwrap(made.replacingOccurrences(of: "created slab ", with: "").components(separatedBy: " ").first)
+        return (m, island)
+    }
+    /// The second map: ash is one island (a slab over its folder) — app_list is a district of it, as on Chromium's whole
+    /// map. `split`: no slab — every folder its own island (views is an island itself).
+    private func whole(split: Bool = false) -> AppModel {
+        let m = AppModel(defaults: ephemeralDefaults("keep-place-b-\(UUID().uuidString)"))
+        m.setRepo(RepoModel(root: "/virtual-keep-place", files: files()), watch: false)
+        m.setBasesMode(true)
+        if !split { _ = AppActions(model: m).createSlab("ash", nil, nil, ["ash"], nil, nil, nil) }
+        return m
+    }
+
+    func testADistrictStageIsFoundAgainOnTheIslandThatHoldsItNow() throws {
+        let (a, island) = try capped()
+        a.dissectDistrict(island: island, path: "ash/app_list/views")
+        let carry = try XCTUnwrap(a.carryFocus())
+        XCTAssertEqual(carry.anchor, "ash/app_list/views")
+
+        let b = whole()
+        b.restoreFocus(carry)
+        XCTAssertEqual(b.stageDistrict, "ash/app_list/views", "the same place, on the stage again")
+        XCTAssertEqual(b.focusPath.compactMap(\.path), ["ash/app_list", "ash/app_list/views"], "through app_list, a district of ash now")
+        XCTAssertEqual(b.dissectedIsland, b.islandHolding("ash/app_list/views"))
+        XCTAssertNotEqual(b.dissectedIsland, island, "on the island that holds it on this map")
+        XCTAssertEqual(b.focusPath.last?.exploded, false, "as far in as before: whole")
+
+        // On a map where the place is an island of its own, that island is the stage.
+        let c = whole(split: true)
+        c.restoreFocus(carry)
+        let own = try XCTUnwrap(c.islandHolding("ash/app_list/views"))
+        XCTAssertEqual(c.islandFolder(own), "ash/app_list/views")
+        XCTAssertEqual(c.dissectedIsland, own)
+        XCTAssertNil(c.stageDistrict)
+    }
+
+    func testAnIslandThatIsAFolderNowIsThatFolder() throws {
+        let (a, island) = try capped()
+        a.dissectIsland(island)
+        let carry = try XCTUnwrap(a.carryFocus())
+        XCTAssertEqual(carry.anchor, "ash/app_list", "an island is carried by the folder its files are in")
+        let b = whole()
+        b.restoreFocus(carry)
+        let holder = try XCTUnwrap(b.islandHolding("ash/app_list"))
+        XCTAssertEqual(b.dissectedIsland, holder)
+        XCTAssertEqual(b.islandFolder(holder), "ash")
+        XCTAssertEqual(b.stageDistrict, "ash/app_list", "its folder, a district of ash now, is the stage")
+    }
+
+    func testAPlaceThatLeftTheBoardIsTheWorldAndSaysSo() throws {
+        let (a, island) = try capped()
+        a.dissectDistrict(island: island, path: "ash/app_list/views")
+        let carry = try XCTUnwrap(a.carryFocus())
+        let b = AppModel(defaults: ephemeralDefaults("keep-place-c-\(UUID().uuidString)"))
+        b.setRepo(RepoModel(root: "/virtual-keep-place", files: files().filter { !$0.path.hasPrefix("ash/app_list/") }), watch: false)
+        b.setBasesMode(true)
+        b.restoreFocus(carry)
+        XCTAssertTrue(b.focusPath.isEmpty)
+        XCTAssertEqual(b.mcpInfo?.contains("isn't among the files shown"), true, b.mcpInfo ?? "nothing said")
+    }
+}

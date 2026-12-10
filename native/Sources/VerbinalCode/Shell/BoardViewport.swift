@@ -1747,7 +1747,8 @@ struct BoardViewport: NSViewRepresentable {
             coord.renderer?.setScene(board, animate: animate, morph: !animate)
         }
         // A district focused or taken apart while this board was being built: fit it where it landed.
-        if let p = AppModel.shared.pendingDistrictFrame, let box = coord.renderer?.districtExtent(p), let cam = coord.camera {
+        if let p = AppModel.shared.pendingDistrictFrame, coord.appliedVersion >= AppModel.shared.pendingDistrictFrameVersion,
+           let box = coord.renderer?.districtExtent(p), let cam = coord.camera {
             AppModel.shared.pendingDistrictFrame = nil
             let pose = AppModel.shared.stageFitPose(boxMin: box.min, boxMax: box.max, camera: cam)
             cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.55, now: CACurrentMediaTime())

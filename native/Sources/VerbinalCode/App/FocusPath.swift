@@ -16,6 +16,16 @@ struct DistrictSummary: Equatable {
     let changed: Int
 }
 
+/// A drill-down's place, by folder, carried across a reload of the same repository (`carryFocus` / `restoreFocus`).
+struct FocusCarry: Equatable {
+    let anchor: String              // the deepest district's folder, or the folder the island's files are in
+    let place: String               // its name, as the breadcrumb showed it
+    let islandDissected: Bool
+    let islandExploded: Bool
+    let districtDissected: Bool?    // nil: the place was the island itself
+    let districtExploded: Bool
+}
+
 /// One level of the drill-down into the board — the world, then an island, then (by later phases) the island dissected
 /// and a district inside it. Each level remembers the camera pose it was entered from, so stepping out flies back there
 /// (Norman: a way back from every place you can go; NN/g #3, user control and freedom).
@@ -375,9 +385,87 @@ extension AppModel {
     }
 
     private func cancelPendingDissect() {
+        pendingRestore = nil
         guard pendingDissect != nil else { return }
         pendingDissect = nil
         if buildProgress?.phase == .islandRead { buildProgress = nil }
+    }
+
+    // MARK: keeping the place across a reload
+
+    /// The drill-down by FOLDER, not by island: an island's key belongs to one map (the 6,000-file map's `app_list` is a
+    /// folder of `ash` on the whole repo's), a folder's path to every map.
+    func carryFocus() -> FocusCarry? {
+        guard let first = focusPath.first else { return nil }
+        let district = focusPath.last { $0.level == .district }
+        guard let anchor = district?.path ?? islandFolder(first.island) else { return nil }
+        return FocusCarry(anchor: anchor, place: district?.name ?? first.name, islandDissected: first.dissected,
+                          islandExploded: explodeDissection, districtDissected: district?.dissected,
+                          districtExploded: district?.exploded ?? false)
+    }
+
+    /// The folder all of an island's files are in (nil: none — an island inferred from coupling spans folders).
+    func islandFolder(_ id: String) -> String? {
+        var prefix: [Substring]?
+        for (path, key) in baseKeyByFile where key == id {
+            let dirs = path.split(separator: "/").dropLast()
+            prefix = prefix.map { p in Array(p.prefix(zip(p, dirs).prefix { $0 == $1 }.count)) } ?? Array(dirs)
+            if prefix?.isEmpty == true { return nil }
+        }
+        return prefix.map { $0.joined(separator: "/") }
+    }
+
+    /// The island holding most of a folder's files now (ties by key: the same answer every time).
+    func islandHolding(_ folder: String) -> String? {
+        var n: [String: Int] = [:]
+        let inner = folder + "/"
+        for (path, key) in baseKeyByFile where path.hasPrefix(inner) { n[key, default: 0] += 1 }
+        return n.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
+    }
+
+    /// Back to a carried place on the map as it is now: the island that holds its folder, then the districts from that
+    /// island's root down to it — each the same level in as before (dissected, apart). Through the usual verbs, so an
+    /// island still to read is read first and opens once (the rest follows when it does). A place that left the board
+    /// (its files aren't among those shown) is the world, and the board says so.
+    func restoreFocus(_ c: FocusCarry) {
+        guard let island = islandHolding(c.anchor) else {
+            flashInfo("\(c.place) isn't among the files shown now — back to the world")
+            return
+        }
+        var chain: [String] = []
+        var at: String?
+        for _ in 0..<32 {   // the folders from the island's root down to the place (as deep as districts reach it)
+            let next = districts(island: island, path: at).map(\.path).first { p in
+                !p.hasSuffix("·rest") && !p.hasSuffix("·files") && (c.anchor == p || c.anchor.hasPrefix(p + "/"))
+            }
+            guard let next else { break }
+            chain.append(next)
+            if next == c.anchor { break }
+            at = next
+        }
+        // How far in the place itself was: a district's own levels, or (its island now a district) the island's.
+        let dissect = c.districtDissected ?? c.islandDissected
+        let explode = c.districtDissected != nil ? c.districtExploded : c.islandExploded
+        if chain.isEmpty {   // the place is an island here: as far in as the place was
+            if dissect { dissectIsland(island, explode: explode) } else { focusIsland(island) }
+        } else {
+            dissectIsland(island, explode: c.districtDissected != nil ? c.islandExploded : false)
+            let rest = (island: island, chain: chain, dissect: dissect, explode: explode)
+            if pendingDissect?.island == island { pendingRestore = rest } else { continueRestore(rest) }
+        }
+        // Say where the place is now (its island may have changed: app_list's views are on ash with every file).
+        if pendingDissect?.island == island {
+            flashInfo("Reading \(islandDisplayName(island)), then back to \(c.place)")
+        } else if !focusPath.isEmpty {
+            flashInfo("Kept your place: " + focusPath.map(\.name).joined(separator: " › "))
+        }
+    }
+
+    /// The districts of a carried place, once its island is the stage: in through each, the last as far as before.
+    func continueRestore(_ r: (island: String, chain: [String], dissect: Bool, explode: Bool)) {
+        guard dissectedIsland == r.island, let last = r.chain.last else { return }
+        for p in r.chain.dropLast() { focusDistrict(island: r.island, path: p) }
+        if r.dissect { dissectDistrict(island: r.island, path: last, explode: r.explode) } else { focusDistrict(island: r.island, path: last) }
     }
 
     /// Esc on the board: a tool mode or a gesture in progress is cancelled first, as always; otherwise a focus steps out

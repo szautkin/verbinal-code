@@ -176,7 +176,15 @@ final class AppModel: ObservableObject {
     private var islandPreviewCache: (key: PartitionKey, repo: Int, byIsland: [String: (paths: [String], total: Int)])?
 
     /// A district to fit once the board being built lands (its pieces move when it is taken apart).
-    var pendingDistrictFrame: String?
+    var pendingDistrictFrame: String? { didSet { pendingDistrictFrameVersion = sceneVersion } }
+    /// The board version that frame waits for: one that landed earlier (a board on hold, the island before its stage
+    /// opened) has the district elsewhere, and fitting it there left the stage small in a corner of the view.
+    private(set) var pendingDistrictFrameVersion = 0
+    /// Where the drill-down was when the same repository started reloading (Show all, a file limit): put back on the new
+    /// map once it is in (FocusPath.swift, `restoreFocus`).
+    var focusCarry: FocusCarry?
+    /// The levels still to go back into once the island being read opens (`restoreFocus` behind a read-then-stage).
+    var pendingRestore: (island: String, chain: [String], dissect: Bool, explode: Bool)?
     /// Districts whose files are being read on demand (an island too big to read whole is read district by district).
     @Published private(set) var districtsBeingRead: Set<String> = []
     /// Non-nil when the Metal board could NOT be brought up (no GPU / renderer init threw) — the single
@@ -2565,6 +2573,7 @@ final class AppModel: ObservableObject {
         guard let p = pendingDissect, p.island == id else { return }
         pendingDissect = nil
         _ = dissectIsland(id, explode: p.explode)
+        if let r = pendingRestore, r.island == id { pendingRestore = nil; continueRestore(r) }   // …and the levels inside
     }
     private var islandAnalysisTasks: [String: Task<Void, Never>] = [:]
     /// Islands whose files are being parsed right now (the Bases panel and MCP can say "reading…").
@@ -2869,6 +2878,12 @@ final class AppModel: ObservableObject {
     /// a modal alert nobody at the keyboard can dismiss — it flashes instead.
     func load(root: String, interactive: Bool = true) {
         let switchingRepo = (repo?.root != root)
+        // The same repository again (Show all, a file limit): its islands are about to change under the drill-down.
+        // Note the place by its folder, show the map while it loads, and go back there on the new map (`restoreFocus`)
+        // — the old path's island may not exist on it (the user, 2026-12-10: dissected app_list › views, then Show all:
+        // "nothing is here").
+        focusCarry = switchingRepo ? nil : (focusCarry ?? carryFocus())
+        if !switchingRepo { leaveFocus() }
         stopWatching()            // a new load supersedes the old repo entirely — stop watching it first
         // Leaving any History time-travel view: drop the extracted tree + the "viewing" state. The commit
         // SELECTION/highlight is kept only when we're reloading the SAME repo (that's `returnToLive`);
@@ -2968,11 +2983,13 @@ final class AppModel: ObservableObject {
         if let r, r.untrackedPending { findUntrackedFiles(root: root) }   // the walk the index listing skipped: after
         buildProgress = nil
         if skeleton != nil, r == nil { skeleton = nil; sceneVersion += 1 }   // a failed load drops its preview too
+        if r == nil { focusCarry = nil }
         if let r {
             Logger(subsystem: "com.codebg.Verbinal.apps.code", category: "load").notice(
                 "opened \((root as NSString).lastPathComponent, privacy: .private): \(r.model.files.count) files via \(r.viaWalk ? "walk" : "git", privacy: .public)")
             let landedAt = sceneVersion
             setRepo(r.model, seed: seed)
+            if let c = focusCarry { focusCarry = nil; restoreFocus(c) }   // back to where the drill-down was, on the new map
             // A federation drawn in Detailed still has its whole city to build (off the main actor, seconds on Chromium):
             // say so until the board that holds it lands (`cityLanded`), instead of an empty bar over the preview.
             if seed != nil, r.model.files.count > Self.aggregateAboveFiles, renderDetail == .detailed {

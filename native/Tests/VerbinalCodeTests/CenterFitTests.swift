@@ -50,6 +50,18 @@ final class CenterFitTests: XCTestCase {
         XCTAssertEqual(AppModel.framingRect(room), CGRect(x: 10, y: 154, width: 980, height: 446))
     }
 
+    /// The viewport toolbar is a tall strip in the bottom-right corner: it narrows the room from both sides, never cuts a
+    /// band across the whole board (a stage fitted into what was left looked small, 2026-12-10).
+    func testASideStripNarrowsTheRoomInsteadOfCuttingABand() {
+        let strip = CGRect(x: 940, y: 520, width: 52, height: 250)
+        let room = (size: viewport, bounds: CGRect(x: 10, y: 10, width: 980, height: 760),
+                    chrome: [CGRect(x: 300, y: 4, width: 400, height: 120), strip])
+        let free = AppModel.framingRect(room)
+        XCTAssertEqual(free.minY, 124); XCTAssertEqual(free.maxY, 770, "the full height below the status column")
+        XCTAssertEqual(free.maxX, strip.minX, accuracy: 0.01, "clear of the strip…")
+        XCTAssertEqual(free.midX, room.bounds.midX, accuracy: 0.01, "…and still centred on the board")
+    }
+
     // MARK: one fit, everywhere
 
     private final class BoxesProxy: BoardRenderProxy {
