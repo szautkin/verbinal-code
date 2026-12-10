@@ -281,23 +281,30 @@ final class SessionApprovals: ObservableObject {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             self?.saveScheduled = false
-            self?.save()
+            self?.save(wait: false)
         }
     }
 
-    private func save() {
+    /// The kept sessions, written to disk. The list is taken here, on the main actor; encoding it and writing the file
+    /// happen on `writer` — a session in use is saved once a second, and that JSON encode and atomic write ran on the
+    /// main thread for as long as an assistant worked the app (seen in an orbit profile, 2026-12-09). One serial queue
+    /// for every write keeps them in order: an older list can never land after a newer one. A change of state (a session
+    /// allowed, ended) waits for its write; a touch doesn't.
+    private func save(wait: Bool = true) {
         guard let file else { return }
         // Ended sessions are kept a week (so a log can name how its session ended); the rest stay.
         let horizon = now().addingTimeInterval(-7 * 86_400)
         let list = kept.values.filter { $0.ended == nil || ($0.endedAt ?? .distantPast) > horizon }
             .sorted { $0.lastUsed > $1.lastUsed }
-        guard let data = try? Self.encoder.encode(list) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        let write: @Sendable () -> Void = {
+            let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
+            guard let data = try? e.encode(list) else { return }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        if wait { Self.writer.sync(execute: write) } else { Self.writer.async(execute: write) }
     }
+    private static let writer = DispatchQueue(label: "verbinal.session-approvals.writer", qos: .utility)
 
-    private static let encoder: JSONEncoder = {
-        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e
-    }()
     private static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 }

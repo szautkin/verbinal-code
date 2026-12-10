@@ -213,10 +213,11 @@ enum WorldStreaming {
                                   eye: eye, forward: forward)
     }
 
-    /// An island's place in what the person sees (smaller first). On screen: its depth, a little more toward the edges
-    /// (an orthographic view has one depth: the centre decides). Off screen, or behind the eye: after everything on
-    /// screen, in orbit-point order. The atlas radius only widens "on screen" (it is the island's full footprint, not the
-    /// slab the simplified world draws — dividing by it put far giants ahead of the slabs right in front of the camera).
+    /// An island's place in what the person sees (smaller first). On screen: how big it looks — its depth over its
+    /// radius (the streamed world draws each slab at its atlas radius, BoardScene's `e.radius`), a little less toward
+    /// the edges; in an orthographic view, its size alone. Off screen, or behind the eye: after everything on screen, in
+    /// orbit-point order — ranking by size or depth WITHOUT this test handed the detail to islands just below the
+    /// screen's bottom edge.
     static func screenRank(_ vp: simd_float4x4, center: SIMD2<Float>, radius: Float, orbitDistance: Float) -> Float {
         let clip = vp * SIMD4<Float>(center.x, 0, center.y, 1)
         guard clip.w > 1e-4 else { return 1_000_000 + orbitDistance }                    // behind the eye
@@ -225,7 +226,7 @@ enum WorldStreaming {
         let margin = reach.w > 1e-4 ? simd_length(SIMD2(reach.x, reach.y) / reach.w - ndc) : 0
         let limit = 1.05 + min(margin, 1)
         guard abs(ndc.x) <= limit, abs(ndc.y) <= limit else { return 1_000_000 + orbitDistance }   // off screen
-        return clip.w * (1 + 0.35 * simd_length(ndc))
+        return clip.w / max(radius, 1) * (1 + 0.35 * simd_length(ndc))
     }
 
     /// Cheap O(1) gate deciding whether camera movement warrants re-running `select(...)`.
