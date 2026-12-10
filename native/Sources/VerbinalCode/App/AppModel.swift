@@ -1612,12 +1612,22 @@ final class AppModel: ObservableObject {
     /// Nearby-district streaming runs only in Optimized: Detailed keeps the whole world resident and lets the GPU cull.
     var streamsWorld: Bool { renderDetail == .optimized && worldStreamingEnabled }
 
+    /// An island is the stage: the cathedral / house pair is fixed on Detailed until the person steps out. On a stage the
+    /// island is built file by file in either mode and the rest of the world is put away, so the choice could only dim
+    /// the light on one island — a switch that changes nothing you can see (the user, 2026-12-10: "if there is none,
+    /// why we cannot fix the toggle"). The choice itself is kept: the map comes back in it.
+    var renderDetailFixedByStage: Bool { dissectedIsland != nil }
+    /// What the renderer draws with: the person's choice, except on a stage — full light there, for one island.
+    var drawnRenderDetail: RenderDetail { renderDetailFixedByStage ? .detailed : renderDetail }
+
     /// Repositories already told that Optimized would draw them lighter (the hint is said once per repository).
     private var heavyHintShown: Set<String> = []
     /// The renderer's frames stay heavy in Detailed: say once, plainly, where the lighter mode is (NN/g #10 — help where
     /// it is needed, at the moment it is). Never switches by itself: the choice stays the person's.
     func suggestOptimized(gpuMs: Double) {
-        guard renderDetail == .detailed, let root = repo?.root, !heavyHintShown.contains(root) else { return }
+        // Not on a stage: the pair is fixed there (Detailed), so pointing at the house would point at nothing to press.
+        guard renderDetail == .detailed, !renderDetailFixedByStage, let root = repo?.root, !heavyHintShown.contains(root)
+        else { return }
         heavyHintShown.insert(root)
         flashInfo("This board takes \(Int(gpuMs.rounded())) ms a frame to draw — the house under the projection globe (Optimized) draws big islands as folder shapes, lighter and faster")
     }
@@ -1626,6 +1636,13 @@ final class AppModel: ObservableObject {
     /// repository the board visibly changes shape, so the person hears why (NN/g #1, visibility of system status).
     @discardableResult
     func setRenderDetail(_ d: RenderDetail) -> String {
+        // One rule for every way in — the board's pair, Settings, `set_render_detail`, `set_folder_map`: a stage keeps it.
+        if renderDetailFixedByStage, let island = dissectedIsland {
+            let note = "Not switched — \(islandName(island)) is on the stage, and a stage is always drawn in full detail. "
+                + "Step out (Esc) to choose how the map is drawn"
+            flashInfo(note)
+            return note
+        }
         let files = repo?.files.count ?? 0
         let note: String
         switch d {

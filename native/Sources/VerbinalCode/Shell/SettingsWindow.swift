@@ -99,12 +99,17 @@ struct GeneralSettingsTab: View {
         Form {
             Section {
                 Toggle("Watch repositories for changes", isOn: $model.watchEnabled)
-                Picker("Render", selection: Binding(get: { model.renderDetail }, set: { model.setRenderDetail($0) })) {
+                Picker("Render", selection: Binding(get: { model.drawnRenderDetail }, set: { model.setRenderDetail($0) })) {
                     ForEach(RenderDetail.allCases) { d in
                         Label { Text(d.title) } icon: { RenderDetailIcon(detail: d).frame(width: 13, height: 13) }.tag(d)
                     }
                 }
                 .pickerStyle(.segmented)
+                .disabled(model.renderDetailFixedByStage)   // the same rule as the board's pair: a stage keeps Detailed
+                if model.renderDetailFixedByStage {
+                    Text("An island is on the stage — it is always drawn in full detail. Step out (Esc) to choose for the map.")
+                        .formNote()
+                }
             } header: {
                 Text("Repositories")
             } footer: {

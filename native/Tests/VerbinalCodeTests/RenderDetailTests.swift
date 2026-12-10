@@ -330,3 +330,65 @@ final class DevnionToggleTests: XCTestCase {
         XCTAssertTrue(m.showPeople)
     }
 }
+
+/// A stage is always drawn in full detail, so the cathedral / house is fixed there (the user, 2026-12-10: "I cannot
+/// understand difference switching detailed mode in the detailed dissected view… if there is none, why we cannot fix
+/// the toggle"). Measured on Chromium: either mode draws the same things on a stage (758 for ·root, 253,535 for
+/// third_party with Show all); full light costs at most ~1 ms of GPU there.
+@MainActor
+final class TheStageIsAlwaysDetailedTests: XCTestCase {
+    private func onStage(_ choice: RenderDetail) -> (AppModel, String) {
+        let m = AppModel(defaults: ephemeralDefaults("stage-detail-\(UUID().uuidString)"))
+        let paths = (0..<(AppModel.clusterAboveFiles + 400)).map { "d\($0 % 4)/sub\($0 % 7)/f\($0).swift" }
+        m.setRepo(RepoModel(root: "/virtual-stage-detail", files: paths.map { FileEntry(path: $0, loc: 30, bytes: 900) }), watch: false)
+        m.setBasesMode(true)
+        m.renderDetail = choice
+        let id = m.basePartition.bases[0].id
+        _ = m.dissectIsland(id)
+        XCTAssertEqual(m.dissectedIsland, id)
+        return (m, id)
+    }
+
+    func testAStageIsDrawnInFullDetailAndTheMapComesBackInTheChoice() {
+        let (m, _) = onStage(.optimized)
+        XCTAssertTrue(m.renderDetailFixedByStage)
+        XCTAssertEqual(m.drawnRenderDetail, .detailed, "full light on the stage")
+        XCTAssertEqual(m.renderDetail, .optimized, "the person's choice is kept")
+        _ = m.stepOut()
+        XCTAssertNil(m.dissectedIsland)
+        XCTAssertFalse(m.renderDetailFixedByStage)
+        XCTAssertEqual(m.drawnRenderDetail, .optimized, "the map comes back in the choice")
+    }
+
+    func testTheSwitchIsRefusedOnAStageAndSaysTheWayOut() throws {
+        let (m, id) = onStage(.optimized)
+        let version = m.sceneVersion
+        let note = m.setRenderDetail(.detailed)
+        XCTAssertTrue(note.hasPrefix("Not switched") && note.contains(m.islandName(id)) && note.contains("Step out"), note)
+        XCTAssertEqual(m.mcpInfo, note, "the board says why, at the click")
+        XCTAssertEqual(m.renderDetail, .optimized, "nothing switched")
+        XCTAssertEqual(m.sceneVersion, version, "no rebuild of a world nobody sees")
+
+        let act = AppActions(model: m)
+        let said = act.setRenderDetail("detailed")
+        XCTAssertTrue(said.hasPrefix(ToolOutcome.fail("Not switched")) && said.contains("step_out"), said)
+        XCTAssertTrue(act.setFolderMap(false).hasPrefix(ToolOutcome.fail("Not switched")), "the older tool, the same rule")
+        let view = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(act.currentView().utf8)) as? [String: Any])
+        XCTAssertEqual(view["render"] as? String, "optimized", "the choice")
+        XCTAssertEqual(view["renderDrawn"] as? String, "detailed", "what is drawn now")
+
+        _ = m.stepOut()
+        XCTAssertTrue(m.setRenderDetail(.detailed).hasPrefix("Detailed"), "off the stage the pair is free again")
+        XCTAssertEqual(m.renderDetail, .detailed)
+    }
+
+    func testNoHintPointsAtTheHouseFromAStage() {
+        let (m, _) = onStage(.detailed)
+        m.mcpInfo = nil
+        m.suggestOptimized(gpuMs: 40)
+        XCTAssertNil(m.mcpInfo, "the house is fixed on a stage: nothing to point at")
+        _ = m.stepOut()
+        m.suggestOptimized(gpuMs: 40)
+        XCTAssertEqual(m.mcpInfo?.contains("40 ms a frame"), true, "the one hint is still owed, off the stage")
+    }
+}

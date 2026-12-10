@@ -426,7 +426,7 @@ struct BoardViewport: NSViewRepresentable {
             context.coordinator.lastAppliedAppearance = app
         }
         // Render detail (cathedral / house): the renderer's half — resolution, screen-space effects, LOD — is a push too.
-        context.coordinator.renderer?.apply(AppModel.shared.renderDetail)
+        context.coordinator.renderer?.apply(AppModel.shared.drawnRenderDetail)   // a stage: full light, whatever the choice
         context.coordinator.renderer?.peopleEnabled = AppModel.shared.showPeople   // the panel toggle acts at once, no rebuild
         // The Blueprint layer's devnions are architects pointing at the plan (D3: that layer only).
         context.coordinator.renderer?.setArchitectMode(AppModel.shared.blueprintLayer == .blueprint && AppModel.shared.blueprint != nil)

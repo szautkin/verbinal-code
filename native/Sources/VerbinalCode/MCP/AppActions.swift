@@ -95,6 +95,7 @@ struct AppActions {
         // archipelago disabled and the world in deep space on the host app).
         d["layout"] = ["bases": m.basesMode, "plates": m.platesEnabled, "galaxy": m.galaxyMode]
         d["render"] = m.renderDetail.rawValue   // the bottom-right cathedral (detailed) / house (optimized)
+        d["renderDrawn"] = m.drawnRenderDetail.rawValue   // what is drawn now: a stage is always detailed
         d["focus"] = m.focusDescription          // the drill-down: World › island › district (empty: the world)
         if let f = m.boardRenderProxy?.frameStats() {   // the renderer's own account of its last frames
             d["frame"] = ["gpuMs": (f.gpuMs * 10).rounded() / 10, "worstGpuMs": (f.worstGpuMs * 10).rounded() / 10,
@@ -409,10 +410,14 @@ struct AppActions {
     /// The bottom-right cathedral / house (Settings ▸ General ▸ Render).
     func setRenderDetail(_ raw: String) -> String {
         guard let d = RenderDetail.parse(raw) else { return fail("mode must be detailed or optimized (got “\(raw)”)") }
-        return m.setRenderDetail(d)
+        return renderDetailOutcome(m.setRenderDetail(d))
     }
     /// The older switch: on = optimized, off = detailed.
-    func setFolderMap(_ on: Bool) -> String { m.setRenderDetail(on ? .optimized : .detailed) }
+    func setFolderMap(_ on: Bool) -> String { renderDetailOutcome(m.setRenderDetail(on ? .optimized : .detailed)) }
+    /// Refused on a stage (the pair is fixed there): a failure the assistant reads as one, with the way out in it.
+    private func renderDetailOutcome(_ note: String) -> String {
+        m.renderDetailFixedByStage ? fail(note.replacingOccurrences(of: "Step out (Esc)", with: "step_out")) : note
+    }
     func setPeople(_ on: Bool) -> String {
         m.setShowPeople(on)
         return on ? "little developers will visit changed files" : "little developers off"

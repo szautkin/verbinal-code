@@ -404,21 +404,27 @@ struct BoardViewportToolbar: View {
 
 /// The render-detail pair in the bottom-right panel: Detailed (a cathedral) above Optimized (a house). The lit one is in
 /// force; clicking the other switches the board. On a huge repository the tooltip says what the switch does to it.
+/// While an island is the stage the pair is fixed on Detailed (a stage is always drawn in full detail): the cathedral
+/// stays lit, the house fades — a constraint you can see — and a click on it says why and the way out (Norman:
+/// constraints and feedback; NN/g #1 and #9), instead of a switch that would change nothing on the board.
 private struct RenderDetailButtons: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        let fixed = model.renderDetailFixedByStage
         VStack(spacing: 1) {
             ForEach(RenderDetail.allCases) { d in
-                let on = model.renderDetail == d
-                ViewportStripButton(height: 26, active: on) { model.setRenderDetail(d) } label: {
+                let on = model.drawnRenderDetail == d
+                ViewportStripButton(height: 26, active: on) { if !(fixed && on) { model.setRenderDetail(d) } } label: {
                     RenderDetailIcon(detail: d)
-                        .foregroundStyle(on ? Color.cyan : Color.white.opacity(0.72))
+                        .foregroundStyle(on ? Color.cyan : Color.white.opacity(fixed ? 0.26 : 0.72))
                         .frame(width: 15, height: 15)
                 }
-                .help("\(d.title) — \(d.summary)\(on ? " (on)" : "")")
+                .help(fixed
+                      ? "\(d.title) — fixed while an island is the stage: a stage is always drawn in full detail. Step out (Esc) to choose for the map"
+                      : "\(d.title) — \(d.summary)\(on ? " (on)" : "")")
                 .accessibilityLabel("\(d.title) render")
-                .accessibilityValue(on ? "selected" : "")
+                .accessibilityValue(on ? "selected" : (fixed ? "unavailable while an island is the stage" : ""))
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .pointable("board.render.\(d.rawValue)")
             }
