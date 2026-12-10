@@ -193,6 +193,9 @@ struct ContentView: View {
                     .onChange(of: model.focusPath.first?.island) { _, island in
                         if let island { pinnedPlate = island; pinnedFile = nil } else if pinnedPlate != nil { pinnedPlate = nil }
                     }
+                    // A level in or out changes the board under the pointer: a hovered island's card (say one now off
+                    // the stage) goes, and comes back on the next hover (it stayed up over the stage, the pointer still).
+                    .onChange(of: model.focusPath) { _, _ in if hoveredBase != nil { hoveredBase = nil } }
                     // Inside a district the breadcrumb's panel speaks for it; the island's card would cover it.
                     .onChange(of: model.focusedDistrict) { _, d in
                         if d != nil { pinnedPlate = nil } else if let island = model.focusPath.first?.island { pinnedPlate = island }

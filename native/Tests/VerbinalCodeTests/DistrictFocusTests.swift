@@ -354,3 +354,33 @@ final class DeepBreadcrumbTests: XCTestCase {
         XCTAssertEqual(BoardTopHUD.clearance(breadcrumb: nil, column: column, board: board), 0)
     }
 }
+
+/// The loose files of a district taken apart stand on their own plate — on that district's stage too (the user,
+/// 2026-12-10: "where is a foundation under that slab?": the plate picks as its island, and the stage folded it away).
+@MainActor
+final class LooseFilesFoundationTests: XCTestCase {
+    func testALooseFilesPlateStaysOnItsFoldersStageAndGoesOnADeeperOne() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let ctx = try MetalContext(device: device, colorPixelFormat: RenderConfig.hdrFormat, depthPixelFormat: RenderConfig.depthFormat)
+        let renderer = try Renderer(context: ctx, camera: Camera())
+        var files: [FileEntry] = []
+        for i in 0..<12 { files.append(FileEntry(path: "src/render/f\(i).swift", loc: 50, bytes: 1500)) }   // loose in render
+        for sub in ["a", "b"] { for i in 0..<8 { files.append(FileEntry(path: "src/render/\(sub)/g\(i).swift", loc: 60, bytes: 1500)) } }
+        for i in 0..<10 { files.append(FileEntry(path: "src/scene/s\(i).swift", loc: 40, bytes: 1500)) }
+        var r = BoardBuildRequest(repo: RepoModel(root: "/virtual-loose", files: files), functionsByFile: [:], importsByFile: [:],
+                                  callEdges: [], externalRefs: [], legend: .default, offsets: [:], visibleTiers: [.surface],
+                                  paradigmHue: false, platesActive: true, baseOf: Dictionary(uniqueKeysWithValues: files.map { ($0.path, "base:src") }),
+                                  collapsedBases: [], mode: .file)
+        r.explodeIsland = "base:src"; r.explodeChain = ["src/render"]
+        let board = BoardScene.build(r)
+        XCTAssertEqual(Set(board.pickFolder.values), ["src/render"], "the loose files' plate belongs to src/render")
+        renderer.setScene(board)
+        renderer.spotlightCuts = true
+        func plates() -> Int { renderer.pickBoxes().filter { if case .base = $0.target { return true } else { return false } }.count }
+
+        renderer.setIsolation("base:src", district: "src/render", stage: "src/render")
+        XCTAssertEqual(plates(), 1, "on src/render's stage its loose files keep their foundation")
+        renderer.setIsolation("base:src", district: "src/render/a", stage: "src/render/a")
+        XCTAssertEqual(plates(), 0, "one level deeper it goes with the rest")
+    }
+}

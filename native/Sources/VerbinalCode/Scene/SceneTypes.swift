@@ -251,6 +251,10 @@ struct BuiltBoard {
                                                        // territory the build rotates/moves, so nothing freezes
     var plateGlows: [PlateGlow] = []                   // a soft glow-pool under each plate (anchors floating plates)
     var pieces: [DissectPiece] = []                    // an exploded island's districts, each on its own plate
+    /// Pick index → the folder it belongs to, for a plate that picks as its island but stands for part of a folder: the
+    /// loose files' and the leftovers' pieces (`…/·files`, `…/·rest`). A district stage keeps the ones of its own folder
+    /// (the user, 2026-12-10: "where is a foundation under that slab?" — the loose files stood on nothing).
+    var pickFolder: [Int: String] = [:]
     var explodedBounds: [String: Rect] = [:]           // an exploded island's whole footprint (its pieces too) — the fit
 
     static let empty = BuiltBoard(instancesByClass: [:], picks: [], fileRegions: [], dirRegions: [])

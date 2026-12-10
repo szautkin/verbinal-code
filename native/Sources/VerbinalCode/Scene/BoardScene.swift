@@ -381,6 +381,7 @@ enum BoardScene {
         // The module plate slab registers as a BACKDROP pick: it yields to any surface element on it, so a
         // rotated plate's loose pick AABB can't shadow the functions/files/packages riding it (double-click
         // a function still resolves to the function, not the plate's representative file).
+        var pickFolder: [Int: String] = [:]   // see BuiltBoard.pickFolder
         func addBackdropPick(_ shape: ShapeClass, _ local: Int, _ mn: SIMD3<Float>, _ mx: SIMD3<Float>, _ target: HoverTarget, _ count: Int = 1) {
             picks.append(PickEntry(shape: shape, local: local, count: count, mn: mn, mx: mx, target: target, backdrop: true))
         }
@@ -455,6 +456,7 @@ enum BoardScene {
                               plateBounds: outBounds,
                               plateGlows: plateGlows,
                               pieces: layout.pieces,
+                              pickFolder: pickFolder,
                               explodedBounds: layout.explodedBounds)
         }
     }
@@ -1235,6 +1237,9 @@ enum BoardScene {
                                                        roughness: 0.85, metalness: 0))
             // A piece is its district (click focuses it, double-click takes it apart); the leftovers are just the island's.
             let pseudo = piece.key.hasSuffix("·rest") || piece.key.hasSuffix("·files")
+            if pseudo {   // …but its plate is part of its folder: a stage there keeps it (BuiltBoard.pickFolder)
+                s.pickFolder[s.picks.count] = piece.key.split(separator: "/").dropLast().joined(separator: "/")
+            }
             s.addBackdropPick(cls, local, SIMD3<Float>(piece.center.x - d / 2, piece.top - 0.02, piece.center.y - d / 2),
                               SIMD3<Float>(piece.center.x + d / 2, piece.top + 0.12, piece.center.y + d / 2),
                               pseudo ? .base(piece.island) : .district(island: piece.island, path: piece.key, files: piece.files))

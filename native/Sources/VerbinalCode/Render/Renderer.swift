@@ -232,6 +232,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
+    private var pickFolder: [Int: String] = [:]   // a loose-files / leftovers plate → its folder (BuiltBoard.pickFolder)
     private var islandIndex: [String: UInt32] = [:]   // each island's index (PreparedScene) — what instances carry
     private var pickIslandIndex: [UInt32] = []        // parallel to `picks`: its island's index (islandNone: on none)
     private var flashPicks: [Int] = []       // plate pick indices currently command-flashed (green); cleared after flashEnd
@@ -399,6 +400,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         totalSolidInstances = prepared.solidCount
         picks = board.picks
         pickIsland = board.pickIsland
+        pickFolder = board.pickFolder
         islandIndex = prepared.islandIndex
         pickIslandIndex = prepared.pickIslandIndex
         keepBits = prepared.keepBits
@@ -511,8 +513,12 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func offDistrictStage(_ d: String?) -> Set<Int> {
         guard let d, let island = isolated, let idx = islandIndex[island] else { return [] }
         var out = Set<Int>()
-        for i in pickIslandIndex.indices where pickIslandIndex[i] == idx && i < picks.count
-            && !Self.onDistrictStage(picks[i].target, district: d) { out.insert(i) }
+        for i in pickIslandIndex.indices where pickIslandIndex[i] == idx && i < picks.count {
+            // A loose-files or leftovers plate picks as its island but is part of its folder: it stays on that folder's
+            // stage (and its parents'), and goes with the rest anywhere else.
+            let on = pickFolder[i].map { $0 == d || $0.hasPrefix(d + "/") } ?? Self.onDistrictStage(picks[i].target, district: d)
+            if !on { out.insert(i) }
+        }
         return out
     }
     /// Whether pick `i` is off the district stage now, or folding away from it.
