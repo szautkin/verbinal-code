@@ -143,13 +143,28 @@ enum GitWorkingReader {
 
     /// Runs git in `root` (off the main actor — the caller's job). External diff drivers and textconv are off: the
     /// app only reads, and nothing it runs needs a repository-chosen helper.
-    static func read(root: String, functionsByFile: [String: [FunctionSymbol]],
+    /// - fastGit: the repository's own "faster git" (the person turned it on for this repo — it writes git's untracked
+    ///   cache into the index and starts git's file watcher daemon, so it is theirs to choose): status in ~0.1–0.5 s
+    ///   instead of seconds on a big tree (4.4 s on Chromium).
+    static func read(root: String, functionsByFile: [String: [FunctionSymbol]], fastGit: Bool = false,
                      git: GitRunning = SystemGitRunner.shared) -> GitWorkingState? {
-        guard let status = git.run(["-C", root, "status", "--porcelain=v2", "-z", "--untracked-files=all"]) else { return nil }
+        let fast = fastGit ? ["-c", "core.untrackedCache=true", "-c", "core.fsmonitor=true"] : []
+        guard let raw = git.run(fast + ["-C", root, "status", "--porcelain=v2", "-z", "--untracked-files=all"]) else { return nil }
+        let status = parseStatus(raw)
+        // Hunks only light functions, so only a changed file with functions needs its diff — the whole tree's was 1.6 s
+        // on Chromium, run twice per refresh even when nothing was changed (optimization plan C3).
         let diff = ["--no-pager", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"]
-        let unstaged = git.run(diff) ?? "", staged = git.run(diff + ["--cached"]) ?? ""
+        func hunks(_ cached: Bool, _ wanted: (FileStatus) -> Bool) -> String {
+            let paths = status.filter { wanted($0.value) && functionsByFile[$0.key] != nil }.map(\.key).sorted()
+            guard !paths.isEmpty else { return "" }
+            let args = diff + (cached ? ["--cached"] : [])
+            return git.run(paths.count > maxDiffPaths ? args : args + ["--"] + paths) ?? ""
+        }
+        let unstaged = hunks(false) { $0.unstaged }, staged = hunks(true) { $0.staged }
         let skipped = parseSkipped(git.run(["-C", root, "ls-files", "-v", "-z"]) ?? "")
-        return combine(status: parseStatus(status), unstagedHunks: parseHunks(unstaged), stagedHunks: parseHunks(staged),
+        return combine(status: status, unstagedHunks: parseHunks(unstaged), stagedHunks: parseHunks(staged),
                        functionsByFile: functionsByFile, skipped: skipped)
     }
+    /// Past this many files, one diff of the whole tree is cheaper than naming them all.
+    static let maxDiffPaths = 400
 }

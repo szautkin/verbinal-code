@@ -31,10 +31,9 @@ final class CallGraphScaleGateTests: XCTestCase {
     }
 
     private func analyze(_ repo: (root: String, model: RepoModel), maxCallGraphFiles: Int) async -> Analyzer.AnalysisResult? {
-        let store = FileMetaRepoStore(root: URL(fileURLWithPath: NSTemporaryDirectory() + "verbinal-gate-store-" + UUID().uuidString))
         let outcome = await Analyzer.run(repo: repo.model, readRoot: repo.root, live: false, freshOnly: true,
-                                         projID: nil, store: store, maxCallGraphFiles: maxCallGraphFiles,
-                                         progress: { _ in }, paintWarm: { _ in })
+                                         analysisStore: nil, maxCallGraphFiles: maxCallGraphFiles,
+                                         progress: { _ in })
         guard case .full(let result) = outcome else { return nil }
         return result
     }
@@ -54,7 +53,7 @@ final class CallGraphScaleGateTests: XCTestCase {
         XCTAssertTrue(result.callEdges.isEmpty, "over the gate, no whole-repo call graph is built")
         // Everything the board actually needs at this scale is still produced:
         XCTAssertFalse(result.functionsByFile.isEmpty, "functions still drive glyphs and the file cards")
-        XCTAssertFalse(result.contentsByFile.isEmpty, "the source cache is still filled for function files")
+        XCTAssertTrue(result.callsByFile.isEmpty, "no graph to re-link past the gate: no called names held in memory")
     }
 
     /// Skipping must not cost the I/O classification — the sky channels are per-function and independent of

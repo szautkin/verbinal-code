@@ -44,8 +44,7 @@ final class OpenPipelineProbeTests: XCTestCase {
         // 2. Cold analysis, timed phase by phase through its own progress beats.
         let storeRoot = try TempDir.make("verbinal-open-probe-")
         defer { try? FileManager.default.removeItem(atPath: storeRoot) }
-        let store = FileMetaRepoStore(root: URL(fileURLWithPath: storeRoot))
-        let proj = store.createOrActivate(repoRoot: root, name: "probe", now: Date())
+        let store = try XCTUnwrap(AnalysisStore(url: URL(fileURLWithPath: storeRoot + "/analysis.sqlite")))
         final class Phases: @unchecked Sendable {
             var marks: [(String, CFAbsoluteTime)] = []
             let lock = NSLock()
@@ -53,8 +52,9 @@ final class OpenPipelineProbeTests: XCTestCase {
         }
         let phases = Phases()
         let coldStart = CFAbsoluteTimeGetCurrent()
-        let cold = await Analyzer.run(repo: repo, readRoot: root, live: true, freshOnly: true, projID: proj.id, store: store,
-                                      progress: { p in phases.mark(p.phase.rawValue) }, paintWarm: { _ in })
+        let cold = await Analyzer.run(repo: repo, readRoot: root, live: true, freshOnly: true, analysisStore: store,
+                                      progress: { p in phases.mark(p.phase.rawValue) })
+        store.flush()
         let coldEnd = CFAbsoluteTimeGetCurrent()
         var prev = coldStart
         for (i, m) in phases.marks.enumerated() {
@@ -66,37 +66,46 @@ final class OpenPipelineProbeTests: XCTestCase {
         guard case .full(let result) = cold else { XCTFail("cold analysis did not run"); return }
         let fns = result.functionsByFile.values.reduce(0) { $0 + $1.count }
         lap("analysis COLD (\(fns) functions, \(result.callEdges.count) calls, \(result.externalRefs.count) I/O)")
-        let snapURL = URL(fileURLWithPath: storeRoot).appendingPathComponent(proj.id).appendingPathComponent(Shard.snapshot.filename)
-        let snapBytes = (try? FileManager.default.attributesOfItem(atPath: snapURL.path)[.size] as? Int) ?? 0
-        print(String(format: "[open]    snapshot on disk: %.1f MB (gzipped JSON)", Double(snapBytes) / 1_048_576))
+        let dbBytes = ["analysis.sqlite", "analysis.sqlite-wal"].reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: storeRoot + "/" + $1)[.size] as? Int) ?? 0) }
+        print(String(format: "[open]    analysis store on disk: %.1f MB (%d files kept)", Double(dbBytes) / 1_048_576, store.count))
 
-        // A federation (past the call-graph gate) writes no snapshot: a reopen IS a cold analysis. Don't hold two more
-        // half-million-file analyses in memory to show it — that measured swap, not the app.
-        let huge = Analyzer.skipsCallGraph(fileCount: repo.files.count)
-        if huge { print("[open]    warm · no snapshot is written past \(Analyzer.maxCallGraphFiles) files: every reopen re-runs the cold analysis") }
+        // 3. A reopen: the store opened afresh (its index read from disk), as a new launch would, then the analysis —
+        // nothing changed, so nothing is read.
         t = CFAbsoluteTimeGetCurrent()
-        if !huge {
-        // 3. Warm: what a reopen of an unchanged tree costs — the snapshot decoded, then every source file re-read.
-        let warmStart = t
-        final class Stamp: @unchecked Sendable { var painted: CFAbsoluteTime = 0 }
-        let stamp = Stamp()
-        let warm = await Analyzer.run(repo: repo, readRoot: root, live: true, freshOnly: false, projID: proj.id, store: store,
-                                      progress: { _ in }, paintWarm: { _ in stamp.painted = CFAbsoluteTimeGetCurrent() })
-        if case .warm = warm {
-            print(String(format: "[open]    warm · snapshot load + decode (first paint) %9.0f ms", (stamp.painted - warmStart) * 1000))
-            print(String(format: "[open]    warm · source re-read for the watcher    %9.0f ms", (CFAbsoluteTimeGetCurrent() - stamp.painted) * 1000))
-        } else { print("[open]    warm · snapshot NOT valid — the warm path re-analysed") }
-        lap("analysis WARM (unchanged tree)")
+        let reopened = try XCTUnwrap(AnalysisStore(url: URL(fileURLWithPath: storeRoot + "/analysis.sqlite")))
+        lap("store reopened (\(reopened.count) files indexed)")
+        let warm = await Analyzer.run(repo: repo, readRoot: root, live: true, freshOnly: false, analysisStore: reopened,
+                                      progress: { _ in })
+        if case .full(let w) = warm { lap("analysis WARM (unchanged tree): \(w.kept) kept, \(w.read) read") }
 
-        // 4. One file changed: the whole-repo fingerprint fails → everything is parsed again.
+        // 4. One file re-saved (a new stamp): that file is read, no other.
         if let i = repo.files.firstIndex(where: { FunctionExtractor.handles(path: $0.path) }) {
             var files = repo.files
-            files[i] = FileEntry(path: files[i].path, loc: files[i].loc + 1, bytes: files[i].bytes + 1)
-            let touched = RepoModel(root: repo.root, files: files)
-            let one = await Analyzer.run(repo: touched, readRoot: root, live: true, freshOnly: false, projID: proj.id, store: store,
-                                         progress: { _ in }, paintWarm: { _ in })
-            if case .full = one { lap("analysis after ONE file changed (full re-parse)") } else { lap("analysis after one file changed (warm)") }
+            files[i].mtime += 1
+            let one = await Analyzer.run(repo: RepoModel(root: repo.root, files: files), readRoot: root, live: true,
+                                         freshOnly: false, analysisStore: reopened, progress: { _ in })
+            if case .full(let o) = one { lap("analysis after ONE file changed: \(o.kept) kept, \(o.read) read") }
         }
+        reopened.flush()
+
+        // 4b. The next listing: line counts the store kept at the same stamps are not counted again (plan C2).
+        t = CFAbsoluteTimeGetCurrent()
+        let relisted = RepoLoader.loadOutcome(root: root, maxFiles: cap, knownLOC: { p, st in reopened.loc(p, at: st) })
+        lap("list + stat AGAIN, line counts from the store (\(relisted?.model.files.count ?? 0) files)")
+
+        // 4c. A federation reads islands on demand (dissect, enter): the biggest island, the first time and again.
+        if Analyzer.skipsCallGraph(fileCount: repo.files.count) {
+            let top = Dictionary(grouping: repo.files, by: { $0.path.split(separator: "/").first.map(String.init) ?? "" })
+                .max { $0.value.count < $1.value.count }!
+            let islandStore = try XCTUnwrap(AnalysisStore(url: URL(fileURLWithPath: storeRoot + "/island.sqlite")))
+            t = CFAbsoluteTimeGetCurrent()
+            let first = AppModel.parseOnDemand(top.value, root: root, store: islandStore)
+            lap("island \(top.key) read on demand, FIRST time (\(first.read) read, \(first.kept) kept)")
+            islandStore.flush()
+            let again = try XCTUnwrap(AnalysisStore(url: URL(fileURLWithPath: storeRoot + "/island.sqlite")))
+            lap("island store reopened")
+            let second = AppModel.parseOnDemand(top.value, root: root, store: again)
+            lap("island \(top.key) read on demand AGAIN (\(second.read) read, \(second.kept) kept)")
         }
 
         // 5. The layout and the scene, as the app's islands view builds them.

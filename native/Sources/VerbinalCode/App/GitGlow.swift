@@ -25,15 +25,37 @@ extension AppModel {
         if gitRefreshInFlight { gitRefreshAgain = true; return }   // one git at a time; this ask runs right after it
         gitRefreshInFlight = true
         gitRefreshGeneration += 1
-        let generation = gitRefreshGeneration, functions = functionsByFile
+        let generation = gitRefreshGeneration, functions = functionsByFile, fast = fasterGit(root)
         Task.detached(priority: .utility) { [weak self] in
-            let state = GitWorkingReader.read(root: root, functionsByFile: functions) ?? .empty
-            await self?.applyGitWorking(state, generation: generation, root: root)
+            let started = CFAbsoluteTimeGetCurrent()
+            let state = GitWorkingReader.read(root: root, functionsByFile: functions, fastGit: fast) ?? .empty
+            let seconds = CFAbsoluteTimeGetCurrent() - started
+            await self?.applyGitWorking(state, generation: generation, root: root, seconds: seconds, fast: fast)
         }
     }
 
-    private func applyGitWorking(_ state: GitWorkingState, generation: Int, root: String) {
+    // MARK: faster git — the repository's own choice (optimization plan C3, decision 2: opt-in per repo)
+
+    private static let fastGitKey = "verbinal-code.git.fasterRepos"
+    /// Whether git's untracked cache and file watcher are on for `root` (the person turned them on for it).
+    func fasterGit(_ root: String) -> Bool {
+        (AppDefaults.store.dictionary(forKey: Self.fastGitKey) as? [String: Bool])?[root] ?? false
+    }
+    func setFasterGit(_ on: Bool, for root: String) {
+        var all = (AppDefaults.store.dictionary(forKey: Self.fastGitKey) as? [String: Bool]) ?? [:]
+        all[root] = on ? true : nil
+        AppDefaults.store.set(all, forKey: Self.fastGitKey)
+        if on { flashInfo("Faster git is on for \((root as NSString).lastPathComponent): git keeps an untracked cache in its index and runs its file watcher") }
+        scheduleGitRefresh(delay: 0)
+    }
+
+    private func applyGitWorking(_ state: GitWorkingState, generation: Int, root: String, seconds: Double = 0, fast: Bool = false) {
         gitRefreshInFlight = false
+        // A slow tree: offer git's own speed-up, once per repository — never turned on behind the person's back.
+        if seconds > 1, !fast, !gitSpeedUpOffered.contains(root) {
+            gitSpeedUpOffered.insert(root)
+            flashInfo(String(format: "Git takes %.1f s to check this repository's changes — View ▸ Faster Git for This Repository makes it a fraction of that", seconds))
+        }
         if gitRefreshAgain { gitRefreshAgain = false; refreshGitWorking() }   // something changed while git ran
         guard generation == gitRefreshGeneration, repo?.root == root else { return }
         if gitWorking != state { gitWorking = state }

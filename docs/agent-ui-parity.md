@@ -165,6 +165,7 @@ means no tool does it, on purpose — the reason is given.
 | View ▸ Paradigm Hue | `set_paradigm_hue`, `list_paradigms` | view |
 | View ▸ Little Developers ✨ · the little-developer button under the render pair (bottom right; on the Blueprint layer it shows the architect) | `set_people` | view |
 | View ▸ Watch Repo for Changes | `set_watch` | change: Verbinal Code's settings |
+| View ▸ Faster Git for This Repository | — the person's: it changes the repository's own git (an untracked cache in its index, git's file-watcher daemon); the app offers it when git is slow, never turns it on itself | — |
 | View ▸ Show Inspector | `set_inspector_visible`, `open_ui` "Inspector" | view |
 | View ▸ Show Toolbar, Customize Toolbar…, Enter Full Screen | — the person's window chrome | — |
 | Go ▸ Center & Fit (⌘0) · the board's Center & Fit button (bottom right) · F with nothing selected | `camera_reset`, `navigate_to` "home" | view |

@@ -9,7 +9,7 @@ final class BuildProgressTests: XCTestCase {
     typealias BP = AppModel.BuildProgress
 
     // The order the analyzer actually emits phases in.
-    private let order: [BP.Phase] = [.reading, .analyzing, .masking, .linking, .effects, .composing]
+    private let order: [BP.Phase] = [.reading, .analyzing, .linking, .composing]
 
     /// No phase's band overlaps the next: the bar only ever moves forward as phases advance.
     func testPhaseBandsAreMonotonic() {
@@ -26,13 +26,13 @@ final class BuildProgressTests: XCTestCase {
     /// Within a determinate phase, more work done ⇒ a higher bar (it visibly moves — the whole point
     /// of splitting the old opaque composing step into linking + effects).
     func testFractionRisesWithinAPhase() {
-        for phase in [BP.Phase.analyzing, .linking, .effects] {
+        for phase in [BP.Phase.analyzing, .linking] {
             let a = BP(phase: phase, done: 10, total: 100).fraction
             let b = BP(phase: phase, done: 90, total: 100).fraction
-            // `analyzing` narrowed from 0.06–0.50 to 0.06–0.42 when `masking` was given its own band
-            // (0.42–0.50): the masked-source build is thousands of files on a big repo and used to happen
-            // silently inside the analyzing band's final jump.
-            let want: [BP.Phase: (Double, Double)] = [.analyzing: (0.096, 0.384), .linking: (0.535, 0.815), .effects: (0.862, 0.958)]
+            // `analyzing` is 0.06–0.80: each file is read once and extracted, masked, classified and its calls
+            // collected in that one pass (`FileRecord.analyze`) — it is the work; the call graph then resolves from
+            // the records (0.80–0.97).
+            let want: [BP.Phase: (Double, Double)] = [.analyzing: (0.134, 0.726), .linking: (0.817, 0.953)]
             XCTAssertEqual(a, want[phase]!.0, accuracy: 1e-9, "\(phase) at 10%")
             XCTAssertEqual(b, want[phase]!.1, accuracy: 1e-9, "\(phase) at 90%")
         }
@@ -42,15 +42,14 @@ final class BuildProgressTests: XCTestCase {
     func testBoundsAndIndeterminacy() {
         for phase in order {
             let f = BP(phase: phase, done: 50, total: 100).fraction
-            let atHalf: [BP.Phase: Double] = [.reading: 0.03, .analyzing: 0.24, .masking: 0.46,
-                                              .linking: 0.675, .effects: 0.91, .composing: 1.0]
+            let atHalf: [BP.Phase: Double] = [.reading: 0.03, .analyzing: 0.43, .linking: 0.885, .composing: 1.0]
             XCTAssertEqual(f, atHalf[phase]!, accuracy: 1e-9, "\(phase) at done=50/total=100")
         }
         XCTAssertEqual(BP(phase: .composing, done: 0, total: 0).fraction, 1.0, accuracy: 0.0001)
         XCTAssertTrue(BP(phase: .reading, done: 0, total: 0).isIndeterminate)
         // `reading` is determinate once the loader can count files (it reports statted-file counts now).
         XCTAssertFalse(BP(phase: .reading, done: 1, total: 10).isIndeterminate)
-        for phase in [BP.Phase.analyzing, .masking, .linking, .effects, .composing] {
+        for phase in [BP.Phase.analyzing, .linking, .composing] {
             XCTAssertFalse(BP(phase: phase, done: 0, total: 10).isIndeterminate, "\(phase) drives the linear bar")
         }
     }
@@ -58,7 +57,7 @@ final class BuildProgressTests: XCTestCase {
     /// A zero-total determinate phase never divides by zero — it sits at its band start, not NaN.
     func testZeroTotalIsBandStartNotNaN() {
         let f = BP(phase: .linking, done: 0, total: 0).fraction
-        XCTAssertFalse(f.isNaN); XCTAssertEqual(f, 0.5, accuracy: 0.0001)
+        XCTAssertFalse(f.isNaN); XCTAssertEqual(f, 0.8, accuracy: 0.0001)
     }
 
     /// A federation's load after reading: laying out, then building the city — climbing, and never past done.

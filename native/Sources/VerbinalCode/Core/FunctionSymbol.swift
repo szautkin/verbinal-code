@@ -5,7 +5,7 @@ enum FunctionKind: String, Codable, Sendable, CaseIterable {
     var label: String { rawValue }
 }
 
-// Codable/Equatable so symbols round-trip through the persisted MetaRepo snapshot (MetaRepo/RepoSnapshot).
+// Codable/Equatable so symbols round-trip through Codable shards; the analysis store keeps them in `FileRecord`'s binary form.
 struct FunctionSymbol: Codable, Equatable, Sendable, Identifiable {
     let name: String
     let filePath: String      // repo-relative

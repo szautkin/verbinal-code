@@ -8,7 +8,7 @@ Date: 2026-12-09 · Branch: `feat/scene-graph` · Status: **analysis done, plan 
 |---|---|
 | "In dissect, the Files/Functions toggle does not change the shapes" | The toggle works for Swift, JS/TS, Python and Rust, in all three states: world, dissected and exploded (checked on verbinal-code). Chromium's islands are C++ and Java. **No function reader exists for C/C++/Java/Go/C#/Kotlin**, so those files stand as file buildings in both views. Nothing tells you why. |
 | "Something still blocks the UI, like popover rendering" | Five causes, measured. (1) Every scene build renders the package-label textures **on the main thread**: 420–535 ms per toggle or dissect. (2) Each floating card is rebuilt **every display frame**, even when nothing moves. (3) The file card scans the whole file list on every frame. (4) One model object with 107 published properties re-renders 76 views on any change. (5) The 3D view never stops drawing: **21% CPU while idle**. |
-| "If we analysed the repo once, why redo it on every open?" | We do redo it. (1) **Big repos (past 60,000 files) keep no analysis at all**: Chromium re-parses 507k files on every open, 17.5 s. (2) Small repos keep an all-or-nothing snapshot: **one changed file throws it away** and everything is parsed again. (3) Every open also lists the whole tree with git's untracked scan (3.3 s on Chromium) and counts lines by reading files. |
+| "If we analysed the repo once, why redo it on every open?" | We do redo it. (1) **Big repos (past 60,000 files) keep no analysis at all.** The app defers their whole-repo parse (17.5 s on Chromium if run) and reads islands on demand instead. Every dissect or entry of an island re-parses its files in every session: third_party is 254k files. (2) Small repos keep an all-or-nothing snapshot: **one changed file throws it away** and everything is parsed again. (3) Every open also lists the whole tree with git's untracked scan (3.3 s on Chromium) and counts lines by reading files. *(Corrected 2026-12-09: the first version said every Chromium open re-parses 507k files. The app defers that; what repeats is the on-demand island reads.)* |
 | "Why only half way — where is the first-principles approach?" | Earlier passes fixed the step in front of them: crash, stall, budget. They never asked what the minimum work is. §1 asks that, and the plan follows from the answer. |
 
 ## 1. First principles
@@ -102,7 +102,7 @@ Each finding is measured, with its root cause and where it lives.
 
 | # | Finding | Root cause | Where |
 |---|---|---|---|
-| F1 | Big repos keep no analysis: 17.5 s on every open | The snapshot is one JSON document; encoding millions of symbols spiked memory, so it is skipped past 60k files | `Analyzer.run` (`!skipCallGraph` guard on save) |
+| F1 | Big repos keep no analysis: every island read on demand (dissect, enter) re-parses its files each session; a Reanalyze re-parses all 507k (17.5 s) | The snapshot is one JSON document; encoding millions of symbols spiked memory, so it is skipped past 60k files | `Analyzer.run` (`!skipCallGraph` guard on save), `AppModel.parseOnDemand` |
 | F2 | Small repos: one changed file → everything parsed again | Validity is a whole-repo fingerprint (every path + size + line count) | `RepoSnapshot.isValid` |
 | F3 | The warm path re-reads source for the watcher | The call graph and the incremental update need masked source lines | `Analyzer.run` warm branch; `IncrementalAnalysis` |
 | F4 | Listing costs 3.3 s on Chromium | `--others --exclude-standard` walks the whole tree for untracked files | `RepoLoader.lsFilesArgs` |
@@ -264,6 +264,34 @@ What changed:
   - An island's members and unread files are worked out off-main.
   - The dimmed set is computed off-main on big repos.
 - Also: the two remaining compiler warnings are fixed, so the build has zero warnings.
+
+### Phases B + C — done (`OpenPipelineProbeTests`, release)
+
+| | Before | After |
+|---|---|---|
+| verbinal-code: reopen, nothing changed | 130 ms | **14 ms** |
+| verbinal-code: one file changed | 335 ms (everything re-parsed) | **16 ms** (that file) |
+| Chromium 6,000: listing | 4,701 ms | **1,010 ms**; 736 ms with kept line counts |
+| Chromium 6,000: reopen / one change | 291 / 194 ms | **19 / 19 ms** |
+| Whole Chromium: dissect third_party again | 9.8 s every session | **0.35 s** |
+| Whole Chromium: all 186k analysable files | 18.4 s | **1.15 s** (store: 299 MB on disk) |
+
+What changed:
+- **The store.** A per-file SQLite analysis store (`AnalysisStore`, `FileRecord` with called names) keyed by the file's stamp (size, mtime, inode) and a per-language analysis version.
+  - Every read goes through it: the open (`Analyzer.run`), on-demand island and district reads, the watcher, and island call graphs.
+  - The call graph re-links from kept called names: no source re-read, and the source-line cache is retired.
+  - `RepoSnapshot` is retired, and its file is deleted.
+- **Listing.**
+  - A big repo lists from git's index; its untracked files are found after the board is up.
+  - The watcher never walks a big tree.
+  - The listing takes kept line counts.
+- **Git.**
+  - The git highlight diffs only changed files with functions.
+  - **Faster Git for This Repository** (View menu) is opt-in, and offered when git is slow.
+
+Next found: whole-Chromium listing is now 4.4 s of `lstat` over 507k files. Git's index already has every file's stat (0.23 s) — use it, and `lstat` only what `git status` reports as changed.
+
+**Left:** F (C/C++… functions) → D (per-island scene chunks) → E (`@Observable`, interned ids) → G (budgets as gates) → A4 (idle animation, last).
 
 ## Appendix — how it was measured
 - `native/Tests/VerbinalCodeTests/OpenPipelineProbeTests.swift`:

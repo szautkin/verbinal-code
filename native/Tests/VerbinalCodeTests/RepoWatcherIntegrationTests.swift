@@ -77,7 +77,7 @@ final class RepoWatcherIntegrationTests: XCTestCase {
         await m.analysisTask?.value
 
         XCTAssertFalse(m.callEdges.contains { $0.fromID.hasPrefix("b.swift#bar") }, "edge dropped after the edit")
-        XCTAssertEqual(m.contentsByFile["b.swift"], ["func bar() {", "}", ""], "cache re-read for the changed file")
+        XCTAssertEqual(m.callsByFile["b.swift"]?.flatMap { $0 }.contains("foo"), false, "its called names re-derived from the edit: no foo")
         XCTAssertEqual(m.selection, ["file:a.swift"], "selection survives an incremental rebuild")
         XCTAssertEqual(Set(m.repo?.files.map { $0.path } ?? []), ["a.swift", "b.swift"])
     }

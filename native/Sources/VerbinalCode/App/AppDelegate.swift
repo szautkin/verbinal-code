@@ -384,6 +384,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for t in [BoardToggle.islands, .plates, .galaxy, .threeD] { menu.addItem(t.menuItem(m)) }
             menu.addItem(.separator())
             for t in [BoardToggle.paradigmHue, .people, .watch] { menu.addItem(t.menuItem(m)) }
+            if let root = m.repo?.root {
+                let fast = ClosureMenuItem("Faster Git for This Repository", checked: m.fasterGit(root)) {
+                    AppModel.shared.setFasterGit(!AppModel.shared.fasterGit(root), for: root)
+                }
+                fast.toolTip = "Turns on git's untracked cache and its file watcher for this repository — git status in a fraction of the time on a big tree"
+                menu.addItem(fast)
+            }
             menu.addItem(.separator())
             menu.addItem(ClosureMenuItem("Show Inspector", checked: m.inspectorVisible) { AppModel.shared.inspectorVisible.toggle() })
             // The standard View items Verbinal has (macOS adds them to a SwiftUI app's View menu).

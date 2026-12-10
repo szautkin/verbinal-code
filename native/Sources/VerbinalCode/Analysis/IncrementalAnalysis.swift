@@ -15,83 +15,78 @@ enum IncrementalAnalysis {
         var contentsByFile: [String: [String]]
         var callEdges: [CallEdge]
         var externalRefs: [ExternalRef]
+        /// Per file, parallel to its functions: the names each calls (`FileRecord.calls`). The call graph re-links from
+        /// these — a rename re-links the whole repo without reading one line of source (optimization plan B4).
+        var callsByFile: [String: [[String]]] = [:]
     }
 
-    /// - Parameters:
-    ///   - touched: files added or modified (re-parsed from `readLines`).
-    ///   - removed: files deleted (dropped from every map).
-    ///   - base: the current cached analysis to patch.
-    ///   - readLines: source lines for a repo-relative path, or nil if unreadable (treated as empty).
-    ///   - buildCallGraph: false when the repo is past the scale gate (`Analyzer.skipsCallGraph`). The full
-    ///     analysis built no call graph for it, so the watcher must not grow one either: splicing would show
-    ///     arcs from just the edited file (a partial graph that reads as the whole truth), and the rebuild
-    ///     branch would run the very whole-repo `CallGraph.extract` the gate exists to prevent — on a save.
-    static func apply(touched: Set<String>, removed: Set<String>, base: Result,
-                      buildCallGraph: Bool = true,
-                      readLines: (String) -> [String]?) -> Result {
-        var fbf = base.functionsByFile, ibf = base.importsByFile, cbf = base.contentsByFile
-
-        // The OLD function ids of every file we're about to change — lets us drop exactly their stale
-        // edges/refs without parsing id strings.
+    /// Patch the analysis with the touched files' NEW records (made through the analysis store, which kept them) and
+    /// the removed files. Every other file's results stay as they are. The call graph is **spliced** when no function
+    /// identity changed (a body-only edit → only those files' outgoing edges differ), else **re-linked** from every
+    /// file's called names. `callsFor`: a file's called names when `base` has none for it (an old analysis).
+    static func patch(records: [String: FileRecord], removed: Set<String>, base: Result, buildCallGraph: Bool = true,
+                      callsFor: (String) -> [[String]]? = { _ in nil }) -> Result {
+        var fbf = base.functionsByFile, ibf = base.importsByFile, calls = base.callsByFile, cbf = base.contentsByFile
+        let touched = Set(records.keys)
+        // The OLD function ids of every file about to change — their stale edges and refs are dropped by id.
         let droppedIds = Set(touched.union(removed).flatMap { (base.functionsByFile[$0] ?? []).map { $0.id } })
-
-        for f in removed { fbf[f] = nil; ibf[f] = nil; cbf[f] = nil }
-        for f in touched {
-            guard let lines = readLines(f) else { fbf[f] = nil; ibf[f] = nil; cbf[f] = nil; continue }
-            let content = lines.joined(separator: "\n")
-            let syms = FunctionExtractor.extract(path: f, content: content)
-            let imps = ImportExtractor.extract(path: f, content: content)
-            fbf[f] = syms.isEmpty ? nil : syms
-            ibf[f] = imps.isEmpty ? nil : imps
-            cbf[f] = lines
+        for f in removed { fbf[f] = nil; ibf[f] = nil; calls[f] = nil; cbf[f] = nil }
+        for (f, rec) in records {
+            fbf[f] = rec.functions.isEmpty ? nil : rec.functions
+            ibf[f] = rec.imports.isEmpty ? nil : rec.imports
+            calls[f] = rec.functions.isEmpty ? nil : rec.calls
         }
-
-        let oldIDs = Set(base.functionsByFile.values.flatMap { $0.map { $0.id } })
-        let newIDs = Set(fbf.values.flatMap { $0.map { $0.id } })
-
-        // Strings/comments blanked for the body scans (call edges + effects) so a token inside a string or
-        // comment can't manufacture a false edge/effect — see the FP-free note in CodeGraph. Built only for
-        // the files actually scanned, so the body-only-edit splice fast-path stays cheap. (Imports + the
-        // retained contentsByFile stay raw.)
-        func maskedMap<S: Sequence>(_ files: S) -> [String: [String]] where S.Element == String {
-            var m: [String: [String]] = [:]
-            // Cache miss → re-read: the retained cache is memory-capped (huge files aren't kept),
-            // so the full-rebuild path must fall back to disk instead of silently losing edges.
-            for f in files { if let raw = cbf[f] ?? readLines(f) { m[f] = FunctionExtractor.maskedLines(raw, path: f) } }
-            return m
-        }
-        let maskedTouched = maskedMap(touched)   // masked source for the touched files' body scans
+        func callsOf(_ f: String) -> [[String]] { calls[f] ?? callsFor(f) ?? [] }
 
         let callEdges: [CallEdge]
         if !buildCallGraph {
-            callEdges = []   // gated off — see `buildCallGraph`
-        } else if oldIDs == newIDs {
-            // Only bodies changed → recompute just the touched files' outgoing edges; everyone else's are
-            // unaffected (their bodies didn't change and their targets keep the same ids).
+            callEdges = []   // gated off — a federation builds no whole-repo graph, so a save must not grow one
+        } else if Set(base.functionsByFile.values.flatMap { $0.map(\.id) }) == Set(fbf.values.flatMap { $0.map(\.id) }) {
+            // Only bodies changed → recompute just the touched files' outgoing edges; everyone else's are unaffected.
             let index = CallGraph.buildIndex(functionsByFile: fbf)
             var kept = base.callEdges.filter { !droppedIds.contains($0.fromID) }
             for f in touched.sorted() where fbf[f] != nil {   // deterministic: touched-set order isn't stable
-                let slice = CallGraph.edges(forFile: f, symbols: fbf[f]!, contentsByFile: maskedTouched, index: index)
-                    .sorted { ($0.fromID, $0.toID) < ($1.fromID, $1.toID) }
-                kept.append(contentsOf: slice)
+                kept.append(contentsOf: CallGraph.edges(symbols: fbf[f]!, calls: callsOf(f), index: index)
+                    .sorted { ($0.fromID, $0.toID) < ($1.fromID, $1.toID) })
             }
             callEdges = kept
         } else {
-            callEdges = CallGraph.extract(functionsByFile: fbf, contentsByFile: maskedMap(fbf.keys))   // from cache, CPU-only
-        }
-
-        // I/O refs: drop the changed files' old refs, recompute for the touched (still-present) files.
-        var externalRefs = base.externalRefs.filter { !droppedIds.contains($0.functionID) }
-        for f in touched {
-            guard let syms = fbf[f], let lines = maskedTouched[f] else { continue }
-            for s in syms {
-                let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
-                guard lo < hi else { continue }
-                externalRefs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
+            // An add / remove / rename / line-shift: untouched files' calls can resolve differently — re-link them all,
+            // from their kept called names (CPU only, no source).
+            let index = CallGraph.buildIndex(functionsByFile: fbf)
+            callEdges = fbf.keys.sorted().flatMap { f in
+                CallGraph.edges(symbols: fbf[f] ?? [], calls: callsOf(f), index: index)
+                    .sorted { ($0.fromID, $0.toID) < ($1.fromID, $1.toID) }
             }
         }
 
+        // I/O refs: drop the changed files' old refs, add the touched files' new ones.
+        var externalRefs = base.externalRefs.filter { !droppedIds.contains($0.functionID) }
+        for f in touched.sorted() { externalRefs.append(contentsOf: records[f]?.refs ?? []) }
+
         return Result(functionsByFile: fbf, importsByFile: ibf, contentsByFile: cbf,
-                      callEdges: callEdges, externalRefs: externalRefs)
+                      callEdges: callEdges, externalRefs: externalRefs, callsByFile: calls)
+    }
+
+    /// From source lines (tests and in-memory fixtures): the touched files' records derived from `readLines`, their
+    /// lines kept; a file `base` has no called names for gets them from its kept lines or `readLines`.
+    /// - Parameters:
+    ///   - buildCallGraph: false when the repo is past the scale gate (`Analyzer.skipsCallGraph`).
+    static func apply(touched: Set<String>, removed: Set<String>, base: Result,
+                      buildCallGraph: Bool = true,
+                      readLines: (String) -> [String]?) -> Result {
+        var records: [String: FileRecord] = [:]
+        var withLines = base
+        for f in touched {
+            guard let lines = readLines(f) else { records[f] = FileRecord(); withLines.contentsByFile[f] = nil; continue }
+            records[f] = FileRecord.analyze(path: f, content: lines.joined(separator: "\n"))
+            withLines.contentsByFile[f] = lines
+        }
+        let kept = withLines.contentsByFile
+        return patch(records: records, removed: removed, base: withLines, buildCallGraph: buildCallGraph) { f in
+            guard let syms = base.functionsByFile[f], let raw = kept[f] ?? readLines(f) else { return nil }
+            let masked = FunctionExtractor.maskedLines(raw, path: f)
+            return syms.map { CallGraph.body(of: $0, in: masked).map(CallGraph.rawCalledNames) ?? [] }
+        }
     }
 }

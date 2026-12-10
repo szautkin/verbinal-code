@@ -45,14 +45,14 @@ final class BlueprintConvergenceTests: XCTestCase {
         let repo = RepoModel(root: root, files: entries)
         m.repo = repo
         let outcome = await Analyzer.run(repo: repo, readRoot: root, live: false, freshOnly: true,
-                                         projID: nil, store: m.projectStore.fileStore, maxCallGraphFiles: 60_000,
-                                         progress: { _ in }, paintWarm: { _ in })
+                                         analysisStore: nil, maxCallGraphFiles: 60_000,
+                                         progress: { _ in })
         if case .full(let res) = outcome {
             m.functionsByFile = res.functionsByFile
             m.importsByFile = res.importsByFile
             m.callEdges = res.callEdges
             m.externalRefs = res.externalRefs
-            m.contentsByFile = res.contentsByFile
+            m.callsByFile = res.callsByFile
             m.sceneVersion += 1
             m.clearLandedBlueprintBuilding()
         }

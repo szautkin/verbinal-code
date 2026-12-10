@@ -185,16 +185,60 @@ enum CallGraph {
         return found
     }
 
+    /// EVERY name `body` calls — each maximal word run of ≥ 3 scalars followed (past `\s`) by `(` — before any index is
+    /// asked: `calledNames(in:qualifyingNames:)` is exactly this ∩ the qualifying names. What the analysis store keeps
+    /// per function (`FileRecord.calls`), so a reopen resolves the call graph without reading a line of source.
+    static func rawCalledNames(in body: String) -> [String] {
+        var found = Set<String>()
+        let scalars = Array(body.unicodeScalars)
+        let n = scalars.count
+        var i = 0
+        while i < n {
+            guard isWordScalar(scalars[i]) else { i += 1; continue }
+            let start = i
+            i += 1
+            while i < n && isWordScalar(scalars[i]) { i += 1 }
+            guard i - start >= 3 else { continue }
+            var j = i
+            while j < n && isSpaceScalar(scalars[j]) { j += 1 }
+            guard j < n && scalars[j] == "(" else { continue }
+            found.insert(String(String.UnicodeScalarView(scalars[start..<i])))
+        }
+        return found.sorted()
+    }
+
+    /// A function's body: its lines joined, clamped to the file (nil when it has none).
+    static func body(of fn: FunctionSymbol, in lines: [String]) -> String? {
+        bodyString(lines: lines, start: fn.startLine, end: fn.endLine)
+    }
+
     /// Call edges originating from one file's functions. `fromID` is always file-local, so unioning
     /// these across every file reproduces the whole-repo graph with no cross-file duplicates.
     static func edges(forFile file: String, symbols: [FunctionSymbol],
                       contentsByFile: [String: [String]], index: Index) -> [CallEdge] {
         guard let lines = contentsByFile[file] else { return [] }
-        var edges = Set<CallEdge>()
-        for fn in symbols {
-            guard let body = bodyString(lines: lines, start: fn.startLine, end: fn.endLine) else { continue }
+        return edges(symbols: symbols, index: index) { _, fn in
+            bodyString(lines: lines, start: fn.startLine, end: fn.endLine)
+                .map { Array(calledNames(in: $0, qualifyingNames: index.qualifyingNames)) }
+        }
+    }
 
-            for name in calledNames(in: body, qualifyingNames: index.qualifyingNames) {
+    /// The same edges from the names each function calls (`FileRecord.calls`, parallel to `symbols`) — no source.
+    static func edges(symbols: [FunctionSymbol], calls: [[String]], index: Index) -> [CallEdge] {
+        edges(symbols: symbols, index: index) { k, _ in
+            k < calls.count ? calls[k].filter(index.qualifyingNames.contains) : nil
+        }
+    }
+
+    /// The resolution both share: each called name → its targets (same file first, never capped; else every
+    /// definition while the name still identifies one).
+    private static func edges(symbols: [FunctionSymbol], index: Index,
+                              names: (Int, FunctionSymbol) -> [String]?) -> [CallEdge] {
+        var edges = Set<CallEdge>()
+        for (k, fn) in symbols.enumerated() {
+            guard let called = names(k, fn) else { continue }
+
+            for name in called {
                 guard let targets = index.symbolsByName[name] else { continue }
 
                 // Prefer same-file targets — that resolution is unambiguous, so it is never capped.

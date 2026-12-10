@@ -17,6 +17,46 @@ enum RepoLoader {
         let truncated: Bool        // the folder has MORE than maxFiles; the board shows the first slice
         var unreadableDirs: Int = 0   // permission-denied subtrees the walk could not enter
         var totalFiles: Int = 0       // files the repo ACTUALLY has — so a truncated load can name the real size
+        /// A big repo was listed from git's index alone: its untracked files are still to be found (`untrackedPaths`),
+        /// after the board is up, instead of before it.
+        var untrackedPending = false
+    }
+
+    /// Past this many indexed files the untracked scan waits until after the open: `--others --exclude-standard`
+    /// walks the whole working tree (3.3 s of Chromium's 3.4 s listing), the index lists in 0.08 s (plan C1).
+    static let deferUntrackedAbove = 20_000
+
+    /// The index's paths, NUL-delimited — no working-tree walk. nil when git can't answer.
+    static func indexedPaths(root: String) -> [String]? {
+        git.run(["-C", root, "ls-files", "-z", "--cached"]).map(GitParse.nulPaths)
+    }
+
+    /// The untracked, not-ignored files — the working-tree walk the index listing leaves for later.
+    static func untrackedPaths(root: String) -> [String]? {
+        git.run(["-C", root, "ls-files", "-z", "--others", "--exclude-standard"]).map(GitParse.nulPaths)
+    }
+
+    /// Of `paths` (a watcher batch — a few), the ones git ignores: only they are tested, nothing is walked. git exits
+    /// non-zero when none is ignored — that is "none".
+    static func ignoredPaths(root: String, _ paths: [String]) -> Set<String> {
+        // `-z` needs `--stdin` (the runner has none): one path per line, unquoted.
+        guard !paths.isEmpty, let out = git.run(["-c", "core.quotePath=off", "-C", root, "check-ignore", "--"] + paths) else { return [] }
+        return Set(out.split(separator: "\n").map(String.init))
+    }
+
+    /// The watcher's file set for a big repo (past `deferUntrackedAbove`), without walking the tree: the index, the
+    /// untracked files already on the board that are still there, and the changed paths that exist and aren't ignored.
+    /// nil when the index can't be read or the repo is small (the full listing is cheap there — `workingPaths`).
+    static func watcherPaths(root: String, maxFiles: Int, known: [String], changed: Set<String>,
+                             deferAbove: Int = deferUntrackedAbove) -> [String]? {
+        guard let indexed = indexedPaths(root: root), indexed.count > deferAbove else { return nil }
+        let inIndex = Set(indexed)
+        func exists(_ p: String) -> Bool { var st = Darwin.stat(); return lstat(root + "/" + p, &st) == 0 }
+        let untrackedKnown = known.filter { !inIndex.contains($0) && exists($0) }
+        let knownSet = Set(known)
+        let fresh = changed.filter { !inIndex.contains($0) && !knownSet.contains($0) && exists($0) }.sorted()
+        let ignored = ignoredPaths(root: root, fresh)
+        return Array((indexed + untrackedKnown + fresh.filter { !ignored.contains($0) }).prefix(maxFiles))
     }
 
     /// `maxFiles` value meaning "no cap — load the whole repo". The walk switches to a sort-once strategy
@@ -215,7 +255,11 @@ enum RepoLoader {
         let size = Int(st.st_size)
         let isDataless = (st.st_flags & UInt32(SF_DATALESS)) != 0
         let loc = (size > 0 && size < 2_000_000 && !isDataless && !isBinaryByExtension(path)) ? max(1, size / 42) : 0
-        return FileEntry(path: path, loc: loc, bytes: size)
+        return FileEntry(path: path, loc: loc, bytes: size, mtime: Self.mtimeNs(st), inode: Int64(st.st_ino))
+    }
+    /// The modification time in nanoseconds — the store's stamp (a second's resolution misses a quick re-save).
+    @inline(__always) static func mtimeNs(_ st: Darwin.stat) -> Int64 {
+        Int64(st.st_mtimespec.tv_sec) &* 1_000_000_000 &+ Int64(st.st_mtimespec.tv_nsec)
     }
 
     /// Files that are not text, by extension — they score 0 lines, as the exact path scores a non-UTF-8 file. Without
@@ -235,11 +279,16 @@ enum RepoLoader {
         return binaryExtensions.contains(name[name.index(after: dot)...].lowercased())
     }
 
-    static func statFile(root: String, path: String) -> FileEntry? {
+    static func statFile(root: String, path: String, knownLOC: ((String, FileStamp) -> Int?)? = nil) -> FileEntry? {
         let full = root + "/" + path
         var st = Darwin.stat()
         guard lstat(full, &st) == 0 else { return nil }
         let size = Int(st.st_size)
+        let mtime = Self.mtimeNs(st), inode = Int64(st.st_ino)
+        // Counted before, at this very stamp: the analysis store remembers — no read (optimization plan C2).
+        if let known = knownLOC?(path, FileStamp(size: Int64(size), mtime: mtime, inode: inode)) {
+            return FileEntry(path: path, loc: known, bytes: size, mtime: mtime, inode: inode)
+        }
         var loc = 0
         // Dataless iCloud files (evicted, ☁️ in Finder) must not be force-downloaded just to count
         // lines — on a 6000-file evicted repo that turns "open folder" into a full-repo download.
@@ -248,7 +297,7 @@ enum RepoLoader {
         if size < 2_000_000, !isDataless, let content = try? String(contentsOfFile: full, encoding: .utf8) {
             loc = content.utf8.lazy.filter { $0 == 0x0A }.count
         }
-        return FileEntry(path: path, loc: loc, bytes: size)
+        return FileEntry(path: path, loc: loc, bytes: size, mtime: mtime, inode: inode)
     }
 
     /// Files in a plain directory (not a git repo) — used to load a commit's tree extracted by
@@ -274,11 +323,21 @@ enum RepoLoader {
     /// The full-fidelity load: git listing when available, the walk otherwise, with walk-mode and
     /// truncation REPORTED so the UI can tell the user instead of quietly showing a partial world.
     static func loadOutcome(root: String, maxFiles: Int = 6000,
-                            onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) -> LoadOutcome? {
+                            onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil,
+                            knownLOC: (@Sendable (String, FileStamp) -> Int?)? = nil,
+                            deferAbove: Int = deferUntrackedAbove) -> LoadOutcome? {
+        // A big repo: the index now, its untracked files after the board is up (plan C1).
+        if let indexed = indexedPaths(root: root), indexed.count > deferAbove {
+            let files = statFiles(root: root, paths: Array(indexed.prefix(maxFiles)), onProgress: onProgress, knownLOC: knownLOC)
+            if !files.isEmpty {
+                return LoadOutcome(model: RepoModel(root: root, files: files), viaWalk: false,
+                                   truncated: indexed.count > maxFiles, totalFiles: indexed.count, untrackedPending: true)
+            }
+        }
         if let listing = git.run(lsFilesArgs(root: root)) {
             let rels = GitParse.nulPaths(listing)
             if !rels.isEmpty {
-                let files = statFiles(root: root, paths: Array(rels.prefix(maxFiles)), onProgress: onProgress)
+                let files = statFiles(root: root, paths: Array(rels.prefix(maxFiles)), onProgress: onProgress, knownLOC: knownLOC)
                 guard !files.isEmpty else { return nil }
                 return LoadOutcome(model: RepoModel(root: root, files: files),
                                    viaWalk: false, truncated: rels.count > maxFiles, totalFiles: rels.count)
@@ -290,7 +349,7 @@ enum RepoLoader {
         }
         // No git (clean Mac) or not a repo → the folder itself is the world.
         let walked = walk(root: root, maxFiles: maxFiles)
-        let files = statFiles(root: root, paths: walked.paths, onProgress: onProgress)
+        let files = statFiles(root: root, paths: walked.paths, onProgress: onProgress, knownLOC: knownLOC)
         guard !files.isEmpty else { return nil }
         #if DEBUG
         FileHandle.standardError.write(Data("[verbinal] walk-mode root=\(root) files=\(files.count)\n".utf8))
@@ -305,10 +364,11 @@ enum RepoLoader {
     /// same deterministic, order-preserving primitive the analyzer uses, so the result is byte-identical to
     /// the serial walk; unreadable files still drop out.
     static func statFiles(root: String, paths: [String],
-                          onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) -> [FileEntry] {
+                          onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil,
+                          knownLOC: (@Sendable (String, FileStamp) -> Int?)? = nil) -> [FileEntry] {
         let fast = paths.count > fastStatAboveFiles
         let statOne: @Sendable (String) -> FileEntry? = { path in
-            fast ? statFileFast(root: root, path: path) : statFile(root: root, path: path)
+            fast ? statFileFast(root: root, path: path) : statFile(root: root, path: path, knownLOC: knownLOC)
         }
         guard let onProgress, paths.count > progressSliceMin else {
             return ParallelMerge.map(paths, statOne).compactMap { $0 }

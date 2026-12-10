@@ -43,17 +43,22 @@ final class MetaRepoStoreTests: XCTestCase {
         XCTAssertEqual(Set(store.listProjects().map(\.id)), [a.id, c.id])
     }
 
+    /// A derived, compressed shard's payload (the shard machinery — the analysis itself now lives in `AnalysisStore`).
+    private struct Derived: Codable, Equatable {
+        var files: [FileEntry]
+        var functionsByFile: [String: [FunctionSymbol]]
+        var callEdges: [CallEdge]
+    }
+
     func testSnapshotRoundTripsAndIsCompressedOnDisk() throws {
         let p = store.createOrActivate(repoRoot: "/r/snap", name: "snap", now: now)
-        let snap = RepoSnapshot(
+        let snap = Derived(
             files: [FileEntry(path: "a.swift", loc: 10, bytes: 100)],
             functionsByFile: ["a.swift": [FunctionSymbol(name: "f", filePath: "a.swift", startLine: 1, endLine: 5,
                                                          kind: .pure, isAsync: false, isExported: true)]],
-            importsByFile: ["a.swift": [ImportSpec(module: "Foundation", isExternal: true)]],
-            callEdges: [CallEdge(fromID: "a.swift#f#0", toID: "a.swift#g#0")],
-            externalRefs: [ExternalRef(functionID: "a.swift#f#0", channel: .network, outbound: true)])
+            callEdges: [CallEdge(fromID: "a.swift#f#0", toID: "a.swift#g#0")])
         store.save(snap, .snapshot, project: p.id)
-        XCTAssertEqual(store.load(RepoSnapshot.self, .snapshot, project: p.id), snap)
+        XCTAssertEqual(store.load(Derived.self, .snapshot, project: p.id), snap)
 
         let raw = try Data(contentsOf: projectFile(p.id, "analysis.json.gz"))
         XCTAssertEqual(raw.first, 0x01, "the derived snapshot is persisted with the framed-zlib marker")
@@ -62,7 +67,7 @@ final class MetaRepoStoreTests: XCTestCase {
     func testMissingShardReturnsNil() {
         let p = store.createOrActivate(repoRoot: "/r/empty", name: "e", now: now)
         XCTAssertNil(store.load(SceneOverlay.self, .overlay, project: p.id))
-        XCTAssertNil(store.load(RepoSnapshot.self, .snapshot, project: p.id))
+        XCTAssertNil(store.load(Derived.self, .snapshot, project: p.id))
     }
 
     func testPreciousShardKeepsBackupAndRecoversFromCorruption() throws {
@@ -83,7 +88,7 @@ final class MetaRepoStoreTests: XCTestCase {
 
     func testSnapshotIsNotBackedUp() {
         let p = store.createOrActivate(repoRoot: "/r/nobak", name: "n", now: now)
-        let snap = RepoSnapshot(files: [], functionsByFile: [:], importsByFile: [:], callEdges: [], externalRefs: [])
+        let snap = Derived(files: [], functionsByFile: [:], callEdges: [])
         store.save(snap, .snapshot, project: p.id)
         store.save(snap, .snapshot, project: p.id)   // overwrite — a derived shard keeps NO .bak (it's a cache)
         XCTAssertFalse(FileManager.default.fileExists(atPath: projectFile(p.id, "analysis.json.gz.bak").path))

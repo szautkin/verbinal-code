@@ -91,244 +91,92 @@ enum Analyzer {
         var importsByFile: [String: [ImportSpec]]
         var callEdges: [CallEdge]
         var externalRefs: [ExternalRef]
-        var contentsByFile: [String: [String]]
+        /// Per file, parallel to its functions: the names each calls (`FileRecord.calls`) — so a later change re-links
+        /// the call graph without reading any source. Empty past the call-graph gate (no graph to re-link).
+        var callsByFile: [String: [[String]]] = [:]
+        /// How many files the store answered and how many had to be read (the probe and the activity bar say so).
+        var kept = 0, read = 0
     }
 
     /// What `run` computed off-main, for the caller to commit (or skip) on the main actor.
     enum Outcome: Sendable {
         /// A newer load superseded this analysis mid-flight (`Task.isCancelled`) — the caller commits nothing.
         case cancelled
-        /// The warm fast-path painted the snapshot already (via `paintWarm`); these are the refilled source
-        /// lines the live watcher needs (the caller assigns them into `contentsByFile`).
-        case warm(contents: [String: [String]])
         /// A full analysis — the caller does the gen-gated commit of these maps + the rebuild trigger.
         case full(AnalysisResult)
     }
 
-    /// Run the full-analysis pipeline off the main actor.
-    /// - Parameters:
-    ///   - repo: the loaded repo (files to analyze).
-    ///   - readRoot: where to read file contents from (the extracted tree when time-travelling, else `repo.root`).
-    ///   - live: only a live working-tree load reads/writes the persisted snapshot cache.
-    ///   - freshOnly: `reanalyze()`'s one-shot — skip the warm cache and re-extract from source.
-    ///   - projID / store: the MetaRepo project + file store the snapshot round-trips through (off-main).
-    ///   - progress: fired (gen-gated, on the main actor by the caller) at each progress beat — `BuildProgress`
-    ///     is constructed inside the caller's closure, exactly as before.
-    ///   - paintWarm: fired once for the warm path's instant paint, BEFORE the source-line refill, with the
-    ///     valid snapshot the caller assigns into the maps + bumps `sceneVersion` for.
-    static func run(repo r: RepoModel, readRoot: String, live: Bool, freshOnly: Bool,
-                    projID: String?, store: MetaRepoStore,
-                    maxCallGraphFiles: Int = Analyzer.maxCallGraphFiles,
-                    progress: @Sendable (AppModel.BuildProgress) async -> Void,
-                    paintWarm: @Sendable (RepoSnapshot) async -> Void) async -> Outcome {
-        // Warm fast-path: a valid persisted snapshot paints the board instantly, skipping the heavy
-        // parse + call-graph + I/O scan. The source-line cache the live watcher needs is then refilled by
-        // a plain read (no re-parse) — far cheaper than a full analyze.
-        if live, !freshOnly, let projID, let snap = store.load(RepoSnapshot.self, .snapshot, project: projID),
-           snap.isValid(for: r) {
-            await paintWarm(snap)
-            // Refill the watcher's source cache WITHIN the byte budget as we go, rather than reading the
-            // whole repo and trimming afterwards: on a 506k-file checkout the untrimmed map is several GB of
-            // `[String]` built only to be thrown away, read one file at a time. Once the budget is spent we
-            // stop reading entirely — a cache miss re-reads from disk by contract
-            // (`IncrementalAnalysis.maskedMap`). `r.files` is already in deterministic order from the loader,
-            // so the retained prefix is stable across runs.
-            var warm: [String: [String]] = [:]
-            var warmBytes = 0
-            for f in r.files {
-                if Task.isCancelled { return .cancelled }
-                if warmBytes >= AppModel.maxCachedTotalBytes { break }
-                // Size-gate BEFORE reading (f.bytes was statted at load): the old order read a
-                // 500MB blob into memory just to discard it — and force-downloaded dataless
-                // iCloud files it was about to reject.
-                guard f.bytes < SourceRead.maxAnalyzedBytes, f.bytes <= AppModel.maxCachedFileBytes else { continue }
-                if let data = FileManager.default.contents(atPath: readRoot + "/" + f.path),
-                   data.count < SourceRead.maxAnalyzedBytes,
-                   let s = String(data: data, encoding: .utf8) {
-                    warm[f.path] = s.components(separatedBy: "\n")
-                    warmBytes += data.count
-                }
-            }
-            return .warm(contents: warm)
-        }
+    /// The per-file work is sliced this fine for the bar: small enough to advance in small steps, big enough to
+    /// keep every core busy.
+    static let minFilesPerSlice = 25
 
-        var functionsByFile: [String: [FunctionSymbol]] = [:]
-        var importsByFile: [String: [ImportSpec]] = [:]
-        var contentsByFile: [String: [String]] = [:]
-        // Only files SOME extractor handles are worth opening. Everything else — .md, .json, .java, .png,
-        // .sha1, generated data — is read, UTF-8 decoded and thrown away for nothing: 63% of a Chromium
-        // checkout, ~3 GB of text. Skipping them changes no output at all (both extractors return [] for
-        // them, and `contentsByFile` only retains files WITH functions), it just stops the work.
-        //
-        // The predicate comes from each extractor's OWN dispatch (`handles(path:)`), never a list copied
-        // here — a language added to either one widens this automatically, instead of its files silently
-        // never being read again.
+    /// Run the analysis off the main actor (optimization plan B2). Every file's record comes from the analysis store
+    /// when its stamp and analysis version match, else from its source (read, extracted, masked, classified, its
+    /// calls collected — `FileRecord.analyze`) and is kept. The call graph is then resolved from the records' called
+    /// names: no source is read twice, and nothing is read at all for a file that hasn't changed.
+    /// - Parameters:
+    ///   - live: only a live working tree is kept in the store (a historical commit's files would overwrite it).
+    ///   - freshOnly: `reanalyze()` — derive every file again (and keep the result).
+    static func run(repo r: RepoModel, readRoot: String, live: Bool, freshOnly: Bool,
+                    analysisStore: AnalysisStore?,
+                    maxCallGraphFiles: Int = Analyzer.maxCallGraphFiles,
+                    progress: @escaping @Sendable (AppModel.BuildProgress) async -> Void) async -> Outcome {
+        let store = live ? analysisStore : nil
         let analyzable = r.files.filter { FunctionExtractor.handles(path: $0.path) || ImportExtractor.handles(path: $0.path) }
-        // The bar counts the files actually being opened. Counting all of them would race through the
-        // skipped 63% and then crawl — a dishonest bar in the other direction.
         let total = analyzable.count
-        // Decided up front so EVERY progress beat carries it: with the call graph gated off, the bar must
-        // spend the linking band on the work that replaces it rather than jumping over it.
         let skipCallGraph = skipsCallGraph(fileCount: r.files.count, limit: maxCallGraphFiles)
-        func beat(_ phase: AppModel.BuildProgress.Phase, _ done: Int, _ of: Int) -> AppModel.BuildProgress {
+        @Sendable func beat(_ phase: AppModel.BuildProgress.Phase, _ done: Int, _ of: Int) -> AppModel.BuildProgress {
             AppModel.BuildProgress(phase: phase, done: done, total: of, linkingSkipped: skipCallGraph)
         }
-        // EXTRACT — embarrassingly parallel: each file's read + FunctionExtractor + ImportExtractor +
-        // line-split is pure of the others. Fan out across cores, then merge in `r.files` order. The supersede
-        // (`Task.isCancelled`) check brackets the region — `concurrentPerform` can't be cancelled mid-flight,
-        // so a newer load is honoured immediately before and right after the parallel work, exactly where the
-        // per-iteration check used to fire (the worst case is one wasted parallel pass, then we bail). Progress
-        // brackets the band (0 → total): the region now finishes in a fraction of the old serial time, so the
-        // intermediate every-16-files beats it used to emit would just flicker past.
         if Task.isCancelled { return .cancelled }
         await progress(beat(.analyzing, 0, total))
 
-        var callEdges: [CallEdge] = []
+        // READ what changed — every core, in slices so the bar advances (kept files cost nothing and fill it at once).
+        let made = await FileRecords.make(analyzable, root: readRoot, store: store, reuse: !freshOnly,
+                                          exactLOC: r.files.count <= RepoLoader.fastStatAboveFiles,
+                                          minPerSlice: minFilesPerSlice,
+                                          progress: { done, of, kept in await progress(beat(.analyzing, kept + done, max(1, kept + of))) })
+        guard let made else { return .cancelled }
+        await progress(beat(.analyzing, total, max(1, total)))
+
+        var functionsByFile: [String: [FunctionSymbol]] = [:]
+        var importsByFile: [String: [ImportSpec]] = [:]
+        var callsByFile: [String: [[String]]] = [:]
+        var recordByFile: [String: FileRecord] = [:]
+        for (p, rec) in made.records {
+            if !rec.functions.isEmpty { functionsByFile[p] = rec.functions; recordByFile[p] = rec }
+            if !rec.imports.isEmpty { importsByFile[p] = rec.imports }
+        }
+        // The outside world each function touches, in a stable order: by file, then by function (as before).
+        let fileOrder = skipCallGraph ? made.records.map(\.path) : functionsByFile.keys.sorted()
         var externalRefs: [ExternalRef] = []
+        for p in fileOrder { if let rec = recordByFile[p] { externalRefs.append(contentsOf: rec.refs) } }
 
-        if skipCallGraph {
-            // FEDERATION LOW-MEMORY STREAMING PATH (> maxCallGraphFiles, e.g. 507k-file Chromium):
-            // Fuse extract + mask + ExternalClassifier inside each per-file worker and merge slice-by-slice,
-            // freeing raw & masked line arrays immediately per file instead of holding 8–12 GB in RAM.
-            // `contentsByFile` retains at most a 32 MB prefix for watcher hot-hits (misses re-read from disk).
-            let federationLineBudget = min(AppModel.maxCachedTotalBytes, 32 * 1_024 * 1_024)
-            var cachedLineBytes = 0
-            struct FedExtract: Sendable {
-                let path: String
-                let syms: [FunctionSymbol]
-                let imps: [ImportSpec]
-                let refs: [ExternalRef]
-                let lines: [String]?
-                let bytes: Int
-            }
-            let effectiveSlices = min(progressSlices, max(1, total / minItemsPerSlice))
-            let sliceSize = max(1, (total + effectiveSlices - 1) / effectiveSlices)
-            var start = 0
-            while start < total {
-                if Task.isCancelled { return .cancelled }
-                let end = min(total, start + sliceSize)
-                let stillCachingLines = cachedLineBytes < federationLineBudget
-                let sliceResults: [FedExtract?] = ParallelMerge.map(Array(analyzable[start..<end])) { f in
-                    guard let content = SourceRead.content(fullPath: readRoot + "/" + f.path, bytes: f.bytes) else { return nil }
-                    let syms = FunctionExtractor.extract(path: f.path, content: content)
-                    let imps = ImportExtractor.extract(path: f.path, content: content)
-                    var refs: [ExternalRef] = []
-                    var keptLines: [String]? = nil
-                    if !syms.isEmpty {
-                        let rawLines = content.components(separatedBy: "\n")
-                        let masked = FunctionExtractor.maskedLines(rawLines, path: f.path)
-                        for s in syms {
-                            let lo = max(0, s.startLine - 1), hi = min(masked.count, s.endLine)
-                            guard lo < hi else { continue }
-                            refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(masked[lo..<hi])))
-                        }
-                        if stillCachingLines && f.bytes <= AppModel.maxCachedFileBytes {
-                            keptLines = rawLines
-                        }
-                    }
-                    return FedExtract(path: f.path, syms: syms, imps: imps, refs: refs, lines: keptLines, bytes: f.bytes)
-                }
-                for fe in sliceResults {
-                    guard let fe else { continue }
-                    if !fe.syms.isEmpty { functionsByFile[fe.path] = fe.syms }
-                    if !fe.imps.isEmpty { importsByFile[fe.path] = fe.imps }
-                    if !fe.refs.isEmpty { externalRefs.append(contentsOf: fe.refs) }
-                    if let lines = fe.lines, cachedLineBytes + fe.bytes <= federationLineBudget {
-                        contentsByFile[fe.path] = lines
-                        cachedLineBytes += fe.bytes
-                    }
-                }
-                start = end
-                await progress(beat(.analyzing, start, total))
-            }
+        var callEdges: [CallEdge] = []
+        if !skipCallGraph {
+            for (p, rec) in recordByFile { callsByFile[p] = rec.calls }
             let fileCount = functionsByFile.count
-            await progress(beat(.masking, max(1, fileCount), max(1, fileCount)))
-            await progress(beat(.linking, fileCount, fileCount))
-            await progress(beat(.effects, fileCount, fileCount))
-            await progress(beat(.composing, 1, 1))
-        } else {
-            struct FileExtract { let path: String; let syms: [FunctionSymbol]; let imps: [ImportSpec]; let lines: [String]? }
-            let extracted: [FileExtract?]? = await mapReporting(analyzable, report: { done in
-                await progress(beat(.analyzing, done, total))
-            }) { f in
-                // Read ONCE as text. The old code split every file into `[String]` and then joined it back to
-                // feed the extractors — two full copies of the whole repo, per file.
-                guard let content = SourceRead.content(fullPath: readRoot + "/" + f.path, bytes: f.bytes) else { return nil }
-                let syms = FunctionExtractor.extract(path: f.path, content: content)
-                return FileExtract(path: f.path, syms: syms,
-                                   imps: ImportExtractor.extract(path: f.path, content: content),
-                                   lines: syms.isEmpty ? nil : content.components(separatedBy: "\n"))
-            }
-            guard let extracted else { return .cancelled }   // a newer load superseded this analysis
-            for fe in extracted {                        // `filter` preserves r.files order ⇒ same merge as before
-                guard let fe else { continue }
-                if !fe.syms.isEmpty { functionsByFile[fe.path] = fe.syms }
-                if !fe.imps.isEmpty { importsByFile[fe.path] = fe.imps }
-                if let lines = fe.lines { contentsByFile[fe.path] = lines }
-            }
-
-            if Task.isCancelled { return .cancelled }
-            let maskKeys = functionsByFile.keys.sorted()
-            let rawContents = contentsByFile          // immutable snapshot for the concurrent reads (CoW, O(1))
-            await progress(beat(.masking, 0, max(1, maskKeys.count)))
-            guard let maskedSlices = await mapReporting(maskKeys, report: { done in
-                await progress(beat(.masking, done, max(1, maskKeys.count)))
-            }, { key in
-                FunctionExtractor.maskedLines(rawContents[key] ?? [], path: key)
-            }) else { return .cancelled }
-            var maskedByFile: [String: [String]] = [:]
-            maskedByFile.reserveCapacity(maskKeys.count)
-            for (k, key) in maskKeys.enumerated() { maskedByFile[key] = maskedSlices[k] }
-
-            let fileCount = functionsByFile.count
-            await progress(beat(.linking, 0, fileCount))
+            await progress(beat(.linking, 0, max(1, fileCount)))
             let index = CallGraph.buildIndex(functionsByFile: functionsByFile)
             if Task.isCancelled { return .cancelled }
-            let fns = functionsByFile, masked = maskedByFile
+            let fns = functionsByFile, calls = callsByFile
             let edgeKeys = fns.keys.sorted()
             guard let edgeSlices = await mapReporting(edgeKeys, report: { done in
                 await progress(beat(.linking, done, max(1, edgeKeys.count)))
             }, { key -> [CallEdge] in
-                var e = CallGraph.edges(forFile: key, symbols: fns[key] ?? [],
-                                        contentsByFile: masked, index: index)
+                var e = CallGraph.edges(symbols: fns[key] ?? [], calls: calls[key] ?? [], index: index)
                 e.sort { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
                 return e
             }) else { return .cancelled }
             callEdges = edgeSlices.flatMap { $0 }
-            await progress(beat(.linking, fileCount, fileCount))
-
-            await progress(beat(.effects, 0, fileCount))
-            if Task.isCancelled { return .cancelled }
-            let effectKeys = fns.keys.sorted()
-            let refSlicesOpt = await mapReporting(effectKeys, report: { done in
-                await progress(beat(.effects, done, max(1, effectKeys.count)))
-            }) { key -> [ExternalRef] in
-                let lines = masked[key] ?? []
-                var refs: [ExternalRef] = []
-                for s in fns[key] ?? [] {
-                    let lo = max(0, s.startLine - 1), hi = min(lines.count, s.endLine)
-                    guard lo < hi else { continue }
-                    refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(lines[lo..<hi])))
-                }
-                return refs
-            }
-            guard let refSlices = refSlicesOpt else { return .cancelled }
-            externalRefs = refSlices.flatMap { $0 }
-            await progress(beat(.effects, fileCount, fileCount))
-            await progress(beat(.composing, 1, 1))
-            contentsByFile = AppModel.trimmedContentsCache(contentsByFile)
+            await progress(beat(.linking, fileCount, max(1, fileCount)))
         }
-
-        let result = AnalysisResult(functionsByFile: functionsByFile, importsByFile: importsByFile,
-                                    callEdges: callEdges, externalRefs: externalRefs, contentsByFile: contentsByFile)
-        // Persist the derived representation so the next reopen of this repo paints instantly (off-main,
-        // gzipped). Skipped while time-travelling — a historical commit must not overwrite the live cache — and
-        // skipped on federations past the scale gate (encoding millions of symbols spikes RAM by ~2-3 GB on 16 GB Macs).
-        if live, let projID, !Task.isCancelled, !skipCallGraph {
-            store.save(RepoSnapshot(files: r.files, functionsByFile: result.functionsByFile,
-                                    importsByFile: result.importsByFile, callEdges: result.callEdges,
-                                    externalRefs: result.externalRefs), .snapshot, project: projID)
-        }
-        return .full(result)
+        await progress(beat(.composing, 1, 1))
+        // Files the store knows that the listing no longer has: forgotten (a rename, a delete, a branch switch).
+        if let store, !Task.isCancelled { store.forget(keeping: Set(r.files.map(\.path))) }
+        if let store, r.files.count <= RepoLoader.fastStatAboveFiles { store.keepLineCounts(r.files) }
+        return .full(AnalysisResult(functionsByFile: functionsByFile, importsByFile: importsByFile,
+                                    callEdges: callEdges, externalRefs: externalRefs, callsByFile: callsByFile,
+                                    kept: made.kept, read: made.read))
     }
 }

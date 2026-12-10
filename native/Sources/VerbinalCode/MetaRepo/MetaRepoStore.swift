@@ -107,6 +107,9 @@ protocol MetaRepoStore: Sendable {
 }
 
 extension MetaRepoStore {
+    /// Where a project's analysis store lives (`AnalysisStore`): nil — none (a store with no folder on disk).
+    func analysisStoreURL(project id: String) -> URL? { nil }
+
     /// Decode a shard, transparently decompressing and — for a *precious* shard whose primary file is
     /// missing/corrupt — recovering from its `.bak`.
     func load<T: Decodable>(_ type: T.Type, _ shard: Shard, project id: String) -> T? {
@@ -133,6 +136,8 @@ struct FileMetaRepoStore: MetaRepoStore {
 
     private var indexURL: URL { root.appendingPathComponent("index.json") }
     private func projectDir(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
+    /// The project's analysis store: beside its other shards (a cache — deleting it costs one re-parse).
+    func analysisStoreURL(project id: String) -> URL? { projectDir(id).appendingPathComponent("analysis.sqlite") }
     private func shardURL(_ shard: Shard, _ id: String) -> URL {
         projectDir(id).appendingPathComponent(shard.filename)
     }

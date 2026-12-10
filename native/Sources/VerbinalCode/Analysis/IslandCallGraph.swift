@@ -26,4 +26,18 @@ enum IslandCallGraph {
         return CallGraph.extract(functionsByFile: fbf, contentsByFile: masked)
             .sorted { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
     }
+
+    /// The same edges from the island's kept called names (`FileRecord.calls`, made through the analysis store):
+    /// entering an island again reads no source at all (optimization plan B4). A file with functions but no called
+    /// names here resolves nothing — the caller makes them through the store first.
+    static func build(islandFiles: [String], functionsByFile: [String: [FunctionSymbol]],
+                      calls: [String: [[String]]]) -> [CallEdge] {
+        let island = Set(islandFiles)
+        var fbf: [String: [FunctionSymbol]] = [:]
+        for (f, syms) in functionsByFile where island.contains(f) && !syms.isEmpty { fbf[f] = syms }
+        guard !fbf.isEmpty else { return [] }
+        let index = CallGraph.buildIndex(functionsByFile: fbf)
+        return fbf.keys.sorted().flatMap { f in CallGraph.edges(symbols: fbf[f]!, calls: calls[f] ?? [], index: index) }
+            .sorted { $0.fromID == $1.fromID ? $0.toID < $1.toID : $0.fromID < $1.fromID }
+    }
 }

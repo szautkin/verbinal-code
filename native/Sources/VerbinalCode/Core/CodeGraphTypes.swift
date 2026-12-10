@@ -1,7 +1,7 @@
 import Foundation
 
 // Codable on these so the call/import/effect graph round-trips through the persisted MetaRepo snapshot
-// (see MetaRepo/RepoSnapshot). They are derived data, so plain synthesized Codable is the right choice.
+// (kept per file by MetaRepo/AnalysisStore as `FileRecord`). They are derived data, so plain synthesized Codable is the right choice.
 
 /// A directed call relationship between two functions, keyed by their stable IDs.
 struct CallEdge: Hashable, Codable, Sendable {

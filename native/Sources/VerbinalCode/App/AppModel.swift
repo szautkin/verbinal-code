@@ -200,6 +200,19 @@ final class AppModel: ObservableObject {
     /// Per-file source lines, retained after analysis so the live watcher can re-parse only the files
     /// that changed and rebuild the call graph from memory — never re-reading unchanged files from disk.
     var contentsByFile: [String: [String]] = [:]
+    /// Per file, parallel to its functions: the names each calls (`FileRecord.calls`) — the call graph re-links from
+    /// these on a change, reading no source (optimization plan B4). Empty past the call-graph gate.
+    var callsByFile: [String: [[String]]] = [:]
+    /// The last analysis: files the store answered, files read (the probe, `get_repo_summary`).
+    private(set) var lastAnalysisCounts: (kept: Int, read: Int) = (0, 0)
+    /// The open project's analysis store (optimization plan B1), and whose it is.
+    private(set) var analysisStore: AnalysisStore?
+    private(set) var analysisStoreProject: String?
+    /// The store of the repo on screen — nil while time-travelling (a historical tree is never kept).
+    func currentAnalysisStore() -> AnalysisStore? {
+        guard contentRoot == nil, let id = projectStore.current?.id, id == analysisStoreProject else { return nil }
+        return analysisStore
+    }
 
     /// Memory cap for the retained line cache: files above ~512KB of source aren't kept (the
     /// incremental path re-reads misses from disk). Without this, 6000 near-cap files could pin
@@ -276,9 +289,7 @@ final class AppModel: ObservableObject {
         enum Phase: String {
             case reading   = "Reading repository"
             case analyzing = "Analyzing files"
-            case masking   = "Preparing source"
             case linking   = "Resolving call graph"
-            case effects   = "Classifying I/O"
             case composing = "Composing board"
             // A federation's load after reading (no eager analysis there): its layout, then its city. Without these the
             // bar sat at "Reading repository, 506,924 of 506,924" for the 5 s of layout and said nothing for the build.
@@ -298,11 +309,12 @@ final class AppModel: ObservableObject {
         // of freezing at ~96%. Within a phase, done/total interpolates inside that phase's band.
         private static func band(_ p: Phase, _ linkingSkipped: Bool) -> (lo: Double, hi: Double) {
             switch p {
+            // The analysis reads each file once — extracting, masking, classifying and collecting its calls in the same
+            // pass (`FileRecord.analyze`; the separate masking and I/O passes are gone), so that band is most of the
+            // bar; the call graph then resolves from the records. Gated off, analyzing takes linking's band: no leap.
             case .reading:   return (0.00, 0.06)
-            case .analyzing: return (0.06, 0.42)
-            case .masking:   return (0.42, 0.50)
-            case .linking:   return (0.50, 0.85)
-            case .effects:   return linkingSkipped ? (0.50, 0.97) : (0.85, 0.97)
+            case .analyzing: return linkingSkipped ? (0.06, 0.97) : (0.06, 0.80)
+            case .linking:   return (0.80, 0.97)
             case .composing: return (0.97, 1.00)
             case .laying:    return (0.06, 0.80)
             case .building:  return (0.80, 0.98)
@@ -1221,6 +1233,7 @@ final class AppModel: ObservableObject {
     /// Single flight: `git status` over a 500k-file checkout takes seconds — a refresh asked for while one runs waits for
     /// it and runs once after (three ran at once on Chromium's load, contending for the same index).
     var gitRefreshInFlight = false, gitRefreshAgain = false
+    var gitSpeedUpOffered: Set<String> = []   // repositories already told git could be faster (once each)
     /// What travels along the shown step's hops, named at each arc's top (BoardLabelsOverlay).
     @Published var flowLabelAnchors: [BoardLabelAnchor] = []
     @Published var boardLabelPlates: [BoardLabels.Plate] = []   // the plates that can hide an underground name
@@ -2508,7 +2521,7 @@ final class AppModel: ObservableObject {
         let keyByFile = atHand == nil ? effectivePartition.keyByFile : [:]
         let assignment = assignmentKey, rv = repoVersion
         let all = (displayRepo ?? r).files, known = functionsByFile, limit = callGraphFileLimit
-        let root = contentRoot ?? r.root, gen = loadGen
+        let root = contentRoot ?? r.root, gen = loadGen, store = currentAnalysisStore()
         islandsBeingRead.insert(id)
         islandAnalysisTasks[id] = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self
@@ -2526,7 +2539,7 @@ final class AppModel: ObservableObject {
                 }
                 return
             }
-            let parsed = Self.parseOnDemand(files, root: root)
+            let parsed = Self.parseOnDemand(files, root: root, store: store)
             if Task.isCancelled { return }
             await MainActor.run {
                 guard let m = model else { return }
@@ -2557,7 +2570,7 @@ final class AppModel: ObservableObject {
         }
         readDistricts.insert(path)   // once per district: a file with no functions stays unread-looking, not re-read
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
-        let root = contentRoot ?? r.root, gen = loadGen
+        let root = contentRoot ?? r.root, gen = loadGen, store = currentAnalysisStore()
         // The analysis as it stands, so the merge AND the re-classification of every function (0.9 s of main actor on
         // Chromium when the next build asked for it) happen off the main actor; installed together if nothing else
         // changed the analysis meanwhile, else merged the ordinary way.
@@ -2565,7 +2578,7 @@ final class AppModel: ObservableObject {
         districtsBeingRead.insert(path)
         districtAnalysisTasks[path] = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self
-            let parsed = Self.parseOnDemand(files, root: root)
+            let parsed = Self.parseOnDemand(files, root: root, store: store)
             if Task.isCancelled { return }
             let fns = before.fns.merging(parsed.functions) { _, new in new }
             let refs = before.refs + parsed.refs
@@ -2597,34 +2610,23 @@ final class AppModel: ObservableObject {
     /// What one on-demand parse yields: each file's functions and imports, and the outside-world calls inside them.
     struct OnDemandParse: Sendable {
         var functions: [String: [FunctionSymbol]] = [:]
+        var calls: [String: [[String]]] = [:]
+        var kept = 0, read = 0
         var imports: [String: [ImportSpec]] = [:]
         var refs: [ExternalRef] = []
     }
     /// Parse `files` (in parallel) the way the analyzer does, for the demand-driven paths of a federation.
-    nonisolated static func parseOnDemand(_ files: [FileEntry], root: String) -> OnDemandParse {
-        struct One: Sendable { let path: String; let fns: [FunctionSymbol]; let imps: [ImportSpec]; let refs: [ExternalRef] }
-        let wanted = files.filter { FunctionExtractor.handles(path: $0.path) || ImportExtractor.handles(path: $0.path) }
-        let each: [One] = ParallelMerge.map(wanted) { f in
-            guard let content = SourceRead.content(fullPath: root + "/" + f.path, bytes: f.bytes) else {
-                return One(path: f.path, fns: [], imps: [], refs: [])
-            }
-            let syms = FunctionExtractor.extract(path: f.path, content: content)
-            var refs: [ExternalRef] = []
-            if !syms.isEmpty {
-                let masked = FunctionExtractor.maskedLines(content.components(separatedBy: "\n"), path: f.path)
-                for s in syms {
-                    let lo = max(0, s.startLine - 1), hi = min(masked.count, s.endLine)
-                    if lo < hi { refs.append(contentsOf: ExternalClassifier.classify(s, bodyLines: Array(masked[lo..<hi]))) }
-                }
-            }
-            return One(path: f.path, fns: syms, imps: ImportExtractor.extract(path: f.path, content: content), refs: refs)
-        }
+    /// One on-demand read (an island, a district): its files' records from the analysis store where they are current,
+    /// the rest read and kept — entering third_party again parses nothing (optimization plan B2).
+    nonisolated static func parseOnDemand(_ files: [FileEntry], root: String, store: AnalysisStore? = nil) -> OnDemandParse {
+        let made = FileRecords.makeNow(files, root: root, store: store)
         var out = OnDemandParse()
-        for o in each {
-            if !o.fns.isEmpty { out.functions[o.path] = o.fns }
-            if !o.imps.isEmpty { out.imports[o.path] = o.imps }
-            out.refs.append(contentsOf: o.refs)
+        for (p, rec) in made.records {
+            if !rec.functions.isEmpty { out.functions[p] = rec.functions; out.calls[p] = rec.calls }
+            if !rec.imports.isEmpty { out.imports[p] = rec.imports }
+            out.refs.append(contentsOf: rec.refs)
         }
+        out.kept = made.kept; out.read = made.read
         return out
     }
 
@@ -2636,14 +2638,19 @@ final class AppModel: ObservableObject {
         if knownFiles == nil, let n = onBoardIslandFileCounts[id], Analyzer.skipsCallGraph(fileCount: n, limit: callGraphFileLimit) { return }
         let files = knownFiles ?? islandFiles(id)
         guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else { return }
-        let fbf = functionsByFile, cache = contentsByFile, root = contentRoot ?? r.root
-        let version = analysisVersion
+        let fbf = functionsByFile, root = contentRoot ?? r.root, all = (displayRepo ?? r).files
+        let version = analysisVersion, store = currentAnalysisStore()
         islandGraphsBuilding.insert(id)
         islandGraphTasks[id] = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self   // a `let`, so the main-actor hop below captures a constant
-            let edges = IslandCallGraph.build(islandFiles: files, functionsByFile: fbf, cachedLines: cache) { rel in
-                SourceRead.lines(fullPath: root + "/" + rel, bytes: nil)
-            }
+            // The island's called names through the analysis store: kept ones decoded, the rest read once and kept.
+            let members = Set(files)
+            let withFunctions = all.filter { members.contains($0.path) && fbf[$0.path] != nil }
+            let made = FileRecords.makeNow(withFunctions, root: root, store: store)
+            // Functions and called names from the same records, so a file that changed meanwhile stays consistent.
+            let fns = Dictionary(made.records.map { ($0.path, $0.record.functions) }, uniquingKeysWith: { a, _ in a })
+            let calls = Dictionary(made.records.map { ($0.path, $0.record.calls) }, uniquingKeysWith: { a, _ in a })
+            let edges = IslandCallGraph.build(islandFiles: files, functionsByFile: fns, calls: calls)
             if Task.isCancelled { return }
             await MainActor.run { model?.installIslandGraph(id, edges, builtAt: version) }
         }
@@ -2805,8 +2812,14 @@ final class AppModel: ObservableObject {
         let islands = basesMode && !galaxyMode
         let skipPerFile = aggregateHugeRepos && islands
         let opened = switchingRepo ? [] : openedFolders   // a different repo starts with no folder opened
+        // The project's analysis store (optimization plan B1): the one open if it is this repo's, else opened in the task
+        // below — reading its index is real work on a big repo, and the listing asks it for line counts.
+        let storeProject = projectStore.fileStore.project(forRepoRoot: root)?.id
+        let openStore = (storeProject != nil && storeProject == analysisStoreProject) ? analysisStore : nil
+        let storeURL = storeProject.flatMap { projectStore.fileStore.analysisStoreURL(project: $0) }
         analysisTask = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self   // captured once as a `let`, so the progress closure stays @Sendable
+            let store = openStore ?? storeURL.flatMap(AnalysisStore.init(url:))
             // Tier 0, BESIDE the full load (not before it — in series it delayed the real board by its own ~2 s):
             // one cheap git call decides whether this load ends in a federation, and if so its islands are painted
             // now instead of after the multi-second load. A preview that lands after the real repo is dropped by
@@ -2825,7 +2838,7 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in
                     model?.publishProgress(BuildProgress(phase: .reading, done: done, total: fileTotal), gen: gen)
                 }
-            })
+            }, knownLOC: store.map { s -> @Sendable (String, FileStamp) -> Int? in { path, stamp in s.loc(path, at: stamp) } })   // counted before: not read again
             preview?.cancel()   // the real repo is here (or the load failed) — a preview landing now would only flash
             // A federation's layout, computed HERE rather than on the main actor once the repo lands (6.1 s there on
             // Chromium). `setRepo` adopts it only if the repo's settings match the ones captured above.
@@ -2839,7 +2852,25 @@ final class AppModel: ObservableObject {
                                         noiseDisplay: noise, islands: islands, opened: opened,
                                         skipPerFileLayout: skipPerFile, onStep: beat)
             }
-            await self?.finishLoading(r, root: root, gen: gen, interactive: interactive, seed: seed)
+            await self?.finishLoading(r, root: root, gen: gen, interactive: interactive, seed: seed,
+                                      store: store, storeProject: storeProject)
+        }
+    }
+
+    /// A big repo was opened from git's index (plan C1): its untracked, not-ignored files are found now, off the main
+    /// actor, and join the board through the ordinary change path — or nothing happens when there are none.
+    private func findUntrackedFiles(root: String) {
+        let known = repo?.files ?? []
+        Task.detached(priority: .utility) { [weak self] in
+            let model = self
+            guard let others = RepoLoader.untrackedPaths(root: root), !others.isEmpty else { return }
+            let have = Set(known.map(\.path))
+            let fresh = Set(others.filter { !have.contains($0) })
+            guard !fresh.isEmpty else { return }
+            await MainActor.run {
+                guard let m = model, m.repo?.root == root else { return }
+                m.applyRepoChanges(fresh, structural: false)
+            }
         }
     }
 
@@ -2847,8 +2878,10 @@ final class AppModel: ObservableObject {
     /// leaving the previous repo on screen). A separate method so the detached task hops via `self?.…`
     /// instead of capturing `self` inside a nested closure — the latter is a Swift 6 concurrency error.
     private func finishLoading(_ r: RepoLoader.LoadOutcome?, root: String, gen: Int, interactive: Bool = true,
-                               seed: LayoutSeed? = nil) {
+                               seed: LayoutSeed? = nil, store: AnalysisStore? = nil, storeProject: String? = nil) {
         guard gen == loadGen else { return }   // a newer load (or applyRepoChanges) superseded this one
+        if let store { analysisStore = store; analysisStoreProject = storeProject }
+        if let r, r.untrackedPending { findUntrackedFiles(root: root) }   // the walk the index listing skipped: after
         buildProgress = nil
         if skeleton != nil, r == nil { skeleton = nil; sceneVersion += 1 }   // a failed load drops its preview too
         if let r {
@@ -4526,9 +4559,11 @@ final class AppModel: ObservableObject {
         let readRoot = contentRoot ?? r.root   // History time-travel reads contents from the extracted tree
         let live = (contentRoot == nil)        // only a live working-tree load reads/writes the snapshot cache
         let freshOnly = forceFreshAnalysis; forceFreshAnalysis = false   // reanalyze() one-shot: skip the warm cache
-        let projID = projectStore.current?.id
-        let store = projectStore.fileStore
         let callGraphLimit = callGraphFileLimit   // read on the main actor — the detached run must not touch the model
+        // This project's store; a first open has none yet (its project was made by `setRepo`): opened in the task.
+        let openStore = currentAnalysisStore()
+        let storeProject = live ? projectStore.current?.id : nil
+        let storeURL = openStore == nil ? storeProject.flatMap { projectStore.fileStore.analysisStoreURL(project: $0) } : nil
         // A federation's import links are resolved in the background too (2.4 s on Chromium): against the
         // structural partition the board already has (a PEEK — never computed here), installed only if the file
         // list is still the one they were resolved for (`seedFederationLinks`).
@@ -4563,32 +4598,19 @@ final class AppModel: ObservableObject {
         // these AppModel closures at exactly the points they ran before, so every objectWillChange /
         // sceneVersion trigger and the off-main → @MainActor ordering are unchanged.
         analysisTask = Task.detached(priority: .userInitiated) {
+            let analysisStore = openStore ?? storeURL.flatMap(AnalysisStore.init(url:))
+            if openStore == nil, let analysisStore {
+                await MainActor.run { if self.projectStore.current?.id == storeProject { self.analysisStore = analysisStore; self.analysisStoreProject = storeProject } }
+            }
             let outcome = await Analyzer.run(
-                repo: r, readRoot: readRoot, live: live, freshOnly: freshOnly, projID: projID, store: store,
+                repo: r, readRoot: readRoot, live: live, freshOnly: freshOnly, analysisStore: analysisStore,
                 maxCallGraphFiles: callGraphLimit,
                 progress: { p in
                     await MainActor.run { if gen == self.loadGen { self.buildProgress = p } }
-                },
-                paintWarm: { snap in
-                    let links = federationLinks(snap.importsByFile)
-                    await MainActor.run {
-                        guard gen == self.loadGen else { return }
-                        self.functionsByFile = snap.functionsByFile
-                        self.importsByFile = snap.importsByFile
-                        self.callEdges = snap.callEdges
-                        self.externalRefs = snap.externalRefs
-                        if let links { self.seedFederationLinks(links, resolvedFor: linkKey) }
-                        self.sceneVersion += 1
-                        if live { self.clearLandedBlueprintBuilding() }
-                        self.buildProgress = nil   // board composes immediately from the cache
-                    }
                 })
             switch outcome {
             case .cancelled:
                 return   // a newer load superseded this analysis mid-flight — commit nothing
-            case .warm(let contents):
-                let filled = contents   // immutable snapshot for the concurrent hop (Swift-6 Sendable capture)
-                await MainActor.run { if gen == self.loadGen { self.contentsByFile = Self.trimmedContentsCache(filled) } }
             case .full(let result):
                 let links = federationLinks(result.importsByFile)
                 await MainActor.run {
@@ -4598,7 +4620,9 @@ final class AppModel: ObservableObject {
                     self.callEdges = result.callEdges
                     self.externalRefs = result.externalRefs
                     if let links { self.seedFederationLinks(links, resolvedFor: linkKey) }
-                    self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)   // memory-capped watcher cache
+                    self.callsByFile = result.callsByFile   // the call graph re-links from these on a change: no source re-read
+                    self.contentsByFile = [:]
+                    self.lastAnalysisCounts = (kept: result.kept, read: result.read)
                     self.sceneVersion += 1
                     if live { self.clearLandedBlueprintBuilding() }
                     self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
@@ -4644,8 +4668,6 @@ final class AppModel: ObservableObject {
         }
         let root = r.root
         let oldFiles = r.files
-        let store = projectStore.fileStore
-        let projID = projectStore.current?.id
         // Read on the main actor — the detached batch must not touch the model. The watcher has to list the
         // repo with the SAME cap the load used: listing at the 6000 default after "Show all" made every save
         // look like ~500k deletions, which tripped the full-reload fallback and shrank the board back.
@@ -4660,14 +4682,19 @@ final class AppModel: ObservableObject {
         // seed lays them out too — else each batch would drop the city back to bare islands while it re-placed them.
         let seedSkipsPerFile = seedIslands && renderDetail == .optimized
         let base = IncrementalAnalysis.Result(functionsByFile: functionsByFile, importsByFile: importsByFile,
-                                              contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs)
+                                              contentsByFile: contentsByFile, callEdges: callEdges, externalRefs: externalRefs,
+                                              callsByFile: callsByFile)
+        let analysisStore = currentAnalysisStore()
         analysisTask?.cancel()
         loadGen += 1
         let gen = loadGen
         analysisTask = Task.detached(priority: .utility) {
             // Cheap membership (git ls-files only) + reuse cached FileEntry for unchanged files — re-stat /
             // re-read LOC ONLY for the changed + added files (was re-reading the whole working tree per save).
-            let paths = RepoLoader.trackedPaths(root: root, maxFiles: fileCap)
+            // A big repo: its membership from the index + what changed — the full listing walks the whole tree for
+            // untracked files (3.3 s on Chromium) on every save (plan C1). A small one lists in full, as ever.
+            let paths = RepoLoader.watcherPaths(root: root, maxFiles: fileCap, known: oldFiles.map(\.path), changed: changed)
+                ?? RepoLoader.trackedPaths(root: root, maxFiles: fileCap)
             if Task.isCancelled || paths.isEmpty { return }
             let oldByPath = Dictionary(oldFiles.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
             let current: [FileEntry] = paths.compactMap { path in
@@ -4711,23 +4738,30 @@ final class AppModel: ObservableObject {
 
             let touched = added.union(modified)
             let buildCallGraph = !Analyzer.skipsCallGraph(fileCount: current.count, limit: callGraphLimit)
-            let result = IncrementalAnalysis.apply(touched: touched, removed: removed, base: base,
+            // The touched files' records through the store (read, derived and kept — the next open finds them); the
+            // removed ones forgotten. The call graph re-links from called names: no other file is read.
+            let made = FileRecords.makeNow(current.filter { touched.contains($0.path) }, root: root, store: analysisStore)
+            analysisStore?.remove(Array(removed))
+            var records = Dictionary(made.records.map { ($0.path, $0.record) }, uniquingKeysWith: { a, _ in a })
+            for f in touched where records[f] == nil { records[f] = FileRecord() }   // unreadable / no extractor: nothing
+            let result = IncrementalAnalysis.patch(records: records, removed: removed, base: base,
                                                    buildCallGraph: buildCallGraph) { rel in
-                let full = root + "/" + rel
-                // Stat-first (one syscall vs a 500MB read), then the shared size-gated reader.
-                let size = ((try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? NSNumber)?.intValue
-                return SourceRead.lines(fullPath: full, bytes: size)
+                // An analysis made before the store kept called names: derive this file's from its source, once.
+                guard let syms = base.functionsByFile[rel], let raw = SourceRead.lines(fullPath: root + "/" + rel, bytes: nil) else { return nil }
+                let masked = FunctionExtractor.maskedLines(raw, path: rel)
+                return syms.map { CallGraph.body(of: $0, in: masked).map(CallGraph.rawCalledNames) ?? [] }
             }
             if Task.isCancelled { return }
             let links = seed.map { FederationLinks.resolve(imports: result.importsByFile, structural: $0.partition) }
             if Task.isCancelled { return }   // superseded while resolving — a newer batch owns the board
-            let applied = await MainActor.run { () -> Bool in
-                guard gen == self.loadGen else { return false }
+            await MainActor.run {
+                guard gen == self.loadGen else { return }
                 self.repo = newRepo
                 self.tree = seed?.tree ?? FileTree.buildForUI(from: current)
                 self.functionsByFile = result.functionsByFile
                 self.importsByFile = result.importsByFile
-                self.contentsByFile = Self.trimmedContentsCache(result.contentsByFile)
+                self.contentsByFile = result.contentsByFile
+                self.callsByFile = result.callsByFile
                 self.callEdges = result.callEdges
                 self.externalRefs = result.externalRefs
                 if let seed, self.adoptLayoutSeed(seed, for: newRepo), let links {
@@ -4738,15 +4772,6 @@ final class AppModel: ObservableObject {
                 self.animateNextReveal = false
                 self.sceneVersion += 1
                 self.clearLandedBlueprintBuilding()
-                return true
-            }
-            // Keep the persisted snapshot in step with the live model so the next reopen stays warm —
-            // but ONLY if this batch actually applied: a superseded batch finishing late used to
-            // clobber the newer batch's snapshot (stale last-writer-wins on the warm start).
-            if applied, let projID {
-                store.save(RepoSnapshot(files: current, functionsByFile: result.functionsByFile,
-                                        importsByFile: result.importsByFile, callEdges: result.callEdges,
-                                        externalRefs: result.externalRefs), .snapshot, project: projID)
             }
         }
     }

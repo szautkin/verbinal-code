@@ -14,7 +14,7 @@ final class BuildProgressHonestyTests: XCTestCase {
     func testBandsAreOrderedContiguousAndMonotonic() {
         // Phase order is the order work happens in; each phase's start must equal the previous phase's end,
         // so there is no gap the bar teleports across.
-        let ordered: [P.Phase] = [.reading, .analyzing, .masking, .linking, .effects]
+        let ordered: [P.Phase] = [.reading, .analyzing, .linking]
         var previousEnd = 0.0
         for phase in ordered {
             let start = P(phase: phase, done: 0, total: 100).fraction
@@ -38,19 +38,15 @@ final class BuildProgressHonestyTests: XCTestCase {
         XCTAssertEqual(half, (start + end) / 2, accuracy: 0.0001)
     }
 
-    /// With the call graph scale-gated off, its band is handed to `effects` — otherwise the bar leaps 35%
+    /// With the call graph scale-gated off, its band is handed to `analyzing` — otherwise the bar leaps 17%
     /// over a phase that never runs, which is exactly the dishonesty this is about.
     func testSkippedLinkingBandIsAbsorbedRatherThanJumped() {
-        let linkingEnd = P(phase: .linking, done: 1, total: 1).fraction
-        let effectsStartNormal = P(phase: .effects, done: 0, total: 100, linkingSkipped: false).fraction
-        XCTAssertEqual(effectsStartNormal, linkingEnd, accuracy: 0.0001, "normally effects follows linking")
-
-        let analyzingEnd = P(phase: .masking, done: 1, total: 1).fraction
-        let effectsStartGated = P(phase: .effects, done: 0, total: 100, linkingSkipped: true).fraction
-        XCTAssertEqual(effectsStartGated, analyzingEnd, accuracy: 0.0001,
-                       "gated: effects starts where masking ended — no 35% leap over skipped work")
-        XCTAssertGreaterThan(P(phase: .effects, done: 100, total: 100, linkingSkipped: true).fraction,
-                             effectsStartGated, "…and still advances across its (now wider) band")
+        let linkingEnd = P(phase: .linking, done: 1, total: 1).fraction   // where composing's final beat takes over
+        let analyzingEndGated = P(phase: .analyzing, done: 100, total: 100, linkingSkipped: true).fraction
+        XCTAssertEqual(analyzingEndGated, linkingEnd, accuracy: 0.0001,
+                       "gated: analyzing runs on to where linking would have ended — no leap over skipped work")
+        XCTAssertGreaterThan(analyzingEndGated, P(phase: .analyzing, done: 100, total: 100).fraction,
+                             "…its band is wider")
     }
 
     func testReadingIsDeterminateOnceItCanCount() {
@@ -140,11 +136,9 @@ final class BuildProgressHonestyTests: XCTestCase {
             func add(_ f: Double, _ phase: String) { fractions.append(f); phases.insert(phase) }
         }
         let trace = Trace()
-        let store = FileMetaRepoStore(root: URL(fileURLWithPath: NSTemporaryDirectory() + "vp-store-" + UUID().uuidString))
         _ = await Analyzer.run(repo: RepoModel(root: root, files: entries), readRoot: root,
-                               live: false, freshOnly: true, projID: nil, store: store,
-                               progress: { p in await trace.add(p.fraction, p.phase.rawValue) },
-                               paintWarm: { _ in })
+                               live: false, freshOnly: true, analysisStore: nil,
+                               progress: { p in await trace.add(p.fraction, p.phase.rawValue) })
 
         let fractions = await trace.fractions
         let phases = await trace.phases
@@ -164,10 +158,10 @@ final class BuildProgressHonestyTests: XCTestCase {
                           String(format: "largest jump %.3f at %.3f — the bar must advance, not teleport",
                                  worstStep, worstAt))
         // Every band the analysis actually runs is represented.
+        // One pass per file now reads, extracts, masks, classifies and collects its calls (`FileRecord.analyze`) — that
+        // band is most of the bar — then the call graph resolves from the records.
         XCTAssertTrue(phases.contains("Analyzing files"))
-        XCTAssertTrue(phases.contains("Preparing source"), "masking is visible work, not a silent gap")
         XCTAssertTrue(phases.contains("Resolving call graph"))
-        XCTAssertTrue(phases.contains("Classifying I/O"))
         XCTAssertEqual(fractions.last, 1.0, "it ends full")
     }
 }
