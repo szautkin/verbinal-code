@@ -179,7 +179,6 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                 }
                 if model.repo == nil { emptyState }
-                buildProgressBar
                 BoardTopHUD(model: model)   // ONE top-centre column: status pills, agent activity, info, scale notices
                 FocusBreadcrumb(model: model)   // "World › island › district": where you are, every way back (Esc)
                     .padding(.leading, 12).padding(.top, 10)
@@ -243,12 +242,7 @@ struct ContentView: View {
                 }
                 BlueprintStarterCue(model: model)   // an empty blueprint says what to do first
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                if model.repo != nil, !model.controlHintsSeen, !model.lensActive, model.codeFlow == nil, model.blueprint == nil {
-                    ControlHintsChip(model: model)   // first-run only: how to drive the world (X → never again)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, 16)
-                        .transition(.opacity)
-                }
+                bottomNotices   // the work in progress, over the first-run hints
                 if let ct = model.blueprintCustomizeTarget {
                     VStack {
                         HStack {
@@ -276,7 +270,6 @@ struct ContentView: View {
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.boardFrame = $0 }   // Center & Fit measures it
             .onExitCommand { model.clearAllInteraction() }   // Esc cancels wiring, popovers, and selection regardless of focus
-            .environment(\.flatCards, model.cardsFlat)   // X-1: flat while capture_view draws the window
             .frame(minWidth: 480, minHeight: 400)
             .layoutPriority(1)   // spare width goes to the BOARD: without this the HStack grew the right
                                  // panel to its 560 max and opened the 3-D world as a portrait porthole
@@ -303,6 +296,7 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ActivityStatusBar()
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.activityBarFrame = $0 }
+
         }
         .frame(minWidth: 960, minHeight: 600)
         // Drop a repo folder anywhere on the window to open it — the native first move a Mac user tries
@@ -335,9 +329,8 @@ struct ContentView: View {
     // anchored to that box — interactive (spray) with a close button, until the cursor is away from
     // both box and card for 350ms, or you close it. It does NOT chase the cursor box-to-box.
     /// The base-island info card, ANCHORED IN 3-D: it floats above its island and TRACKS it as the camera
-    /// orbits (a `TimelineView(.animation)` re-projects the plate's world centre from the live camera each
-    /// frame), tilts/yaws with the view, and is joined to the island by a glowing projection tether — so it
-    /// reads as a hologram standing in the scene, not a flat overlay. Shows on hover (transient) and pins on
+    /// orbits (re-projected from the live camera on each camera tick), always straight to the person so its text is
+    /// sharp, and joined to the island by a glowing projection tether. Shows on hover (transient) and pins on
     /// click (`pinnedPlate`, sticky + closable). Camera + render proxy are on the model → no viewport plumbing.
     @ViewBuilder private var baseCard: some View {
         // NO popover while a plate is being DRAGGED (livePlateDragCenter is set during the move + rebuild window)
@@ -401,7 +394,6 @@ struct ContentView: View {
                                avoid: room.islands, roomHeight: room.height, tether: tint) {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
-                            .environment(\.holoYawDegrees, cameraYaw())   // read by the panel's lean only
                     }
                     .id(id)   // switching islands/files REPLACES the card — @State drafts (rename/caption)
                 }             // must never leak from island A into island B's fields
@@ -456,13 +448,6 @@ struct ContentView: View {
             Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).padding(5)
         }
         .buttonStyle(.plain).help("Unpin")
-    }
-
-    /// A subtle camera-azimuth-driven yaw so the card turns a few degrees as you orbit — it reads as a plane
-    /// standing in 3-D, while staying legibly toward the viewer.
-    private func cameraYaw() -> Double {
-        guard let cam = model.boardCamera else { return 0 }
-        return Double(sin(cam.azimuth)) * 5
     }
 
     /// Screen point (board-view space) of a base island's centre, projected through the live camera — drives
@@ -601,18 +586,27 @@ struct ContentView: View {
     /// Code picker) it stands in the dock's own stack instead (`dockBuildProgress`), right above it on the same centre
     /// line — the dock is centred between the minimap and the bottom-right panel, not on the board, so a bar centred on
     /// the board sat off to one side of it.
-    @ViewBuilder private var buildProgressBar: some View {
-        if let bp = model.buildProgress, !dockShown {
-            VStack {
-                Spacer()
-                buildProgressCapsule(bp)
+    /// ONE bottom-centre column: the work in progress ABOVE the first-run control hints, which stay put (the user,
+    /// 2026-12-09: "loading indicator… on top of the fixed not changing navigation panel"). They were two overlays pinned
+    /// to the same spot, so a load during the first run printed "Composing board · 100%" through the hints. The board
+    /// view draws under the activity bar (it ignores the bottom safe area), so this layer reaches the window's bottom
+    /// edge: the column is lifted by the bar's height and a gap — before, the progress sank under the bar. Its frame is
+    /// chrome: a floating card keeps clear of it (`boardRoom`).
+    @ViewBuilder private var bottomNotices: some View {
+        let hints = model.repo != nil && !model.controlHintsSeen && !model.lensActive && model.codeFlow == nil && model.blueprint == nil
+        let progress = dockShown ? nil : model.buildProgress
+        if hints || progress != nil {
+            VStack(spacing: 8) {
+                if let bp = progress { buildProgressCapsule(bp).transition(.opacity).allowsHitTesting(false) }
+                if hints { ControlHintsChip(model: model) }   // first-run only (X → never again)
             }
-            .padding(.bottom, 18)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.bottomNoticesFrame = $0 }
+            .onDisappear { model.bottomNoticesFrame = nil }
+            .padding(.bottom, Self.noticesGap + (model.activityBarFrame?.height ?? 0))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .transition(.opacity)
-            .allowsHitTesting(false)
         }
     }
+    private static let noticesGap: CGFloat = 12
     private var dockShown: Bool { model.blueprint != nil && model.codeFlow == nil }
     @ViewBuilder private var dockBuildProgress: some View {
         if let bp = model.buildProgress {

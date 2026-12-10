@@ -34,7 +34,8 @@ extension AppModel {
         if let bar = local(activityBarFrame), bar.minY < bounds.maxY, bar.maxY > bounds.minY {
             bounds.size.height = max(120, bar.minY - 6 - bounds.minY)
         }
-        let chrome = [statusColumnFrame, boardKeyFrame, walkThroughBarFrame, minimapFrame, fitButtonFrame, blueprintDockFrame]
+        let chrome = [statusColumnFrame, boardKeyFrame, walkThroughBarFrame, minimapFrame, fitButtonFrame, blueprintDockFrame,
+                      bottomNoticesFrame]
             .compactMap(local).filter { $0.width > 1 && $0.height > 1 }.map { $0.insetBy(dx: -6, dy: -6) }
         return (size, bounds, chrome)
     }

@@ -96,9 +96,8 @@ struct PlacedCard<Card: View>: View {
 
 
     var body: some View {
-        // The card leans in 3-D (HoloPanel's tilt and yaw), so it draws a few percent beyond its layout box: placed
-        // with that room, its drawn edge stays inside the safe area too.
-        let measured = (size ?? CGSize(width: 260, height: 300)).applying(CGAffineTransform(scaleX: 1.06, y: 1.06))
+        // The card is straight, so it draws exactly in its layout box.
+        let measured = size ?? CGSize(width: 260, height: 300)
         let placed = CardPlacement.best(anchor: anchor, card: measured, viewport: viewport, bounds: area,
                                         chrome: chrome, own: own, avoid: avoid, preferSlot: slotBox.slot)
         let _ = (slotBox.slot = placed.slot)

@@ -350,3 +350,32 @@ final class ReadThenStageTests: XCTestCase {
         XCTAssertNil(m.dissectedIsland, "called off: the read lands, nothing opens")
     }
 }
+
+/// What reads only which island each file stands on is kept across an island's read (an analysis bump), and is never
+/// kept across a different file list (the brutal pass, 2026-12-09).
+@MainActor
+final class IslandsKeyTests: XCTestCase {
+    private func federation(_ root: String, areas: Int) -> AppModel {
+        let m = AppModel(defaults: ephemeralDefaults("islands-key-\(UUID().uuidString)"), autoLoadOnInit: false, liveWatcher: false)
+        m.renderDetail = .optimized
+        let n = AppModel.aggregateAboveFiles + 400
+        m.setRepo(RepoModel(root: root, files: (0..<n).map { FileEntry(path: "area\($0 % areas)/s\($0 % 9)/f\($0).py", loc: 20, bytes: 400) }),
+                  watch: false)
+        m.setBasesMode(true)
+        return m
+    }
+
+    func testAnIslandsReadKeepsTheIslandsKeyAndANewFileListChangesIt() {
+        let m = federation("/virtual-islands-key", areas: 6)
+        let before = m.islandsKey, atlas = m.worldAtlasForBuild
+        m.functionsByFile["area1/s1/f1.py"] = [FunctionSymbol(name: "f", filePath: "area1/s1/f1.py", startLine: 1, endLine: 2, kind: .pure, isAsync: false, isExported: false)]
+        XCTAssertEqual(m.islandsKey, before, "a federation's islands don't read the analysis")
+        XCTAssertEqual(m.worldAtlasForBuild, atlas)
+
+        let n = AppModel.aggregateAboveFiles + 400
+        m.setRepo(RepoModel(root: "/virtual-islands-key", files: (0..<n).map { FileEntry(path: "zone\($0 % 4)/s\($0 % 9)/f\($0).py", loc: 20, bytes: 400) }),
+                  watch: false)
+        XCTAssertNotEqual(m.islandsKey, before)
+        XCTAssertTrue(m.worldAtlasForBuild.entries.allSatisfy { $0.id.contains("zone") }, "a new file list: a new atlas, never the old one")
+    }
+}

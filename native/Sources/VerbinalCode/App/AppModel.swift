@@ -1210,15 +1210,16 @@ final class AppModel: ObservableObject {
     var drawnBoardGeometry: (version: Int, bounds: [String: Rect], centers: [String: SIMD3<Float>])?
     var islandSummaryMemo = KeyedMemo<IslandSummaryKey, IslandSummary?>()   // the island card, re-drawn every frame it follows the camera (D2)
     /// The card asks every frame (QA4-04); keyed on what the reaches read (files, islands, imports), not every look change.
-    struct IslandReachesKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey; let bases: Bool; let tiers: Set<Tier> }
+    struct IslandReachesKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey; let bases: Bool; let tiers: Set<Tier>; let imports: Int }
     var islandReachesMemo = KeyedMemo<IslandReachesKey, [String: IslandSeparation.Reach]>()
     var historyLensDepth = 0   // where a temporary view's steps start: Exit drops them, Keep makes them one
     /// Where the walk-through bar is on screen (window coordinates), while it shows — names on the board keep clear of it.
     @Published var walkThroughBarFrame: CGRect?
+    /// The board's bottom-centre notices (first-run hints, progress) as laid out — chrome a floating card keeps off.
+    @Published var bottomNoticesFrame: CGRect?
     @Published var boardKeyFrame: CGRect?   // the key's real frame, so names on the board keep clear of it (E4)
     // The board's other chrome at its real frames (global), so a floating card keeps off it (QA4-04, A1).
     @Published var boardFrame: CGRect?          // the board's own frame (global)
-    @Published var cardsFlat = false            // floating cards lie flat for a window capture (X-1)
     @Published var fitButtonFrame: CGRect?
     @Published var statusColumnFrame: CGRect?
     @Published var minimapFrame: CGRect?
@@ -1474,8 +1475,9 @@ final class AppModel: ObservableObject {
     /// Every island's reach below and above its plate (C4) — what list_islands reports and stacking must clear.
     /// Kept per board version (tier visibility bumps it too).
     func islandReaches() -> [String: IslandSeparation.Reach] {
-        islandReachesMemo.value(for: IslandReachesKey(inputs: layoutInputs, partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
-                                                      bases: basesMode, tiers: visibleTiers)) { computeIslandReaches() }
+        // Islands by `assignmentKey`; the analysis only through the imports, and only while packages are shown.
+        islandReachesMemo.value(for: IslandReachesKey(inputs: layoutInputs, partition: assignmentKey, bases: basesMode, tiers: visibleTiers,
+                                                      imports: visibleTiers.contains(.underground) ? analysisVersion : 0)) { computeIslandReaches() }
     }
     /// One pass: an island's reach needs only its tallest file and whether any of its files imports (shown packages).
     /// (Grouping every file into per-island arrays first cost 0.7 s of main actor on a 500k-file load.)
@@ -1651,8 +1653,13 @@ final class AppModel: ObservableObject {
 
     /// Live 3-ring spatial streaming state (Zone 0 active / Zone 1 horizon / Zone 2 culled), nil on small repos.
     @Published var streamingSelection: StreamingSelection? = nil
-    private var worldAtlasMemo = KeyedMemo<PartitionKey, WorldAtlas>()
-    private var filesByIslandMemo = KeyedMemo<PartitionKey, [String: [FileEntry]]>()
+    private var worldAtlasMemo = KeyedMemo<IslandsKey, WorldAtlas>()
+    private var filesByIslandMemo = KeyedMemo<IslandsKey, [String: [FileEntry]]>()
+    /// For what reads only WHICH island each file stands on (and where islands sit): the file list and `assignmentKey` —
+    /// so reading an island of a federation (an analysis bump) doesn't re-walk 507k files for buckets, centres and the
+    /// atlas that haven't moved, right as its stage opens (the brutal pass, 2026-12-09).
+    struct IslandsKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey; var hidden: Set<String> = [] }
+    var islandsKey: IslandsKey { IslandsKey(inputs: layoutInputs, partition: assignmentKey) }
     private struct IslandClusterCacheKey: Hashable {
         let islandID: String
         let ungrouped: Set<String>
@@ -1663,8 +1670,7 @@ final class AppModel: ObservableObject {
     /// Pre-bucketed files per island, built ONCE per repo/partition (memoized) so streaming swaps never re-scan 507k files.
     private var filesByIslandForBuild: [String: [FileEntry]] {
         guard let r = displayRepo, !r.files.isEmpty else { return [:] }
-        let key = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
-        return filesByIslandMemo.value(for: key) {
+        return filesByIslandMemo.value(for: islandsKey) {
             let byFile = effectivePartition.keyByFile
             var map: [String: [FileEntry]] = [:]
             for f in r.files {
@@ -1715,7 +1721,7 @@ final class AppModel: ObservableObject {
     /// focus jumps work across the whole archipelago even while distant slabs are culled in 3D.
     var worldAtlasForBuild: WorldAtlas {
         guard !isPureBlueprintMode, basesMode, let r = displayRepo, !r.files.isEmpty else { return .empty }
-        let key = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
+        var key = islandsKey; key.hidden = hiddenIslandsForBuild
         let baseAtlas = worldAtlasMemo.value(for: key) {
             let centers = BoardLayout.baseIslandCenters(repo: r, baseByFile: effectivePartition.keyByFile)
             return WorldAtlas.build(repo: r, baseByFile: effectivePartition.keyByFile,
@@ -1959,12 +1965,11 @@ final class AppModel: ObservableObject {
         return autoAggregating && expandedBases.isEmpty
     }
 
-    private var collapsedCentersMemo = KeyedMemo<PartitionKey, [String: SIMD2<Float>]>()
+    private var collapsedCentersMemo = KeyedMemo<IslandsKey, [String: SIMD2<Float>]>()
     /// O(islands)-memory district centers for aggregated District Overview, memoized on `PartitionKey`.
     var collapsedBaseCentersForBuild: [String: SIMD2<Float>] {
         guard isAllCodeIslandsCollapsed else { return [:] }
-        let key = partitionKey(includeBlueprintSlabs: !isPureCodeMode)
-        var centers = collapsedCentersMemo.value(for: key) {
+        var centers = collapsedCentersMemo.value(for: islandsKey) {
             BoardLayout.baseIslandCenters(repo: displayRepo, baseByFile: effectivePartition.keyByFile)
         }
         if !overlay.plateOffsets.isEmpty {
@@ -4247,7 +4252,7 @@ final class AppModel: ObservableObject {
     /// only the moved plate's files.
     private func filesByPlate() -> [String: [String]] {
         // Keyed exactly as `effectivePartition` is memoized (code mode: no blueprint slabs; otherwise with them).
-        let partition = basesMode ? partitionKey(includeBlueprintSlabs: !isPureCodeMode) : nil
+        let partition = basesMode ? assignmentKey : nil
         return filesByPlateMemo.value(for: FilesByPlateKey(inputs: layoutInputs, partition: partition)) {
             guard let dr = displayRepo else { return [:] }
             let eff = basesMode ? effectivePartition.keyByFile : [:]

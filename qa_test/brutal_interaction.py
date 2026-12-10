@@ -48,7 +48,13 @@ def step(label, tool=None, args=None, world=None, stageMax=None, shot=True):
     if tool:
         x, dt = call(tool, args or {}); res = x[:110].replace("\n", " ")
     settle()
-    v = json.loads(call("get_current_view")[0]); f = v.get("frame", {})
+    raw = call("get_current_view")[0]
+    try:
+        v = json.loads(raw)
+    except ValueError:   # say what came back, and go on: one odd reply must not end the pass
+        problems.append(f"step {n[0] + 1} {label}: get_current_view answered {raw[:200]!r}"); print("  !! odd reply:", raw[:200], flush=True)
+        v = {}
+    f = v.get("frame", {})
     focus = " › ".join(s.get("name", "?") + ("✂" if s.get("dissected") else "") for s in v.get("focus", []))
     worst = max(stalls) if stalls else 0
     n[0] += 1

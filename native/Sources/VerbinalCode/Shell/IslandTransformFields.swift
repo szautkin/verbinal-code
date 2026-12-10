@@ -14,7 +14,9 @@ struct IslandTransformFields: View {
 
     var body: some View {
         let g = model.islandGeometry()[key]
-        HStack(spacing: 6) {
+        // Fits the island card's inside (246 pt): fixed 48-pt fields made the row 267 pt and ran past its rim. The fields
+        // share what the labels leave.
+        HStack(spacing: 5) {
             field("x", g.map { Double($0.center.x) }) { model.setIslandPosition(key, x: Float($0)) }
             field("y", Double(model.islandLift(key))) { model.setIslandPosition(key, y: Float($0)) }
             field("z", g.map { Double($0.center.z) }) { model.setIslandPosition(key, z: Float($0)) }
@@ -28,7 +30,7 @@ struct IslandTransformFields: View {
         HStack(spacing: 2) {
             Text(label).font(.cadCaption).foregroundStyle(.secondary).fixedSize()
             NumberField(value: value, onCommit: set)
-                .frame(width: 48)
+                .frame(minWidth: 36, maxWidth: 56)
                 .accessibilityLabel("\(label) of \(model.islandDisplayName(key))")
         }
     }

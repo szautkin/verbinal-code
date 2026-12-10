@@ -21,6 +21,7 @@ struct IslandCard: View, Equatable {
     @State private var captionDraft = ""
     @State private var explaining = false
     @State private var lowerHeight: CGFloat = 0          // the pinned card's lower part, as laid out
+    @State private var upperHeight: CGFloat = 150        // its header, purpose and numbers, as laid out
     @SwiftUI.Environment(\.cardRoomHeight) private var room: CGFloat?   // the height the board can give the card (QA4-04)
 
     nonisolated static func == (a: IslandCard, b: IslandCard) -> Bool {
@@ -41,32 +42,47 @@ struct IslandCard: View, Equatable {
     }
     private var divider: some View { Rectangle().fill(Color.cardHairline).frame(height: 1) }
 
+    private static let spacing: CGFloat = 7
+    static let width: CGFloat = 272
+    /// The width inside the panel's padding. Everything is laid out to it: a scrolling part takes its content's ideal
+    /// width, not the card's, so the numbers ran past the rim and the scroll view stuck out of the card.
+    static let contentWidth: CGFloat = width - 2 * HoloPanel.sidePadding
+    /// The host's close button (13-pt glyph, 5-pt padding) at the top-right corner overlapped the kind badge.
+    private static let closeButtonRoom: CGFloat = 12
+
     private func card(_ s: IslandSummary) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            header(s)
-            purpose(s)
-            numbers(s)
+        VStack(alignment: .leading, spacing: Self.spacing) {
+            VStack(alignment: .leading, spacing: Self.spacing) {
+                header(s)
+                purpose(s)
+                numbers(s)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { upperHeight = $0 }
             if pinned {
                 // Whole when it fits; when the board is too short for it, the lower part scrolls and the card stays
-                // inside the board (QA4-04: a 600-pt card ran off the bottom of a short window). Measured, so the card
-                // is never taller than it needs to be (a scroll view would take all the room it is offered).
-                let fits = room.map { lowerHeight + Self.upperHeight <= $0 } ?? true
+                // inside the board (QA4-04: a 600-pt card ran off the bottom of a short window). Both parts measured,
+                // so the card is never taller than it needs to be (a scroll view takes all the room it is offered) and
+                // the scrolling part is exactly the room left (a guessed 150-pt top cut its last row off).
+                let chrome = 2 * HoloPanel.verticalPadding + Self.spacing
+                let fits = room.map { chrome + upperHeight + lowerHeight <= $0 } ?? true
                 if fits {
-                    lower(s).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
+                    lower(s).frame(width: Self.contentWidth, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
                 } else {
+                    // The scroll bar runs in the panel's side padding, never over the numbers at the right.
                     ScrollView {
-                        lower(s).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
+                        lower(s).frame(width: Self.contentWidth, alignment: .leading)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollIndicators(.visible)
-                    .frame(height: max(80, (room ?? 0) - Self.upperHeight))
+                    .frame(width: Self.contentWidth + HoloPanel.scrollGutter, height: max(80, (room ?? 0) - chrome - upperHeight))
+                    .padding(.trailing, -HoloPanel.scrollGutter)
                 }
             }
         }
-        .holoPanel(width: 272, tint: tint(s))   // its lean follows the camera from the host's environment
+        .holoPanel(width: Self.width, tint: tint(s))
     }
-
-    /// The header, purpose and numbers with the panel's padding — what stays above the scrolling part.
-    static let upperHeight: CGFloat = 150
 
     private func lower(_ s: IslandSummary) -> some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -98,6 +114,7 @@ struct IslandCard: View, Equatable {
                 Spacer(minLength: 4)
                 badge(s.hub ? "HUB" : s.kind == "slab" ? "SLAB" : "ISLAND", tint(s))
             }
+            .padding(.trailing, pinned ? Self.closeButtonRoom : 0)   // the pinned card's close button sits there
             if !s.tags.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(s.tags, id: \.self) { t in

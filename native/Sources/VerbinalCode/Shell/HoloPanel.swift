@@ -1,26 +1,26 @@
 import SwiftUI
 
-/// "Spacecraft-HUD" glass styling for a floating info card: a **crisp, cool-tinted dark-glass plane**,
-/// tilted in 3-D (and subtly yawed by the camera so it reads as standing IN the scene), with a bright thin
-/// cyan rim, corner brackets, and faint scanlines — the holographic-readout look. Deliberately one
+/// "Spacecraft-HUD" glass styling for a floating info card: a **crisp, cool-tinted dark-glass plane** with a bright
+/// thin cyan rim, corner brackets, and faint scanlines — the holographic-readout look. Deliberately one
 /// self-contained file so the aesthetic is one place to iterate on; reusable via `.holoPanel()`.
 ///
-/// Sharpness note: it does NOT use `.ultraThinMaterial` — blurring the busy 3-D board behind the card reads
-/// muddy. A near-opaque dark gradient keeps the text razor-sharp and the panel crisp against the scene.
+/// Sharpness: the card is ALWAYS straight, facing the person (the user, 2026-12-09). It used to lean in 3-D and turn
+/// with the camera; a `rotation3DEffect` draws the card flat into an image and resamples that image onto the tilted
+/// plane, so every glyph came out about half a pixel soft. Straight, text is drawn on the pixel grid — sharp. It does
+/// NOT use `.ultraThinMaterial` either: blurring the busy board behind it reads muddy; a near-opaque gradient doesn't.
 struct HoloPanel: ViewModifier {
     var width: CGFloat = 256
     var tint: Color = .holoCyan
-    var tiltDegrees: Double = 11      // forward lean (top away) — the card is a plane, not a sticker
-    var yawDegrees: Double? = nil     // camera-driven turn; nil: the `holoYawDegrees` the card's host sets
-
-    @SwiftUI.Environment(\.flatCards) private var flat: Bool
-    /// The camera's turn, set by the card's host on each camera tick. Read HERE only — so a camera move re-renders the
-    /// panel's lean, never the card's content.
-    @SwiftUI.Environment(\.holoYawDegrees) private var hostYaw: Double
+    /// The panel's side padding.
+    static let sidePadding: CGFloat = 13
+    /// How far a scrolling part reaches into that padding, so its indicator runs there — never over the text, which
+    /// keeps the card's one right edge (the island card's numbers sat under the scroll bar).
+    static let scrollGutter: CGFloat = sidePadding - 3
+    static let verticalPadding: CGFloat = 11
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 13).padding(.vertical, 11)
+            .padding(.horizontal, Self.sidePadding).padding(.vertical, Self.verticalPadding)
             .frame(width: width, alignment: .leading)
             .background(glass)
             .overlay(scanlines)
@@ -31,8 +31,6 @@ struct HoloPanel: ViewModifier {
             .shadow(color: tint.opacity(0.55), radius: 7)        // crisp cyan edge glow (not a soft drop shadow)
             .shadow(color: tint.opacity(0.30), radius: 1.5)      // tight inner sharpening halo
             .shadow(color: .black.opacity(0.55), radius: 3, y: 3)
-            .rotation3DEffect(.degrees(flat ? 0 : tiltDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.42)
-            .rotation3DEffect(.degrees(flat ? 0 : (yawDegrees ?? hostYaw)),  axis: (x: 0, y: 1, z: 0), perspective: 0.42)
     }
 
     private static let radius: CGFloat = 11
@@ -100,28 +98,9 @@ extension Color {
 }
 
 extension View {
-    /// Spacecraft-HUD glass panel — a crisp tilted dark-glass plane with a cyan rim glow, corner brackets,
-    /// and scanlines. `yawDegrees` is driven by the camera so the card turns with the scene. See `HoloPanel`.
-    func holoPanel(width: CGFloat = 256, tint: Color = .holoCyan,
-                   tiltDegrees: Double = 11, yawDegrees: Double? = nil) -> some View {
-        modifier(HoloPanel(width: width, tint: tint, tiltDegrees: tiltDegrees, yawDegrees: yawDegrees))
-    }
-}
-
-/// The camera's turn for a floating card's panel (`HoloPanel`), set by the card's host on camera ticks.
-private struct HoloYawKey: EnvironmentKey { static let defaultValue: Double = 0 }
-extension EnvironmentValues {
-    var holoYawDegrees: Double {
-        get { self[HoloYawKey.self] }
-        set { self[HoloYawKey.self] = newValue }
-    }
-}
-
-/// Floating cards lie flat (no 3-D lean) — while the window is captured (X-1).
-private struct FlatCardsKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    var flatCards: Bool {
-        get { self[FlatCardsKey.self] }
-        set { self[FlatCardsKey.self] = newValue }
+    /// Spacecraft-HUD glass panel — a crisp, straight dark-glass plane with a cyan rim glow, corner brackets, and
+    /// scanlines. See `HoloPanel`.
+    func holoPanel(width: CGFloat = 256, tint: Color = .holoCyan) -> some View {
+        modifier(HoloPanel(width: width, tint: tint))
     }
 }
