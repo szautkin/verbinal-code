@@ -1285,7 +1285,7 @@ struct AppActions {
 
     /// `focus_district`: a click on a district of the dissected island (its island is dissected first if need be);
     /// `dissect` takes it apart into its own folders, as a double-click does.
-    func focusDistrict(_ path: String, island ref: String?, dissect: Bool) -> String {
+    func focusDistrict(_ path: String, island ref: String?, dissect: Bool, explode: Bool? = nil) -> String {
         let path = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let island: String
         if let ref {
@@ -1299,7 +1299,8 @@ struct AppActions {
             return fail("no files under \(path) — see list_districts")
         }
         guard m.districtSummary(island: island, path: path).files > 0 else { return fail("no files under \(path) on \(island) — see list_districts") }
-        return dissect ? m.dissectDistrict(island: island, path: path) : m.focusDistrict(island: island, path: path)
+        return dissect || explode != nil ? m.dissectDistrict(island: island, path: path, explode: explode)
+            : m.focusDistrict(island: island, path: path)
     }
 
     /// `dissect_island`: the island double-click — it becomes the stage (the rest recedes, it opens in place, a

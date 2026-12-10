@@ -120,4 +120,5 @@ struct GPUCullParams {
     var yInflate: Float = 0
     var speckPx: Float = 1     // camera: below this bounding radius (px) a building is drawn as a speck
     var offStage: UInt32 = 0   // the stage island's index once its world has folded (dissect): every other island is culled
+    var dropFolded: UInt32 = 0 // 1 once a fold (bit 0x200) is all the way down: what folded leaves every list
 }

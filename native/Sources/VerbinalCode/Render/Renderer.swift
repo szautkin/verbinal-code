@@ -11,6 +11,7 @@ import simd
     func snapshotPNG(width: Int, height: Int) -> Data?
     func focusPoint(forID id: String) -> SIMD3<Float>?
     func focusBox(forID id: String) -> (mn: SIMD3<Float>, mx: SIMD3<Float>)?   // full AABB → camera_frame FITS, not just centers
+    func districtExtent(_ path: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)?   // all of a folder as drawn — a dissected district's fit
     func walkerVisit(forID id: String)   // an MCP read sends a devnion to that box
     func viewportCenterOnBoard() -> SIMD2<Float>                                 // board-plane point at the viewport centre (new slab zones spawn here)
     func occupiedFootprints() -> [(center: SIMD2<Float>, radius: Float)]         // current islands' footprints (so a new slab avoids overlap)
@@ -77,6 +78,9 @@ struct BoardPickBox {
 extension BoardRenderProxy {
     func pickBoxes() -> [BoardPickBox] { [] }   // stubs and probes have no board
     func frameStats() -> FrameStats? { nil }
+    func districtExtent(_ path: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {   // stubs: what their boxes give
+        focusBox(forID: NodeID.dir(path)).map { ($0.mn, $0.mx) }
+    }
     func shownBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
         let boxes = pickBoxes()
         guard !boxes.isEmpty else { return nil }
@@ -423,7 +427,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         applyGitCodes()   // a fresh board carries no git state of its own: put the glow back on it
         if isolated == nil { stageIndex = 0 }   // a fade back across a rebuild: the old indices mean other islands now
+        recomputeDistrictSets()   // a district stage: its surroundings again, by the new picks (a fold under way goes on)
         spotOut = []; folded = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about (and fold)
+        for i in districtGone.union(districtMoving) where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
     }
 
     /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
@@ -464,13 +470,74 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private(set) var isolated: String?
     /// …and, focused inside it, a district: its siblings recede too.
     private(set) var isolatedDistrict: String?
-    func setIsolation(_ island: String?, district: String? = nil) {
-        let district = island == nil ? nil : district
-        guard island != isolated || district != isolatedDistrict else { return }
-        isolated = island; isolatedDistrict = district
+    /// …or a district DISSECTED inside it — the stage is that district (the user, 2026-12-10: "why we cannot dissect and
+    /// explode even deeper?"): everything else of the island folds away (bit 0x200) on the same ease and, once folded,
+    /// leaves every list — the island's world, one level down. The focused district, inside it, greys its own siblings.
+    private(set) var stageDistrict: String?
+    func setIsolation(_ island: String?, district: String? = nil, stage: String? = nil) {
+        let district = island == nil ? nil : district, stage = island == nil ? nil : stage
+        guard island != isolated || district != isolatedDistrict || stage != stageDistrict else { return }
+        let sameIsland = island != nil && island == isolated, fromDistrict = stageDistrict
+        isolated = island; isolatedDistrict = district; stageDistrict = stage
         spotTarget = (spotlight != nil || island != nil) ? 1 : 0
         if spotlightCuts { spotAmount = spotTarget }
+        var moved = Set<Int>()
+        if sameIsland { if fromDistrict != stage { moved = restageDistrict(from: fromDistrict) } }
+        else { moved = endDistrictStage() }
         applySpotlight()
+        for i in moved where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
+    }
+
+    /// The island stage itself changed (stepped out, or another island): a move under way lands, and what was off a
+    /// district stage stays folded — 0x1000 folds on the spotlight's ease, so it comes back WITH the world as that
+    /// unfolds, and its marks come off when the world is back (`applySpotlight`).
+    private func endDistrictStage() -> Set<Int> {
+        let moving = districtMoving
+        if districtTarget >= 1 { districtGone.formUnion(districtMoving) }
+        districtMoving = []; districtAmount = 0; districtTarget = 0; districtFrom = nil
+        return moving
+    }
+
+    // A district stage's surroundings (on the stage island): folded all the way — `districtGone`, written 0x1000 so the
+    // cull drops them with the world — or on their way, out or back, on their own ease (`districtMoving`, 0x2000 at
+    // `districtAmount`, the shaders' `u.spotlight.w`). Both are derived from the stages, never from pick indices, so a
+    // rebuild landing mid-ease recomputes them (`recomputeDistrictSets`) instead of cutting the fold.
+    private var districtGone: Set<Int> = [], districtMoving: Set<Int> = []
+    private var districtAmount: Float = 0, districtTarget: Float = 0
+    private var districtFrom: String?        // the district stage the motion under way started from (nil: the island)
+    static let districtMovingBit: UInt32 = 0x2000
+
+    /// The picks of the stage island that aren't on district stage `d` (none when `d` is nil: the island is the stage).
+    private func offDistrictStage(_ d: String?) -> Set<Int> {
+        guard let d, let island = isolated, let idx = islandIndex[island] else { return [] }
+        var out = Set<Int>()
+        for i in pickIslandIndex.indices where pickIslandIndex[i] == idx && i < picks.count
+            && !Self.onDistrictStage(picks[i].target, district: d) { out.insert(i) }
+        return out
+    }
+    /// Whether pick `i` is off the district stage now, or folding away from it.
+    private func offDistrict(_ i: Int) -> Bool { districtGone.contains(i) || (districtTarget >= 1 && districtMoving.contains(i)) }
+
+    /// The district stage moved (from `from` to `stageDistrict`): what leaves it folds away on the ease, what comes back
+    /// unfolds on it; a move under way lands first. Returns the picks whose flags changed.
+    private func restageDistrict(from: String?) -> Set<Int> {
+        let before = districtGone.union(districtMoving)
+        districtAmount = districtTarget   // a move under way lands
+        let off = offDistrictStage(stageDistrict), was = offDistrictStage(from)
+        districtFrom = from
+        if !off.subtracting(was).isEmpty { districtAmount = 0; districtTarget = 1 }        // going in: they fold away
+        else if !was.subtracting(off).isEmpty { districtAmount = 1; districtTarget = 0 }   // coming out: they come back
+        if spotlightCuts { districtAmount = districtTarget }
+        recomputeDistrictSets()
+        return before.union(districtGone).union(districtMoving)
+    }
+    /// The sets for the stages and the ease as they are now (after a stage move, a rebuild, or the ease landing).
+    private func recomputeDistrictSets() {
+        let off = offDistrictStage(stageDistrict)
+        guard districtAmount != districtTarget else { districtGone = off; districtMoving = []; return }
+        let was = offDistrictStage(districtFrom)
+        if districtTarget >= 1 { districtGone = off.intersection(was); districtMoving = off.subtracting(was) }
+        else { districtGone = off; districtMoving = was.subtracting(off) }
     }
 
     /// A district's pick (dissect): its box, and whether it is a piece's round plate (vs a neighbourhood's footprint).
@@ -480,6 +547,26 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     }
 
     /// The picks of one island, as a box (its plate, its pieces, its buildings) — nil when it isn't on the board.
+    /// All of folder `path` as drawn now — its plate, or (taken apart, when it has no plate of its own) its pieces, its
+    /// neighbourhoods and its buildings: what a district's fit frames. It used to look for the district's own pick, so a
+    /// district taken apart was never framed (the camera stayed low and close, its pieces running off the screen).
+    func districtExtent(_ path: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+        var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude), mx = -mn, any = false
+        let inner = path + "/"
+        for (i, e) in picks.enumerated() where !folded.contains(i) {
+            let inside: Bool
+            switch e.target {
+            case .district(_, let p, _): inside = p == path || p.hasPrefix(inner)
+            case .cluster(_, let p, _, _, _, _): inside = p == path || p.hasPrefix(inner)
+            case .file(let p): inside = p.hasPrefix(inner)
+            case .function(let f): inside = f.filePath.hasPrefix(inner)
+            case .base, .package, .channel: inside = false
+            }
+            if inside { mn = simd_min(mn, e.mn); mx = simd_max(mx, e.mx); any = true }
+        }
+        return any ? (mn, mx) : nil
+    }
+
     func islandExtent(_ key: String) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
         var mn = SIMD3<Float>(repeating: .greatestFiniteMagnitude), mx = -mn, any = false
         for (i, e) in picks.enumerated() where i < pickIsland.count && pickIsland[i] == key {
@@ -514,6 +601,20 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
 
+    /// Whether pick `target` stays when district `d` is the stage: only what lies in that folder — its files, functions,
+    /// pieces and neighbourhoods. The island's plate, packages and channels are the whole island's (its outside calls,
+    /// its sky): on one district's stage they would speak for files that aren't there, so they fold with the siblings.
+    nonisolated static func onDistrictStage(_ target: HoverTarget, district d: String) -> Bool {
+        func under(_ p: String) -> Bool { p.hasPrefix(d + "/") }
+        switch target {
+        case .file(let p): return under(p)
+        case .function(let f): return under(f.filePath)
+        case .district(_, let p, _): return p == d || under(p)
+        case .cluster(_, let p, _, _, _, _): return p == d || under(p)
+        case .base, .package, .channel: return false
+        }
+    }
+
     /// Whether, under a step's spotlight, pick `target` (on `island`) folds away (C3): the packages and channels of an
     /// island the step isn't about — those of the step's own islands stay. One rule for the renderer and for what the
     /// step's camera counts as in the way (StepView).
@@ -539,7 +640,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// Whether the world off the stage is folded all the way, so the cull drops it (its instances cost nothing).
     var offStageCulled: Bool { stageIndex != 0 && spotAmount >= 1 }
     /// Whether pick `i` is off the stage now (folding away, folded, or unfolding back).
-    func isOffStage(_ i: Int) -> Bool { stageIndex != 0 && i < pickIslandIndex.count && pickIslandIndex[i] != stageIndex }
+    func isOffStage(_ i: Int) -> Bool {
+        (stageIndex != 0 && i < pickIslandIndex.count && pickIslandIndex[i] != stageIndex) || offDistrict(i)
+    }
     /// How many picks are off the stage now (tests, the MCP scene report). O(picks): not for a frame.
     var offStageCount: Int { stageIndex == 0 ? 0 : pickIslandIndex.reduce(0) { $0 + ($1 != stageIndex ? 1 : 0) } }
     /// The island index pick `i` carries (tests: what the shaders compare against the stage).
@@ -575,6 +678,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             let district = isolatedDistrict
             for i in pickIslandIndex.indices where pickIslandIndex[i] == idx && i < picks.count {
                 let e = picks[i]
+                // A district stage: what isn't in it greys as it folds away, and leaves the stage's footprint (overlays
+                // clip to it, devnions walk in it, the fit frames it).
+                if offDistrict(i) { next.insert(i); continue }
                 lo = simd_min(lo, SIMD2(e.mn.x, e.mn.z)); hi = simd_max(hi, SIMD2(e.mx.x, e.mx.z))
                 if district != nil, !Self.onStage(e.target, district: district) { next.insert(i) }   // a sibling district recedes
             }
@@ -584,11 +690,15 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         } else {
             stageIndex = 0
         }
-        let changed = next.symmetricDifference(spotOut).union(fold.symmetricDifference(folded))
+        // The world is back: what was off a district stage, unfolded with it, is plain again.
+        var cleared = Set<Int>()
+        if isolated == nil, stageIndex == 0, !districtGone.isEmpty { cleared = districtGone; districtGone = [] }
+        let changed = next.symmetricDifference(spotOut).union(fold.symmetricDifference(folded)).union(cleared)
         spotOut = next; folded = fold
         stageBox = box
         people.setStage(isolated, box: stageBox)   // devnions walk only where something is drawn
-        picker.hidden = fold   // a folded thing can't be hovered or clicked…
+        picker.hidden = districtGone.isEmpty && districtMoving.isEmpty ? fold   // a folded thing can't be hovered or clicked…
+            : fold.union(districtGone).union(districtMoving)
         picker.stage = stageIndex != 0 ? (pickIslandIndex, stageIndex) : nil   // …nor anything off the stage
         for i in changed where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
     }
@@ -855,6 +965,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func writeFlag(_ state: UInt32, at gi: Int) {
         var value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
         if folded.contains(gi) { value |= Self.foldBit }                         // …and so does the fold (C3)
+        if districtGone.contains(gi) { value |= Self.offStageBit }               // off a district stage: folded, culled
+        else if districtMoving.contains(gi) { value |= Self.districtMovingBit }  // …or on its way, on its own ease
         value |= keepBits[gi] ?? 0
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
@@ -1234,10 +1346,22 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         lastDrawTime = now
         if flashEnd > 0, now >= flashEnd { clearIslandFlash() }   // the command-flash self-clears after its pulse
         focusDim += (focusTarget - focusDim) * (1 - exp(-12 * dt))   // ease the dim of the unselected plates (~0.3s at any fps)
+        if districtAmount != districtTarget {   // a district stage's surroundings fold out (or back) on their own ease
+            districtAmount = spotlightCuts ? districtTarget : districtAmount + (districtTarget - districtAmount) * Float(1 - exp(-8 * dt))
+            if abs(districtAmount - districtTarget) < 0.002 {
+                districtAmount = districtTarget
+                let moving = districtMoving
+                recomputeDistrictSets()   // landed: what folded is gone (0x1000, culled), what came back is plain again
+                for i in moving where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
+                applySpotlight()
+            }
+            auxDirty = true
+        }
         if spotAmount != spotTarget {   // the spotlight eases the same way; once fully off, its marks come off too
             spotAmount = spotlightCuts ? spotTarget : spotAmount + (spotTarget - spotAmount) * Float(1 - exp(-8 * dt))
             if abs(spotAmount - spotTarget) < 0.002 { spotAmount = spotTarget }
-            if spotAmount == 0, spotlight == nil, isolated == nil, !spotOut.isEmpty || !folded.isEmpty || stageIndex != 0 { applySpotlight() }
+            if spotAmount == 0, spotlight == nil, isolated == nil,
+               !spotOut.isEmpty || !folded.isEmpty || stageIndex != 0 || !districtGone.isEmpty { applySpotlight() }
             if !folded.isEmpty || stageIndex != 0 { auxDirty = true }   // folding geometry: its shadow and depth follow
         }
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
@@ -1524,6 +1648,13 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         targets.ensure(size: size)
         focusDim = focusTarget   // settle the focus dim instantly for snapshots (no live easing here)
         spotAmount = spotTarget
+        if districtAmount != districtTarget {   // a district stage's fold, settled too
+            districtAmount = districtTarget
+            let moving = districtMoving
+            recomputeDistrictSets()
+            for i in moving where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
+            applySpotlight()
+        }
         updateLighting()         // resolve the key dir (headlight follows the camera) + shadow frustum
         let ubuf = uniformBuffers[0]
         writeUniforms(into: ubuf)
@@ -1784,6 +1915,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         p.yInflate = frameTime < riseDuration + 0.6 ? riseHeight : 0
         p.speckPx = lodMeshes ? speckPx : 0   // the differential test draws every glyph as a mesh
         p.offStage = offStageCulled ? stageIndex : 0   // dissect: the folded world leaves every list
+        p.dropFolded = (!folded.isEmpty && spotAmount >= 1) ? 1 : 0   // …and so does what folded on the stage
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
         enc.label = "cull"
         enc.setComputePipelineState(context.cullPipeline)
@@ -1890,7 +2022,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.gitUntracked = SIMD4<Float>(lin(g.untracked), g.showUntracked ? 1 : 0)
         u.gitSkipped   = SIMD4<Float>(lin(g.skipped), g.showSkipped ? 1 : 0)
         u.gitParams    = SIMD4<Float>(g.enabled ? g.intensity : 0, g.breathe && gitBreathes ? 1 : 0, 0, 0)
-        u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, Float(stageIndex), 0)   // z: the dissect stage (exact below 2^24)
+        u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, Float(stageIndex), districtAmount)   // z: the dissect stage (exact below 2^24); w: a district stage's fold
         return u
     }
 }

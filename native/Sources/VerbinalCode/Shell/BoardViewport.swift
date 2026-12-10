@@ -446,7 +446,8 @@ struct BoardViewport: NSViewRepresentable {
             // A walk-through step keeps its own files lit; the rest fades (B3) — a cut under Reduce Motion.
             r.spotlightCuts = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             r.setSpotlight(m.codeFlow?.spotlight)
-            r.setIsolation(m.dissectedIsland, district: m.focusedDistrict)   // dissect: the stage; the rest recedes (the same ease)
+            // Dissect: the stage — an island, or a district one level down; the rest folds away (the same ease).
+            r.setIsolation(m.dissectedIsland, district: m.focusedDistrict, stage: m.stageDistrict)
         }
         Self.outlineDistricts(coord, hovered: coord.hoveredDistrict)   // the focused district keeps its outline
         // Focus: the selected file/function's links go bold+bright; everything else dims.
@@ -707,10 +708,13 @@ struct BoardViewport: NSViewRepresentable {
     /// The decals that stay with the stage: a name that belongs to an island (its atlas label, its caption) by its
     /// owner — an atlas label lies on the water beside its island, outside any footprint test; the rest (package
     /// names, spray tags) by where they are painted. A name left over a folded-away island would hang in the air.
-    nonisolated static func staged(_ decals: [DecalPass.Decal], stage: String?, rect: GroundRect?) -> [DecalPass.Decal] {
+    /// On a district stage (`districtStage`) the island's own names (its atlas label, its caption) go with its plate:
+    /// only what is painted over the district stays.
+    nonisolated static func staged(_ decals: [DecalPass.Decal], stage: String?, rect: GroundRect?,
+                                   districtStage: Bool = false) -> [DecalPass.Decal] {
         guard let stage, let rect else { return decals }
         return decals.filter { d in
-            if let owner = d.owner { return owner == stage }
+            if let owner = d.owner, !districtStage { return owner == stage }
             return rect.contains(SIMD3(d.model.columns.3.x, 0, d.model.columns.3.z), slack: 1)
         }
     }
@@ -1107,10 +1111,15 @@ struct BoardViewport: NSViewRepresentable {
             let header = menu.addItem(withTitle: "District “\(name)” (\(files.formatted()) files)", action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(ClosureMenuItem("Focus", checked: m.focusPath.last?.path == path) { m.focusDistrict(island: island, path: path) })
-            if m.focusPath.contains(where: { $0.path == path && $0.dissected }) {
+            // The island's own verbs, one level down: Dissect (the stage), then Explode (its folders apart).
+            if let step = m.focusPath.first(where: { $0.path == path }), step.dissected {
+                menu.addItem(ClosureMenuItem("Explode Districts", checked: step.exploded) {
+                    m.dissectDistrict(island: island, path: path, explode: !step.exploded)
+                })
                 menu.addItem(ClosureMenuItem("Put “\(name)” Back Together") { m.focusDistrict(island: island, path: path); m.stepOut() })
             } else {
                 menu.addItem(ClosureMenuItem("Dissect “\(name)”") { m.dissectDistrict(island: island, path: path) })
+                menu.addItem(ClosureMenuItem("Dissect and Explode") { m.dissectDistrict(island: island, path: path, explode: true) })
             }
             menu.addItem(.separator())
         }
@@ -1500,7 +1509,8 @@ struct BoardViewport: NSViewRepresentable {
     @MainActor static func composedDecals(_ coord: Coordinator) -> [DecalPass.Decal] {
         let spotlit = AppModel.shared.foldsOtherIslands
         let all = (spotlit ? coord.packageDecals.filter { !$0.underground } : coord.packageDecals) + coord.sprayDecals
-        return staged(all, stage: AppModel.shared.dissectedIsland, rect: stageRect(coord))
+        return staged(all, stage: AppModel.shared.dissectedIsland, rect: stageRect(coord),
+                      districtStage: AppModel.shared.stageDistrict != nil)
     }
 
     // Repaint the spray decals whenever the tag set changes (signature) — looked up against the
@@ -1737,11 +1747,9 @@ struct BoardViewport: NSViewRepresentable {
             coord.renderer?.setScene(board, animate: animate, morph: !animate)
         }
         // A district focused or taken apart while this board was being built: fit it where it landed.
-        if let p = AppModel.shared.pendingDistrictFrame, let box = coord.renderer?.focusBox(forID: NodeID.dir(p)), let cam = coord.camera {
+        if let p = AppModel.shared.pendingDistrictFrame, let box = coord.renderer?.districtExtent(p), let cam = coord.camera {
             AppModel.shared.pendingDistrictFrame = nil
-            let vs = AppModel.shared.boardView?.bounds.size
-            let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
-            let pose = cam.elementFramePose(boxMin: box.mn, boxMax: box.mx + SIMD3(0, 4, 0), aspect: aspect)
+            let pose = AppModel.shared.stageFitPose(boxMin: box.min, boxMax: box.max, camera: cam)
             cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.55, now: CACurrentMediaTime())
         }
         coord.districtOutlineSig = nil   // re-outline against the rebuilt picks

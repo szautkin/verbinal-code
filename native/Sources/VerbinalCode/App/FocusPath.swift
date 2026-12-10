@@ -25,7 +25,8 @@ struct FocusStep: Equatable {
     let island: String          // the island's key (base:… / slab:…)
     let path: String?           // a district's folder (`.district`)
     let name: String
-    var dissected = false       // the island is the stage (Phase 4)
+    var dissected = false       // it is the stage: an island (Phase 4), or a district one level down (the rest folds away)
+    var exploded = false        // a district's own folders apart (Explode); an island's is `explodeDissection`
     let returnPose: Camera.Pose?
     var dissectPose: Camera.Pose? = nil   // where the camera was when it was dissected (putting it back flies there)
     var openedForDissect = false          // dissecting opened it (a super-shape / bare slab): putting it back closes it
@@ -60,18 +61,22 @@ extension AppModel {
 
     /// The island dissected now — the stage (the renderer recedes the rest) — or nil.
     var dissectedIsland: String? { focusPath.first.flatMap { $0.dissected ? $0.island : nil } }
+    /// The district that is the stage now — the deepest one dissected — or nil (the island is, or nothing is).
+    var stageDistrict: String? { focusPath.dropFirst().last(where: \.dissected)?.path }
     /// The island the build draws taken apart (Dissect ▸ Explode), or nil.
     var explodedIslandForBuild: String? { explodeDissection ? dissectedIsland : nil }
     /// The districts taken apart in turn, outermost first (each inside the one before).
     var explodeChainForBuild: [String] {
-        explodedIslandForBuild == nil ? [] : focusPath.dropFirst().filter(\.dissected).compactMap(\.path)
+        explodedIslandForBuild == nil ? [] : focusPath.dropFirst().filter(\.exploded).compactMap(\.path)
     }
+    /// Whether the stage — the dissected district, else the dissected island — is taken apart (the breadcrumb's Explode).
+    var explodeAtStage: Bool { focusPath.dropFirst().last(where: \.dissected)?.exploded ?? explodeDissection }
     /// Where the dissected island's districts are pickable as footprints: the island's own (`""`) while it is whole, a
     /// focused district's while that one is whole. Taken apart, the pieces' own plates pick instead.
     var districtPicksForBuild: (island: String, scope: String)? {
         guard let island = dissectedIsland, let last = focusPath.last else { return nil }
         if last.level == .island { return explodeDissection ? nil : (island, "") }
-        return last.dissected ? nil : (island, last.path ?? "")
+        return last.exploded ? nil : (island, last.path ?? "")
     }
 
     /// Focus a district of the dissected island — click a piece or a neighbourhood, `focus_district`: the camera fits
@@ -98,38 +103,76 @@ extension AppModel {
         return "focused \(name) (\(n.formatted()) files) on \(islandDisplayName(island)); step_out goes back"
     }
 
-    /// Dissect a district — double-click it, `focus_district(dissect: true)`: it is taken apart into its own folders, each
-    /// on its own plate (the island's districts are set apart too, if they weren't).
+    /// Dissect a district — double-click it, its menu's Dissect, Return, `focus_district(dissect: true)`: what dissecting an
+    /// island does, one level down (the user, 2026-12-10: "why we cannot dissect and explode even deeper?"). It becomes
+    /// the stage — the rest of the island folds away as the world did, and the camera fits it — standing on its own
+    /// piece (every level around it is set apart). `explode` takes it apart into its own folders, as the breadcrumb's
+    /// Explode does; inside it, the same again, as deep as there are folders.
     @discardableResult
-    func dissectDistrict(island: String, path: String) -> String {
+    func dissectDistrict(island: String, path: String, explode: Bool? = nil) -> String {
         focusDistrict(island: island, path: path)
-        let name = DissectLayout.name(ofPiece: path, folders: 0)
-        guard let i = focusPath.lastIndex(where: { $0.path == path }), !focusPath[i].dissected else { return "\(name) is apart" }
-        // Only what has folders of its own comes apart; say so rather than claim it did (and keep it whole).
-        let pieces = Set(DissectLayout.districts(of: districtFiles(island: island, path: path).map(\.path)).values)
-        guard pieces.count > 1 else {
-            let n = focusPath[i].summary?.files ?? 0
-            flashInfo("\(name) has no folders to take apart — its \(n.formatted()) files are all in it")
-            return "\(name) has no folders to take apart — its \(n.formatted()) files are all in it; focused it"
+        guard let i = focusPath.lastIndex(where: { $0.path == path }) else { return "\(path) is not on \(islandDisplayName(island))" }
+        let name = focusPath[i].name
+        if focusPath[i].dissected {
+            if let explode { return setExplodeAtStage(explode) }
+            return focusPath[i].exploded ? "\(name) is dissected, its folders apart" : "\(name) is dissected"
         }
+        let chainBefore = explodeChainForBuild
+        // On its own piece: the island and every district around it apart — each a stage one step out, so stepping out
+        // walks back through them, level by level.
+        explodeDissection = true
+        for j in 1..<i { focusPath[j].dissected = true; focusPath[j].exploded = true }
         focusPath[i].dissectPose = boardCamera?.currentPose
         focusPath[i].dissected = true
-        explodeDissection = true
+        var said = "dissected \(name) (\((focusPath[i].summary?.files ?? 0).formatted()) files) — the rest of "
+            + "\(islandDisplayName(island)) is off the stage"
+        if explode == true {
+            if districtHasFolders(island: island, path: path) { focusPath[i].exploded = true; said += ", its folders apart" }
+            else { said += "; it has no folders to take apart" }
+        }
+        sceneVersion += 1
+        frameDistrict(path, afterRebuild: chainBefore != explodeChainForBuild)
+        return said + "; step_out puts it back"
+    }
+
+    /// Explode at the stage — the breadcrumb's Explode / Apart, a district's menu, `focus_district(explode:)`: the dissected
+    /// district's folders apart, each on its own plate, or back together; the island's districts when the island is the
+    /// stage. Only what has folders comes apart: anything else says so rather than claim it did.
+    @discardableResult
+    func setExplodeAtStage(_ on: Bool) -> String {
+        guard let i = focusPath.indices.dropFirst().last(where: { focusPath[$0].dissected }), let path = focusPath[i].path else {
+            setExplodeDissection(on)
+            let name = dissectedIsland.map(islandDisplayName) ?? "the island"
+            return on ? "\(name) is dissected, its districts apart" : "\(name) is dissected, back together"
+        }
+        let name = focusPath[i].name
+        guard focusPath[i].exploded != on else { return on ? "\(name)'s folders are apart" : "\(name) is together" }
+        if on, !districtHasFolders(island: focusPath[i].island, path: path) {
+            let n = focusPath[i].summary?.files ?? 0
+            flashInfo("\(name) has no folders to take apart — its \(n.formatted()) files are all in it")
+            return "\(name) has no folders to take apart — its \(n.formatted()) files are all in it"
+        }
+        while focusPath.count > i + 1 { focusPath.removeLast() }   // what was focused inside it goes with its pieces
+        focusPath[i].exploded = on
         sceneVersion += 1
         frameDistrict(path, afterRebuild: true)
-        return "took \(focusPath[i].name) apart into its folders; step_out puts it back"
+        return on ? "took \(name) apart into its folders; step_out puts it back" : "put \(name)'s folders back together"
+    }
+
+    /// Whether a district has folders of its own to come apart into.
+    func districtHasFolders(island: String, path: String) -> Bool {
+        Set(DissectLayout.districts(of: districtFiles(island: island, path: path).map(\.path)).values).count > 1
     }
 
     /// Fly to fit a district: now, from the board on screen — or, when the rebuild under way moves it, once it lands.
+    /// All of it as drawn: taken apart, a district has no plate of its own — its pieces are it.
     private func frameDistrict(_ path: String, afterRebuild: Bool) {
         if afterRebuild { pendingDistrictFrame = path; return }
         pendingDistrictFrame = nil
-        guard let box = boardRenderProxy?.focusBox(forID: NodeID.dir(path)), let cam = boardCamera else {
+        guard let box = boardRenderProxy?.districtExtent(path), let cam = boardCamera else {
             pendingDistrictFrame = path; return
         }
-        let vs = boardView?.bounds.size
-        let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
-        let pose = cam.elementFramePose(boxMin: box.mn, boxMax: box.mx + SIMD3(0, 4, 0), aspect: aspect)
+        let pose = stageFitPose(boxMin: box.min, boxMax: box.max, camera: cam)
         cam.flyTo(target: pose.target, distance: pose.distance, duration: 0.55, now: CACurrentMediaTime())
     }
 
@@ -215,6 +258,7 @@ extension AppModel {
     private func undissectDistrict() {
         guard let i = focusPath.indices.last, focusPath[i].level == .district, focusPath[i].dissected else { return }
         focusPath[i].dissected = false
+        focusPath[i].exploded = false
         let pose = focusPath[i].dissectPose
         focusPath[i].dissectPose = nil
         sceneVersion += 1
@@ -236,10 +280,11 @@ extension AppModel {
         flyBack(to: pose)
     }
 
-    /// Return on the board: one level in — a focused island is dissected. false: nothing to go into (the key is free).
+    /// Return on the board: one level in — a focused island or district is dissected. false: nothing to go into (the key
+    /// is free).
     func stepIn() -> Bool {
-        guard let step = focusPath.last, step.level == .island, !step.dissected, basesMode else { return false }
-        dissectIsland(step.island)
+        guard let step = focusPath.last, !step.dissected, basesMode else { return false }
+        if step.level == .district, let p = step.path { dissectDistrict(island: step.island, path: p) } else { dissectIsland(step.island) }
         return true
     }
 
@@ -353,6 +398,7 @@ extension AppModel {
                 d["exploded"] = explodeDissection
                 if islandsBeingRead.contains(s.island) { d["reading"] = true }
             }
+            if s.dissected, s.level == .district { d["exploded"] = s.exploded }
             if let p = s.path, districtsBeingRead.contains(p) { d["reading"] = true }
             if let sum = s.summary {
                 d["files"] = sum.files; d["loc"] = sum.loc; d["landmarks"] = sum.landmarks; d["changed"] = sum.changed

@@ -35,7 +35,7 @@ extension AppModel {
             bounds.size.height = max(120, bar.minY - 6 - bounds.minY)
         }
         let chrome = [statusColumnFrame, boardKeyFrame, walkThroughBarFrame, minimapFrame, fitButtonFrame, blueprintDockFrame,
-                      bottomNoticesFrame]
+                      bottomNoticesFrame, focusBreadcrumbFrame]
             .compactMap(local).filter { $0.width > 1 && $0.height > 1 }.map { $0.insetBy(dx: -6, dy: -6) }
         return (size, bounds, chrome)
     }
@@ -131,6 +131,20 @@ extension AppModel {
         if Self.isBoxClipped(boxMin: box.min, boxMax: box.max, camera: cam, viewport: room.size, safe: safe) {
             fitWhatIsShown()
         }
+    }
+
+    /// The pose that fits a district on the stage: into the part of the board its controls leave free, from where the
+    /// camera looks now — as a dissected island is fitted. (An element's 60 % fit, centred in the view, left each level
+    /// of a drill-down small in the middle of the board, under the pills.)
+    func stageFitPose(boxMin: SIMD3<Float>, boxMax: SIMD3<Float>, camera cam: Camera) -> (target: SIMD3<Float>, distance: Float) {
+        let hi = boxMax + SIMD3(0, 4, 0)
+        if let room = boardRoom() {
+            return cam.fitPose(boxMin: boxMin, boxMax: hi, inside: Self.framingRect(room), viewport: room.size,
+                               azimuth: cam.azimuth, elevation: cam.elevation, margin: 0.9)
+        }
+        let vs = boardView?.bounds.size
+        let aspect: Float = (vs.map { $0.height > 1 ? Float($0.width / $0.height) : 1.45 }) ?? 1.45
+        return cam.elementFramePose(boxMin: boxMin, boxMax: hi, aspect: aspect)
     }
 
     /// Center & Fit (QA4-05): what is shown, framed in the part of the board its controls leave free, from the board's

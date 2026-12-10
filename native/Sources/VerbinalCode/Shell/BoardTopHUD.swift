@@ -19,6 +19,14 @@ struct BoardTopHUD: View {
     static let topInset: CGFloat = 8
     static let spacing: CGFloat = 6
 
+    /// Room for the breadcrumb (top left): deep in a drill-down it reaches toward the middle, and the column then starts
+    /// under it instead of over it (they overlapped from the third level down). Only the column's sideways extent is read
+    /// — moving it down never changes that — so this settles at once. All three frames are global.
+    static func clearance(breadcrumb: CGRect?, column: CGRect?, board: CGRect?) -> CGFloat {
+        guard let bc = breadcrumb, let col = column, let board, bc.maxX + 8 > col.minX, bc.minX < col.maxX + 8 else { return 0 }
+        return max(0, bc.maxY + spacing - (board.minY + topInset))
+    }
+
     var body: some View {
         VStack(spacing: Self.spacing) {
             BoardStatusPills(model: model)
@@ -34,7 +42,8 @@ struct BoardTopHUD: View {
             }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.statusColumnFrame = $0.height > 1 ? $0 : nil }
-        .padding(.top, Self.topInset)
+        .padding(.top, Self.topInset + Self.clearance(breadcrumb: model.focusBreadcrumbFrame, column: model.statusColumnFrame,
+                                                      board: model.liveBoardFrame))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.easeInOut(duration: 0.15), value: model.mcpInfo)
     }

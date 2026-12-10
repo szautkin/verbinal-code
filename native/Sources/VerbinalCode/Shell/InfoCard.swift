@@ -55,9 +55,9 @@ struct InfoCard: View {
     /// A district of a dissected island: its folder, its size, and what a click and a double-click do.
     static func forDistrict(path: String, files: Int, focused: Bool, dissected: Bool) -> InfoCard {
         let name = DissectLayout.name(ofPiece: path, folders: 0)
-        let hint = dissected ? "Its folders are apart · Esc puts them back"
-            : focused ? "Double-click to take it apart · Esc steps out"
-            : "Click to focus · double-click to take it apart"
+        let hint = dissected ? "On the stage · Explode takes it apart · Esc puts it back"
+            : focused ? "Double-click to dissect it · Esc steps out"
+            : "Click to focus · double-click to dissect it"
         let c = Glossary.districtColor(path)
         return InfoCard(icon: "folder", title: path.hasSuffix("·rest") ? name : path, tag: "DISTRICT",
                         tagColor: Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z)),

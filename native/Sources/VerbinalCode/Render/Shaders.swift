@@ -67,7 +67,12 @@ static inline float shadowFactorFast(float3 worldPos, float3 N, constant Uniform
 // of the step (flags bit 0x200). Meshes are unit, bottom-origin: their middle is (0, 0.5, 0). The same fold in every
 // pass, so a folded thing casts no shadow and leaves no depth. Dissect: every other island (bit 0x1000) folds the same
 // way, and once folded the cull drops it (`cull_instances`): the world is off the stage, not drawn grey behind it.
-static inline bool foldsAway(uint flags) { return (flags & 0x1200u) != 0u; }
+static inline bool foldsAway(uint flags) { return (flags & 0x3200u) != 0u; }
+// How far a folding thing has folded: a district stage's surroundings on their own ease (bit 0x2000, `u.spotlight.w` — a
+// stage one level down folds while the island's world stays folded), everything else on the spotlight's.
+static inline float foldAmount(uint flags, constant Uniforms& u) {
+    return (flags & 0x2000u) != 0u ? u.spotlight.w : ((flags & 0x1200u) != 0u ? u.spotlight.x : 0.0);
+}
 // Dissect: an instance on another island than the stage (`u.spotlight.z`, its index) is off the stage — it greys (0x100)
 // and folds (0x1000) on the spotlight's ease, and the cull drops it once folded. One uniform for the whole world: no
 // per-instance write when the stage changes (it was ~250k flag pokes on the main actor on Chromium). Island 0 = none.
@@ -76,8 +81,9 @@ static inline uint stageFlags(Instance inst, constant Uniforms& u) {
     return (stage != 0u && inst.island != 0u && inst.island != stage) ? (inst.flags | 0x1100u) : inst.flags;
 }
 static inline float3 folded(float3 p, uint flags, constant Uniforms& u) {
-    if (!foldsAway(flags) || u.spotlight.x <= 0.0) return p;
-    float s = max(1.0 - u.spotlight.x, 0.0);
+    float a = foldAmount(flags, u);
+    if (a <= 0.0) return p;
+    float s = max(1.0 - a, 0.0);
     return float3(0.0, 0.5, 0.0) + (p - float3(0.0, 0.5, 0.0)) * s;
 }
 
@@ -171,7 +177,7 @@ vertex VOut vspeck(uint vid [[vertex_id]],
     float3 ex = abs(m[0].xyz), ey = abs(m[1].xyz), ez = abs(m[2].xyz);
     float3 e = 0.5 * (ex + ey + ez);
     float rad = 0.5 * (length(m[0].xyz) + max(length(m[1].xyz), length(m[2].xyz))) * 0.5 * u.lod.x;
-    if (foldsAway(inst.flags) && u.spotlight.x > 0.0) rad *= max(1.0 - u.spotlight.x, 0.0);   // folds like its mesh
+    if (foldsAway(inst.flags)) rad *= max(1.0 - foldAmount(inst.flags, u), 0.0);   // folds like its mesh
     float3 right = normalize(float3(u.viewProj[0][0], u.viewProj[1][0], u.viewProj[2][0]));
     float3 up = normalize(float3(u.viewProj[0][1], u.viewProj[1][1], u.viewProj[2][1]));
     float2 k = float2((vid & 1u) != 0u ? 1.0 : -1.0, (vid & 2u) != 0u ? 1.0 : -1.0);
@@ -202,7 +208,7 @@ vertex VOut vspeck(uint vid [[vertex_id]],
 // detailed mesh (record 0), smaller → the plain box (record 1). A SIMD group reserves its slots with ONE atomic and
 // keeps its own order, so neighbouring glyphs (a file and its stripes) stay in emit order.
 struct CullView { float4 planes[6]; float4 wRow; float focalPx; float minPx; float lodPx; uint enabled; };
-struct CullParams { CullView views[3]; uint count; float yInflate; float speckPx; uint offStage; };
+struct CullParams { CullView views[3]; uint count; float yInflate; float speckPx; uint offStage; uint dropFolded; };
 static_assert(sizeof(CullParams) == \(MemoryLayout<GPUCullParams>.stride), "CullParams vs GPUCullParams layout drift");
 
 static inline bool inView(constant CullView& v, float3 c, float3 e, float r, thread float& px) {
@@ -224,7 +230,10 @@ kernel void cull_instances(device const Instance* insts [[buffer(0)]],
     bool want[6] = { false, false, false, false, false, false };
     // Off the stage (dissect) and folded all the way: in no list — no vertex, no shadow, no reflection. `offStage` is
     // the stage island's index once the fold is complete (0: draw everything).
-    if (i < p.count && !(p.offStage != 0u && insts[i].island != 0u && insts[i].island != p.offStage)) {
+    // The same for what has folded all the way on the stage itself: off a district stage (bit 0x1000 written: settled,
+    // folded with the world), and a step's far packages (0x200) once that fold is down (`dropFolded`).
+    bool gone = p.offStage != 0u && ((insts[i].island != 0u && insts[i].island != p.offStage) || (insts[i].flags & 0x1000u) != 0u);
+    if (i < p.count && !gone && !(p.dropFolded != 0u && (insts[i].flags & 0x200u) != 0u)) {
         float4x4 m = insts[i].model;
         float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;                      // unit mesh: x,z ∈ ±0.5, y ∈ [0, 1]
         float3 e = 0.5 * (abs(m[0].xyz) + abs(m[1].xyz) + abs(m[2].xyz));     // world half-extents of the rotated box

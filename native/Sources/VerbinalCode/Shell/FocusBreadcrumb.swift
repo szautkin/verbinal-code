@@ -48,16 +48,19 @@ struct FocusBreadcrumb: View {
                     ForEach(sum.landmarks, id: \.self) { path in
                         Button((path as NSString).lastPathComponent) { model.openNodeInCode(NodeID.file(path)) }
                             .buttonStyle(.plain).foregroundStyle(Color.cyan)
+                            .lineLimit(1).truncationMode(.middle)
                             .help("Open \(path) — one of its biggest files")
                             .pointable("board.breadcrumb.landmark")
                     }
                 }
             }
-            Text(step.dissected ? "Its folders are apart — Esc puts them back"
-                 : "Click a neighbourhood to go in · double-click to take it apart · Esc steps out")
+            Text(step.dissected && step.exploded ? "Its folders are apart — double-click one to go in · Esc puts it back"
+                 : step.dissected ? "On the stage — Explode takes it apart · Esc puts it back"
+                 : "Click a neighbourhood to go in · double-click to dissect it · Esc steps out")
                 .foregroundStyle(.white.opacity(0.45))
         }
         .font(.system(size: 11, design: .rounded))
+        .frame(maxWidth: Self.panelMaxWidth, alignment: .leading)   // long landmark names truncate, not widen it
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.12)))
@@ -69,11 +72,31 @@ struct FocusBreadcrumb: View {
         n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1_000_000) : n >= 10_000 ? String(format: "%.0fk", Double(n) / 1_000) : n.formatted()
     }
 
+    static let panelMaxWidth: CGFloat = 360
+    /// Past this many crumbs the middle folds into "…" (a menu of the levels it holds): the trail stays one short line
+    /// however deep the drill-down goes — the world and the island first, where you are last (NN/g: a breadcrumb shows
+    /// the way home; a long one truncates its middle, never its ends).
+    static let maxCrumbs = 7
+
+    /// The crumbs shown: all of them, or the first two, the fold, and the last four (`folded`: the indices in the fold).
+    static func shown(_ count: Int) -> (indices: [Int], folded: [Int]) {
+        guard count > maxCrumbs else { return (Array(0..<count), []) }
+        let tail = Array((count - 4)..<count)
+        return ([0, 1] + tail, Array(2..<(count - 4)))
+    }
+
     private var bar: some View {
         let crumbs = model.focusCrumbs
+        let (indices, folded) = Self.shown(crumbs.count)
         return HStack(spacing: 4) {
-                ForEach(Array(crumbs.enumerated()), id: \.offset) { i, crumb in
+                ForEach(indices, id: \.self) { i in
+                    let crumb = crumbs[i]
                     if i > 0 {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.45))
+                            .accessibilityHidden(true)
+                    }
+                    if !folded.isEmpty, i == indices[2] {   // the fold, before the tail
+                        foldMenu(folded, crumbs)
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.45))
                             .accessibilityHidden(true)
                     }
@@ -81,7 +104,7 @@ struct FocusBreadcrumb: View {
                         HStack(spacing: 4) {
                             switch crumb.kind {
                             case .world: Image(systemName: "globe")
-                            case .dissected: Image(systemName: "scissors").accessibilityLabel("taken apart")
+                            case .dissected: Image(systemName: "scissors").accessibilityLabel("dissected, on the stage")
                             case .district: Image(systemName: "folder")
                             case .island: EmptyView()
                             }
@@ -117,10 +140,11 @@ struct FocusBreadcrumb: View {
             .transition(.opacity)
     }
 
-    /// Explode: the dissected island's districts apart, each on its own plate — or back together. Lit while apart.
+    /// Explode: the stage's districts apart, each on its own plate — or back together; the stage is the dissected district,
+    /// else the island (the same control at every level). Lit while apart.
     private var explodeToggle: some View {
-        let on = model.explodeDissection
-        return Button { model.setExplodeDissection(!on) } label: {
+        let on = model.explodeAtStage
+        return Button { model.setExplodeAtStage(!on) } label: {
             Label(on ? "Apart" : "Explode", systemImage: on ? "square.grid.3x3.middle.filled" : "square.grid.3x3")
                 .labelStyle(.titleAndIcon)
                 .foregroundStyle(on ? Color.cyan : Color.white.opacity(0.85))
@@ -135,11 +159,28 @@ struct FocusBreadcrumb: View {
         .pointable("board.breadcrumb.explode")
     }
 
+    /// The folded middle of a deep trail: each level it holds, a click away — a district goes back to it as the stage
+    /// when it was (its scissors crumb follows it).
+    private func foldMenu(_ folded: [Int], _ crumbs: [FocusStep.Crumb]) -> some View {
+        Menu {
+            ForEach(folded.filter { !crumbs[$0].name.isEmpty && crumbs[$0].kind != .dissected }, id: \.self) { i in
+                let staged = i + 1 < crumbs.count && crumbs[i + 1].kind == .dissected
+                Button(crumbs[i].name + (staged ? " — on the stage" : "")) { model.goToCrumb(staged ? i + 1 : i) }
+            }
+        } label: {
+            Text("…").foregroundStyle(.white.opacity(0.85))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("The levels in between — go back to one")
+        .accessibilityLabel("More levels")
+        .pointable("board.breadcrumb.more")
+    }
+
     private func help(_ c: FocusStep.Crumb) -> String {
         switch c.kind {
         case .world: return "Back to the whole world"
         case .island: return "Back to the island, put together"
-        case .dissected: return "Back to it, taken apart"
+        case .dissected: return "Back to it, on the stage"
         case .district: return "Back to this district"
         }
     }

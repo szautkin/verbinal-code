@@ -40,13 +40,21 @@ enum BoardLabels {
     /// Island pills stay: they orient the person (the overlay draws those outside the step fainter).
     /// While an island is dissected, only its own names: its pill, and what lies over its footprint (its pieces too).
     /// …and inside a focused `district`, only the names in it (a district's, a file's), the island's pill above them.
-    static func onStage(_ anchors: [BoardLabelAnchor], island: String?, footprint: Rect?, district: String? = nil) -> [BoardLabelAnchor] {
+    /// `stageDistrict`: a district is the stage — only the names inside it stay (the island's pill, packages and channels
+    /// fold away with its plate).
+    static func onStage(_ anchors: [BoardLabelAnchor], island: String?, footprint: Rect?, district: String? = nil,
+                        stageDistrict: String? = nil) -> [BoardLabelAnchor] {
         guard let island else { return anchors }
         return anchors.filter { a in
             switch a.kind {
             case .container, .flow: return true
-            case .island: return (a.id.hasPrefix("island:") ? String(a.id.dropFirst(7)) : a.id) == island
+            case .island: return stageDistrict == nil && (a.id.hasPrefix("island:") ? String(a.id.dropFirst(7)) : a.id) == island
             default:
+                if let s = stageDistrict {
+                    if a.id.hasPrefix("dir:") { let p = a.id.dropFirst(4); if !(p == s || p.hasPrefix(s + "/")) { return false } }
+                    else if a.id.hasPrefix("file:") { if !a.id.dropFirst(5).hasPrefix(s + "/") { return false } }
+                    else { return false }
+                }
                 if let d = district {
                     if a.id.hasPrefix("dir:") { let p = a.id.dropFirst(4); return p == d || p.hasPrefix(d + "/") }
                     if a.id.hasPrefix("file:") { return a.id.dropFirst(5).hasPrefix(d + "/") }
