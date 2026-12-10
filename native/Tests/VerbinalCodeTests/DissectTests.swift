@@ -379,3 +379,61 @@ final class IslandsKeyTests: XCTestCase {
         XCTAssertTrue(m.worldAtlasForBuild.entries.allSatisfy { $0.id.contains("zone") }, "a new file list: a new atlas, never the old one")
     }
 }
+
+/// Leaving a stage, every way, leaves nothing open behind (the user, 2026-12-09: a click on the water brought the
+/// simplified world back with android_webview still in detail).
+@MainActor
+final class LeavingTheStageTests: XCTestCase {
+    private func onStage() -> (AppModel, String) {
+        let m = AppModel(defaults: ephemeralDefaults("leaving-stage-\(UUID().uuidString)"))
+        let paths = (0..<(AppModel.clusterAboveFiles + 400)).map { "d\($0 % 4)/sub\($0 % 7)/f\($0).swift" }
+        m.setRepo(RepoModel(root: "/virtual-leaving-stage", files: paths.map { FileEntry(path: $0, loc: 30, bytes: 900) }), watch: false)
+        m.setBasesMode(true)
+        m.renderDetail = .optimized
+        let id = m.basePartition.bases[0].id
+        _ = m.dissectIsland(id)
+        m.ungroupCluster(path: "\(id.dropFirst(5))/sub0", island: id)   // a shape opened in place, on the stage
+        return (m, id)
+    }
+
+    func testAClickOnTheWaterOnAStageOnlyDeselects() {
+        let (m, id) = onStage()
+        m.selection = [NodeID.file("d0/sub0/f0.swift")]
+        m.selectPicked(nil, additive: false)
+        XCTAssertEqual(m.dissectedIsland, id, "a stray click is not a way out")
+        XCTAssertTrue(m.selection.isEmpty)
+    }
+
+    func testAResetOnAStageKeepsIt() {
+        let (m, id) = onStage()
+        m.moveMode = true
+        m.clearAllInteraction()
+        XCTAssertEqual(m.dissectedIsland, id)
+        XCTAssertFalse(m.moveMode)
+    }
+
+    func testSteppingOutClosesWhatTheStageOpened() {
+        let (m, id) = onStage()
+        XCTAssertTrue(m.hasUngroupedClusters(inIsland: id))
+        _ = m.stepOut()
+        XCTAssertNil(m.dissectedIsland)
+        XCTAssertFalse(m.hasUngroupedClusters(inIsland: id), "no shape left open in detail among the simplified islands")
+    }
+
+    func testLeavingAtOnceClosesWhatTheStageOpened() {
+        let (m, id) = onStage()
+        m.leaveFocus()
+        XCTAssertTrue(m.focusPath.isEmpty)
+        XCTAssertFalse(m.hasUngroupedClusters(inIsland: id))
+        XCTAssertFalse(m.explodeDissection)
+    }
+
+    func testFocusingAnotherIslandTakesTheStageDown() {
+        let (m, id) = onStage()
+        let other = m.basePartition.bases.first { $0.id != id }!.id
+        m.focusIsland(other)
+        XCTAssertNil(m.dissectedIsland)
+        XCTAssertFalse(m.hasUngroupedClusters(inIsland: id), "the old stage closed behind the new focus")
+        XCTAssertEqual(m.focusPath.first?.island, other)
+    }
+}

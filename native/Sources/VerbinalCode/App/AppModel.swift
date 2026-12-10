@@ -701,7 +701,7 @@ final class AppModel: ObservableObject {
     func requestBoardRebuild() { sceneVersion += 1 }
 
     func clearAllInteraction() {
-        focusPath = []
+        if !onStage { leaveFocus() }   // a reset cancels modes and selection; a stage is left by stepping out
         selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil
         activePlateModule = nil
         moveMode = false; rotateMode = false; resizeMode = false
@@ -3738,7 +3738,7 @@ final class AppModel: ObservableObject {
         selection = []; selectedPath = nil; selectedFunction = nil; selectedFocusID = nil
         activePlateModule = nil; activeGroupID = nil
         functionsByFile = [:]; importsByFile = [:]; callEdges = []; externalRefs = []; contentsByFile = [:]
-        focusPath = []
+        leaveFocus()
         commits = []; clearCommitSelection(); collapsedBases = []; expandedBases = []; ungroupedClusters = []; analyzedClusterPrefixes = []; analyzedIslands = []; for t in islandAnalysisTasks.values { t.cancel() }; islandAnalysisTasks = [:]; islandsBeingRead = []; for t in districtAnalysisTasks.values { t.cancel() }; districtAnalysisTasks = [:]; districtsBeingRead = []; readDistricts = []; streamingSelection = nil; islandClusterCache.removeAll(); islandClusterCachePartition = nil; userExplicitBlueprintLayer = false; repoTotalFiles = 0   // history + collapse state belong to the CLOSED repo
         skeleton = nil
         leaveAllIslands()
@@ -4434,7 +4434,9 @@ final class AppModel: ObservableObject {
     func selectPicked(_ target: HoverTarget?, additive: Bool) {
         guard let target else {
             if !additive {
-                focusPath = []   // clicking the water leaves any focus: back to the world, where you are
+                // The water leaves a focus — but on a stage it only deselects (`onStage`); a double-click on the water
+                // steps out. Leaving always puts a dissected island back together (`leaveFocus`).
+                if !onStage { leaveFocus() }
                 selection = []; selectedFunction = nil; selectedPath = nil; selectedFocusID = nil; activePlateModule = nil
                 moveMode = false; rotateMode = false; resizeMode = false   // clicking empty water cancels tool modes too — no stuck/invisible mode
             }

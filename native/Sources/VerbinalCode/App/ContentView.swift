@@ -90,6 +90,11 @@ struct ContentView: View {
                                       }
                                       return
                                   }
+                                  // Double-click the water: one level out (a single click there only deselects on a stage).
+                                  if clicks >= 2, target == nil {
+                                      if !model.focusPath.isEmpty || model.pendingDissect != nil { _ = model.stepOut() }
+                                      return
+                                  }
                                   // Double-click an island: dissect it — it becomes the stage (D5). A blueprint part keeps its own.
                                   if clicks >= 2, case .base(let id)? = target, BlueprintProjection.nodeID(ofSlab: id) == nil,
                                      model.basesMode {

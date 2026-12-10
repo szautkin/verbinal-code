@@ -42,6 +42,10 @@ extension AppModel {
     /// lit), not its files: selecting 254,893 files to say "this one" painted the island over (D4) — "Show files" in its
     /// card, ⇧-click, or `focus_base(files: true)` select them when that is what's wanted.
     func focusIsland(_ id: String) {
+        // Another island's stage is taken down first — never left opened in detail behind the new focus (a connection
+        // row, the Bases panel or `focus_base` while dissected replaced the path and kept the old island open).
+        if dissectedIsland != id { takeDownStage() }
+        if let p = pendingDissect, p.island != id { cancelPendingDissect() }
         let pose = boardCamera?.currentPose
         let worldPose = focusPath.first?.returnPose ?? pose   // focusing a neighbour keeps the way back to the world
         focusPlate(id, fit: true)
@@ -223,8 +227,7 @@ extension AppModel {
         guard var step = focusPath.first, step.dissected else { return }
         while focusPath.count > 1 { focusPath.removeLast() }
         step.dissected = false
-        explodeDissection = false
-        if step.openedForDissect { closeIslandAfterDissect(step.island) }
+        closeStage(step)
         step.openedForDissect = false
         let pose = step.dissectPose
         step.dissectPose = nil
@@ -263,8 +266,7 @@ extension AppModel {
     @discardableResult
     func stepOut() -> String {
         if let p = pendingDissect {   // still reading: stepping out calls the dissect off (the read itself is kept)
-            pendingDissect = nil
-            if buildProgress?.phase == .islandRead { buildProgress = nil }
+            cancelPendingDissect()
             return "stopped opening \(islandDisplayName(p.island))"
         }
         if let last = focusPath.last, last.dissected {
@@ -294,6 +296,44 @@ extension AppModel {
 
     /// Step out all the way to the world.
     func stepOutToWorld() { while !focusPath.isEmpty { stepOut() } }
+
+    /// Leave every level at once, back to the world — putting a dissected island back together on the way (closing what
+    /// its dissect opened). Every reset goes through here: one that set the path to `[]` left the island opened in detail
+    /// among the simplified world (the user, 2026-12-09, after a click on the water).
+    func leaveFocus() {
+        cancelPendingDissect()
+        guard !focusPath.isEmpty else { return }
+        takeDownStage()
+        focusPath = []
+    }
+
+    /// Whether a stage is up, or on its way (being read): the water and a reset then deselect and cancel modes only —
+    /// leaving it is the breadcrumb, Esc, a double-click on the water, or step out (NN/g: a clearly marked exit; a stray
+    /// click is a slip, and must not throw away the stage).
+    var onStage: Bool { dissectedIsland != nil || pendingDissect != nil }
+
+    /// Put the dissected island back together where the camera is (a new focus, or leaving, frames for itself).
+    private func takeDownStage() {
+        guard let step = focusPath.first, step.dissected else { return }
+        closeStage(step)
+        focusPath[0].dissected = false; focusPath[0].openedForDissect = false; focusPath[0].dissectPose = nil
+        sceneVersion += 1
+    }
+
+    /// What an island leaves behind when it stops being the stage: nothing open. Its pieces go back together, what its
+    /// dissect opened closes — and, in the simplified world, every shape opened in place on the stage closes too
+    /// (the user, 2026-12-09: android_webview stayed in detail among the simplified islands).
+    private func closeStage(_ step: FocusStep) {
+        explodeDissection = false
+        if step.openedForDissect { closeIslandAfterDissect(step.island) }
+        if worldIsSimplified, hasUngroupedClusters(inIsland: step.island) { regroupAllClusters(inIsland: step.island) }
+    }
+
+    private func cancelPendingDissect() {
+        guard pendingDissect != nil else { return }
+        pendingDissect = nil
+        if buildProgress?.phase == .islandRead { buildProgress = nil }
+    }
 
     /// Esc on the board: a tool mode or a gesture in progress is cancelled first, as always; otherwise a focus steps out
     /// one level; at the world it clears the selection.
