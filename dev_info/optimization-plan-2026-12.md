@@ -293,6 +293,25 @@ Next found: whole-Chromium listing is now 4.4 s of `lstat` over 507k files. Git'
 
 **Left:** F (C/C++… functions) → D (per-island scene chunks) → E (`@Observable`, interned ids) → G (budgets as gates) → A4 (idle animation, last).
 
+### Rules added by the user (2026-12-09 evening) — standing, for every phase
+1. **Detail only on the stage.**
+   - "We should not have detailed / exploded slab with simplified… remove simplified ones, offload, focus on the selected one."
+   - In the simplified world, going into an island (opening it, opening one of its shapes) dissects it. Streaming freezes while a stage is up.
+   - Commit `4539a6e`.
+2. **Topology set in stone.**
+   - "The same repo… with default settings should draw/render the same topology… no randomness."
+   - `TopologyIsSetInStoneTests` pins the map of a fixed repository; every run is a fresh process with a fresh hash seed.
+   - `qa_test/topology_stability.sh <repo> [6000|all] [runs]` fingerprints a real repo in several processes.
+   - Checked: verbinal-code and Chromium-6000 are byte-identical across 3 processes, and verbinal-code across two clones at different paths.
+3. **Heavy analysis first, then draw once.**
+   - "Do not render at the same time, show loading state, analysis state and when it's ready render."
+   - Dissecting an unread island reads it first, in slices through the store, with "Reading <island> · N%" in the bar and "reading…" in the breadcrumb. The stage opens when the read lands: one rebuild. Stepping out calls it off.
+4. **Test like the person uses it.**
+   - "You do not run tests with show all files… zoom in/out, pan, drag… explode, drag, move, pan and zoom; repeat; be brutal."
+   - The brutal pass (scratchpad `brutal.py`, to move into `qa_test/`) runs on all of Chromium, in both modes: focus → dissect → zoom → pan → orbit → explode → move → un-explode → step out, on several islands, repeated.
+   - At every step it records the drawn count, a concurrent main-thread ping and a capture.
+   - It can't fake a live mouse drag (no synthesized input): `move_plate` covers the move and the rebuild, not the drag preview.
+
 ## Appendix — how it was measured
 - `native/Tests/VerbinalCodeTests/OpenPipelineProbeTests.swift`:
   `VERBINAL_SCALE_REPO=<repo> [VERBINAL_SCALE_CAP=6000|all] swift test -c release --filter OpenPipelineProbeTests`

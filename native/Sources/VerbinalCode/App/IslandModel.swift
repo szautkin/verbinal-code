@@ -50,35 +50,49 @@ extension AppModel {
         return r
     }
 
-    /// Every island's geometry now — memoized per board version. It comes from the board the viewport built for this
-    /// version when there is one (built off the main actor anyway); only without it is a board built here — and never on
-    /// a huge repository, where that second whole-repo build cost seconds of main actor per scene change: there the last
-    /// drawn board's islands answer until the current one lands.
+    /// Every island's geometry now. It comes from the board the viewport drew (built off the main actor anyway) — and,
+    /// in a streamed world, from the world's atlas for the islands that board left out (every island's place, O(islands)).
+    /// Only a small repository with no drawn board yet builds one here: on a huge or streamed world that whole-repo build
+    /// cost 1–3 s of main actor on EVERY dissect, explode and move while the island card was open (all of Chromium,
+    /// Optimized — the brutal pass, 2026-12-09). Memoized per board version once the drawn board is the current one;
+    /// until it lands, the last drawn board's islands answer (cheap, not memoized, so the landed board is picked up).
     func islandGeometry() -> [String: IslandGeometry] {
-        islandGeometryMemo.value(at: sceneVersion) {
-            let bounds: [String: Rect], centers: [String: SIMD3<Float>]
-            if let g = drawnBoardGeometry, streamingSelection == nil,   // a streamed board leaves far islands out
-               g.version == sceneVersion || (displayRepo?.files.count ?? 0) > Self.asyncLayoutAboveFiles {
-                (bounds, centers) = (g.bounds, g.centers)
-            } else {
-                guard let r = geometryBuildRequest() else { return [:] }
-                let board = BoardScene.build(r)
-                (bounds, centers) = (board.plateBounds, board.plateCenters)
+        let streamed = streamingSelection != nil
+        let big = (displayRepo?.files.count ?? 0) > Self.asyncLayoutAboveFiles
+        if let g = drawnBoardGeometry, g.version == sceneVersion || streamed || big {
+            if g.version == sceneVersion {
+                return islandGeometryMemo.value(at: sceneVersion) { islandGeometry(bounds: g.bounds, centers: g.centers, atlas: streamed) }
             }
-            var out: [String: IslandGeometry] = [:]
-            for (key, b) in bounds {
-                let c = centers[key] ?? SIMD3(b.centerX, 0, b.centerZ)
-                out[key] = IslandGeometry(center: SIMD3(c.x, islandLift(key), c.z), minX: b.x, maxX: b.x + b.w, minZ: b.z, maxZ: b.z + b.d)
-            }
-            // A slab sits at its zone's centre exactly (its plate's bounds are its files').
-            for (key, zone) in slabZonesForBuild {
-                var g = out[key] ?? IslandGeometry(center: .zero, minX: zone.center.x - zone.radius, maxX: zone.center.x + zone.radius,
-                                                    minZ: zone.center.y - zone.radius, maxZ: zone.center.y + zone.radius)
-                g.center = SIMD3(zone.center.x, islandLift(key), zone.center.y)
-                out[key] = g
-            }
-            return out
+            return islandGeometry(bounds: g.bounds, centers: g.centers, atlas: streamed)
         }
+        if streamed || big { return islandGeometry(bounds: [:], centers: [:], atlas: streamed) }   // nothing drawn yet
+        return islandGeometryMemo.value(at: sceneVersion) {
+            guard let r = geometryBuildRequest() else { return [:] }
+            let board = BoardScene.build(r)
+            return islandGeometry(bounds: board.plateBounds, centers: board.plateCenters, atlas: false)
+        }
+    }
+
+    private func islandGeometry(bounds drawn: [String: Rect], centers drawnCenters: [String: SIMD3<Float>], atlas: Bool) -> [String: IslandGeometry] {
+        var bounds = drawn, centers = drawnCenters
+        if atlas {   // the islands a streamed board left out, where the streamed world puts them
+            for e in worldAtlasForBuild.entries where bounds[e.id] == nil {
+                bounds[e.id] = e.rect; centers[e.id] = SIMD3(e.center.x, 0, e.center.y)
+            }
+        }
+        var out: [String: IslandGeometry] = [:]
+        for (key, b) in bounds {
+            let c = centers[key] ?? SIMD3(b.centerX, 0, b.centerZ)
+            out[key] = IslandGeometry(center: SIMD3(c.x, islandLift(key), c.z), minX: b.x, maxX: b.x + b.w, minZ: b.z, maxZ: b.z + b.d)
+        }
+        // A slab sits at its zone's centre exactly (its plate's bounds are its files').
+        for (key, zone) in slabZonesForBuild {
+            var g = out[key] ?? IslandGeometry(center: .zero, minX: zone.center.x - zone.radius, maxX: zone.center.x + zone.radius,
+                                                minZ: zone.center.y - zone.radius, maxZ: zone.center.y + zone.radius)
+            g.center = SIMD3(zone.center.x, islandLift(key), zone.center.y)
+            out[key] = g
+        }
+        return out
     }
 
     /// An island's own lift above the water (its height).

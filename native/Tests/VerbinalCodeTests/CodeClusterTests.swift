@@ -150,7 +150,7 @@ final class CodeClusterTests: XCTestCase {
     }
 
     @MainActor
-    func testAppModelClusterUngroupRegroupAndFederationLazyAnalysis() {
+    func testAppModelClusterUngroupRegroupAndFederationLazyAnalysis() async throws {
         let m = AppModel(defaults: ephemeralDefaults("clusters-appmodel"))
         m.renderDetail = .optimized   // this test is about the Optimized path: folders as shapes, streaming
         let n = AppModel.aggregateAboveFiles + 10
@@ -170,6 +170,9 @@ final class CodeClusterTests: XCTestCase {
         // Double-clicking a cluster in the simplified world goes INTO its island: the island is the stage, whole and in
         // detail, the rest of the world gone — never one shape opened in place among simplified islands.
         m.openInCode(.cluster(island: "base:d0", path: "d0/s0", fileCount: 100, loc: 4000, role: "Core", canSubdivide: false))
+        // Nobody has read d0 yet: it is read first, and the stage opens when it is — drawn once.
+        XCTAssertEqual(m.pendingDissect?.island, "base:d0")
+        for _ in 0..<400 where m.dissectedIsland == nil { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(m.dissectedIsland, "base:d0")
         XCTAssertTrue(m.ungroupedClusters.isEmpty)
         // On the stage, a shape still opens and closes in place.

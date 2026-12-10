@@ -172,6 +172,14 @@ extension AppModel {
     @discardableResult
     func dissectIsland(_ id: String, explode: Bool? = nil) -> String {
         if focusPath.first?.island != id { focusIsland(id) }
+        // An island whose files aren't read yet is READ FIRST, with its progress on screen, and opens as the stage when
+        // it is ready — drawn once, not half-drawn then redrawn while the analysis runs (the user, 2026-12-09).
+        if needsReadBeforeStage(id) {
+            pendingDissect = (id, explode)
+            enterIsland(id)
+            let n = onBoardIslandFileCounts[id] ?? 0
+            return "reading \(islandDisplayName(id)) (\(n.formatted()) files) — it opens when it is read; step_out cancels"
+        }
         while focusPath.count > 1 { focusPath.removeLast() }   // from a district: the island is the stage again
         let name = islandDisplayName(id)
         if focusPath[0].dissected {
@@ -189,6 +197,14 @@ extension AppModel {
         if islandsBeingRead.contains(id) { said += " — reading its files" }
         if explodeDissection { said += ", its districts apart" }
         return said + "; step_out puts it back together"
+    }
+
+    /// Whether `id` must be read before it can be the stage: a federation's island nobody has read, small enough to read
+    /// whole (a bigger one opens straight away — its districts are read when focused).
+    func needsReadBeforeStage(_ id: String) -> Bool {
+        guard usesStructuralPartition, callGraphOff, !analyzedIslands.contains(id) else { return false }
+        let n = onBoardIslandFileCounts[id] ?? 0
+        return n > 0 && !Analyzer.skipsCallGraph(fileCount: n, limit: callGraphFileLimit)
     }
 
     /// Put the dissected district at the end of the path back together (it stays focused).
@@ -246,6 +262,11 @@ extension AppModel {
     /// the world from an island — the camera flies to where that level was entered. Returns what happened, in words.
     @discardableResult
     func stepOut() -> String {
+        if let p = pendingDissect {   // still reading: stepping out calls the dissect off (the read itself is kept)
+            pendingDissect = nil
+            if buildProgress?.phase == .islandRead { buildProgress = nil }
+            return "stopped opening \(islandDisplayName(p.island))"
+        }
         if let last = focusPath.last, last.dissected {
             if last.level == .district { undissectDistrict() } else { undissect() }
             return "put \(last.name) back together"

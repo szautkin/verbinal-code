@@ -5,6 +5,7 @@
 // Copyright (C) 2025-2026 Serhii Zautkin
 
 import XCTest
+import TestSupport
 import Metal
 import simd
 @testable import VerbinalCode
@@ -290,5 +291,62 @@ final class DetailOnlyOnTheStageTests: XCTestCase {
         let before = m.sceneVersion
         m.updateStreamingWindow(focusXZ: SIMD2(500, 500), cameraDistance: 30)
         XCTAssertEqual(m.sceneVersion, before, "panning round the stage rebuilds nothing off it")
+    }
+}
+
+/// Heavy analysis first, then the drawing (the user, 2026-12-09: "do not render at the same time, show loading state,
+/// analysis state and when its ready render"): dissecting an island nobody has read reads it with its progress on
+/// screen, and opens the stage only when the read is done.
+@MainActor
+final class ReadThenStageTests: XCTestCase {
+    private func federation() -> (AppModel, String) {
+        let m = AppModel(defaults: ephemeralDefaults("read-then-stage-\(UUID().uuidString)"), autoLoadOnInit: false, liveWatcher: false)
+        let n = AppModel.aggregateAboveFiles + 400
+        m.setRepo(RepoModel(root: "/virtual-read-then-stage", files: (0..<n).map { FileEntry(path: "area\($0 % 6)/s\($0 % 9)/f\($0).py", loc: 20, bytes: 400) }),
+                  watch: false)
+        m.setBasesMode(true)
+        return (m, m.basePartition.bases.first { $0.id.contains("area1") }?.id ?? m.basePartition.bases[0].id)
+    }
+
+    func testAnUnreadIslandIsReadFirstThenOpensAsTheStage() async throws {
+        let (m, id) = federation()
+        XCTAssertTrue(m.needsReadBeforeStage(id))
+        let said = m.dissectIsland(id)
+        XCTAssertTrue(said.hasPrefix("reading"), said)
+        XCTAssertNil(m.dissectedIsland, "nothing is drawn of it until it is read")
+        XCTAssertEqual(m.pendingDissect?.island, id)
+        for _ in 0..<400 where m.dissectedIsland == nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(m.dissectedIsland, id, "read: the stage opens, once")
+        XCTAssertNil(m.pendingDissect)
+        XCTAssertNotEqual(m.buildProgress?.phase, .islandRead, "the reading bar is gone when the stage is up")
+    }
+
+    /// An open draws once: the board waits for the analysis, and is released when it lands — or by a newer load, so a
+    /// superseded analysis can never leave it waiting.
+    func testAnOpenDrawsOnceWhenItsAnalysisIsIn() async throws {
+        let root = try TempDir.make("verbinal-draw-once-")
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: root) }
+        for i in 0..<12 { try "func f\(i)() { f\((i + 1) % 12)() }\n".write(toFile: "\(root)/f\(i).swift", atomically: true, encoding: .utf8) }
+        let files = (0..<12).compactMap { RepoLoader.statFile(root: root, path: "f\($0).swift") }
+        let m = AppModel(defaults: ephemeralDefaults("draw-once-\(UUID().uuidString)"), autoLoadOnInit: false, liveWatcher: false)
+        m.setRepo(RepoModel(root: root, files: files), watch: false)
+        XCTAssertTrue(m.boardWaitsForAnalysis, "nothing drawn while the analysis runs")
+        for _ in 0..<400 where m.boardWaitsForAnalysis { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(m.boardWaitsForAnalysis)
+        XCTAssertFalse(m.functionsByFile.isEmpty, "released with the analysis in: the board is drawn once, whole")
+
+        m.setRepo(RepoModel(root: root, files: files), watch: false)
+        XCTAssertTrue(m.boardWaitsForAnalysis)
+        m.setRepo(RepoModel(root: root, files: Array(files.prefix(3))), watch: false)   // a newer load supersedes it
+        for _ in 0..<400 where m.boardWaitsForAnalysis { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(m.boardWaitsForAnalysis, "the newer load's analysis lands; nothing waits forever")
+    }
+
+    func testSteppingOutWhileReadingCallsTheDissectOff() async throws {
+        let (m, id) = federation()
+        _ = m.dissectIsland(id)
+        XCTAssertEqual(m.stepOut().hasPrefix("stopped opening"), true)
+        for _ in 0..<200 where m.islandsBeingRead.contains(id) { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertNil(m.dissectedIsland, "called off: the read lands, nothing opens")
     }
 }

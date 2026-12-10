@@ -640,6 +640,7 @@ struct ContentView: View {
     }
 
     private func progressLabel(_ bp: AppModel.BuildProgress) -> String {
+        if let subject = bp.subject { return "\(bp.phase.rawValue) \(subject) · \(Int((bp.fraction * 100).rounded()))%" }
         if bp.isIndeterminate { return "\(bp.phase.rawValue)…" }
         // One monotonic percent across every phase — legible and always climbing, so no phase ever
         // looks "stuck" (the count denominators differ per phase, but the global fraction doesn't).

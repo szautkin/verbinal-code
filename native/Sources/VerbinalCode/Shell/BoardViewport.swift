@@ -1557,6 +1557,17 @@ struct BoardViewport: NSViewRepresentable {
             applyBuiltBoard(sk.board, islandInfo: Self.previewPillInfo(sk), to: coord)
             return
         }
+        // A load draws once, when its analysis is in: until then the progress shows over what is on screen — this repo's
+        // last board (a reload) or its Tier 0 preview; another repo's board is cleared (it is not this one's).
+        if AppModel.shared.boardWaitsForAnalysis {
+            if let shown = coord.appliedRepoRoot, shown != repo?.root, !shown.hasPrefix("tier0:") {
+                let reveal = AppModel.shared.animateNextReveal
+                applyBuiltBoard(.empty, to: coord)
+                AppModel.shared.animateNextReveal = reveal   // the real board still rises in
+                coord.appliedRepoRoot = nil                   // …and is framed when it lands
+            }
+            return
+        }
         if coord.buildingVersion == v { return }   // a build for this version is already in flight
         let platesOn = AppModel.shared.platesEnabled || AppModel.shared.galaxyMode || AppModel.shared.basesMode
         guard let repo = repo else {                // empty board — no heavy build, apply straight away

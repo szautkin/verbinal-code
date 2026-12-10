@@ -295,8 +295,12 @@ final class AppModel: ObservableObject {
             // bar sat at "Reading repository, 506,924 of 506,924" for the 5 s of layout and said nothing for the build.
             case laying    = "Laying out files"
             case building  = "Building the city"
+            /// An island read on demand before it opens (dissect waits for it: drawn once, when it is ready).
+            case islandRead = "Reading"
         }
         var phase: Phase
+        /// What is being read, said with the phase ("Reading printing · 40%").
+        var subject: String? = nil
         var done: Int = 0
         var total: Int = 0
         /// This run skips the call graph (the scale gate in `Analyzer.run`). The linking band is then handed
@@ -317,6 +321,7 @@ final class AppModel: ObservableObject {
             case .linking:   return (0.80, 0.97)
             case .composing: return (0.97, 1.00)
             case .laying:    return (0.06, 0.80)
+            case .islandRead: return (0.00, 1.00)
             case .building:  return (0.80, 0.98)
             }
         }
@@ -2396,6 +2401,12 @@ final class AppModel: ObservableObject {
     // real board. Nothing else reads the preview: it is a picture of what is coming, not a repo.
     @Published private(set) var skeleton: RepoSkeleton?
 
+    /// A load draws ONCE, when its analysis is in (the user, 2026-12-09: "do not render at the same time, show loading
+    /// state, analysis state and when its ready render"). The load whose board waits; it is that load's only while it is
+    /// the current one (`loadGen`), so a newer load or a close can never leave the board waiting.
+    @Published private(set) var boardWaitsForLoad: Int?
+    var boardWaitsForAnalysis: Bool { boardWaitsForLoad == loadGen }
+
     /// Show a load's Tier 0 preview — unless a newer load already superseded it.
     func showSkeleton(_ sk: RepoSkeleton, gen: Int) {
         guard gen == loadGen else { return }
@@ -2523,6 +2534,15 @@ final class AppModel: ObservableObject {
 
     /// Islands of a federation whose files were parsed on demand (`analyze` skips a federation's eager whole-repo parse).
     private(set) var analyzedIslands: Set<String> = []
+    /// A dissect waiting for its island's files to be read: it opens the stage when the read lands (`finishPendingDissect`).
+    @Published var pendingDissect: (island: String, explode: Bool?)?
+    /// The read landed (or was not needed): open the stage it was waiting for — once, with everything ready.
+    private func finishPendingDissect(_ id: String) {
+        if buildProgress?.phase == .islandRead { buildProgress = nil }
+        guard let p = pendingDissect, p.island == id else { return }
+        pendingDissect = nil
+        _ = dissectIsland(id, explode: p.explode)
+    }
     private var islandAnalysisTasks: [String: Task<Void, Never>] = [:]
     /// Islands whose files are being parsed right now (the Bases panel and MCP can say "reading…").
     @Published private(set) var islandsBeingRead: Set<String> = []
@@ -2554,10 +2574,21 @@ final class AppModel: ObservableObject {
                     m.islandsBeingRead.remove(id)
                     guard gen == m.loadGen else { return }
                     m.analyzedIslands.insert(id); m.buildIslandGraph(id, knownFiles: members)
+                    m.finishPendingDissect(id)
                 }
                 return
             }
-            let parsed = Self.parseOnDemand(files, root: root, store: store)
+            // Read in slices through the store, its progress on screen ("Reading printing · 40%") — nothing is drawn of
+            // the island until it is all read (a dissect waits for it).
+            let name = await MainActor.run { model?.islandDisplayName(id) ?? id }
+            guard let made = await FileRecords.make(files, root: root, store: store, progress: { done, of, kept in
+                await MainActor.run {
+                    guard let m = model, m.pendingDissect?.island == id || m.buildProgress == nil || m.buildProgress?.phase == .islandRead
+                    else { return }
+                    m.buildProgress = BuildProgress(phase: .islandRead, subject: name, done: kept + done, total: max(1, kept + of))
+                }
+            }) else { return }
+            let parsed = Self.onDemandParse(made)
             if Task.isCancelled { return }
             await MainActor.run {
                 guard let m = model else { return }
@@ -2570,6 +2601,7 @@ final class AppModel: ObservableObject {
                 if !parsed.refs.isEmpty { m.externalRefs.append(contentsOf: parsed.refs) }
                 m.sceneVersion += 1
                 if m.enteredIslands.contains(id) { m.buildIslandGraph(id, knownFiles: members) }
+                m.finishPendingDissect(id)   // the read and the stage land in the same rebuild
             }
         }
     }
@@ -2594,9 +2626,17 @@ final class AppModel: ObservableObject {
         // changed the analysis meanwhile, else merged the ordinary way.
         let before = (fns: functionsByFile, edges: callEdges, refs: externalRefs, version: analysisVersion)
         districtsBeingRead.insert(path)
+        let name = (path as NSString).lastPathComponent
         districtAnalysisTasks[path] = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self
-            let parsed = Self.parseOnDemand(files, root: root, store: store)
+            // Read with its progress on screen ("Reading renderer · 40%"); the stage is redrawn once, when it is all in.
+            guard let made = await FileRecords.make(files, root: root, store: store, progress: { done, of, kept in
+                await MainActor.run {
+                    guard let m = model, m.buildProgress == nil || m.buildProgress?.phase == .islandRead else { return }
+                    m.buildProgress = BuildProgress(phase: .islandRead, subject: name, done: kept + done, total: max(1, kept + of))
+                }
+            }) else { return }
+            let parsed = Self.onDemandParse(made)
             if Task.isCancelled { return }
             let fns = before.fns.merging(parsed.functions) { _, new in new }
             let refs = before.refs + parsed.refs
@@ -2607,6 +2647,7 @@ final class AppModel: ObservableObject {
                 guard let m = model else { return }
                 m.districtAnalysisTasks[path] = nil
                 m.districtsBeingRead.remove(path)
+                if m.buildProgress?.phase == .islandRead, m.pendingDissect == nil { m.buildProgress = nil }
                 guard gen == m.loadGen else { return }
                 if let classes, m.analysisVersion == before.version {
                     m.functionsByFile = fns
@@ -2637,7 +2678,9 @@ final class AppModel: ObservableObject {
     /// One on-demand read (an island, a district): its files' records from the analysis store where they are current,
     /// the rest read and kept — entering third_party again parses nothing (optimization plan B2).
     nonisolated static func parseOnDemand(_ files: [FileEntry], root: String, store: AnalysisStore? = nil) -> OnDemandParse {
-        let made = FileRecords.makeNow(files, root: root, store: store)
+        onDemandParse(FileRecords.makeNow(files, root: root, store: store))
+    }
+    nonisolated static func onDemandParse(_ made: FileRecords.Result) -> OnDemandParse {
         var out = OnDemandParse()
         for (p, rec) in made.records {
             if !rec.functions.isEmpty { out.functions[p] = rec.functions; out.calls[p] = rec.calls }
@@ -4185,13 +4228,12 @@ final class AppModel: ObservableObject {
             // Manual per-plate moves (user drag / move_plate) layered on top of the auto layout. The plate KEY
             // is the base/slab id in archipelago mode (so move_plate repositions a base OR a user slab island),
             // else the top-level module (plates/galaxy).
-            if (galaxyMode || platesEnabled || basesMode), !overlay.plateOffsets.isEmpty, let dr = displayRepo {
-                let eff = basesMode ? effectivePartition.keyByFile : [:]
-                for f in dr.files {
-                    let key = eff[f.path] ?? ParadigmClassifier.module(of: f.path)
-                    if let po = overlay.plateOffsets[key] {
-                        offs[f.path, default: .zero] += SIMD2<Float>(po.x, po.z)
-                    }
+            // Only the moved plates' files are visited (`filesByPlate`): walking all 507k of Chromium's on every move
+            // was 130 ms of main actor, twice (here and the elevations) — the brutal pass, 2026-12-09. Same sums.
+            if (galaxyMode || platesEnabled || basesMode), !overlay.plateOffsets.isEmpty {
+                let byPlate = filesByPlate()
+                for (key, po) in overlay.plateOffsets.sorted(by: { $0.key < $1.key }) {
+                    for path in byPlate[key] ?? [] { offs[path, default: .zero] += SIMD2<Float>(po.x, po.z) }
                 }
             }
             return offs
@@ -4199,6 +4241,23 @@ final class AppModel: ObservableObject {
     }
 
     private var elevationMemo = KeyedMemo<FileOffsetsKey, [String: Float]>()
+
+    /// Every shown file under the key its plate is moved by (`overlay.plateOffsets`): its island in island mode, else its
+    /// top-level module — the same key the per-file walk used. Built once per file list and partition, so a move visits
+    /// only the moved plate's files.
+    private func filesByPlate() -> [String: [String]] {
+        // Keyed exactly as `effectivePartition` is memoized (code mode: no blueprint slabs; otherwise with them).
+        let partition = basesMode ? partitionKey(includeBlueprintSlabs: !isPureCodeMode) : nil
+        return filesByPlateMemo.value(for: FilesByPlateKey(inputs: layoutInputs, partition: partition)) {
+            guard let dr = displayRepo else { return [:] }
+            let eff = basesMode ? effectivePartition.keyByFile : [:]
+            var out: [String: [String]] = [:]
+            for f in dr.files { out[eff[f.path] ?? ParadigmClassifier.module(of: f.path), default: []].append(f.path) }
+            return out
+        }
+    }
+    private struct FilesByPlateKey: Equatable { let inputs: LayoutInputs; let partition: PartitionKey? }
+    private var filesByPlateMemo = KeyedMemo<FilesByPlateKey, [String: [String]]>()
     /// File-path → Y lift so the per-module plates float in 3D (galaxy = by volatility band, pure/stable
     /// core grounded and I/O edge high; grid plates = terraced by index). Read alongside memberFileOffsets
     /// and fed to BoardScene. Layout-only, memoized by sceneVersion; empty unless plates/galaxy is on.
@@ -4210,10 +4269,10 @@ final class AppModel: ObservableObject {
             // Island mode (C2, QA2-07): each island — base or slab — at its own height; its plate rises with its files
             // (BoardScene takes a plate's height from its files). No island rose here before.
             if basesMode {
-                guard let dr = displayRepo, !overlay.plateOffsets.isEmpty else { return elev }
-                let keyByFile = effectivePartition.keyByFile
-                for f in dr.files {
-                    if let y = overlay.plateOffsets[keyByFile[f.path] ?? ParadigmClassifier.module(of: f.path)]?.y, y != 0 { elev[f.path] = y }
+                guard !overlay.plateOffsets.isEmpty else { return elev }
+                let byPlate = filesByPlate()   // only the raised plates' files (see memberFileOffsets)
+                for (key, po) in overlay.plateOffsets where po.y != 0 {
+                    for path in byPlate[key] ?? [] { elev[path] = po.y }
                 }
                 return elev
             }
@@ -4569,11 +4628,12 @@ final class AppModel: ObservableObject {
         self.defaults.set(r.root, forKey: lastRepoKey)
         analysisTask?.cancel()   // supersede any in-flight analysis (even of the same root)
         loadGen += 1
-        analyze(r, gen: loadGen, contentRoot: contentRoot)
+        analyze(r, gen: loadGen, contentRoot: contentRoot, holdBoard: true)
         if watch { startWatching() } else { stopWatching() }
     }
 
-    private func analyze(_ r: RepoModel, gen: Int, contentRoot: String? = nil) {
+    /// `holdBoard`: a load's analysis — the board waits for it and is drawn once (a watcher's reload keeps the board).
+    private func analyze(_ r: RepoModel, gen: Int, contentRoot: String? = nil, holdBoard: Bool = false) {
         let readRoot = contentRoot ?? r.root   // History time-travel reads contents from the extracted tree
         let live = (contentRoot == nil)        // only a live working-tree load reads/writes the snapshot cache
         let freshOnly = forceFreshAnalysis; forceFreshAnalysis = false   // reanalyze() one-shot: skip the warm cache
@@ -4594,8 +4654,9 @@ final class AppModel: ObservableObject {
         if federation, !freshOnly {
             buildProgress = nil
             if live { clearLandedBlueprintBuilding() }
-            return
+            return   // nothing analysed at the open: the board draws straight away (islands are read when opened)
         }
+        if holdBoard { boardWaitsForLoad = gen }
         let islands = federation ? federationPartitionMemo.peek(linkKey) : nil
         let linkExcluded = overlay.excludedDirs, linkIncluded = overlay.includedDirs, linkOpened = openedFolders
         /// Off the main actor: the links for `imports`, over the cached islands — or, when none are cached (a load
@@ -4627,8 +4688,9 @@ final class AppModel: ObservableObject {
                     await MainActor.run { if gen == self.loadGen { self.buildProgress = p } }
                 })
             switch outcome {
-            case .cancelled:
-                return   // a newer load superseded this analysis mid-flight — commit nothing
+            case .cancelled:   // a newer load superseded this analysis mid-flight — commit nothing (and never leave a board waiting)
+                await MainActor.run { if self.boardWaitsForLoad == gen { self.boardWaitsForLoad = nil; self.sceneVersion += 1 } }
+                return
             case .full(let result):
                 let links = federationLinks(result.importsByFile)
                 await MainActor.run {
@@ -4641,6 +4703,7 @@ final class AppModel: ObservableObject {
                     self.callsByFile = result.callsByFile   // the call graph re-links from these on a change: no source re-read
                     self.contentsByFile = [:]
                     self.lastAnalysisCounts = (kept: result.kept, read: result.read)
+                    if self.boardWaitsForLoad == gen { self.boardWaitsForLoad = nil }   // ready: drawn once, now
                     self.sceneVersion += 1
                     if live { self.clearLandedBlueprintBuilding() }
                     self.hideBuildProgress(gen: gen)   // scene composes → board assembles in (held to a min-visible floor)
