@@ -11,9 +11,12 @@ struct HoloPanel: ViewModifier {
     var width: CGFloat = 256
     var tint: Color = .holoCyan
     var tiltDegrees: Double = 11      // forward lean (top away) — the card is a plane, not a sticker
-    var yawDegrees: Double = 0        // camera-driven turn, fed per-frame so it lives in 3-D
+    var yawDegrees: Double? = nil     // camera-driven turn; nil: the `holoYawDegrees` the card's host sets
 
     @SwiftUI.Environment(\.flatCards) private var flat: Bool
+    /// The camera's turn, set by the card's host on each camera tick. Read HERE only — so a camera move re-renders the
+    /// panel's lean, never the card's content.
+    @SwiftUI.Environment(\.holoYawDegrees) private var hostYaw: Double
 
     func body(content: Content) -> some View {
         content
@@ -29,7 +32,7 @@ struct HoloPanel: ViewModifier {
             .shadow(color: tint.opacity(0.30), radius: 1.5)      // tight inner sharpening halo
             .shadow(color: .black.opacity(0.55), radius: 3, y: 3)
             .rotation3DEffect(.degrees(flat ? 0 : tiltDegrees), axis: (x: 1, y: 0, z: 0), perspective: 0.42)
-            .rotation3DEffect(.degrees(flat ? 0 : yawDegrees),  axis: (x: 0, y: 1, z: 0), perspective: 0.42)
+            .rotation3DEffect(.degrees(flat ? 0 : (yawDegrees ?? hostYaw)),  axis: (x: 0, y: 1, z: 0), perspective: 0.42)
     }
 
     private static let radius: CGFloat = 11
@@ -100,8 +103,17 @@ extension View {
     /// Spacecraft-HUD glass panel — a crisp tilted dark-glass plane with a cyan rim glow, corner brackets,
     /// and scanlines. `yawDegrees` is driven by the camera so the card turns with the scene. See `HoloPanel`.
     func holoPanel(width: CGFloat = 256, tint: Color = .holoCyan,
-                   tiltDegrees: Double = 11, yawDegrees: Double = 0) -> some View {
+                   tiltDegrees: Double = 11, yawDegrees: Double? = nil) -> some View {
         modifier(HoloPanel(width: width, tint: tint, tiltDegrees: tiltDegrees, yawDegrees: yawDegrees))
+    }
+}
+
+/// The camera's turn for a floating card's panel (`HoloPanel`), set by the card's host on camera ticks.
+private struct HoloYawKey: EnvironmentKey { static let defaultValue: Double = 0 }
+extension EnvironmentValues {
+    var holoYawDegrees: Double {
+        get { self[HoloYawKey.self] }
+        set { self[HoloYawKey.self] = newValue }
     }
 }
 

@@ -34,7 +34,7 @@ struct PersonInstance {         // stride 144, matches MSL `PersonInstance` (see
 struct GPUInstance {
     var model: simd_float4x4
     var color: SIMD4<Float>
-    var id: UInt32 = 0          // pick id — reserved for GPU-ID picking (M2)
+    var island: UInt32 = 0      // the island it stands on (PreparedScene: 1…n; 0 none — never off a stage; ~0 none — off any stage)
     var flags: UInt32 = 0       // low byte = interaction state (1 selected … 6 flash); bit 8 = outside the spotlight — Renderer.writeFlag pokes byte offset 84
     var git: Float = 0          // the working-tree change the glyph carries (GitChange.glowCode; 0 = none) — was the unused `fade`
     // Material + reveal (appended; flags MUST stay at offset 84 so the in-place glow poke is unmoved).
@@ -119,5 +119,5 @@ struct GPUCullParams {
     var count: UInt32 = 0
     var yInflate: Float = 0
     var speckPx: Float = 1     // camera: below this bounding radius (px) a building is drawn as a speck
-    var offStage: UInt32 = 0   // 1: instances flagged off the stage (dissect, bit 0x1000) are culled from every list
+    var offStage: UInt32 = 0   // the stage island's index once its world has folded (dissect): every other island is culled
 }

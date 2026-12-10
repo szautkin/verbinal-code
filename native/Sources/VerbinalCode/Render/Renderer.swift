@@ -228,6 +228,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var baseColorsByClass: [ShapeClass: [SIMD4<Float>]] = [:]
     private var picks: [PickEntry] = []
     private var pickIsland: [String?] = []   // parallel to `picks`: each pick's island (slab/base) — the membership the plate drag traverses
+    private var islandIndex: [String: UInt32] = [:]   // each island's index (PreparedScene) — what instances carry
+    private var pickIslandIndex: [UInt32] = []        // parallel to `picks`: its island's index (islandNone: on none)
     private var flashPicks: [Int] = []       // plate pick indices currently command-flashed (green); cleared after flashEnd
     private var flashEnd: CFTimeInterval = 0  // when the command-flash self-clears (0 = no flash active)
     private var flashStart: CFTimeInterval = 0   // when it began — the shader pulse's phase origin
@@ -379,7 +381,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
         // The outgoing world's tables (half a million picks, their string index, the instance buffers) are released on a
         // background queue: freeing them here was a visible share of a big hand-over.
-        let retired = (picks, pickIsland, picker, groups, baseColorsByClass, keepBits)
+        let retired = (picks, pickIsland, picker, groups, baseColorsByClass, keepBits, pickIslandIndex)
         DispatchQueue.global(qos: .utility).async { withExtendedLifetime(retired) {} }
         morphList = []                  // stale indices — rebuilt below when morphing
         selectedGlobals = []
@@ -393,6 +395,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         totalSolidInstances = prepared.solidCount
         picks = board.picks
         pickIsland = board.pickIsland
+        islandIndex = prepared.islandIndex
+        pickIslandIndex = prepared.pickIslandIndex
         keepBits = prepared.keepBits
         plateCenters = board.plateCenters   // the live drag tumbles a plate about the SAME 3-D centre the build used
         plateBoundsByModule = board.plateBounds   // …and over the SAME footprint, so underground packages + sky beacons ride along
@@ -418,7 +422,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
             advanceMorph(now: morphStart)   // seat matched picks at their OLD spot before the first frame shows
         }
         applyGitCodes()   // a fresh board carries no git state of its own: put the glow back on it
-        spotOut = []; folded = []; offStage = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about (fold, off stage)
+        if isolated == nil { stageIndex = 0 }   // a fade back across a rebuild: the old indices mean other islands now
+        spotOut = []; folded = []; applySpotlight()   // …nor a spotlight: mark again what the step is not about (and fold)
     }
 
     /// Which glyphs carry which working-tree change — poked in place (no rebuild), and re-applied to every new board.
@@ -519,16 +524,26 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         }
     }
     static let foldBit: UInt32 = 0x200
-    /// Off the stage (dissect): another island's plate, buildings, packages and channels. Folds like `foldBit`, and once
-    /// the spotlight is all the way up the cull leaves it out of every list (`GPUCullParams.offStage`).
+    /// Off the stage (dissect): another island's plate, buildings, packages and channels. The shaders set it, with the
+    /// grey bit, on every instance whose island isn't the stage (`stageFlags`); it folds like `foldBit`, and once the
+    /// spotlight is all the way up the cull leaves it out of every list (`GPUCullParams.offStage`). Nothing writes it
+    /// per instance: the stage is ONE number (it was ~250k flag pokes on the main actor on Chromium).
     static let offStageBit: UInt32 = 0x1000
-    private var offStage: Set<Int> = []   // pick indices on another island than the dissected one
+    /// The stage island's index as the shaders and the cull see it (`u.spotlight.z`): set while an island is dissected,
+    /// kept while the world unfolds back after it (so the fade is seen), 0 once it has.
+    private(set) var stageIndex: UInt32 = 0
+    /// A stage that isn't on the board: no island has this index, so everything is off it.
+    private static let absentStage: UInt32 = 1 << 23
     /// The dissected island's picks, as a ground rect — where devnions walk and what overlays clip to while it is the stage.
     private(set) var stageBox: GroundRect?
     /// Whether the world off the stage is folded all the way, so the cull drops it (its instances cost nothing).
-    var offStageCulled: Bool { !offStage.isEmpty && spotAmount >= 1 }
-    /// How many picks are off the stage now (tests, the MCP scene report).
-    var offStageCount: Int { offStage.count }
+    var offStageCulled: Bool { stageIndex != 0 && spotAmount >= 1 }
+    /// Whether pick `i` is off the stage now (folding away, folded, or unfolding back).
+    func isOffStage(_ i: Int) -> Bool { stageIndex != 0 && i < pickIslandIndex.count && pickIslandIndex[i] != stageIndex }
+    /// How many picks are off the stage now (tests, the MCP scene report). O(picks): not for a frame.
+    var offStageCount: Int { stageIndex == 0 ? 0 : pickIslandIndex.reduce(0) { $0 + ($1 != stageIndex ? 1 : 0) } }
+    /// The island index pick `i` carries (tests: what the shaders compare against the stage).
+    func islandIndexForTest(pick i: Int) -> UInt32? { pickIslandIndex.indices.contains(i) ? pickIslandIndex[i] : nil }
     /// Bits a pick's instances carry from the build and keep through every state write (a blueprint ghost: 0x400,
     /// building: 0x800) — `writeFlag` rewrites the whole word, so without this a hover would turn a ghost solid.
     private var keepBits: [Int: UInt32] = [:]
@@ -536,9 +551,10 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
 
     private func applySpotlight() {
         // While fading out, keep the marks so the fade is visible; they clear when the amount reaches 0 (advance).
-        var next = Set<Int>(), fold = Set<Int>(), away = Set<Int>()
+        var next = Set<Int>(), fold = Set<Int>()
         var box: GroundRect?
         if let files = spotlight {
+            stageIndex = 0   // a walk-through's spotlight wins over the stage
             for (i, e) in picks.enumerated() where Self.isOutside(e.target, of: files) { next.insert(i) }
             var lit = Set<String>()   // the step's islands: those holding its files
             for (i, e) in picks.enumerated() where i < pickIsland.count {
@@ -551,23 +567,29 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
                 fold.insert(i)
             }
         } else if let stage = isolated {
+            // The rest of the world is ONE comparison in the shaders (`stageFlags`); only the stage's own picks are
+            // visited here — for its footprint, and, inside a focused district, the siblings that recede.
+            let idx = islandIndex[stage] ?? Self.absentStage
+            stageIndex = idx
             var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
-            for (i, e) in picks.enumerated() {
-                let island = i < pickIsland.count ? pickIsland[i] : nil
-                if island != stage { next.insert(i); away.insert(i); continue }   // another island: off the stage
+            let district = isolatedDistrict
+            for i in pickIslandIndex.indices where pickIslandIndex[i] == idx && i < picks.count {
+                let e = picks[i]
                 lo = simd_min(lo, SIMD2(e.mn.x, e.mn.z)); hi = simd_max(hi, SIMD2(e.mx.x, e.mx.z))
-                if !Self.onStage(e.target, district: isolatedDistrict) { next.insert(i) }   // a sibling district recedes
+                if district != nil, !Self.onStage(e.target, district: district) { next.insert(i) }   // a sibling district recedes
             }
             if lo.x <= hi.x { box = GroundRect(min: lo, max: hi) }
         } else if spotAmount > 0.001 {
-            next = spotOut; fold = folded; away = offStage   // fading back: keep the marks so the unfold shows
+            next = spotOut; fold = folded   // fading back: keep the marks (and the stage) so the unfold shows
+        } else {
+            stageIndex = 0
         }
         let changed = next.symmetricDifference(spotOut).union(fold.symmetricDifference(folded))
-            .union(away.symmetricDifference(offStage))
-        spotOut = next; folded = fold; offStage = away
+        spotOut = next; folded = fold
         stageBox = box
         people.setStage(isolated, box: stageBox)   // devnions walk only where something is drawn
-        picker.hidden = fold.union(away)   // a folded thing can't be hovered or clicked
+        picker.hidden = fold   // a folded thing can't be hovered or clicked…
+        picker.stage = stageIndex != 0 ? (pickIslandIndex, stageIndex) : nil   // …nor anything off the stage
         for i in changed where i < picks.count { writeFlag(currentFlag(at: i), at: i) }
     }
 
@@ -801,9 +823,9 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     /// The box of everything drawn now — made with the scene (off-main); only a spotlight's folds need a pass, and that
     /// one reads the boxes in place instead of copying half a million picks (`pickBoxes`) to union them.
     func shownBounds() -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-        guard !folded.isEmpty || !offStage.isEmpty else { return sceneBounds }
+        guard !folded.isEmpty || stageIndex != 0 else { return sceneBounds }
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
-        for i in aabbs.indices where !folded.contains(i) && !offStage.contains(i) {
+        for i in aabbs.indices where !folded.contains(i) && !isOffStage(i) {
             lo = simd_min(lo, aabbs[i].0); hi = simd_max(hi, aabbs[i].1)
         }
         return lo.x <= hi.x ? (lo, hi) : nil
@@ -811,7 +833,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private var sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
 
     func pickBoxes() -> [BoardPickBox] {
-        picks.indices.filter { !folded.contains($0) && !offStage.contains($0) }.map { i in   // folded away / off the stage: not on the board now
+        picks.indices.filter { !folded.contains($0) && !isOffStage($0) }.map { i in   // folded away / off the stage: not on the board now
             BoardPickBox(mn: picks[i].mn, mx: picks[i].mx, target: picks[i].target,
                          island: i < pickIsland.count ? pickIsland[i] : nil)
         }
@@ -833,7 +855,6 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
     private func writeFlag(_ state: UInt32, at gi: Int) {
         var value = spotOut.contains(gi) ? state | Self.spotOutBit : state   // the spotlight bit rides every state
         if folded.contains(gi) { value |= Self.foldBit }                         // …and so does the fold (C3)
-        if offStage.contains(gi) { value |= Self.offStageBit }                   // …and dissect's off-stage world
         value |= keepBits[gi] ?? 0
         let e = picks[gi]
         guard let buf = groups[e.shape]?.buffer else { return }
@@ -1216,8 +1237,8 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if spotAmount != spotTarget {   // the spotlight eases the same way; once fully off, its marks come off too
             spotAmount = spotlightCuts ? spotTarget : spotAmount + (spotTarget - spotAmount) * Float(1 - exp(-8 * dt))
             if abs(spotAmount - spotTarget) < 0.002 { spotAmount = spotTarget }
-            if spotAmount == 0, spotlight == nil, isolated == nil, !spotOut.isEmpty || !folded.isEmpty || !offStage.isEmpty { applySpotlight() }
-            if !folded.isEmpty || !offStage.isEmpty { auxDirty = true }   // folding geometry: its shadow and depth follow
+            if spotAmount == 0, spotlight == nil, isolated == nil, !spotOut.isEmpty || !folded.isEmpty || stageIndex != 0 { applySpotlight() }
+            if !folded.isEmpty || stageIndex != 0 { auxDirty = true }   // folding geometry: its shadow and depth follow
         }
         updateLighting()   // headlight rides the camera → recompute the key dir + shadow frustum each frame
         writeUniforms(into: ubuf)
@@ -1762,7 +1783,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         if light { p.views.2 = GPUCullView(viewProj: lightViewProj, heightPx: Float(RenderConfig.shadowSize), minPx: 0.5) }
         p.yInflate = frameTime < riseDuration + 0.6 ? riseHeight : 0
         p.speckPx = lodMeshes ? speckPx : 0   // the differential test draws every glyph as a mesh
-        p.offStage = offStageCulled ? 1 : 0   // dissect: the folded world leaves every list
+        p.offStage = offStageCulled ? stageIndex : 0   // dissect: the folded world leaves every list
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
         enc.label = "cull"
         enc.setComputePipelineState(context.cullPipeline)
@@ -1869,7 +1890,7 @@ final class Renderer: NSObject, MTKViewDelegate, BoardRenderProxy {
         u.gitUntracked = SIMD4<Float>(lin(g.untracked), g.showUntracked ? 1 : 0)
         u.gitSkipped   = SIMD4<Float>(lin(g.skipped), g.showSkipped ? 1 : 0)
         u.gitParams    = SIMD4<Float>(g.enabled ? g.intensity : 0, g.breathe && gitBreathes ? 1 : 0, 0, 0)
-        u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, 0, 0)
+        u.spotlight    = SIMD4<Float>(spotAmount, Self.spotFloor, Float(stageIndex), 0)   // z: the dissect stage (exact below 2^24)
         return u
     }
 }
@@ -1887,19 +1908,43 @@ struct PreparedScene: @unchecked Sendable {   // the MTLBuffers are written once
     let solidCount: Int
     let walkers: PeopleSystem.BoardTargets
     let bounds: (min: SIMD3<Float>, max: SIMD3<Float>)?   // the union of every pick's box
+    /// Each island's index (1…n) — what an instance's `island` and the dissect stage (`u.spotlight.z`) hold.
+    let islandIndex: [String: UInt32]
+    /// Each pick's island index, parallel to `board.picks`: `islandNone` for a pick on no island (off any stage).
+    let pickIslandIndex: [UInt32]
+    nonisolated static let islandNone: UInt32 = .max
+
+    /// Each island's index and each pick's, and per class each instance's (0: one no pick owns — never off a stage).
+    nonisolated static func islandIndices(_ board: BuiltBoard) -> (byName: [String: UInt32], perPick: [UInt32],
+                                                                    perInstance: [ShapeClass: [UInt32]]) {
+        let names = Set(board.pickIsland.compactMap { $0 }).sorted()
+        let byName = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.element, UInt32($0.offset + 1)) })
+        var perPick = [UInt32](repeating: islandNone, count: board.picks.count)
+        var perInstance = board.instancesByClass.mapValues { [UInt32](repeating: 0, count: $0.count) }
+        for (i, e) in board.picks.enumerated() {
+            let k = i < board.pickIsland.count ? board.pickIsland[i].flatMap { byName[$0] } ?? islandNone : islandNone
+            perPick[i] = k
+            guard let n = perInstance[e.shape]?.count else { continue }
+            for j in e.local..<min(e.local + e.count, n) { perInstance[e.shape]![j] = k }
+        }
+        return (byName, perPick, perInstance)
+    }
 
     nonisolated static func make(_ board: BuiltBoard, device: MTLDevice) -> PreparedScene {
         var groups: [ShapeClass: (buffer: MTLBuffer?, count: Int)] = [:]
         var colors: [ShapeClass: [SIMD4<Float>]] = [:]
         var solid = 0
+        let islands = islandIndices(board)
         for (cls, insts) in board.instancesByClass {
             colors[cls] = insts.map { $0.color }
             solid += insts.count
             guard !insts.isEmpty else { groups[cls] = (nil, 0); continue }
             var arr = insts
+            let island = islands.perInstance[cls] ?? []
             for i in arr.indices {   // radial cascade: inner shapes rise first (clamped so huge worlds never wait 8+ seconds)
                 let p = arr[i].model.columns.3
                 arr[i].appearDelay = min((p.x * p.x + p.z * p.z).squareRoot() * 0.02, 0.45)
+                arr[i].island = i < island.count ? island[i] : 0
             }
             groups[cls] = (device.makeBuffer(bytes: arr, length: MemoryLayout<GPUInstance>.stride * arr.count,
                                              options: .storageModeShared), arr.count)
@@ -1914,6 +1959,7 @@ struct PreparedScene: @unchecked Sendable {   // the MTLBuffers are written once
         for p in board.picks { lo = simd_min(lo, p.mn); hi = simd_max(hi, p.mx) }
         return PreparedScene(board: board, groups: groups, baseColors: colors, keepBits: keep,
                              picker: ScenePicker(picks: board.picks), solidCount: solid,
-                             walkers: PeopleSystem.targets(of: board), bounds: lo.x <= hi.x ? (lo, hi) : nil)
+                             walkers: PeopleSystem.targets(of: board), bounds: lo.x <= hi.x ? (lo, hi) : nil,
+                             islandIndex: islands.byName, pickIslandIndex: islands.perPick)
     }
 }

@@ -7,7 +7,7 @@ using namespace metal;
 
 struct VertexIn { float3 position; float3 normal; };
 static_assert(sizeof(VertexIn) == \(MemoryLayout<GPUVertex>.stride), "VertexIn vs GPUVertex layout drift");
-struct Instance { float4x4 model; float4 color; uint id; uint flags; float git;
+struct Instance { float4x4 model; float4 color; uint island; uint flags; float git;
                   float roughness; float metalness; float appearDelay; float emissive; float chroma; };
 \(sharedUniformsMSL)
 \(sharedHelpersMSL)   // PI, POISSON12, pcfShadow, hash13/vnoise, applyFog, fillAndRim (shared SSOT)
@@ -68,6 +68,13 @@ static inline float shadowFactorFast(float3 worldPos, float3 N, constant Uniform
 // pass, so a folded thing casts no shadow and leaves no depth. Dissect: every other island (bit 0x1000) folds the same
 // way, and once folded the cull drops it (`cull_instances`): the world is off the stage, not drawn grey behind it.
 static inline bool foldsAway(uint flags) { return (flags & 0x1200u) != 0u; }
+// Dissect: an instance on another island than the stage (`u.spotlight.z`, its index) is off the stage — it greys (0x100)
+// and folds (0x1000) on the spotlight's ease, and the cull drops it once folded. One uniform for the whole world: no
+// per-instance write when the stage changes (it was ~250k flag pokes on the main actor on Chromium). Island 0 = none.
+static inline uint stageFlags(Instance inst, constant Uniforms& u) {
+    uint stage = uint(u.spotlight.z + 0.5);
+    return (stage != 0u && inst.island != 0u && inst.island != stage) ? (inst.flags | 0x1100u) : inst.flags;
+}
 static inline float3 folded(float3 p, uint flags, constant Uniforms& u) {
     if (!foldsAway(flags) || u.spotlight.x <= 0.0) return p;
     float s = max(1.0 - u.spotlight.x, 0.0);
@@ -95,6 +102,7 @@ vertex VOut vmain(uint vid [[vertex_id]],
 {
     VertexIn v = verts[vid];
     Instance inst = insts[visible[iid]];
+    inst.flags = stageFlags(inst, u);
     float4 worldPos = inst.model * float4(folded(v.position, inst.flags, u), 1.0);
     float3 nWS = normalize((inst.model * float4(v.normal, 0.0)).xyz);
 
@@ -130,7 +138,7 @@ vertex float4 shadow_vertex(uint vid [[vertex_id]],
 {
     uint ii = visible[iid];
     if (isGhost(insts[ii].flags)) return offClip();
-    float4 worldPos = insts[ii].model * float4(folded(verts[vid].position, insts[ii].flags, u), 1.0);
+    float4 worldPos = insts[ii].model * float4(folded(verts[vid].position, stageFlags(insts[ii], u), u), 1.0);
     return u.lightViewProj * worldPos;
 }
 
@@ -144,7 +152,7 @@ vertex float4 prepass_vertex(uint vid [[vertex_id]],
 {
     uint ii = visible[iid];
     if (isGhost(insts[ii].flags)) return offClip();
-    float4 worldPos = insts[ii].model * float4(folded(verts[vid].position, insts[ii].flags, u), 1.0);
+    float4 worldPos = insts[ii].model * float4(folded(verts[vid].position, stageFlags(insts[ii], u), u), 1.0);
     return u.viewProj * worldPos;
 }
 
@@ -157,6 +165,7 @@ vertex VOut vspeck(uint vid [[vertex_id]],
                    device const uint* visible     [[buffer(3)]])
 {
     Instance inst = insts[visible[iid]];
+    inst.flags = stageFlags(inst, u);
     float4x4 m = inst.model;
     float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;
     float3 ex = abs(m[0].xyz), ey = abs(m[1].xyz), ez = abs(m[2].xyz);
@@ -213,8 +222,9 @@ kernel void cull_instances(device const Instance* insts [[buffer(0)]],
                            uint i [[thread_position_in_grid]])
 {
     bool want[6] = { false, false, false, false, false, false };
-    // Off the stage (dissect) and folded all the way: in no list — no vertex, no shadow, no reflection (`offStage`).
-    if (i < p.count && !(p.offStage != 0u && (insts[i].flags & 0x1000u) != 0u)) {
+    // Off the stage (dissect) and folded all the way: in no list — no vertex, no shadow, no reflection. `offStage` is
+    // the stage island's index once the fold is complete (0: draw everything).
+    if (i < p.count && !(p.offStage != 0u && insts[i].island != 0u && insts[i].island != p.offStage)) {
         float4x4 m = insts[i].model;
         float3 c = (m * float4(0.0, 0.5, 0.0, 1.0)).xyz;                      // unit mesh: x,z ∈ ±0.5, y ∈ [0, 1]
         float3 e = 0.5 * (abs(m[0].xyz) + abs(m[1].xyz) + abs(m[2].xyz));     // world half-extents of the rotated box

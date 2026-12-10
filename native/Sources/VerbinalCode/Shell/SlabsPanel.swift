@@ -22,11 +22,9 @@ struct SlabsPanel: View {
             .sorted { $0.loc != $1.loc ? $0.loc > $1.loc : $0.id < $1.id }
     }
     /// Effective file count per island key (slab claims moved off their auto-base).
-    private var effectiveCounts: [String: Int] {
-        var c: [String: Int] = [:]
-        for (_, k) in model.effectivePartition.keyByFile { c[k, default: 0] += 1 }
-        return c
-    }
+    /// Files per island — the model's count, kept per board version. Recounting every file's island here ran on each
+    /// render of the panel (183 ms a dissect on Chromium's 507k files; optimization plan F17).
+    private var effectiveCounts: [String: Int] { model.onBoardIslandFileCounts }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

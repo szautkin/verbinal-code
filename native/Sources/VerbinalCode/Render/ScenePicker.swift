@@ -16,6 +16,14 @@ struct ScenePicker {
     private let picks: [PickEntry]
     /// Picks that can't be hit right now: folded away under a walk-through's spotlight (C3).
     var hidden: Set<Int> = []
+    /// Dissect: only the stage island's picks answer — `islandOf` is each pick's island index, `keep` the stage's.
+    var stage: (islandOf: [UInt32], keep: UInt32)?
+    /// Whether pick `i` is out of reach: folded away, or off the stage.
+    @inline(__always) func isHidden(_ i: Int) -> Bool {
+        if !hidden.isEmpty, hidden.contains(i) { return true }
+        if let s = stage, i < s.islandOf.count, s.islandOf[i] != s.keep { return true }
+        return false
+    }
     let aabbs: [(SIMD3<Float>, SIMD3<Float>)]   // read by the renderer (shadow bounds), set once here
     private let bvhNodes: [BVHNode]
     private let bvhOrder: [Int]
@@ -137,9 +145,9 @@ struct ScenePicker {
     private func pickIndex(origin: SIMD3<Float>, dir: SIMD3<Float>) -> Int? {
         var bestT = Float.greatestFiniteMagnitude, best: Int?
         var backT = Float.greatestFiniteMagnitude, back: Int?   // backdrop (plate slab) — only if nothing on it
-        let hasHidden = !hidden.isEmpty
+        let hasHidden = !hidden.isEmpty || stage != nil
         visitBVH(origin: origin, dir: dir) { i in
-            if hasHidden && hidden.contains(i) { return }
+            if hasHidden && isHidden(i) { return }
             let t: Float?
             if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
@@ -172,9 +180,9 @@ struct ScenePicker {
     func pickInteractiveIndex(origin: SIMD3<Float>, dir: SIMD3<Float>, blueprintInflate: Float = 1.6) -> Int? {
         var bestT = Float.greatestFiniteMagnitude, best: Int?
         var backT = Float.greatestFiniteMagnitude, back: Int?
-        let hasHidden = !hidden.isEmpty
+        let hasHidden = !hidden.isEmpty || stage != nil
         visitBVH(origin: origin, dir: dir) { i in
-            if hasHidden && hidden.contains(i) { return }
+            if hasHidden && isHidden(i) { return }
             let t: Float?
             if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
@@ -192,7 +200,7 @@ struct ScenePicker {
             let grow = SIMD3<Float>(repeating: blueprintInflate)
             var nearT = Float.greatestFiniteMagnitude, near: Int?
             for i in blueprintNodeIndices {
-                if hasHidden && hidden.contains(i) { continue }
+                if hasHidden && isHidden(i) { continue }
                 if let t = rayAABB(origin: origin, dir: dir, mn: aabbs[i].0 - grow, mx: aabbs[i].1 + grow), t < nearT {
                     nearT = t; near = i
                 }
@@ -213,9 +221,9 @@ struct ScenePicker {
     func pickAll(origin: SIMD3<Float>, dir: SIMD3<Float>) -> [HoverTarget] {
         var surface: [(t: Float, target: HoverTarget)] = []
         var back: (t: Float, target: HoverTarget)?
-        let hasHidden = !hidden.isEmpty
+        let hasHidden = !hidden.isEmpty || stage != nil
         visitBVH(origin: origin, dir: dir) { i in
-            if hasHidden && hidden.contains(i) { return }
+            if hasHidden && isHidden(i) { return }
             let t: Float?
             if let obb = picks[i].obb {
                 let o = obb.inv * SIMD4<Float>(origin, 1), d = obb.inv * SIMD4<Float>(dir, 0)
@@ -245,9 +253,9 @@ struct ScenePicker {
     func pickNear(origin: SIMD3<Float>, dir: SIMD3<Float>, inflate: Float) -> HoverTarget? {
         let grow = SIMD3<Float>(repeating: inflate)
         var best: (t: Float, target: HoverTarget)?
-        let hasHidden = !hidden.isEmpty
+        let hasHidden = !hidden.isEmpty || stage != nil
         visitBVH(origin: origin, dir: dir, grow: grow) { i in
-            if picks[i].backdrop || (hasHidden && hidden.contains(i)) { return }
+            if picks[i].backdrop || (hasHidden && isHidden(i)) { return }
             let t: Float?
             if let obb = picks[i].obb {
                 // Rotated pick: push the ray into the plate's local frame and test its TRUE box (same as

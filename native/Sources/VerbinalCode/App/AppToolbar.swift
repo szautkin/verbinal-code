@@ -215,7 +215,15 @@ private struct ViewModeControl: View {
         .pickerStyle(.segmented).fixedSize().labelsHidden()
         .padding(.horizontal, ToolbarGap.half)
         .disabled(model.repo == nil)
-        .help("Board granularity: one box per file, or a glyph per function")
+        .help(help)
+    }
+    /// What the control does — and, where the board is mostly in a language whose functions aren't read, that those
+    /// files stay buildings in both views (asked of the island in view: a memo per file list).
+    private var help: String {
+        let base = "Board granularity: one box per file, or a glyph per function"
+        let _ = model.unreadCountsLanded   // a big repo's count lands later: re-read then
+        guard let island = model.languageScopeIsland, let u = model.unreadSource(island: island), u.unread > 0 else { return base }
+        return base + " · \(u.languages.prefix(3).joined(separator: ", ")) files stay buildings in both views: their functions aren't read yet"
     }
 }
 

@@ -1461,7 +1461,9 @@ struct BoardViewport: NSViewRepresentable {
     /// underside package labels already read from below.
     static func packageDecals(from labels: [PackageLabel], cache: SprayTextureCache?,
                               flipped: Bool) -> [DecalPass.Decal] {
-        labels.compactMap { label in
+        // Read once: a persisted setting reads the defaults on every get, and this runs per label.
+        let side = Glossary.packageLabelSize * AppModel.shared.labelScale   // user font-size setting
+        return labels.compactMap { label in
             if label.faceUp {
                 // An island's NAME painted FLAT on its floor (etched map lettering, NOT a 3-D billboard):
                 // +side reads upright from above (so it's not mirrored), rotated with the plate tumble so
@@ -1477,11 +1479,10 @@ struct BoardViewport: NSViewRepresentable {
                                               * flip * scaleMatrix(SIMD3<Float>(label.half, 1, depth)),
                                        texture: tex, owner: label.owner)
             }
-            guard let tex = cache?.texture(text: label.text, colorIndex: 6) else { return nil }
+            guard let tex = cache?.texture(text: label.text, colorIndex: SprayTextureCache.packageColorIndex) else { return nil }
             // Stuck FLAT to the resistor's bottom cap (not billboarded — billboarding made them wobble
             // independently as the camera moved) at a CONSISTENT fixed world size (not scaled by the package
             // radius, so all labels read the same). Negative X reads upright from below the board.
-            let side = Glossary.packageLabelSize * AppModel.shared.labelScale   // user font-size setting
             // The plate's tumble is baked into the label's orientation (rotationMatrix) so it stays RIGID on
             // its package face — not keeping a world-fixed heading while the package spins under it.
             return DecalPass.Decal(model: translationMatrix(label.center) * rotationMatrix(simd_quatf(stored: label.rotation))
@@ -1628,8 +1629,10 @@ struct BoardViewport: NSViewRepresentable {
         coord.buildingVersion = v
         let device = coord.device   // MTLDevice is thread-safe; buffers made on the queue are only read after
         let islandRoots = Self.islandRootFolders()
+        let labelTextures = coord.textureCache
         Self.buildQueue.async {
             let board = BoardScene.build(request)
+            labelTextures?.warm(board.packageLabels)   // painted here, not on the main actor when the board is applied
             // The renderer's half of the hand-over too — instance buffers, pick index, BVH — so the main actor only swaps.
             let prepared = device.map { PreparedScene.make(board, device: $0) }
             let labels = Self.codeLabels(board, islandRoots: islandRoots)

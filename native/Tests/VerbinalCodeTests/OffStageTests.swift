@@ -85,18 +85,25 @@ final class OffStageRenderTests: XCTestCase {
         XCTAssertNil(renderer.stageBox)
     }
 
-    func testOffStageInstancesCarryTheirBitAndLoseIt() throws {
+    /// The stage is ONE number: every instance carries its island's index (made with the scene, off the main actor), the
+    /// shaders and the cull compare it with the stage — no per-instance write when an island is dissected.
+    func testTheStageIsOneIndexNotAWriteToEveryInstance() throws {
         let (renderer, tex, _, _) = try twoIslands()
         _ = cameraDrawn(renderer, tex)
         let board = renderer.pickBoxes()
         let bPick = try XCTUnwrap(board.firstIndex { $0.island == "base:b" })
         let aPick = try XCTUnwrap(board.firstIndex { $0.island == "base:a" })
+        let a = try XCTUnwrap(renderer.islandIndexForTest(pick: aPick)), b = try XCTUnwrap(renderer.islandIndexForTest(pick: bPick))
+        XCTAssertNotEqual(a, b)
+        let before = renderer.flagsForTest(pick: bPick)
         renderer.setIsolation("base:a")
-        XCTAssertNotEqual((renderer.flagsForTest(pick: bPick) ?? 0) & Renderer.offStageBit, 0)
-        XCTAssertEqual((renderer.flagsForTest(pick: aPick) ?? 0) & Renderer.offStageBit, 0)
+        XCTAssertEqual(renderer.stageIndex, a)
+        XCTAssertTrue(renderer.isOffStage(bPick)); XCTAssertFalse(renderer.isOffStage(aPick))
+        XCTAssertEqual(renderer.flagsForTest(pick: bPick), before, "nothing is written into the off-stage instances")
         renderer.setIsolation(nil)
-        _ = cameraDrawn(renderer, tex)   // the fade back runs out (cut) and the marks come off
-        XCTAssertEqual((renderer.flagsForTest(pick: bPick) ?? 0) & Renderer.offStageBit, 0)
+        _ = cameraDrawn(renderer, tex)   // the fade back runs out (cut) and the stage clears
+        XCTAssertEqual(renderer.stageIndex, 0)
+        XCTAssertFalse(renderer.isOffStage(bPick))
     }
 }
 

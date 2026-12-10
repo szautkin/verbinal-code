@@ -32,7 +32,8 @@ struct Uniforms {
     float4 gitStaged;
     float4 gitUntracked;
     float4 gitParams;      // x = intensity (0 = off), y = breathe
-    float4 spotlight;      // x = fade of the glyphs outside a walk-through step (0…1), y = the brightness they fade to
+    float4 spotlight;      // x = fade of the glyphs outside a walk-through step (0…1), y = the brightness they fade to,
+                           // z = the dissected island's index (0: none) — every other island folds, greys and is culled
     float4 gitSkipped;     // git glow: skipped (skip-worktree / assume-unchanged) — rgb + w = shown
     float4 lod;            // x = speck scale (a sub-pixel building's quad, × its box); yzw reserved
 };

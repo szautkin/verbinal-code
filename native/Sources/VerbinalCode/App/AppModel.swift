@@ -50,6 +50,88 @@ final class AppModel: ObservableObject {
     /// The FILE LIST's own version — bumped only when `repo` is set, never by the analysis maps arriving. Keys the
     /// caches that depend on which files exist but not on what is in them (`layoutInputs`).
     private(set) var repoVersion = 0
+    /// One file's entry by its path, in O(1). Views asked by scanning the whole list — the pinned file card and the
+    /// pin check, on every render (507k entries on Chromium; optimization plan F10). Built once per file list.
+    func fileEntry(_ path: String) -> FileEntry? {
+        guard let repo else { return nil }
+        let index = fileIndexMemo.value(for: repoVersion) {
+            Dictionary(repo.files.enumerated().map { ($0.element.path, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        }
+        return index[path].flatMap { repo.files.indices.contains($0) ? repo.files[$0] : nil }
+    }
+    private var fileIndexMemo = KeyedMemo<Int, [String: Int]>()
+
+    // MARK: languages whose functions aren't read (Files | Functions can't change their files)
+
+    /// Of the source files in an island (or the whole repo: nil), how many are in a language whose functions aren't
+    /// read, and which languages — most files first. Those files stand as buildings in both views.
+    struct UnreadSource: Equatable {
+        var unread = 0, source = 0
+        var languages: [String] = []
+        var isMostly: Bool { unread > 0 && unread * 4 >= source }   // a quarter or more: the toggle visibly can't change it
+    }
+    /// nil while a big repo's count is being made off the main actor (it walks every path: 263 ms of a toggle on
+    /// Chromium there); the toolbar re-renders and a pending notice is shown when it lands.
+    func unreadSource(island: String?) -> UnreadSource? {
+        let key = "\(repoVersion)|\(assignmentKey)|\(island ?? "")"
+        if let hit = unreadMemo.peek(key) { return hit }
+        guard let repo else { return nil }
+        let keyByFile = basesMode ? effectivePartition.keyByFile : [:]
+        let files = repo.files
+        let paths: () -> [String] = {
+            guard let island else { return files.map(\.path) }
+            return keyByFile.isEmpty ? files.map(\.path).filter { ParadigmClassifier.module(of: $0) == island }
+                                     : keyByFile.compactMap { $0.value == island ? $0.key : nil }
+        }
+        if repo.files.count <= Self.aggregateAboveFiles { return unreadMemo.value(for: key) { Self.unreadSource(paths()) } }
+        guard unreadTaskKey != key else { return nil }
+        unreadTaskKey = key
+        Task.detached(priority: .utility) { [weak self] in
+            let model = self
+            let u = Self.unreadSource(paths())
+            await MainActor.run {
+                guard let m = model, m.unreadTaskKey == key else { return }
+                m.unreadTaskKey = nil
+                m.unreadMemo.seed(key, u)
+                m.unreadCountsLanded += 1   // the toolbar's tooltip reads it
+                if m.pendingUnreadNote == key { m.pendingUnreadNote = nil; m.noteUnreadLanguages() }
+            }
+        }
+        return nil
+    }
+    nonisolated static func unreadSource(_ paths: [String]) -> UnreadSource {
+        var out = UnreadSource(), byLanguage: [String: Int] = [:]
+        for p in paths {
+            if let lang = FunctionExtractor.unreadLanguage(p) { out.unread += 1; out.source += 1; byLanguage[lang, default: 0] += 1 }
+            else if FunctionExtractor.handles(path: p) { out.source += 1 }
+        }
+        out.languages = byLanguage.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+        return out
+    }
+    private var unreadMemo = KeyedMemo<String, UnreadSource>()
+    private var unreadTaskKey: String?
+    private var pendingUnreadNote: String?
+    /// Bumped when a big repo's unread count lands, so views that asked re-render.
+    @Published private(set) var unreadCountsLanded = 0
+    /// The island the board is about now: the dissected one, else the focused one; nil: the whole board.
+    var languageScopeIsland: String? { dissectedIsland ?? focusPath.first?.island }
+    /// Switching to Functions where a quarter or more of the source can't become functions: say so, once per place
+    /// (Norman: feedback — a toggle that visibly does nothing reads as broken).
+    private func noteUnreadLanguages() {
+        guard viewMode == .function else { return }
+        let scope = languageScopeIsland
+        let key = "\(repoVersion)|\(scope ?? "")"
+        guard !notedUnread.contains(key) else { return }
+        guard let u = unreadSource(island: scope) else {   // being counted off the main actor: said when it lands
+            pendingUnreadNote = "\(repoVersion)|\(assignmentKey)|\(scope ?? "")"; return
+        }
+        guard u.isMostly else { return }
+        notedUnread.insert(key)
+        let langs = u.languages.prefix(3).joined(separator: ", ")
+        let place = scope.map { islandDisplayName($0) } ?? "this repository"
+        flashInfo("\(langs) files stand as buildings in both views — their functions aren't read yet (\(u.unread.formatted()) of \(u.source.formatted()) source files in \(place))")
+    }
+    private var notedUnread: Set<String> = []
     @Published var tree: [FileTreeNode] = []
     @Published var selectedPath: String?
     @Published var selectedFunction: FunctionSymbol?
@@ -1220,20 +1302,49 @@ final class AppModel: ObservableObject {
     /// Asked on every build request: memoized per analysis and per set of read islands (it walks every file).
     var dimmedBasesForBuild: Set<String> {
         guard basesMode else { return [] }
-        return dimmedMemo.value(for: DimmedKey(partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode),
-                                               inputs: layoutInputs, read: analyzedIslands)) { computeDimmedBases() }
+        let key = DimmedKey(partition: partitionKey(includeBlueprintSlabs: !isPureCodeMode), inputs: layoutInputs, read: analyzedIslands)
+        if let hit = dimmedMemo.peek(key) { dimmedLast = hit; return hit }
+        // A big repo walks hundreds of thousands of files for this: off the main actor (it was 140 ms of a Chromium
+        // dissect), the last known set meanwhile, and the board rebuilds if the answer changed. A small one asks here.
+        guard (repo?.files.count ?? 0) > Self.aggregateAboveFiles else {
+            let v = dimmedMemo.value(for: key) { Self.dimmedBases(readBases(), functions: functionsByFile, loc: { self.fileEntry($0)?.loc ?? 0 }) }
+            dimmedLast = v
+            return v
+        }
+        startDimmedBases(key)
+        return dimmedLast
     }
-    private func computeDimmedBases() -> Set<String> {
-        // An island nobody has read is not "non-code" — its functions are unknown; only a read island can be dimmed.
+    private var dimmedLast: Set<String> = []
+    private var dimmedTaskKey: DimmedKey?
+    /// An island nobody has read is not "non-code" — its functions are unknown; only a read island can be dimmed.
+    private func readBases() -> [(id: String, files: [String], loc: Int)] {
         let unread = unreadIslandsForBuild
-        let readBases = basePartition.bases.filter { !unread.contains($0.id) }
-        guard !readBases.isEmpty else { return [] }
-        let locByFile = Dictionary((repo?.files ?? []).map { ($0.path, $0.loc) }, uniquingKeysWith: { a, _ in a })
+        return basePartition.bases.filter { !unread.contains($0.id) }.map { ($0.id, $0.files, $0.loc) }
+    }
+    private func startDimmedBases(_ key: DimmedKey) {
+        guard dimmedTaskKey != key else { return }
+        dimmedTaskKey = key
+        let bases = readBases(), fns = functionsByFile, files = repo?.files ?? []
+        Task.detached(priority: .utility) { [weak self] in
+            let model = self
+            let locOf = Dictionary(files.map { ($0.path, $0.loc) }, uniquingKeysWith: { a, _ in a })
+            let set = Self.dimmedBases(bases, functions: fns, loc: { locOf[$0] ?? 0 })
+            await MainActor.run {
+                guard let m = model, m.dimmedTaskKey == key else { return }
+                m.dimmedTaskKey = nil
+                m.dimmedMemo.seed(key, set)
+                if set != m.dimmedLast { m.dimmedLast = set; m.sceneVersion += 1 }
+            }
+        }
+    }
+    /// NON-CODE islands: under 20% of their lines in files with functions (or in source the extractor can't read — C++
+    /// is code, not docs). Pure: the main actor asks it for a small repo, a detached task for a big one.
+    nonisolated static func dimmedBases(_ bases: [(id: String, files: [String], loc: Int)],
+                                        functions: [String: [FunctionSymbol]], loc: (String) -> Int) -> Set<String> {
         var out = Set<String>()
-        for b in readBases {
-            // Code = a file with functions, or source the extractor can't read (C++ is code, not docs).
+        for b in bases {
             let codeLOC = b.files.reduce(0) {
-                $0 + ((functionsByFile[$1]?.isEmpty == false || FunctionExtractor.isUnreadSource($1)) ? (locByFile[$1] ?? 0) : 0)
+                $0 + ((functions[$1]?.isEmpty == false || FunctionExtractor.isUnreadSource($1)) ? loc($1) : 0)
             }
             if Float(codeLOC) < 0.2 * Float(max(b.loc, 1)) { out.insert(b.id) }
         }
@@ -2353,6 +2464,21 @@ final class AppModel: ObservableObject {
         return files
     }
     private var islandFilesCache: (key: PartitionKey, repo: Int, byIsland: [String: [String]])?
+    /// An island's members if they are at hand without work (the auto-bases' own lists, or the cache) — else nil, and the
+    /// caller makes them off the main actor (`seedIslandFiles`).
+    private func peekIslandFiles(_ id: String) -> [String]? {
+        if overlay.slabs.isEmpty, overlay.basePins.isEmpty, let b = basePartition.bases.first(where: { $0.id == id }) {
+            return b.files
+        }
+        guard islandFilesCache?.key == assignmentKey, islandFilesCache?.repo == repoVersion else { return nil }
+        return islandFilesCache?.byIsland[id]
+    }
+    /// Keep members made off the main actor — if the assignment they were made for is still the one in force.
+    private func seedIslandFiles(_ id: String, _ files: [String], key: PartitionKey, repo rv: Int) {
+        guard key == assignmentKey, rv == repoVersion else { return }
+        if islandFilesCache?.key != key || islandFilesCache?.repo != rv { islandFilesCache = (key, rv, [:]) }
+        islandFilesCache?.byIsland[id] = files
+    }
 
     /// Enter an island: when the whole-repo call graph is gated off, build this island's own (off the main actor).
     /// Idempotent. An island that is itself past the limit is recorded but gets no graph — its scope says so.
@@ -2375,16 +2501,31 @@ final class AppModel: ObservableObject {
     /// island past the call-graph gate opens into its folders instead (`setBaseCollapsed`), so this stays bounded.
     private func analyzeIslandOnDemand(_ id: String) {
         guard islandAnalysisTasks[id] == nil, let r = repo else { return }
-        let members = islandFiles(id)
-        let paths = Set(members)
-        let files = (displayRepo ?? r).files.filter { paths.contains($0.path) && functionsByFile[$0.path] == nil }
-        guard !files.isEmpty, !Analyzer.skipsCallGraph(fileCount: files.count, limit: callGraphFileLimit) else {
-            analyzedIslands.insert(id); buildIslandGraph(id, knownFiles: members); return   // its members are at hand: don't list 254k again
-        }
+        // Its members, and which of them are still unread, are worked out OFF the main actor: sorting an island's 254k
+        // paths (129 ms), a set of them and a filter over 507k files (133 ms) ran there on every dissect of Chromium's
+        // third_party (optimization plan F17). The members made here are kept for everyone else when they land.
+        let atHand = peekIslandFiles(id)
+        let keyByFile = atHand == nil ? effectivePartition.keyByFile : [:]
+        let assignment = assignmentKey, rv = repoVersion
+        let all = (displayRepo ?? r).files, known = functionsByFile, limit = callGraphFileLimit
         let root = contentRoot ?? r.root, gen = loadGen
         islandsBeingRead.insert(id)
         islandAnalysisTasks[id] = Task.detached(priority: .userInitiated) { [weak self] in
             let model = self
+            let members = atHand ?? keyByFile.compactMap { $0.value == id ? $0.key : nil }.sorted()
+            if atHand == nil { await MainActor.run { model?.seedIslandFiles(id, members, key: assignment, repo: rv) } }
+            let paths = Set(members)
+            let files = all.filter { paths.contains($0.path) && known[$0.path] == nil }
+            if files.isEmpty || Analyzer.skipsCallGraph(fileCount: files.count, limit: limit) {
+                await MainActor.run {   // nothing to read (or too much at once): its members are at hand, don't list 254k again
+                    guard let m = model else { return }
+                    m.islandAnalysisTasks[id] = nil
+                    m.islandsBeingRead.remove(id)
+                    guard gen == m.loadGen else { return }
+                    m.analyzedIslands.insert(id); m.buildIslandGraph(id, knownFiles: members)
+                }
+                return
+            }
             let parsed = Self.parseOnDemand(files, root: root)
             if Task.isCancelled { return }
             await MainActor.run {
@@ -2426,8 +2567,7 @@ final class AppModel: ObservableObject {
             let model = self
             let parsed = Self.parseOnDemand(files, root: root)
             if Task.isCancelled { return }
-            var fns = before.fns
-            fns.merge(parsed.functions) { _, new in new }
+            let fns = before.fns.merging(parsed.functions) { _, new in new }
             let refs = before.refs + parsed.refs
             let classes = parsed.functions.isEmpty ? nil
                 : ConstructClassifier.classifyAll(functionsByFile: fns, callEdges: before.edges, externalRefs: refs)
@@ -4147,6 +4287,7 @@ final class AppModel: ObservableObject {
     /// Functions, files stay files (they're on that board too).
     func toggleViewMode() {
         viewMode = viewMode.toggled
+        if viewMode == .function { noteUnreadLanguages() }   // say why some buildings won't turn into functions
         selection = Self.selection(selection, carriedTo: viewMode)
         if viewMode == .file, let fn = selectedFunction {   // the focused function isn't on the file board: focus its file
             selectedFunction = nil; selectedPath = fn.filePath; selectedFocusID = fn.filePath

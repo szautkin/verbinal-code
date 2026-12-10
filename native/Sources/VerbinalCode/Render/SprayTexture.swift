@@ -12,25 +12,42 @@ import simd
 /// (a real "rattle-can" look) — then uploaded as an `MTLTexture` the DecalPass samples on the
 /// GPU. The look is deterministic (seeded by text+color) so the same tag always renders the
 /// same image and live edits hit the cache instead of re-rendering.
-final class SprayTextureCache {
+/// Thread-safe: `NSCache` and `MTKTextureLoader` are, and each paint draws into its own context — so the build queue
+/// warms a board's labels (`warm`) and the main actor only looks them up.
+final class SprayTextureCache: @unchecked Sendable {
     private let device: MTLDevice
     private let loader: MTKTextureLoader
-    private let cache = NSCache<NSString, MTLTexture>()   // bounded, LRU-evicting
+    private let cache = NSCache<NSString, MTLTexture>()   // bounded by bytes, LRU-evicting
 
     init(device: MTLDevice) {
         self.device = device
         self.loader = MTKTextureLoader(device: device)
-        cache.countLimit = 96   // ~1 MB each; evicts least-recently-used so editing can't leak VRAM
+        // Bounded by what the textures weigh, not how many there are: a 96-entry cap thrashed on Chromium's 151 package
+        // names + island captions, re-painting most of them on the main actor at every rebuild (420–535 ms a toggle).
+        cache.countLimit = 0
+        cache.totalCostLimit = Self.byteBudget
     }
+    /// What the labels may hold in video memory (a package name ~1 MB, a caption ~2.8 MB with its mips).
+    static let byteBudget = 384 << 20
 
     func texture(text: String, colorIndex: Int) -> MTLTexture? {
         let key = "\(colorIndex)|\(text)" as NSString
         if let t = cache.object(forKey: key) { return t }
         guard let cg = Self.renderImage(text: text, colorIndex: colorIndex),
               let tex = try? loader.newTexture(cgImage: cg, options: [.SRGB: false]) else { return nil }
-        cache.setObject(tex, forKey: key)
+        cache.setObject(tex, forKey: key, cost: Self.dim * Self.dim * 4)
         return tex
     }
+
+    /// Paint, now, every texture `labels` will ask for — called on the build queue with the board, so applying it on
+    /// the main actor only finds them (the same keys `BoardViewport.packageDecals` uses).
+    func warm(_ labels: [PackageLabel]) {
+        for l in labels {
+            if l.faceUp { _ = captionTexture(text: l.text, muted: l.muted) } else { _ = texture(text: l.text, colorIndex: Self.packageColorIndex) }
+        }
+    }
+    /// The ink a package's name is painted in.
+    static let packageColorIndex = 6
 
     /// An island NAME painted on the floor — clean etched map lettering, NOT the rattle-can spray
     /// (graffiti stays a *user tag on a box*; a map label has to read like part of the terrain).
@@ -43,7 +60,7 @@ final class SprayTextureCache {
         guard let cg = Self.renderCaptionImage(text: text, muted: muted),
               let tex = try? loader.newTexture(cgImage: cg, options: [.SRGB: false, .allocateMipmaps: true,
                                                                        .generateMipmaps: true]) else { return nil }
-        cache.setObject(tex, forKey: key)
+        cache.setObject(tex, forKey: key, cost: Self.captionCanvas.width * Self.captionCanvas.height * 4 * 4 / 3)
         return tex
     }
 

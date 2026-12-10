@@ -8,11 +8,12 @@ import AppKit
 /// Progressive disclosure (Norman, NN/g #8): hovering shows the header, the purpose and the numbers; the pinned card
 /// shows everything, and is where the island is renamed, recoloured and captioned. Wrapped in the spacecraft-glass
 /// `HoloPanel`; `onJump` focuses another island (a connection row).
-struct IslandCard: View {
+/// Equatable on what it shows (the island, pinned or not): its host re-renders it on every camera tick to place it, and
+/// that must not re-run this body — the model it observes still updates it on every change of its own.
+struct IslandCard: View, Equatable {
     @ObservedObject var model: AppModel
     let key: String
     var pinned = false
-    var yawDegrees: Double = 0                  // camera-driven turn, so the card lives in 3-D space
     var onJump: (String) -> Void = { _ in }
     var footer: AnyView? = nil                  // the island's place as numbers and its rule breaks (pinned)
 
@@ -21,6 +22,10 @@ struct IslandCard: View {
     @State private var explaining = false
     @State private var lowerHeight: CGFloat = 0          // the pinned card's lower part, as laid out
     @SwiftUI.Environment(\.cardRoomHeight) private var room: CGFloat?   // the height the board can give the card (QA4-04)
+
+    nonisolated static func == (a: IslandCard, b: IslandCard) -> Bool {
+        a.key == b.key && a.pinned == b.pinned   // the model is the app's one; it re-renders the card itself
+    }
 
     var body: some View {
         if let s = model.cachedIslandSummary(key) {
@@ -57,7 +62,7 @@ struct IslandCard: View {
                 }
             }
         }
-        .holoPanel(width: 272, tint: tint(s), yawDegrees: yawDegrees)
+        .holoPanel(width: 272, tint: tint(s))   // its lean follows the camera from the host's environment
     }
 
     /// The header, purpose and numbers with the panel's padding — what stays above the scrolling part.

@@ -22,7 +22,7 @@ struct ScreenCard: View {
     var body: some View {
         // Looked up lazily; may be nil if the path isn't in the model (e.g. the
         // file was removed). The card still renders, just without size/LOC info.
-        let file = repo.files.first { $0.path == path }
+        let file = model?.fileEntry(path) ?? (model == nil ? repo.files.first { $0.path == path } : nil)   // O(1) with a model
 
         VStack(alignment: .leading, spacing: 6) {
             header

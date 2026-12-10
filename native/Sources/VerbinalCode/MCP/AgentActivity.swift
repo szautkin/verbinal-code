@@ -101,8 +101,6 @@ final class AgentSounds: ObservableObject {
 
     private var tracker = AgentCueTracker()
     private var quietTimer: Task<Void, Never>?
-    /// One player per cue, reused: replaying rewinds it rather than stacking a second sound over the first.
-    private var players: [AgentCue: AVAudioPlayer] = [:]
     private let persists: Bool
     /// Where a test hears the cues instead of the speaker.
     private let heard: (@MainActor (AgentCue) -> Void)?
@@ -138,13 +136,27 @@ final class AgentSounds: ObservableObject {
     /// Silent in every case it cannot play — switched off, not bundled, no audio device: an app that made noise about
     /// not making a noise would be worse than quiet.
     private func sound(_ cue: AgentCue) {
-        if players[cue] == nil, let url = Self.url(for: cue), let player = try? AVAudioPlayer(contentsOf: url) {
-            player.volume = 0.6
-            players[cue] = player
+        CuePlayer.shared.play(cue, from: Self.url(for: cue))   // off the main actor: making and starting a player cost ~86 ms there (plan F15)
+    }
+
+    /// The players, on a queue of their own. One per cue, reused: replaying rewinds it rather than stacking a second
+    /// sound over the first.
+    private final class CuePlayer: @unchecked Sendable {
+        static let shared = CuePlayer()
+        private let queue = DispatchQueue(label: "verbinal.agent-cue-sound", qos: .userInitiated)
+        private var players: [AgentCue: AVAudioPlayer] = [:]   // touched on `queue` only
+        func play(_ cue: AgentCue, from url: URL?) {
+            queue.async {
+                if self.players[cue] == nil, let url, let player = try? AVAudioPlayer(contentsOf: url) {
+                    player.volume = 0.6
+                    player.prepareToPlay()
+                    self.players[cue] = player
+                }
+                guard let player = self.players[cue] else { return }
+                player.currentTime = 0
+                player.play()
+            }
         }
-        guard let player = players[cue] else { return }
-        player.currentTime = 0
-        player.play()
     }
 
     /// The cue's file: in the app's Resources (the Xcode build copies Resources/Sounds there), or in the SwiftPM

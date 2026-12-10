@@ -10,7 +10,7 @@ final class GPULayoutTests: XCTestCase {
     func testGPUInstanceLayout() {
         XCTAssertEqual(MemoryLayout<GPUInstance>.stride, 112, "Instance stride must match MSL (7×16)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.color) ?? -1, 64, "color must stay at 64 (writeColor patches there)")
-        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.id) ?? -1, 80)
+        XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.island) ?? -1, 80, "the island index the dissect stage is compared against")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.flags) ?? -1, 84, "flags must stay at 84 (writeFlag pokes there)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.git) ?? -1, 88, "git must stay at 88 (setGitCodes pokes there)")
         XCTAssertEqual(MemoryLayout<GPUInstance>.offset(of: \.roughness) ?? -1, 92)

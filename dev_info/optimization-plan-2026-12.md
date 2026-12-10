@@ -221,6 +221,50 @@ The numbers after "today" are targets, to be proven by the same probe. Recommend
 3. **Ambient motion when idle.** Throttle dust, breathing and devnions to 30 fps and stop them after a quiet minute (recommended), or keep them at full rate?
 4. **Phase F earlier?** It answers note 1 directly, but costs one full re-parse of the affected files unless Phase B lands first.
 
+## Status
+
+**Decisions (2026-12-09).**
+1. SQLite for the store.
+2. Git's untracked cache and fsmonitor are opt-in per repo.
+3. Ambient motion is left for **last** ("we need great look"), so A4 moves to the end.
+4. F moves up: the order is A → B + C → F → D → E → G → A4.
+
+### Phase A — done (A4 deferred, by decision 3)
+Measured with `qa_test/run_ui_profile.py`, release build, same scenarios as §3.3 and §3.4.
+
+| Chromium, 6,000 files | Worst stall before → after | CPU before → after |
+|---|---|---|
+| Idle, nothing open | 107 → 55 ms | 21% → 12% |
+| Idle, island card pinned | 58 → 55 ms | **31% → 8%** |
+| Orbiting, card pinned | 56 → 55 ms | 28% → 9% |
+| Idle, file card pinned | 55 → 55 ms | **31% → 8%** |
+| Toggling Files / Functions | **535 → 55 ms** (the ping's floor) | 17% → 9% |
+| Dissect / step out | **427 → 101 ms** | 23% → 9% |
+
+| Chromium, all 506,924 files | Worst stall before → after | CPU before → after |
+|---|---|---|
+| Idle, nothing open | 55 → 55 ms | 15% → 9% |
+| Idle, island card pinned | **155 → 55 ms** | 34% → 19% (the rest is the 60 fps frame loop: A4) |
+| Toggling Files / Functions | 55 → 55 ms | (the whole-world rebuild, off-main: Phase D) |
+| Dissect / step out | **322 → 213 ms** (the remaining island-member sort moved off-main after this run) | 90% → 75% |
+
+What changed:
+- **A1.** Labels are painted on the build queue, and the cache is bounded by bytes (384 MB), so a board's whole label set fits. The main actor only looks them up.
+- **A2.**
+  - Cards and the minimap re-render on camera ticks, not every display frame.
+  - The card's lean comes through the environment (`holoYawDegrees`), read by `HoloPanel` only.
+  - `IslandCard` is `Equatable`, so its content redraws only on its own data.
+- **A3.** `AppModel.fileEntry(_:)` is an O(1) path index, built once per file list.
+- **A5.** The assistant cue plays on its own queue.
+- **A6.** Switching to Functions says, once per place, when C/C++, Java… files stay buildings; the toggle's tooltip names them. Big repos count off-main.
+- **A7.**
+  - The dissect stage is **one index**: each instance carries its island's index (`GPUInstance.island`, made off-main), and the shaders and cull compare it with `u.spotlight.z`. There are no per-instance writes.
+  - The picker hides off-stage picks by that index.
+  - The Slabs panel reuses the memoized counts.
+  - An island's members and unread files are worked out off-main.
+  - The dimmed set is computed off-main on big repos.
+- Also: the two remaining compiler warnings are fixed, so the build has zero warnings.
+
 ## Appendix — how it was measured
 - `native/Tests/VerbinalCodeTests/OpenPipelineProbeTests.swift`:
   `VERBINAL_SCALE_REPO=<repo> [VERBINAL_SCALE_CAP=6000|all] swift test -c release --filter OpenPipelineProbeTests`

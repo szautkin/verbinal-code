@@ -356,8 +356,9 @@ struct ContentView: View {
             // D2: ONE card for every island, base or slab — its summary, and the pinned card edits it.
             if let s = model.cachedIslandSummary(id) {
                 anchoredCard(id: id, tint: s.kind == "slab" ? s.color.swiftColor : (s.hub ? .holoAmber : .holoCyan), pinned: pinned) {
-                    IslandCard(model: model, key: id, pinned: pinned, yawDegrees: cameraYaw(), onJump: pinBase,
+                    IslandCard(model: model, key: id, pinned: pinned, onJump: pinBase,
                                footer: pinned ? AnyView(VStack(alignment: .leading, spacing: 6) { IslandTransformFields(model: model, key: id); IslandRuleBreaks(model: model, key: id) }) : nil)
+                        .equatable()   // a camera tick re-places the card; its content re-renders only on its own data
                         .pointableArea("board.islandCard", label: "Island card: \(s.name)")
                 }
             }
@@ -369,7 +370,7 @@ struct ContentView: View {
     /// because its focusPoint stops resolving).
     private var livePinnedFile: String? {
         guard let p = pinnedFile else { return nil }
-        return model.repo?.files.contains(where: { $0.path == p }) == true ? p : nil
+        return model.fileEntry(p) != nil ? p : nil   // O(1): was a scan of every file, on every render
     }
 
     /// The pinned FILE card: selecting a file (plain click) anchors its full card — commit info + MARK
@@ -390,13 +391,17 @@ struct ContentView: View {
     @ViewBuilder private func anchoredCard<Card: View>(id: String, tint: Color, pinned: Bool,
                                                        @ViewBuilder card: @escaping () -> Card) -> some View {
         GeometryReader { geo in
-            TimelineView(.animation) { _ in
+            // Re-placed when the CAMERA moves (its clock ticks at up to 60 Hz while it moves, never at rest) — not every
+            // display frame: a `TimelineView(.animation)` here re-ran the card's whole body 60–120 times a second with
+            // the camera still (+10–19 points of CPU with one card up; optimization plan F9).
+            CameraTickHost(clock: model.cameraClock) {
                 if let anchor = plateScreenPoint(id, in: geo.size) {
                     let room = cardRoom(geo, island: id)
                     PlacedCard(anchor: anchor, viewport: geo.size, bounds: room.bounds, chrome: room.chrome, own: room.own,
                                avoid: room.islands, roomHeight: room.height, tether: tint) {
                         card()
                             .overlay(alignment: .topTrailing) { if pinned { closeButton } }
+                            .environment(\.holoYawDegrees, cameraYaw())   // read by the panel's lean only
                     }
                     .id(id)   // switching islands/files REPLACES the card — @State drafts (rename/caption)
                 }             // must never leak from island A into island B's fields

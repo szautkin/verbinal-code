@@ -53,6 +53,23 @@ enum FunctionExtractor {
     static func isUnreadSource(_ path: String) -> Bool {
         unreadSourceExtensions.contains(fileExtension(path).lowercased())
     }
+    /// The language a source file is in, by name, when its functions aren't read (nil when they are, or it isn't source).
+    static func unreadLanguage(_ path: String) -> String? {
+        let ext = fileExtension(path).lowercased()
+        guard unreadSourceExtensions.contains(ext) else { return nil }
+        switch ext {
+        case "c", "h", "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "inl", "inc": return "C/C++"
+        case "m", "mm": return "Objective-C"
+        case "java": return "Java"
+        case "kt", "kts": return "Kotlin"
+        case "go": return "Go"
+        case "cs": return "C#"
+        case "rb": return "Ruby"
+        case "php": return "PHP"
+        case "sh", "bash", "zsh": return "shell"
+        default: return ext
+        }
+    }
     private static let unreadSourceExtensions: Set<String> = [
         "c", "h", "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "inl", "inc", "m", "mm",
         "java", "kt", "kts", "scala", "groovy", "go", "cs", "fs", "rb", "php", "pl", "pm", "lua", "dart",

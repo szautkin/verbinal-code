@@ -175,7 +175,7 @@ struct MinimapView: View {
                             .font(.system(size: 10, design: .rounded))
                             .foregroundStyle(.tertiary)
                     }
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                    CameraTickHost(clock: model.cameraClock) {   // redrawn when the view moves, not on a 30 Hz timer
                         interactiveMap(side: 176)
                     }
                 }
@@ -183,7 +183,7 @@ struct MinimapView: View {
             }
             .transition(.opacity)
         case .compact, .full:
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+            CameraTickHost(clock: model.cameraClock) {   // redrawn when the view moves, not on a 30 Hz timer
                 interactiveMap(side: mode.side)
                     .overlay(alignment: .topTrailing) {
                         if hoveringMap {
