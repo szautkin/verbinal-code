@@ -71,7 +71,7 @@ final class WorldStreamingTests: XCTestCase {
         let sel = try XCTUnwrap(WorldStreaming.select(atlas: atlas, focusXZ: .zero, cameraDistance: 70))
         XCTAssertEqual(sel.activeIslands.count, StreamingConfig.default.maxActiveSlabs)
         XCTAssertEqual(sel.horizonIslands.count, StreamingConfig.default.maxHorizonSlabs)
-        XCTAssertEqual(sel.culledCount, 80 - 14 - 20)
+        XCTAssertEqual(sel.culledCount, 80 - StreamingConfig.default.maxActiveSlabs - StreamingConfig.default.maxHorizonSlabs)
         XCTAssertTrue(sel.activeIslands.isDisjoint(with: sel.horizonIslands))
         XCTAssertFalse(sel.macroOverviewOnly)
     }
@@ -148,7 +148,9 @@ final class WorldStreamingTests: XCTestCase {
         XCTAssertEqual(streamedBoard.plateBounds.count, stream.activeIslands.count + stream.horizonIslands.count)
         XCTAssertTrue(clusterIslands.isSubset(of: stream.activeIslands), "horizon & culled slabs emit 0 Super-Shapes")
         XCTAssertEqual(clusterIslands.count, stream.activeIslands.count, "every active Zone 0 slab gets Super-Shapes")
-        XCTAssertLessThan(streamedSolids, 220, "100k files / 64 islands stream down to < 220 crisp GPU solids")
+        // 28 detailed islands (was 14): 272 solids here. Measured on all of Chromium at 28: 229 drawn on average, GPU
+        // 3.3 ms a frame, no main-thread stall while orbiting — the budget follows the limit, still O(islands).
+        XCTAssertLessThan(streamedSolids, 360, "100k files / 64 islands stream down to < 360 crisp GPU solids")
         XCTAssertLessThan(streamedMs, 1500.0)
     }
 
@@ -172,7 +174,7 @@ final class WorldStreamingTests: XCTestCase {
 
         let sel = m.streamingSelectionForBuild()
         XCTAssertNotNil(sel, "24-island large repo enables 3-ring spatial streaming automatically")
-        XCTAssertEqual(sel?.activeIslands.count, StreamingConfig.default.maxActiveSlabs)
+        XCTAssertEqual(sel?.activeIslands.count, min(StreamingConfig.default.maxActiveSlabs, islandCount))
         XCTAssertEqual(sel?.totalIslands, islandCount)
 
         // Bug 4: dragging a Super-Shape building must resolve to its host island slab!

@@ -87,8 +87,11 @@ struct StreamingConfig: Equatable, Sendable {
     var enabled: Bool = true
     /// Streaming activates automatically only when an archipelago exceeds this many islands (small repos render all).
     var activateAboveIslands: Int = 16
-    /// Zone 0: closest islands rendered at full detail (slab + Semantic Super-Shapes + local ribbons + labels).
-    var maxActiveSlabs: Int = 14
+    /// Zone 0: the islands rendered at full detail (slab + Semantic Super-Shapes + local ribbons + labels) — the nearest
+    /// on screen. 28, measured on all of Chromium (Optimized, a low camera orbiting the world in 20° steps): no main-thread
+    /// stall at either 14 or 28 (every step at the ping floor), drawn 123 → 229 instances, GPU 2.3 → 3.3 ms a frame —
+    /// and the far row of the view is no longer a line of bare discs (the user, 2026-12-09).
+    var maxActiveSlabs: Int = 28
     /// Zone 1: next nearest islands rendered as 1 bare atmospheric silhouette disc each (0 Super-Shapes, 0 ribbons).
     var maxHorizonSlabs: Int = 20
     /// Sticky bonus for islands already in Zone 0 to prevent border flicker when orbiting near a ring boundary.
