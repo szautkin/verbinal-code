@@ -466,6 +466,27 @@ extension AppModel {
     }
 }
 
+// MARK: - an architecture suggested from the code
+
+extension AppModel {
+    /// The empty blueprint can offer a suggestion: the board has islands of the repository's own folders.
+    var canSuggestBlueprint: Bool { repo != nil && basePartition.bases.contains { $0.rootPath != nil } }
+
+    /// What "Suggest from This Repository's Code" offers: a draft from the islands on the board and their links.
+    func suggestedBlueprintDraft() -> BlueprintSuggester.Draft { BlueprintSuggester.suggest(basePartition) }
+
+    /// The reviewed draft into the blueprint: the parts the person kept, in the roles they chose. Only into an empty
+    /// blueprint (or none yet), so a plan someone drew is never replaced; it is one step that Undo takes back.
+    @discardableResult
+    func applySuggestedBlueprint(_ draft: BlueprintSuggester.Draft, keeping kept: Set<String>, roles: [String: String]) -> Bool {
+        guard let repo, !kept.isEmpty else { return false }
+        if let g = blueprint, !(g.nodes.isEmpty && g.containers.isEmpty) { return false }
+        let project = blueprint?.project ?? BlueprintProjectMeta(name: (repo.root as NSString).lastPathComponent)
+        applyBlueprint(BlueprintSuggester.graph(draft, keeping: kept, roles: roles, project: project))
+        AppEvents.shared.post("Added a suggested architecture of \(kept.count) parts", tag: "blueprintSuggested")
+        return true
+    }
+}
 
 // MARK: - authoring by hand (the dock, wiring, the card) — every edit through the same tool path an assistant uses
 

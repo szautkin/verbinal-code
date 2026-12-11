@@ -625,7 +625,8 @@ struct BlueprintLabelPrompt: View {
 
 // MARK: - the starter cue
 
-/// An empty blueprint never leaves a blank board with no clue (spec 01 §1.1): what to do first, and an example.
+/// An empty blueprint never leaves a blank board with no clue (spec 01 §1.1): what to do first, an example, and, in a
+/// repository with code, an architecture suggested from that code.
 struct BlueprintStarterCue: View {
     @ObservedObject var model: AppModel
     var body: some View {
@@ -640,9 +641,15 @@ struct BlueprintStarterCue: View {
                     model.applyBlueprint(ex)
                 }
                 .pointable("blueprint.example")
+                if model.canSuggestBlueprint {
+                    Button("Suggest from This Repository's Code…") { SuggestArchitectureWindow.shared.show() }
+                        .help("A first architecture from this repository's islands and the links between them, to review before it's added")
+                        .pointable("blueprint.suggest")
+                }
             }
             .padding(20)
-            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+            // Nearly opaque: the islands' names on the board behind must not show through its text.
+            .background(.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
             .pointableArea("blueprint.starter", label: "Empty blueprint — what to do first")
         }
     }

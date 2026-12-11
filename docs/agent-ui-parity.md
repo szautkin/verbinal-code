@@ -277,6 +277,7 @@ selected and framed with the island tools (`set_island`, `move_plate`, `camera_f
 | The part's card — Open .psl · Delete | `open_file` · `remove_blueprint_node` | view · removal |
 | The Blueprint pill (`board.blueprint`) — its gaps and its parts; a row opens that part | `get_blueprint`; `open_ui` "board.blueprint" | read; view |
 | An empty blueprint's cue — Load the sign-up example (`blueprint.example`) | `init_architecture_project(starter: signup)`, or `apply_changes` | change |
+| An empty blueprint's cue — Suggest from This Repository's Code… (`blueprint.suggest`), and its review window (`blueprint.suggest.parts`, `blueprint.suggest.add`) | `list_bases` for the islands and their links, then `add_blueprint_node` (with `boundPaths`) and `connect_blueprint_nodes`: an assistant drafts its own | change: Layout & islands |
 | What to build, in what order; one part's build packet | `get_build_plan`, `get_build_packet` | read |
 | Containers (C4 level 1 districts: a tinted platform round its parts; a monolith when collapsed) — add, change, remove | `add_blueprint_container`, `update_blueprint_container`, `remove_blueprint_container` | change: Layout & islands; removal (the parts stay) |
 | Re-compose the parts by a pattern (pipeline, vertical slices, layered, hexagonal, hub and spoke), then frame them | `arrange_blueprint` | change: Layout & islands (one undo step) |
