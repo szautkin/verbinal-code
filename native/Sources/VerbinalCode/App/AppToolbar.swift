@@ -207,8 +207,14 @@ private struct NavCluster: View {
 private struct ViewModeControl: View {
     @ObservedObject var model: AppModel
     var body: some View {
+        // The segmented control in the AppKit toolbar reports a click while SwiftUI is still updating the toolbar, and
+        // toggling publishes the mode, the selection and the board ("Publishing changes from within view updates").
+        // So the board switches on the next turn of the run loop, once that update is over.
         Picker("", selection: Binding(get: { model.viewMode },
-                                      set: { if $0 != model.viewMode { model.toggleViewMode() } })) {
+                                      set: { chosen in
+                                          guard chosen != model.viewMode else { return }
+                                          DispatchQueue.main.async { if chosen != model.viewMode { model.toggleViewMode() } }
+                                      })) {
             Text("Files").tag(ViewMode.file)
             Text("Functions").tag(ViewMode.function)
         }
