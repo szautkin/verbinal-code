@@ -75,10 +75,10 @@ Status 2026-12-02: the pages are **live** on verbinal.com (EN + FR: product, pri
 asks every person to accept the same Terms on first launch (Verbinal's gate, `native/Sources/VerbinalCode/Legal/`).
 
 1. ~~Is the source code public?~~ **Decided: yes (paragraph A)** — the live Terms say the source is available under
-   MPL-2.0 at github.com/szautkin/verbinal-code, and so do the app's About and its accepted Terms. **Open:** the
-   repository is still private, so that link answers 404 until it is made public (GitHub ▸ Settings ▸ General ▸
-   Danger Zone ▸ Change visibility). A history scan on 2026-12-02 found no keys, tokens or credential files in any
-   commit; commit metadata will show the author addresses used (a hostname-based one and a personal one).
+   MPL-2.0 at github.com/szautkin/verbinal-code, and so do the app's About and its accepted Terms. **Done:** the
+   repository was made public on 2026-12-11, and its README and About box link these pages. A history scan on
+   2026-12-02 found no keys, tokens or credential files in any commit; commit metadata will show the author addresses
+   used (a hostname-based one and a personal one).
 2. ~~Push `verbinal-landing`~~ **Done** — published 2026-12-02.
 3. **Price:** free or paid. App Store Connect ▸ Pricing; nothing in the kit depends on it.
 4. **The home page link:** whether, and when, verbinal.com's home page links to Verbinal Code.
