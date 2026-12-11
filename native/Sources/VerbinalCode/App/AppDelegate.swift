@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor @objc private func showSettings() { SettingsWindowController.shared.show() }
 
     @MainActor @objc private func newArchitectureProject() { NewArchitectureWindow.shared.show() }
+    @MainActor @objc private func addArchitectureToRepository() { AddArchitectureWindow.shared.show() }
 
     @MainActor @objc private func openFolder() {
         AppModel.shared.promptAndLoad()
@@ -121,8 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Enable Save only when there are unsaved edits; Export only when a repo is loaded (the standard
     // Edit items validate themselves through the responder chain on the text view). Close Repository
     // only applies to the MAIN window with a repo open — a reflexive ⌘W inside Settings/Help must not
-    // tear down the session. Save As needs an open file.
+    // tear down the session. Save As needs an open file. Add Architecture needs an open repository without one.
     @MainActor @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(addArchitectureToRepository) { return AppModel.shared.canAddArchitectureToRepository }
         if item.action == #selector(saveFile) { return AppModel.shared.document.isDirty }
         if item.action == #selector(saveFileAs) { return AppModel.shared.document.path != nil }
         if item.action == #selector(exportBoardImage) { return AppModel.shared.repo != nil }
@@ -178,6 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let newArch = NSMenuItem(title: "New Architecture Project…", action: #selector(newArchitectureProject), keyEquivalent: "N")
         newArch.target = self
         fileMenu.addItem(newArch)
+        // The same plan for the repository that is open, saved in it: no new folder, no new project.
+        let addArch = NSMenuItem(title: "Add Architecture to This Repository…", action: #selector(addArchitectureToRepository), keyEquivalent: "")
+        addArch.target = self
+        fileMenu.addItem(addArch)
         // Open Recent ▸ — populated fresh from the ProjectStore each time it opens (menuNeedsUpdate).
         let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         let recents = NSMenu(title: "Open Recent")

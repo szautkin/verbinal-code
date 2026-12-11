@@ -411,6 +411,61 @@ extension AppModel {
     }
 }
 
+// MARK: - an architecture for the open repository
+
+extension AppModel {
+    /// Why File ▸ Add Architecture to This Repository… cannot start one.
+    enum AddArchitectureFailure: Error, Equatable, CustomStringConvertible {
+        case noRepository
+        case alreadyHasOne(problem: String?)
+
+        var description: String {
+            switch self {
+            case .noRepository:
+                return "Open a repository first."
+            case .alreadyHasOne(nil):
+                return "This repository already has an architecture (\(BlueprintStore.path))."
+            case .alreadyHasOne(let problem?):
+                return "This repository already has \(BlueprintStore.path), but it can’t be read: \(problem). Fix or remove that file first."
+            }
+        }
+    }
+
+    /// A repository is open and has no blueprint file yet, so File ▸ Add Architecture to This Repository… can run.
+    var canAddArchitectureToRepository: Bool {
+        guard let repo, blueprint == nil else { return false }
+        return !FileManager.default.fileExists(atPath: (repo.root as NSString).appendingPathComponent(BlueprintStore.path))
+    }
+
+    /// Adds an architecture to the repository that is open: File ▸ Add Architecture to This Repository…. Unlike a new
+    /// architecture project, nothing else is made: no folder, no git repository, no commit. The plan is the
+    /// repository's own `.verbinal-code/architecture.json`, committed with the code it plans, and the board turns to
+    /// its Blueprint layer with the shape dock. A blank start goes through `update_blueprint`, the tool an assistant
+    /// starts a blueprint with. A file already there, even one that can't be read, is never replaced.
+    @discardableResult
+    func addArchitectureToRepository(name: String, summary: String, example: Bool) -> Result<Void, AddArchitectureFailure> {
+        guard let repo else { return .failure(.noRepository) }
+        let existing = BlueprintStore.load(root: repo.root)
+        guard blueprint == nil, !existing.exists else { return .failure(.alreadyHasOne(problem: existing.problem)) }
+        let folder = (repo.root as NSString).lastPathComponent
+        let given = name.trimmingCharacters(in: .whitespaces)
+        let projectName = given.isEmpty ? folder : given
+        let purpose = summary.trimmingCharacters(in: .whitespaces)
+        if example {
+            var g = BlueprintExamples.signup
+            g.project.name = projectName
+            if !purpose.isEmpty { g.project.summary = purpose }
+            applyBlueprint(g)
+        } else {
+            var args: [String: Any] = ["name": projectName]
+            if !purpose.isEmpty { args["summary"] = purpose }
+            _ = blueprintActions.updateBlueprint(args)
+        }
+        AppEvents.shared.post("Added an architecture to \(folder)", tag: "blueprintAddedToRepository")
+        return .success(())
+    }
+}
+
 
 // MARK: - authoring by hand (the dock, wiring, the card) — every edit through the same tool path an assistant uses
 

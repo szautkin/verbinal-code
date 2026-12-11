@@ -137,6 +137,7 @@ means no tool does it, on purpose — the reason is given.
 | Verbinal Code ▸ Services, Hide Verbinal Code, Hide Others, Show All, Quit Verbinal Code | — the person's: macOS's own, and quitting ends every assistant's connection | — |
 | File ▸ Open Folder… | `open_project`, `load_repo` (a path; the folder panel is the person's) | change: Open or switch projects |
 | File ▸ New Architecture Project… (⇧⌘N) | `init_architecture_project` (in the sandboxed app the person picks the folder in the Save panel) | change: Open or switch projects |
+| File ▸ Add Architecture to This Repository… | `update_blueprint` (it starts the blueprint when the repository has none, as `add_blueprint_node` and `add_blueprint_container` do) | change: Layout & islands |
 | File ▸ Open Recent | `list_projects`, `get_current_project`, `open_project` | read; change |
 | File ▸ Close Repository | `close_repository` | change: Close the repository |
 | File ▸ Close Window | — the person's (`close_ui` closes what is presented over a window) | — |

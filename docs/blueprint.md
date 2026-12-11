@@ -8,6 +8,8 @@ Verbinal Code reads a repository into 3-D shapes; **Blueprint Mode** is the inve
 
 - **By hand:** **File ▸ New Architecture Project… (`⇧⌘N`)** — choose a name, a one-line purpose, and either a blank canvas or the starter Sign-Up chain (`△ → ▭ → ⌭ → ◇`), then pick where to create it.
 - **By assistant:** `init_architecture_project(path, name, summary?, starter?: "blank" | "signup", why)`.
+- **In the repository that is open, by hand:** **File ▸ Add Architecture to This Repository…** — the same name, purpose and blank-or-example choices, but no new folder: the plan is saved in that repository's `.verbinal-code/architecture.json`, and no git repository or commit is made. The name starts as the repository's folder name. A repository that already has the file keeps it, even when it can't be read.
+- **In the repository that is open, by assistant:** `update_blueprint` (or `add_blueprint_node`, `add_blueprint_container`) starts the blueprint when there is none.
 
 Verbinal Code creates the folder, writes `.gitignore`, `.verbinal-code/architecture.json`, `.verbinal-code/overlay.json` (skipping compiled `spec/` files from the code islands), compiles the initial specs, and runs `git init -b main` + `git add -A` + an initial commit (using `user.useConfigOnly=true` so git never invents an author; if no git identity is configured, the files stay staged and ready for your commit).
 
