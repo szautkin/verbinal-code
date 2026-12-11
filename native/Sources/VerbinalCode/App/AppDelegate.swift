@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor @objc private func newArchitectureProject() { NewArchitectureWindow.shared.show() }
     @MainActor @objc private func addArchitectureToRepository() { AddArchitectureWindow.shared.show() }
+    @MainActor @objc private func clearArchitecture() { ClearArchitecturePrompt.show() }
 
     @MainActor @objc private func openFolder() {
         AppModel.shared.promptAndLoad()
@@ -125,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // tear down the session. Save As needs an open file. Add Architecture needs an open repository without one.
     @MainActor @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(addArchitectureToRepository) { return AppModel.shared.canAddArchitectureToRepository }
+        if item.action == #selector(clearArchitecture) { return AppModel.shared.canClearBlueprint }
         if item.action == #selector(saveFile) { return AppModel.shared.document.isDirty }
         if item.action == #selector(saveFileAs) { return AppModel.shared.document.path != nil }
         if item.action == #selector(exportBoardImage) { return AppModel.shared.repo != nil }
@@ -184,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let addArch = NSMenuItem(title: "Add Architecture to This Repository…", action: #selector(addArchitectureToRepository), keyEquivalent: "")
         addArch.target = self
         fileMenu.addItem(addArch)
+        // Empties it (parts, wires, foundations, flows), to start again; asks first, and Undo brings it back.
+        let clearArch = NSMenuItem(title: "Clear Architecture…", action: #selector(clearArchitecture), keyEquivalent: "")
+        clearArch.target = self
+        fileMenu.addItem(clearArch)
         // Open Recent ▸ — populated fresh from the ProjectStore each time it opens (menuNeedsUpdate).
         let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         let recents = NSMenu(title: "Open Recent")

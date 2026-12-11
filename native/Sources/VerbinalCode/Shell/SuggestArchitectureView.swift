@@ -9,13 +9,15 @@ import SwiftUI
 
 /// The empty blueprint's "Suggest from This Repository's Code…": the draft `BlueprintSuggester` made from the islands,
 /// to review before anything is saved. Each part can be left out or given another role; the wires between the parts
-/// kept come along. Nothing is written until Add.
+/// kept come along, and the parts stand on the foundations their roles belong to (Frontend · Backend · Data ·
+/// Integrations) unless the person turns that off. Nothing is written until Add.
 struct SuggestArchitectureView: View {
     @ObservedObject var model: AppModel
     let draft: BlueprintSuggester.Draft
     let close: () -> Void
     @State private var kept: Set<String>
     @State private var roles: [String: String]
+    @State private var grouped = true
     @State private var problem: String?
 
     init(model: AppModel, draft: BlueprintSuggester.Draft, close: @escaping () -> Void) {
@@ -27,6 +29,11 @@ struct SuggestArchitectureView: View {
     }
 
     private var keptWires: Int { draft.wires.filter { kept.contains($0.from) && kept.contains($0.to) }.count }
+    /// The foundations the kept parts would stand on, in their order.
+    private var keptFoundations: [String] {
+        let used = Set(draft.parts.filter { kept.contains($0.id) }.map { BlueprintSuggester.foundationID(forRole: roles[$0.id] ?? $0.role) })
+        return BlueprintSuggester.foundations.filter { used.contains($0.id) }.map(\.name)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -47,6 +54,13 @@ struct SuggestArchitectureView: View {
                 .pointableArea("blueprint.suggest.parts", label: "Suggested parts")
                 Text("\(kept.count) of \(draft.parts.count) parts · \(keptWires) wire\(keptWires == 1 ? "" : "s") between them")
                     .font(.callout)
+                Toggle(isOn: $grouped) {
+                    Text(keptFoundations.count >= 2
+                         ? "Group the parts on foundations: " + keptFoundations.joined(separator: " · ")
+                         : "Group the parts on foundations (they all stand on one, so there is nothing to group)")
+                }
+                .disabled(keptFoundations.count < 2)
+                .pointable("blueprint.suggest.grouped")
             }
             if !draft.leftOut.isEmpty {
                 Text("Left out: " + draft.leftOut.map { "\($0.name) (\($0.why))" }.joined(separator: ", "))
@@ -79,7 +93,13 @@ struct SuggestArchitectureView: View {
             .labelsHidden().frame(width: 140)
             .disabled(!kept.contains(part.id))
             VStack(alignment: .leading, spacing: 2) {
-                Text(part.name).font(.body.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(part.name).font(.body.weight(.medium))
+                    if grouped, keptFoundations.count >= 2, kept.contains(part.id) {
+                        Text("on " + BlueprintSuggester.foundationName(forRole: roles[part.id] ?? part.role))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Text("\(part.boundPaths.first ?? "")/ · \(part.files) file\(part.files == 1 ? "" : "s") · \(part.reason)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
@@ -88,7 +108,7 @@ struct SuggestArchitectureView: View {
     }
 
     private func add() {
-        if model.applySuggestedBlueprint(draft, keeping: kept, roles: roles) { close() }
+        if model.applySuggestedBlueprint(draft, keeping: kept, roles: roles, grouped: grouped) { close() }
         else { problem = "The blueprint already has parts, so the suggestion wasn't added. It only goes into an empty blueprint." }
     }
 }

@@ -599,14 +599,52 @@ struct BlueprintList: View {
                     .buttonStyle(.plain)
                 }
             }
+            clearRow
         }
         .padding(14).frame(width: 360)
+    }
+
+    @ViewBuilder
+    private var clearRow: some View {
+        if model.canClearBlueprint {
+            Divider()
+            HStack {
+                Spacer()
+                Button(role: .destructive) { close(); ClearArchitecturePrompt.show() } label: { Text("Clear Architecture…") }
+                    .controlSize(.small)
+                    .help("Remove every part, wire and foundation, to start again (from a new suggestion, say). Asks first; Undo brings it back.")
+                    .pointable("blueprint.clear")
+            }
+        }
     }
 
     private func open(_ nodeID: String?) {
         guard let nodeID else { return }
         close()
         model.blueprintPinRequest = BlueprintProjection.slabID(nodeID)
+    }
+}
+
+/// Clear Architecture's question, asked as a sheet on the board's window: what goes, and that Undo brings it back.
+/// The File menu and the Blueprint pill both ask it.
+@MainActor
+enum ClearArchitecturePrompt {
+    static func show() { show(model: .shared) }
+
+    static func show(model: AppModel) {
+        guard let what = model.blueprintContentsSummary else { return }
+        let alert = NSAlert()
+        alert.messageText = "Clear this repository’s architecture?"
+        alert.informativeText = "Its \(what) are removed. Its name and purpose stay, and the empty blueprint offers to start again: the sign-up example, or a suggestion from the code. Edit ▸ Undo brings it all back."
+        alert.addButton(withTitle: "Clear")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        let respond: (NSApplication.ModalResponse) -> Void = { if $0 == .alertFirstButtonReturn { model.clearBlueprint() } }
+        if let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+            alert.beginSheetModal(for: window, completionHandler: respond)
+        } else {
+            respond(alert.runModal())
+        }
     }
 }
 
@@ -1150,6 +1188,26 @@ struct BlueprintCustomizePopover: View {
                 Button("Reset") {
                     model.updateBlueprintContainerStyle(c.id, shape: .rect, scale: 1.0)
                 }.controlSize(.small)
+            }
+
+            Divider()
+
+            // The foundation as a group: take it away and keep its pieces, or delete it with them. Undo brings either back.
+            let onIt = model.blueprintPartCount(onContainer: c.id)
+            HStack {
+                Button("Remove (Keep Pieces)") { model.removeBlueprintContainer(c.id) }
+                    .controlSize(.small)
+                    .help("Take the foundation away; its pieces stay on the board")
+                    .pointable("blueprint.foundation.remove")
+                Spacer()
+                if onIt > 0 {
+                    Button(role: .destructive) { model.removeBlueprintContainer(c.id, withParts: true) } label: {
+                        Text("Delete with \(onIt) Piece\(onIt == 1 ? "" : "s")")
+                    }
+                    .controlSize(.small)
+                    .help("Delete the foundation and every piece on it, with their wires. Edit ▸ Undo brings them back.")
+                    .pointable("blueprint.foundation.deleteWithParts")
+                }
             }
         }
     }

@@ -466,6 +466,35 @@ extension AppModel {
     }
 }
 
+// MARK: - clearing the architecture
+extension AppModel {
+    /// What Clear Architecture would take away: the parts, wires, foundations and flows.
+    var blueprintContentsSummary: String? {
+        guard let g = blueprint, !(g.nodes.isEmpty && g.containers.isEmpty && g.edges.isEmpty && g.flows.isEmpty) else { return nil }
+        func n(_ count: Int, _ one: String, _ many: String) -> String? { count == 0 ? nil : "\(count) \(count == 1 ? one : many)" }
+        return [n(g.nodes.count, "part", "parts"), n(g.edges.count, "wire", "wires"),
+                n(g.containers.count, "foundation", "foundations"), n(g.flows.count, "flow", "flows")]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var canClearBlueprint: Bool { blueprintContentsSummary != nil }
+
+    /// Empties the blueprint: its parts, wires, foundations and flows go; its name and purpose stay, so the empty
+    /// blueprint's cue offers to start again (the sign-up example, or a suggestion from the code). One change, so
+    /// Edit ▸ Undo brings it all back. The file stays, holding the empty blueprint.
+    @discardableResult
+    func clearBlueprint() -> Bool {
+        guard let g = blueprint, let what = blueprintContentsSummary else { return false }
+        blueprintWiringFrom = nil
+        blueprintLabelPrompt = nil
+        blueprintEditingEdge = nil
+        blueprintCustomizeTarget = nil
+        applyBlueprint(BlueprintGraph(project: g.project))
+        AppEvents.shared.post("Cleared the architecture (\(what))", tag: "blueprintCleared")
+        return true
+    }
+}
+
 // MARK: - an architecture suggested from the code
 
 extension AppModel {
@@ -475,14 +504,17 @@ extension AppModel {
     /// What "Suggest from This Repository's Code" offers: a draft from the islands on the board and their links.
     func suggestedBlueprintDraft() -> BlueprintSuggester.Draft { BlueprintSuggester.suggest(basePartition) }
 
-    /// The reviewed draft into the blueprint: the parts the person kept, in the roles they chose. Only into an empty
-    /// blueprint (or none yet), so a plan someone drew is never replaced; it is one step that Undo takes back.
+    /// The reviewed draft into the blueprint: the parts the person kept, in the roles they chose, on their foundations
+    /// when `grouped`. Only into an empty blueprint (or none yet), so a plan someone drew is never replaced; it is one
+    /// step that Undo takes back.
     @discardableResult
-    func applySuggestedBlueprint(_ draft: BlueprintSuggester.Draft, keeping kept: Set<String>, roles: [String: String]) -> Bool {
+    func applySuggestedBlueprint(_ draft: BlueprintSuggester.Draft, keeping kept: Set<String>, roles: [String: String],
+                                 grouped: Bool = true) -> Bool {
         guard let repo, !kept.isEmpty else { return false }
         if let g = blueprint, !(g.nodes.isEmpty && g.containers.isEmpty) { return false }
         let project = blueprint?.project ?? BlueprintProjectMeta(name: (repo.root as NSString).lastPathComponent)
-        applyBlueprint(BlueprintSuggester.graph(draft, keeping: kept, roles: roles, project: project))
+        applyBlueprint(BlueprintSuggester.graph(draft, keeping: kept, roles: roles, project: project, grouped: grouped))
+        flashInfo("Added \(kept.count) suggested part\(kept.count == 1 ? "" : "s"). Edit ▸ Undo takes them back; Clear Architecture… starts again.")
         AppEvents.shared.post("Added a suggested architecture of \(kept.count) parts", tag: "blueprintSuggested")
         return true
     }
@@ -603,12 +635,26 @@ extension AppModel {
     }
 
     /// Removes a Foundation Group while keeping all of its pieces right where the user placed them.
-    func removeBlueprintContainer(_ cid: String) {
+    /// A foundation goes; its parts stay, unassigned, or (`withParts`) go with it, their wires and flows too. Through
+    /// `remove_blueprint_container`, the tool an assistant uses; one change, so Undo brings it all back.
+    func removeBlueprintContainer(_ cid: String, withParts: Bool = false) {
         blueprintLayoutLocked = true
-        let r = blueprintActions.removeBlueprintContainer(["id": cid])
-        if ToolOutcome.isFailure(r) { flashInfo(String(r.dropFirst(ToolOutcome.failureMark.count))) }
+        let parts = Set(blueprint?.nodes.filter { $0.container == cid }.map(\.id) ?? [])
+        let name = blueprint?.container(cid)?.name ?? cid
+        var args: [String: Any] = ["id": cid]
+        if withParts { args["removeParts"] = true }
+        let r = blueprintActions.removeBlueprintContainer(args)
+        if ToolOutcome.isFailure(r) { flashInfo(String(r.dropFirst(ToolOutcome.failureMark.count))); return }
         if blueprintCustomizeTarget == .container(cid) { blueprintCustomizeTarget = nil }
+        if withParts {
+            if case .node(let nid) = blueprintCustomizeTarget, parts.contains(nid) { blueprintCustomizeTarget = nil }
+            if let w = blueprintWiringFrom, parts.contains(w) { blueprintWiringFrom = nil }
+            flashInfo("Deleted “\(name)” and its \(parts.count) piece\(parts.count == 1 ? "" : "s"). Edit ▸ Undo brings them back.")
+        }
     }
+
+    /// How many parts stand on a foundation.
+    func blueprintPartCount(onContainer cid: String) -> Int { blueprint?.nodes.filter { $0.container == cid }.count ?? 0 }
 
     /// The dock / context menu: adds a new part of this role. Attaches automatically to `explicitContainer` (or the
     /// currently selected Foundation / parent container when `inheritActiveContainer` is true) without resetting layout!

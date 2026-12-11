@@ -711,6 +711,16 @@ extension AppActions {
             return fail("nothing removed — no container “\(id)”")
         }
         let removed = g.containers.remove(at: idx)
+        if (a["removeParts"] as? Bool) == true {
+            // The foundation with everything on it: its parts, their wires, and the flows they start.
+            let parts = Set(g.nodes.filter { $0.container == id }.map(\.id))
+            let wires = g.edges.filter { parts.contains($0.from) || parts.contains($0.to) }.count
+            g.nodes.removeAll { parts.contains($0.id) }
+            g.edges.removeAll { parts.contains($0.from) || parts.contains($0.to) }
+            g.flows.removeAll { parts.contains($0.entry) }
+            m.applyBlueprint(g)
+            return "removed container \(removed.id) (“\(removed.name)”) with its \(parts.count) part(s) and \(wires) wire(s). " + lintLine(g)
+        }
         var unassigned = 0
         for i in g.nodes.indices where g.nodes[i].container == id {
             g.nodes[i].container = nil

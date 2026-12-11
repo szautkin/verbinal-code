@@ -138,6 +138,7 @@ means no tool does it, on purpose — the reason is given.
 | File ▸ Open Folder… | `open_project`, `load_repo` (a path; the folder panel is the person's) | change: Open or switch projects |
 | File ▸ New Architecture Project… (⇧⌘N) | `init_architecture_project` (in the sandboxed app the person picks the folder in the Save panel) | change: Open or switch projects |
 | File ▸ Add Architecture to This Repository… | `update_blueprint` (it starts the blueprint when the repository has none, as `add_blueprint_node` and `add_blueprint_container` do) | change: Layout & islands |
+| File ▸ Clear Architecture… (asks first), and the same in the Blueprint pill (`blueprint.clear`) | `remove_blueprint_container(removeParts: true)` for each foundation and `remove_blueprint_node` for each part left, in one `apply_changes` (wires and flows go with their parts) | removal |
 | File ▸ Open Recent | `list_projects`, `get_current_project`, `open_project` | read; change |
 | File ▸ Close Repository | `close_repository` | change: Close the repository |
 | File ▸ Close Window | — the person's (`close_ui` closes what is presented over a window) | — |
@@ -277,9 +278,10 @@ selected and framed with the island tools (`set_island`, `move_plate`, `camera_f
 | The part's card — Open .psl · Delete | `open_file` · `remove_blueprint_node` | view · removal |
 | The Blueprint pill (`board.blueprint`) — its gaps and its parts; a row opens that part | `get_blueprint`; `open_ui` "board.blueprint" | read; view |
 | An empty blueprint's cue — Load the sign-up example (`blueprint.example`) | `init_architecture_project(starter: signup)`, or `apply_changes` | change |
-| An empty blueprint's cue — Suggest from This Repository's Code… (`blueprint.suggest`), and its review window (`blueprint.suggest.parts`, `blueprint.suggest.add`) | `list_bases` for the islands and their links, then `add_blueprint_node` (with `boundPaths`) and `connect_blueprint_nodes`: an assistant drafts its own | change: Layout & islands |
+| An empty blueprint's cue — Suggest from This Repository's Code… (`blueprint.suggest`), and its review window (`blueprint.suggest.parts`, `blueprint.suggest.grouped`, `blueprint.suggest.add`) | `list_bases` for the islands and their links, then `add_blueprint_container` for the foundations, `add_blueprint_node` (with `boundPaths` and `container`) and `connect_blueprint_nodes`: an assistant drafts its own | change: Layout & islands |
 | What to build, in what order; one part's build packet | `get_build_plan`, `get_build_packet` | read |
 | Containers (C4 level 1 districts: a tinted platform round its parts; a monolith when collapsed) — add, change, remove | `add_blueprint_container`, `update_blueprint_container`, `remove_blueprint_container` | change: Layout & islands; removal (the parts stay) |
+| A foundation's right-click menu and its Customize panel — Remove (Keep Pieces) (`blueprint.foundation.remove`) · Delete with its pieces (`blueprint.foundation.deleteWithParts`) | `remove_blueprint_container` · `remove_blueprint_container(removeParts: true)` | removal · removal |
 | Re-compose the parts by a pattern (pipeline, vertical slices, layered, hexagonal, hub and spoke), then frame them | `arrange_blueprint` | change: Layout & islands (one undo step) |
 | The 3-D composition checked for legibility — labels hidden or clipped, shapes occluding each other, islands colliding | `audit_blueprint_composition` | read |
 | A curated shape pack into the project (e.g. the web full-stack pack) | `register_shape_pack` | change: New files |

@@ -109,6 +109,35 @@ final class BlueprintSuggesterTests: XCTestCase {
         XCTAssertEqual(g.project.name, "shop")
     }
 
+    func testPartsStandOnTheFoundationsOfTheirRoles() {
+        let d = BlueprintSuggester.suggest(shop)
+        let g = BlueprintSuggester.graph(d, keeping: Set(d.parts.map(\.id)), roles: [:], project: BlueprintProjectMeta(name: "shop"))
+        XCTAssertEqual(g.containers.map(\.id), ["frontend", "backend", "data", "integrations"], "in their order")
+        XCTAssertEqual(g.containers.first?.color, "#8B5CF6", "Frontend in the View's colour")
+        let on = Dictionary(uniqueKeysWithValues: g.nodes.map { ($0.id, $0.container ?? "-") })
+        XCTAssertEqual(on, ["web": "frontend", "shop_api": "backend", "shop_core": "backend",
+                            "migrations": "data", "shop_infrastructure": "integrations"])
+    }
+
+    func testAChangedRoleMovesThePartAndOnlyUsedFoundationsAreMade() {
+        let d = BlueprintSuggester.suggest(shop)
+        let g = BlueprintSuggester.graph(d, keeping: ["shop_api", "migrations"], roles: ["migrations": "process"],
+                                         project: BlueprintProjectMeta(name: "shop"))
+        XCTAssertTrue(g.containers.isEmpty, "both parts on Backend: one platform round everything groups nothing")
+        XCTAssertTrue(g.nodes.allSatisfy { $0.container == nil })
+
+        let g2 = BlueprintSuggester.graph(d, keeping: ["shop_api", "migrations"], roles: [:], project: BlueprintProjectMeta(name: "shop"))
+        XCTAssertEqual(g2.containers.map(\.id), ["backend", "data"])
+    }
+
+    func testFoundationsCanBeTurnedOff() {
+        let d = BlueprintSuggester.suggest(shop)
+        let g = BlueprintSuggester.graph(d, keeping: Set(d.parts.map(\.id)), roles: [:], project: BlueprintProjectMeta(name: "shop"),
+                                         grouped: false)
+        XCTAssertTrue(g.containers.isEmpty)
+        XCTAssertTrue(g.nodes.allSatisfy { $0.container == nil })
+    }
+
     // MARK: the model
 
     private func model(_ label: String, at dir: String) -> AppModel {
@@ -133,9 +162,35 @@ final class BlueprintSuggesterTests: XCTestCase {
         XCTAssertEqual(Set(m.blueprint?.nodes.map(\.id) ?? []), ["web", "shop_api"])
         XCTAssertEqual(BlueprintStore.load(root: dir).graph, m.blueprint, "saved in the repository")
         XCTAssertEqual(m.blueprint?.project.name, (dir as NSString).lastPathComponent)
+        XCTAssertEqual(m.blueprint?.containers.map(\.id), ["frontend", "backend"], "on their foundations")
 
         XCTAssertFalse(m.applySuggestedBlueprint(d, keeping: ["migrations"], roles: [:]), "a blueprint with parts is never replaced")
         XCTAssertEqual(Set(m.blueprint?.nodes.map(\.id) ?? []), ["web", "shop_api"])
         XCTAssertFalse(m.applySuggestedBlueprint(d, keeping: [], roles: [:]))
+    }
+
+    func testAFoundationGoesWithItsPartsOrLeavesThemStanding() throws {
+        let dir = try TempDir.make("verbinal-suggest-group-")
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        let m = model("suggest-group", at: dir)
+        let d = BlueprintSuggester.suggest(shop)
+        XCTAssertTrue(m.applySuggestedBlueprint(d, keeping: Set(d.parts.map(\.id)), roles: [:]))
+        XCTAssertEqual(m.blueprintPartCount(onContainer: "backend"), 2)
+
+        m.removeBlueprintContainer("backend", withParts: true)
+        let g = try XCTUnwrap(m.blueprint)
+        XCTAssertFalse(g.containers.contains { $0.id == "backend" })
+        XCTAssertNil(g.node("shop_api")); XCTAssertNil(g.node("shop_core"))
+        XCTAssertTrue(g.edges.allSatisfy { g.node($0.from) != nil && g.node($0.to) != nil }, "no wire left hanging")
+        XCTAssertEqual(Set(g.nodes.map(\.id)), ["web", "migrations", "shop_infrastructure"])
+
+        m.removeBlueprintContainer("data")
+        XCTAssertEqual(m.blueprint?.node("migrations")?.container, nil, "kept, unassigned")
+        XCTAssertNotNil(m.blueprint?.node("migrations"))
+
+        XCTAssertTrue(m.clearBlueprint())
+        XCTAssertTrue(m.blueprint?.nodes.isEmpty ?? false)
+        XCTAssertTrue(m.blueprint?.containers.isEmpty ?? false)
+        XCTAssertTrue(m.applySuggestedBlueprint(d, keeping: ["web", "shop_api"], roles: [:]), "after a clear, a new suggestion goes in")
     }
 }

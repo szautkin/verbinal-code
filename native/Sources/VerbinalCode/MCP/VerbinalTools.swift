@@ -449,8 +449,9 @@ enum VerbinalTools {
                 "scale": num("foundation size multiplier (0.65…2.0, default 1.0)"),
                 "collapsed": boolp("true = C4 Level 1 monolith; false = Level 2 expanded platform"),
             ], required: ["id"])) { a in actions.updateBlueprintContainer(a) },
-            tool("remove_blueprint_container", "Remove an architectural container boundary while keeping its member parts intact on the board.", obj([
+            tool("remove_blueprint_container", "Remove an architectural container boundary. Its member parts stay on the board, unassigned — or, with removeParts, go with it (their wires and the flows they start too). One change, one undo.", obj([
                 "id": str("the container's id"),
+                "removeParts": boolp("true: remove its parts as well, with their wires and the flows they start (default false: the parts stay, unassigned)"),
             ], required: ["id"])) { a in actions.removeBlueprintContainer(a) },
             tool("set_blueprint_detail", "Switch C4 abstraction level (`overview` | `detailed`), active layer (`blueprint` | `both` | `code`), or the 3 independent Blueprint label switches (`showContainerLabels`, `showComponentLabels`, `showWireLabels`, or `showAllLabels`).", obj([
                 "level": str("overview | detailed (applies to all containers)"),

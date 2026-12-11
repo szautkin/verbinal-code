@@ -113,18 +113,68 @@ enum BlueprintSuggester {
     }
 
     /// The blueprint the person accepted: the parts they kept, each in the role they chose, and the wires between them.
-    static func graph(_ draft: Draft, keeping kept: Set<String>, roles: [String: String], project: BlueprintProjectMeta) -> BlueprintGraph {
+    /// `grouped`: each part stands on the foundation its role belongs to, when the parts span two foundations or more
+    /// (one platform round everything groups nothing).
+    static func graph(_ draft: Draft, keeping kept: Set<String>, roles: [String: String], project: BlueprintProjectMeta,
+                      grouped: Bool = true) -> BlueprintGraph {
         var g = BlueprintGraph(project: project)
-        for p in draft.parts where kept.contains(p.id) {
+        let chosen = draft.parts.filter { kept.contains($0.id) }
+        let roleOf = Dictionary(uniqueKeysWithValues: chosen.map { ($0.id, roles[$0.id] ?? $0.role) })
+        let used = Set(roleOf.values.map(foundationID(forRole:)))
+        let groups = grouped && used.count >= 2
+        if groups {
+            g.containers = foundations.filter { used.contains($0.id) }.map {
+                BlueprintContainer(id: $0.id, name: $0.name, subtitle: $0.subtitle, color: $0.color, order: $0.order)
+            }
+        }
+        for p in chosen {
+            let role = roleOf[p.id] ?? p.role
             let place = p.boundPaths.first.map { "\($0)/" } ?? "this island"
             let size = "\(p.files) file\(p.files == 1 ? "" : "s"), \(p.loc) lines"
-            g.nodes.append(BlueprintNode(id: p.id, shapeID: roles[p.id] ?? p.role, name: p.name,
-                                         intent: "The existing code in \(place) (\(size)).", boundPaths: p.boundPaths))
+            g.nodes.append(BlueprintNode(id: p.id, shapeID: role, name: p.name,
+                                         intent: "The existing code in \(place) (\(size)).", boundPaths: p.boundPaths,
+                                         container: groups ? foundationID(forRole: role) : nil))
         }
         for w in draft.wires where kept.contains(w.from) && kept.contains(w.to) {
             g.edges.append(BlueprintEdge(from: w.from, to: w.to))
         }
         return g
+    }
+
+    // MARK: - foundations
+
+    /// A foundation (a C4 level-1 district: a tinted platform round its parts) that a suggestion groups parts into.
+    struct Foundation: Equatable, Sendable {
+        let id: String
+        let name: String
+        let subtitle: String
+        let color: String
+        let order: Int
+    }
+
+    /// The four a suggestion uses, each in the colour of the role that leads it: what people see, what runs the rules,
+    /// what is kept, and the outside services the code talks to.
+    static let foundations: [Foundation] = [
+        Foundation(id: "frontend", name: "Frontend", subtitle: "what people see", color: "#8B5CF6", order: 0),
+        Foundation(id: "backend", name: "Backend", subtitle: "entries, rules and decisions", color: "#3B82F6", order: 1),
+        Foundation(id: "data", name: "Data", subtitle: "what is kept", color: "#10B981", order: 2),
+        Foundation(id: "integrations", name: "Integrations", subtitle: "outside services", color: "#EC4899", order: 3),
+    ]
+
+    /// The foundation a role stands on: View → Frontend; Store → Data; External → Integrations; Entry, Process,
+    /// Decision and any role of the person's own → Backend.
+    static func foundationID(forRole role: String) -> String {
+        switch role {
+        case "view": return "frontend"
+        case "store": return "data"
+        case "external": return "integrations"
+        default: return "backend"
+        }
+    }
+
+    static func foundationName(forRole role: String) -> String {
+        let id = foundationID(forRole: role)
+        return foundations.first { $0.id == id }?.name ?? id
     }
 
     // MARK: - guessing a role

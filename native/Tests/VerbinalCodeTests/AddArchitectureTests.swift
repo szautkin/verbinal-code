@@ -84,6 +84,26 @@ final class AddArchitectureTests: XCTestCase {
         XCTAssertEqual(FileManager.default.contents(atPath: file(dir)), broken, "the person's file is untouched")
     }
 
+    func testClearingKeepsTheNameAndEmptiesTheRest() throws {
+        let dir = root + "/clear"
+        let m = model("addarch-clear", at: dir)
+        XCTAssertFalse(m.canClearBlueprint, "no blueprint: nothing to clear")
+        XCTAssertTrue(succeeded(m.addArchitectureToRepository(name: "onboarding", summary: "Sign people up", example: true)))
+        XCTAssertTrue(m.canClearBlueprint)
+        XCTAssertTrue(m.blueprintContentsSummary?.contains("parts") ?? false)
+
+        XCTAssertTrue(m.clearBlueprint())
+
+        let g = try XCTUnwrap(m.blueprint, "an empty blueprint, not none: its cue offers to start again")
+        XCTAssertTrue(g.nodes.isEmpty && g.edges.isEmpty && g.containers.isEmpty && g.flows.isEmpty)
+        XCTAssertEqual(g.project.name, "onboarding")
+        XCTAssertEqual(g.project.summary, "Sign people up")
+        XCTAssertEqual(BlueprintStore.load(root: dir).graph, g, "the file holds the empty blueprint")
+        XCTAssertFalse(m.canClearBlueprint)
+        XCTAssertFalse(m.clearBlueprint(), "nothing left to clear")
+        XCTAssertTrue(m.canSuggestBlueprint == (m.basePartition.bases.contains { $0.rootPath != nil }))
+    }
+
     func testNothingHappensWithoutAnOpenRepository() {
         let m = model("addarch-none", at: root + "/none")
         m.repo = nil

@@ -1185,6 +1185,12 @@ struct BoardViewport: NSViewRepresentable {
             menu.addItem(ClosureMenuItem("Arrange All Containers") { m.arrangeBlueprint() })
             menu.addItem(.separator())
             menu.addItem(ClosureMenuItem("Remove Foundation (Keep Pieces)") { m.removeBlueprintContainer(cid) })
+            let onIt = m.blueprintPartCount(onContainer: cid)
+            if onIt > 0 {
+                menu.addItem(ClosureMenuItem("Delete “\(c.name)” and Its \(onIt) Piece\(onIt == 1 ? "" : "s")") {
+                    m.removeBlueprintContainer(cid, withParts: true)
+                })
+            }
             if !m.isPureBlueprintMode { menu.addItem(.separator()) }
         } else if let mod = module, let nid = BlueprintProjection.nodeID(ofSlab: mod), let n = m.blueprint?.node(nid) {
             let role = m.shapeCatalog[n.shapeID]
