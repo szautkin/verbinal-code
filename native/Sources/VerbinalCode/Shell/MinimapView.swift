@@ -119,9 +119,9 @@ enum BoardChromeLayout {
     /// Width budget left for the scrollable shape ribbon inside `ShapeDock` after reserving room for pinned
     /// right-hand controls (C4 Overview/Detailed, 3-switch Labels group, Blueprint/Both/Code layer, and Compile).
     static func shapeRibbonBudget(maxDockWidth: CGFloat, hasContainers: Bool, compactControls: Bool) -> CGFloat {
-        let detailW: CGFloat = hasContainers ? (compactControls ? 86 : 124) : 0
+        let detailW: CGFloat = hasContainers ? (compactControls ? 86 : DockSegments<Bool>.width(ShapeDock.detailSegmentWidths)) : 0
         let labelsW: CGFloat = compactControls ? 76 : 154
-        let layerW: CGFloat = compactControls ? 92 : 156
+        let layerW: CGFloat = compactControls ? 92 : DockSegments<Bool>.width(ShapeDock.layerSegmentWidths)
         let compileW: CGFloat = compactControls ? 82 : 94
         let dividers: CGFloat = hasContainers ? 42 : 30
         let outerPad: CGFloat = 22

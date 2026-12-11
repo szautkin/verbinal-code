@@ -31,6 +31,11 @@ struct ShapeDock: View {
     @State private var scrollIndex: Int = 0
     @State private var addPartPopoverOpen = false
 
+    /// The dock draws its own segments: the system's segmented control is sized by the OS (wider on macOS 26 and
+    /// later, in glass), so a fixed frame let it spill over its neighbours. These widths are what the layout reserves.
+    static let layerSegmentWidths: [CGFloat] = [66, 46, 46]      // Blueprint · Both · Code
+    static let detailSegmentWidths: [CGFloat] = [60, 60]         // Overview · Detailed
+
     /// Estimated natural width of all role tiles laid out side by side (used to decide when scroll signifiers appear).
     static func estimatedRoleStripWidth(_ roles: [ShapeArchetype]) -> CGFloat {
         roles.reduce(CGFloat(0)) { sum, r in
@@ -120,14 +125,10 @@ struct ShapeDock: View {
                         .help(allCollapsed ? "Currently C4 Overview — click to expand all containers to Detailed" : "Currently C4 Detailed — click to collapse all containers to Overview")
                         .pointable("blueprint.dock.detail")
                     } else {
-                        Picker("", selection: Binding<Bool>(
-                            get: { allCollapsed },
-                            set: { model.setBlueprintContainersCollapsed($0) }
-                        )) {
-                            Text("Overview").tag(true)
-                            Text("Detailed").tag(false)
-                        }
-                        .pickerStyle(.segmented).labelsHidden().frame(width: 122)
+                        DockSegments(options: [(true, "Overview"), (false, "Detailed")],
+                                     widths: Self.detailSegmentWidths,
+                                     selection: allCollapsed,
+                                     pointPrefix: "blueprint.dock.detail") { model.setBlueprintContainersCollapsed($0) }
                         .help("C4 Detail Level — Overview (high-level containers) vs. Detailed (internal routes, middleware, endpoints, services)")
                         .pointable("blueprint.dock.detail")
                     }
@@ -169,12 +170,10 @@ struct ShapeDock: View {
                 .help("Switch between pure Architecture (Blueprint), pure Code, or Both together")
                 .pointable("blueprint.dock.layer")
             } else {
-                Picker("", selection: $model.blueprintLayer) {
-                    Text("Blueprint").tag(BlueprintLayer.blueprint)
-                    Text("Both").tag(BlueprintLayer.both)
-                    Text("Code").tag(BlueprintLayer.code)
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 152)
+                DockSegments(options: [(BlueprintLayer.blueprint, "Blueprint"), (.both, "Both"), (.code, "Code")],
+                             widths: Self.layerSegmentWidths,
+                             selection: model.blueprintLayer,
+                             pointPrefix: "blueprint.dock.layer") { model.blueprintLayer = $0 }
                 .help("Switch between pure Architecture (Blueprint), pure Code, or Both together")
                 .pointable("blueprint.dock.layer")
             }
@@ -326,6 +325,49 @@ private struct ShapeDockTile: View {
 
 /// Three independent Blueprint label switches + quick `All` master toggle (Norman: discoverable labeled switches
 /// instead of a mystery icon — High-level ON by default; Parts and Wires reveal on hover/select when OFF).
+/// A segmented switch drawn like the dock's label switches: fixed widths (so the dock's layout reserves exactly what
+/// it draws, on any macOS), the chosen segment tinted, each segment a button with its own pointable id.
+struct DockSegments<Value: Hashable>: View {
+    let options: [(Value, String)]
+    let widths: [CGFloat]
+    let selection: Value
+    let pointPrefix: String
+    let choose: (Value) -> Void
+
+    static var spacing: CGFloat { 2 }
+    static var inset: CGFloat { 2 }
+    /// The width a switch with these segment widths takes.
+    static func width(_ widths: [CGFloat]) -> CGFloat {
+        widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1)) + inset * 2
+    }
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            ForEach(options.indices, id: \.self) { i in
+                let (value, title) = options[i]
+                let on = value == selection
+                Button { if !on { choose(value) } } label: {
+                    Text(title)
+                        .font(.system(size: 11, weight: on ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(on ? Color.white : Color.white.opacity(0.62))
+                        .frame(width: i < widths.count ? widths[i] : 52, height: 24)
+                        .background(on ? Color.accentColor.opacity(0.85) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .pointable("\(pointPrefix).\(title.lowercased())")
+            }
+        }
+        .padding(Self.inset)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        .fixedSize()
+    }
+}
+
 private struct BlueprintLabelSwitches: View {
     @ObservedObject var model: AppModel
     var compact: Bool = false
