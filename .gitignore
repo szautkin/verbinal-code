@@ -18,8 +18,8 @@ dist/
 # Swift / Xcode (native/ macOS app)
 .build/
 DerivedData/
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
+**/*.xcodeproj/xcuserdata/
+**/*.xcworkspace/xcuserdata/
 *.xcuserstate
 .swiftpm/
 *.dSYM/

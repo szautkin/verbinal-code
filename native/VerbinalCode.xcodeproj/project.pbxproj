@@ -13,16 +13,16 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		1623404BB9EEC6B4815678D0 /* ParserKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ParserKit; path = ParserKit; sourceTree = SOURCE_ROOT; };
+		1623404BB9EEC6B4815678D0 /* ParserKit */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ParserKit; sourceTree = SOURCE_ROOT; };
 		822719E6C64F16F55131DAF0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9CD2AD12FB167EBE0DB63407 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		C74050D260C6CF6009962601 /* VerbinalCode.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VerbinalCode.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		C76EFB579872ED1BBB9C4104 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		C74050D260C6CF6009962601 /* Verbinal Code.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Verbinal Code.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C76EFB579872ED1BBB9C4104 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		FA10E2426EEF69AE8B948DF2 /* VerbinalCode.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VerbinalCode.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		EC9FBC0A74C930D0AE52715F /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+		EC9FBC0A74C930D0AE52715F /* Exceptions for "VerbinalCode" folder in "VerbinalCode" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Resources/AppIcon.icns,
@@ -35,13 +35,8 @@
 		78D7FDF4B5D3BEC4C4359D31 /* VerbinalCode */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				EC9FBC0A74C930D0AE52715F /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
+				EC9FBC0A74C930D0AE52715F /* Exceptions for "VerbinalCode" folder in "VerbinalCode" target */,
 			);
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
-			name = VerbinalCode;
 			path = VerbinalCode;
 			sourceTree = "<group>";
 		};
@@ -81,7 +76,7 @@
 		41CB2DC4A76CAFFAE04D8D3D /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				C74050D260C6CF6009962601 /* VerbinalCode.app */,
+				C74050D260C6CF6009962601 /* Verbinal Code.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -128,7 +123,7 @@
 				D1E7C90B137EEFAD4B6BFCE3 /* ParserKit */,
 			);
 			productName = VerbinalCode;
-			productReference = C74050D260C6CF6009962601 /* VerbinalCode.app */;
+			productReference = C74050D260C6CF6009962601 /* Verbinal Code.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -292,7 +287,10 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Packaging/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MARKETING_VERSION = 0.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.codebg.Verbinal.apps.code;
 				PRODUCT_MODULE_NAME = VerbinalCode;
@@ -372,7 +370,10 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Packaging/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MARKETING_VERSION = 0.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.codebg.Verbinal.apps.code;
 				PRODUCT_MODULE_NAME = VerbinalCode;
